@@ -1,6 +1,6 @@
 # TinkerTone
 
-Draw waveforms and time curves from vertices (linear, bezier or hold per segment), build instruments from them, place notes on a piano roll, and mix tracks into songs. A native Rust desktop app. It was called Audio Synth up to version 0.2.0-beta.1; the Flatpak app ID and the data folder keep that name.
+Draw waveforms and time curves from vertices (linear, bezier or hold per segment), build instruments from them, place notes on a piano roll, and mix tracks into songs. A native Rust desktop app. It was called Audio Synth up to version 0.2.0-beta.1; the data folder keeps that name.
 
 - Tutorial: [docs/tutorial.md](docs/tutorial.md)
 - Design: [docs/design.md](docs/design.md)
@@ -96,11 +96,39 @@ Release builds keep line tables for the app's own code (`debug = "line-tables-on
 
 The packages aren't signed. On macOS, clear the download's quarantine before the first run: `xattr -dr com.apple.quarantine tinkertone-<tag>-macos-arm64`. On Windows, SmartScreen may ask first: **More info → Run anyway**.
 
-On Linux the release also has a Flatpak, `tinkertone-<tag>-linux-x86_64.flatpak`, made from the tar.gz's files, which runs on older systems too: `flatpak install --user tinkertone-<tag>-linux-x86_64.flatpak` (it fetches the Freedesktop runtime from Flathub), then `flatpak run io.github.dinushkasam.AudioSynth` or the app's menu entry. It plays without real-time priority; where PipeWire runs, the status bar says so. The tar.gz needs glibc 2.39 or newer (Ubuntu 24.04, Debian 13, Fedora 40 and later), ALSA and D-Bus (`libasound2`, `libdbus-1-3`). Its `tinkertone` starts `tinkertone-pipewire`, which plays through PipeWire, where `libpipewire-0.3` is installed, and otherwise `tinkertone-alsa`, built without PipeWire (`cargo build -p synth-app --no-default-features`), which plays through ALSA.
+On Linux the release also has a Flatpak, `tinkertone-<tag>-linux-x86_64.flatpak`, made from the tar.gz's files, which runs on older systems too: `flatpak install --user tinkertone-<tag>-linux-x86_64.flatpak` (it fetches the Freedesktop runtime from Flathub), then `flatpak run io.github.dinushkasam.TinkerTone` or the app's menu entry. Up to 0.2.1-beta its app ID was `io.github.dinushkasam.AudioSynth`: the new one is a new app to Flatpak, which starts afresh, since a Flatpak keeps its data under its ID (`~/.var/app/<app ID>/`). Remove the old one with `flatpak uninstall io.github.dinushkasam.AudioSynth`, adding `--delete-data` to delete its settings, autosaves and My instruments too; songs saved outside it stay. It plays without real-time priority; where PipeWire runs, the status bar says so. The tar.gz needs glibc 2.39 or newer (Ubuntu 24.04, Debian 13, Fedora 40 and later), ALSA and D-Bus (`libasound2`, `libdbus-1-3`). Its `tinkertone` starts `tinkertone-pipewire`, which plays through PipeWire, where `libpipewire-0.3` is installed, and otherwise `tinkertone-alsa`, built without PipeWire (`cargo build -p synth-app --no-default-features`), which plays through ALSA.
 
 ### Store builds
 
-A build for the Microsoft Store or Flathub is made with `TINKERTONE_STORE` set to `microsoft-store` or `flathub`, such as `TINKERTONE_STORE=flathub cargo build --release -p synth-app`; any other value fails the build. Such a build never checks for updates, since its store updates it: Settings says so in place of **Check for updates**, and **Help → About** says where it came from. The release's own packages, the Flatpak among them, are built without it. The workflows that make the store builds come in T18.3 (the Microsoft Store) and T18.4 (Flathub).
+A build for the Microsoft Store or Flathub is made with `TINKERTONE_STORE` set to `microsoft-store` or `flathub`, such as `TINKERTONE_STORE=flathub cargo build --release -p synth-app`; any other value fails the build. Such a build never checks for updates, since its store updates it: Settings says so in place of **Check for updates**, and **Help → About** says where it came from. The release's own packages, the Flatpak among them, are built without it. Flathub builds its own from source (below); the Microsoft Store's comes in T18.3.
+
+### Flathub
+
+Flathub builds the app from this repository's source, offline, with `tools/flathub/io.github.dinushkasam.TinkerTone.yml` and the crates' list beside it, `cargo-sources.json`; the desktop entry and the MetaInfo (`tools/linux/`) come from the source. The MetaInfo's screenshots are `docs/screenshots/` on main, rendered by `cargo test -p synth-app screenshots -- --ignored`: re-render them as the app changes, keeping their names, and add a new name rather than rename one, since the MetaInfo of each release points there.
+
+**Flathub** (`.github/workflows/flathub.yml`) builds the manifest from the checkout and runs `flatpak-builder-lint` on the manifest, the MetaInfo and the built repository, on pull requests and pushes that change `tools/flathub/`, `tools/linux/` or the workflow, and from **Actions → Flathub → Run workflow**.
+
+**Each release,** beside the release's own steps below:
+
+1. Before tagging, add the release to the MetaInfo's `<releases>`, newest first: `<release version="0.3.0" date="2027-01-15">` with a line or two on what changed. Then regenerate the crates' list, with Python's `aiohttp` and `tomlkit`:
+
+   ```sh
+   curl -fsSLO https://raw.githubusercontent.com/flatpak/flatpak-builder-tools/41c20aa10819cdb2a4f3ca171758a96d1955c018/cargo/flatpak-cargo-generator.py
+   python3 flatpak-cargo-generator.py Cargo.lock -o tools/flathub/cargo-sources.json
+   ```
+
+2. After the release, set the manifest's source to its tag and commit, here and in Flathub's repository for the app, `flathub/io.github.dinushkasam.TinkerTone`:
+
+   ```yaml
+         - type: git
+           url: https://github.com/dinushkasam/tinkertone.git
+           tag: v0.3.0
+           commit: <git rev-parse v0.3.0^{commit}>
+   ```
+
+   and copy `cargo-sources.json` there with it. Open the change as a pull request in Flathub's repository: Flathub builds it, and merging it publishes the update.
+
+**The first submission** is a pull request to [flathub/flathub](https://github.com/flathub/flathub), from your GitHub account, against its `new-pr` branch, holding the manifest and `cargo-sources.json`, its source set to the first release carrying them (until then it names main's commit from before T18.4). Flathub checks that `github.com/dinushkasam/tinkertone` exists and verifies the app through your GitHub login: no domain is needed. Once accepted, Flathub makes the app's repository and gives you its write access.
 
 ### The site and the downloads
 
@@ -144,7 +172,7 @@ Each step says how to check it. Steps 1 to 8 are once only; 9 to 13 are each rel
 9. **Set the version** on main, as above, for example `0.2.0-beta.1`, in `Cargo.toml` and `Cargo.lock`. *Check:* `cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "synth-app") | .version'` prints it.
 10. **Actions → Release → Run workflow,** with the tag (`v0.2.0-beta.1`) and **draft** ticked. *Check:* the run is green and the draft has four packages: the Linux tar.gz and Flatpak, the macOS tar.gz and the Windows zip.
 11. **Publish it as a pre-release:** on the draft's page, tick **Set as a pre-release** and publish. *Check:* a Downloads run starts by itself and is green; `curl -I https://tinkertone.moonlitmedow.com/download/tinkertone-v<version>-linux-x86_64.tar.gz` answers 200; `latest.json` hasn't changed.
-12. **Before promoting, check every package's crash report:** run each with `--crash-test`, then start it again: the tar.gz's `./tinkertone` (and `./tinkertone-pipewire` and `./tinkertone-alsa` each), the Flatpak (`flatpak run io.github.dinushkasam.AudioSynth --crash-test`), macOS's `./tinkertone` and Windows' `TinkerTone.exe`. *Check:* each next launch's sheet shows a report whose backtrace names `crates/synth-app/src/….rs` files and lines (PR #246, "What the next release run must show").
+12. **Before promoting, check every package's crash report:** run each with `--crash-test`, then start it again: the tar.gz's `./tinkertone` (and `./tinkertone-pipewire` and `./tinkertone-alsa` each), the Flatpak (`flatpak run io.github.dinushkasam.TinkerTone --crash-test`), macOS's `./tinkertone` and Windows' `TinkerTone.exe`. *Check:* each next launch's sheet shows a report whose backtrace names `crates/synth-app/src/….rs` files and lines (PR #246, "What the next release run must show").
 13. **Promote it:** untick **Set as a pre-release**, tick **Set as the latest release** and save. *Check:* a Downloads run starts by itself and is green; `latest.json` names the new version; `curl -I https://tinkertone.moonlitmedow.com/download/tinkertone-linux-x86_64.tar.gz` redirects to the new version's package; and an older app with the update check (a build of main from before step 9, whose version is lower, its last check over a day old) shows "Version <version> is out"; v0.2.0-beta.1 itself, which checks `audio-synth.pages.dev`, should too. v0.1.0 has no update check.
 
 #### The free plan's limits

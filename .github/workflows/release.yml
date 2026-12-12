@@ -250,15 +250,15 @@ jobs:
           fi
 
       # The Flatpak (beta design §5.4), from the Linux package's files
-      # (tools/linux/io.github.dinushkasam.AudioSynth.yml). Installing it fetches the runtime
+      # (tools/linux/io.github.dinushkasam.TinkerTone.yml). Installing it fetches the runtime
       # from Flathub.
       - name: Flatpak (Linux)
         if: runner.os == 'Linux'
         run: |
           mkdir -p target/flatpak && cp -R "$PACKAGE" target/flatpak/package
           flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
-          flatpak-builder --user --install-deps-from=flathub --disable-rofiles-fuse --state-dir=target/flatpak/state --repo=target/flatpak/repo target/flatpak/build tools/linux/io.github.dinushkasam.AudioSynth.yml
-          flatpak build-bundle --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo target/flatpak/repo "$PACKAGE.flatpak" io.github.dinushkasam.AudioSynth
+          flatpak-builder --user --install-deps-from=flathub --disable-rofiles-fuse --state-dir=target/flatpak/state --repo=target/flatpak/repo target/flatpak/build tools/linux/io.github.dinushkasam.TinkerTone.yml
+          flatpak build-bundle --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo target/flatpak/repo "$PACKAGE.flatpak" io.github.dinushkasam.TinkerTone
 
       - uses: actions/upload-artifact@v4
         with:

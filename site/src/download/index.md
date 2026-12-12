@@ -19,8 +19,10 @@ On older systems, use the Flatpak:
 
 ```sh
 flatpak install --user tinkertone-*-linux-x86_64.flatpak
-flatpak run io.github.dinushkasam.AudioSynth
+flatpak run io.github.dinushkasam.TinkerTone
 ```
+
+Up to version 0.2.1-beta the Flatpak's app ID was `io.github.dinushkasam.AudioSynth`. The new one installs beside it as a new app, with settings of its own.
 
 ## macOS
 

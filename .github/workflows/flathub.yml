@@ -1,0 +1,64 @@
+# Builds Flathub's manifest (tools/flathub/) from this checkout, as Flathub would build the
+# release, and lints the manifest, the MetaInfo and the built repository with Flathub's own
+# linter (v0.3 design §6.2).
+name: Flathub
+
+on:
+  pull_request:
+    paths:
+      - tools/flathub/**
+      - tools/linux/**
+      - .github/workflows/flathub.yml
+  push:
+    branches: [main]
+    paths:
+      - tools/flathub/**
+      - tools/linux/**
+      - .github/workflows/flathub.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  flatpak:
+    name: Build and lint
+    runs-on: ubuntu-24.04
+    # Flathub's builder image: flatpak-builder, flatpak-builder-lint and the 26.08 SDK.
+    container:
+      image: ghcr.io/flathub-infra/flatpak-github-actions:freedesktop-26.08
+      options: --privileged
+    env:
+      MANIFEST: tools/flathub/io.github.dinushkasam.TinkerTone.yml
+      METAINFO: tools/linux/io.github.dinushkasam.TinkerTone.metainfo.xml
+    steps:
+      - uses: actions/checkout@v4
+
+      # The build takes this checkout in place of the release's commit, leaving out the
+      # build's own folders, which the builder keeps here. The MetaInfo's screenshots are
+      # taken from this commit too, as main may not have them yet.
+      - name: Point the build at this checkout
+        env:
+          SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          sed '/^      - type: git$/,/^        commit: /c\      - type: dir\n        path: ../..\n        skip: [.git, .flatpak-builder, flatpak_app, repo]' "$MANIFEST" > tools/flathub/checkout.yml
+          grep -q '^      - type: dir$' tools/flathub/checkout.yml
+          sed -i "s|/dinushkasam/tinkertone/main/|/$GITHUB_REPOSITORY/$SHA/|" "$METAINFO"
+
+      # The manifest as Flathub gets it, naming the release's tag and commit.
+      - name: Lint the manifest and the MetaInfo
+        run: |
+          flatpak-builder-lint manifest "$MANIFEST"
+          flatpak-builder-lint appstream "$METAINFO"
+
+      - uses: flatpak/flatpak-github-actions/flatpak-builder@v6
+        with:
+          manifest-path: tools/flathub/checkout.yml
+          bundle: tinkertone-flathub.flatpak
+          mirror-screenshots-url: https://dl.flathub.org/media/
+          # No cache: it would keep the whole build's state, gigabytes, in the repository's
+          # 10 GB of caches.
+          cache: false
+
+      - name: Lint the built repository
+        run: flatpak-builder-lint repo repo

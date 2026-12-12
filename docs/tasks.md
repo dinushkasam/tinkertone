@@ -736,8 +736,8 @@ Exit: TinkerTone installs from the Microsoft Store and from Flathub, or Flathub'
     - the test-signed MSIX installs and runs on your Windows;
     - the Store certifies it, and it installs, plays, saves and sends a report from there.
 - [ ] **T18.4 Flathub** (needs T18.1, T18.2) — [#13](https://github.com/dinushkasam/tinkertone/issues/13)
-  - Needs `moonlitmedow.com` added to the site's Pages project as a custom domain, so it answers over HTTPS (v0.3-design §6.2).
-  - The MetaInfo file; the ID `com.moonlitmedow.TinkerTone` across the Flatpak, the window and the site's verification file; a manifest that builds from the published source; then the submission.
+  - The ID `io.github.dinushkasam.TinkerTone`, verified through your GitHub login, with no domain (v0.3-design §6.2).
+  - The MetaInfo file; the ID across both Flatpaks, the desktop entry and the window; a manifest that builds from the published source; the stores' screenshots; a workflow that builds and lints it; then the submission.
   - Done when:
     - `flatpak-builder-lint` and a local build pass;
     - Flathub lists it, and it installs and runs from there; or Flathub's refusal is recorded.
