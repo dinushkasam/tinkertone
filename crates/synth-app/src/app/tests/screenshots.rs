@@ -1,12 +1,13 @@
 //! Screenshots of the app for the stores' listings (v0.3 design §6.1, §6.2): the real
-//! window at 1280×800, rendered without one into `docs/screenshots/`, once per theme:
+//! window at 1280×800 points, rendered without one at 2 pixels a point (2560×1600, past the
+//! Microsoft Store's 1366×768) into `docs/screenshots/`, once per theme:
 //!
 //! ```sh
 //! cargo test -p synth-app screenshots -- --ignored
 //! ```
 //!
-//! Flathub's MetaInfo names them on main (`tools/linux/*.metainfo.xml`), so a file there
-//! keeps its name: a new screenshot gets a new one.
+//! Flathub's MetaInfo (`tools/linux/*.metainfo.xml`) names them at a commit, and each
+//! release at its tag, so new renders reach it with the next release.
 
 use eframe::egui::Theme;
 
@@ -16,8 +17,10 @@ use crate::mockups::HARNESS_MARGIN;
 /// What one screenshot shows, set up in the window.
 type Shot = fn(&mut Harness<'_, App>);
 
-/// The window the screenshots show: Flathub's and the Microsoft Store's 16:10.
+/// The window the screenshots show, in points: Flathub's and the Microsoft Store's 16:10.
 const SIZE: egui::Vec2 = egui::vec2(1280.0, 800.0);
+/// Pixels a point, as on a high-density screen.
+const SCALE: f32 = 2.0;
 
 /// The window at [`SIZE`] in `theme`, on an offline output, the start screen open.
 fn window_in(theme: Theme) -> Harness<'static, App> {
@@ -26,6 +29,7 @@ fn window_in(theme: Theme) -> Harness<'static, App> {
     let mut h = Harness::builder()
         .with_size(SIZE + egui::Vec2::splat(2.0 * HARNESS_MARGIN))
         .with_theme(theme)
+        .with_pixels_per_point(SCALE)
         .with_max_steps(12)
         .wgpu()
         .build_ui_state(
@@ -62,9 +66,20 @@ fn sound(h: &mut Harness<'_, App>) {
     click_at(h, track.center());
 }
 
-/// The Mixer alone, with the band demo.
+/// The Mixer alone, with the band demo playing a moment of its chorus (bar 17), so the
+/// meters show it: each shows the peak of the engine's last buffer.
 fn mixer(h: &mut Harness<'_, App>) {
     demo(h, "Band demo", DockState::new(vec![Tab::Mixer]));
+    let mut engine = last_engine();
+    finish_bakes(h.state_mut());
+    let chorus = h.state().project.tempo().map(48_000.0).sample(16 * BAR);
+    let audio = h.state_mut().audio.as_mut().expect("an offline output");
+    audio.seek(chorus);
+    audio.play();
+    for _ in 0..24 {
+        render(&mut engine, 1024);
+    }
+    h.run_ok();
 }
 
 /// A first drum beat, its question answered and the first kick in.
@@ -102,12 +117,14 @@ fn screenshots_render_into_docs() {
         for (theme, suffix) in [(Theme::Dark, "dark"), (Theme::Light, "light")] {
             let mut h = window_in(theme);
             shoot(&mut h);
-            // Nothing hovered, and no pointer drawn.
+            // Nothing hovered, and no pointer drawn. A playing song keeps asking for frames,
+            // so this stops after the harness's most.
             h.remove_cursor();
-            h.run();
+            h.run_ok();
             let full = h.render().expect("a wgpu adapter to render with");
-            let m = HARNESS_MARGIN as u32;
-            let shot = image::imageops::crop_imm(&full, m, m, SIZE.x as u32, SIZE.y as u32);
+            let px = |points: f32| (points * SCALE) as u32;
+            let (m, size) = (px(HARNESS_MARGIN), SIZE * SCALE);
+            let shot = image::imageops::crop_imm(&full, m, m, size.x as u32, size.y as u32);
             shot.to_image()
                 .save(dir.join(format!("{name}-{suffix}.png")))
                 .unwrap();
