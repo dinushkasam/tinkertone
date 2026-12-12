@@ -9,7 +9,7 @@
 //! it down under 1 kHz."
 #![cfg_attr(
     not(test),
-    expect(dead_code, reason = "tier 3's lessons (T16, T17) use them")
+    expect(dead_code, reason = "tier 3's later lessons (T16.2, T17) use the rest")
 )]
 
 use std::borrow::Cow;
@@ -156,38 +156,39 @@ pub fn sound<'s>(seen: &'s Seen) -> &'s Sound {
     &inst.zones()[0].sound
 }
 
+/// Keyframe `k` (from 0), or how to add it.
+pub fn keyframe<'s>(seen: &'s Seen, k: usize) -> Result<&'s Wave, Cow<'static, str>> {
+    sound(seen).waves().get(k).ok_or_else(|| {
+        format!(
+            "There's no keyframe {}. Click + beside the keyframes to add one.",
+            k + 1
+        )
+        .into()
+    })
+}
+
 /// Keyframe `k` (from 0) as a curve.
 pub fn curve<'s>(seen: &'s Seen, k: usize) -> Result<&'s Curve, Cow<'static, str>> {
-    match sound(seen).waves().get(k) {
-        Some(Wave::Curve(curve)) => Ok(curve),
-        Some(Wave::Harmonics(_)) => Err(format!(
+    match keyframe(seen, k)? {
+        Wave::Curve(curve) => Ok(curve),
+        Wave::Harmonics(_) => Err(format!(
             "Keyframe {} is made of harmonics. Choose Curve over the wave.",
             k + 1
         )
         .into()),
-        None => Err(no_keyframe(k)),
     }
 }
 
 /// Keyframe `k` (from 0) as harmonics.
 pub fn harmonics<'s>(seen: &'s Seen, k: usize) -> Result<&'s Harmonics, Cow<'static, str>> {
-    match sound(seen).waves().get(k) {
-        Some(Wave::Harmonics(harmonics)) => Ok(harmonics),
-        Some(Wave::Curve(_)) => Err(format!(
+    match keyframe(seen, k)? {
+        Wave::Harmonics(harmonics) => Ok(harmonics),
+        Wave::Curve(_) => Err(format!(
             "Keyframe {} is a curve. Choose Harmonics over the wave.",
             k + 1
         )
         .into()),
-        None => Err(no_keyframe(k)),
     }
-}
-
-fn no_keyframe(k: usize) -> Cow<'static, str> {
-    format!(
-        "There's no keyframe {}. Click + beside the keyframes to add one.",
-        k + 1
-    )
-    .into()
 }
 
 /// `curve` has `want` points or more.
@@ -572,6 +573,11 @@ mod tests {
         ]);
         let now = seen(playing(inst), &[]);
         assert_eq!(curve(&now, 0), Ok(&Curve::sine()));
+        assert_eq!(keyframe(&now, 1), Ok(&Wave::Harmonics(odd.clone())));
+        assert_eq!(
+            said(keyframe(&now, 2).map(|_| ())),
+            "There's no keyframe 3. Click + beside the keyframes to add one."
+        );
         assert_eq!(harmonics(&now, 1), Ok(&odd));
         assert_eq!(
             said(curve(&now, 1).map(|_| ())),
