@@ -35,6 +35,7 @@ use egui_material_icons::icons::{
     ICON_VIEW_TIMELINE,
 };
 use synth_core::instrument::{Instrument, Zone};
+use synth_core::loudness::FullPlay;
 use synth_core::song::{Project, Track};
 use synth_core::wave::Wave;
 
@@ -90,6 +91,8 @@ pub enum Spot {
     Pan,
     /// The first track's Reverb and Delay sends in the Mixer.
     Sends,
+    /// The Master strip's Loudness readout, with the limiter's largest reduction.
+    Loudness,
     /// The transport's Tempo field.
     Tempo,
     /// The transport's Time signature menu.
@@ -329,6 +332,11 @@ pub struct Seen<'a> {
     pub range: Option<BarRange>,
     /// Exports finished: the mix's or the stems'.
     pub exports: u64,
+    /// The last exported mix's integrated loudness, LUFS.
+    pub export_loudness: Option<f64>,
+    /// The last full play's integrated loudness, and the limiter's largest reduction
+    /// during it.
+    pub last_play: Option<FullPlay>,
     /// The song has changes not saved yet.
     pub unsaved: bool,
     /// MIDI keyboards playing.
@@ -345,6 +353,8 @@ impl Seen<'_> {
             playing: self.playing,
             range: self.range,
             exports: self.exports,
+            export_loudness: self.export_loudness,
+            last_play: self.last_play,
             unsaved: self.unsaved,
             keyboards: self.keyboards,
         }

@@ -15,6 +15,7 @@ use lame::Lame;
 use serde::{Deserialize, Serialize};
 use synth_core::engine::Command;
 use synth_core::instrument::{BakedInstrument, InstrumentBaker};
+use synth_core::loudness::{self, Meter};
 use synth_core::offline::Offline;
 use synth_core::song::{CompiledSong, Project};
 use vorbis_rs::{VorbisBitrateManagementStrategy, VorbisEncoder, VorbisEncoderBuilder};
@@ -340,13 +341,14 @@ fn render_side_by_side(
 /// Renders `project` from bar 1 to its end, then on until every voice and effect tail is
 /// silent (at most [`MAX_TAIL_SECONDS`] more), into `out` as a file in `format`, through
 /// the returns and the master, as [`render_side_by_side`] does. `progress` gets the share
-/// of the song rendered so far, from 0 to 1.
+/// of the song rendered so far, from 0 to 1. Returns the render's integrated loudness,
+/// LUFS.
 pub fn render<W: Write + Seek>(
     project: &Project,
     mut out: W,
     format: Format,
     progress: &AtomicU32,
-) -> Result<(), String> {
+) -> Result<f64, String> {
     if project
         .tracks()
         .iter()
@@ -357,11 +359,16 @@ pub fn render<W: Write + Seek>(
     let setup = Setup::new(project);
     let player = setup.player(project);
     let mut file = format.writer(&mut out)?;
+    let mut meter = Meter::new(EXPORT_RATE as f32);
+    let mut energies = Vec::new();
     render_side_by_side(&mut [player], setup.end(), progress, |_, frames| {
+        let (whole, _) = frames.as_chunks::<2>();
+        energies.extend(whole.iter().filter_map(|&f| meter.push(f)));
         file.write(frames)
     })?;
     file.finish()?;
-    out.flush().map_err(|e| e.to_string())
+    out.flush().map_err(|e| e.to_string())?;
+    Ok(loudness::integrated(&energies))
 }
 
 /// The tracks Export stems… writes, by their place in the song: those heard, with notes.
@@ -490,6 +497,15 @@ fn safe_part(name: &str, fallback: &str) -> String {
     }
 }
 
+/// What an export that ended well tells.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Exported {
+    /// The mix's integrated loudness, LUFS; stems aren't measured.
+    pub loudness: Option<f64>,
+    /// A notice to show, of stems clipped.
+    pub notice: Option<String>,
+}
+
 /// An export running on its own thread: the mix, or the stems.
 pub struct Export {
     /// The mix's file, or the stems' folder.
@@ -497,7 +513,7 @@ pub struct Export {
     /// How many stems it writes; `None` for the mix.
     stems: Option<usize>,
     progress: Arc<AtomicU32>,
-    result: Receiver<Result<Option<String>, String>>,
+    result: Receiver<Result<Exported, String>>,
 }
 
 impl Export {
@@ -507,10 +523,15 @@ impl Export {
     pub fn start(project: Project, format: Format, path: PathBuf, ctx: &Context) -> Self {
         let file = path.clone();
         Self::spawn(path, None, ctx, move |progress| {
+            let mut lufs = None;
             replace_file::write(&file, |out| {
-                render(&project, BufWriter::new(out), format, progress)
+                lufs = Some(render(&project, BufWriter::new(out), format, progress)?);
+                Ok(())
+            })?;
+            Ok(Exported {
+                loudness: lufs,
+                notice: None,
             })
-            .map(|()| None)
         })
     }
 
@@ -544,7 +565,10 @@ impl Export {
                 peaks = render_stems(&project, &tracks, outs, format, progress)?;
                 Ok(())
             })?;
-            Ok(clipping_notice(format, &labels, &peaks))
+            Ok(Exported {
+                loudness: None,
+                notice: clipping_notice(format, &labels, &peaks),
+            })
         })
     }
 
@@ -553,7 +577,7 @@ impl Export {
         path: PathBuf,
         stems: Option<usize>,
         ctx: &Context,
-        export: impl FnOnce(&AtomicU32) -> Result<Option<String>, String> + Send + 'static,
+        export: impl FnOnce(&AtomicU32) -> Result<Exported, String> + Send + 'static,
     ) -> Self {
         let progress = Arc::new(AtomicU32::new(0));
         let (send, result) = mpsc::channel();
@@ -587,8 +611,8 @@ impl Export {
         f32::from_bits(self.progress.load(Ordering::Relaxed))
     }
 
-    /// The outcome, once the export has ended: with a notice to show, if any.
-    pub fn finished(&self) -> Option<Result<Option<String>, String>> {
+    /// The outcome, once the export has ended.
+    pub fn finished(&self) -> Option<Result<Exported, String>> {
         match self.result.try_recv() {
             Ok(result) => Some(result),
             Err(TryRecvError::Empty) => None,
@@ -671,6 +695,18 @@ mod tests {
         render(project, &mut out, format, &progress).unwrap();
         assert_eq!(f32::from_bits(progress.load(Ordering::Relaxed)), 1.0);
         out.into_inner()
+    }
+
+    /// The loudness an export gives is its file's.
+    #[test]
+    fn an_export_gives_the_loudness_of_its_file() {
+        let p = with_every_effect(song());
+        let mut out = Cursor::new(Vec::new());
+        let given = render(&p, &mut out, Format::Wav, &AtomicU32::new(0)).unwrap();
+        let frames = decode(out.into_inner(), Format::Wav);
+        let heard = loudness::of(&frames, EXPORT_RATE as f32);
+        assert!(given.is_finite() && given < -3.0, "{given}");
+        assert!((given - heard).abs() < 0.01, "{given} against {heard}");
     }
 
     /// A file's frames as a player decodes them, checking that it is stereo at
@@ -1110,7 +1146,7 @@ mod tests {
                     inner: file,
                     room: needed - 1,
                 };
-                render(&p, BufWriter::new(file), format, &AtomicU32::new(0))
+                render(&p, BufWriter::new(file), format, &AtomicU32::new(0)).map(drop)
             });
             assert!(written.is_err(), "{format:?} reports the full disk");
             assert_eq!(std::fs::read_to_string(&path).unwrap(), "an older mix");
@@ -1576,63 +1612,6 @@ mod tests {
         );
     }
 
-    /// Integrated loudness of `frames` at [`EXPORT_RATE`], in LUFS, per ITU-R BS.1770-4:
-    /// each side K-weighted (its two filters at 48 kHz, as the standard gives them), the
-    /// mean square over 400 ms blocks every 100 ms, then the blocks over −70 LUFS, then of
-    /// those the ones less than 10 LU under their mean, averaged.
-    fn lufs(frames: &[[f32; 2]]) -> f64 {
-        const SHELF: ([f64; 3], [f64; 2]) = (
-            [
-                1.535_124_859_586_97,
-                -2.691_696_189_406_38,
-                1.198_392_810_852_85,
-            ],
-            [-1.690_659_293_182_41, 0.732_480_774_215_85],
-        );
-        const HIGH_PASS: ([f64; 3], [f64; 2]) = (
-            [1.0, -2.0, 1.0],
-            [-1.990_047_454_833_98, 0.990_072_250_366_21],
-        );
-        let filter = |x: Vec<f64>, (b, a): ([f64; 3], [f64; 2])| {
-            let (mut x1, mut x2, mut y1, mut y2) = (0.0, 0.0, 0.0, 0.0);
-            (x.into_iter())
-                .map(|x0| {
-                    let y0 = b[0] * x0 + b[1] * x1 + b[2] * x2 - a[0] * y1 - a[1] * y2;
-                    (x2, x1, y2, y1) = (x1, x0, y1, y0);
-                    y0
-                })
-                .collect::<Vec<f64>>()
-        };
-        let weighted: Vec<Vec<f64>> = (0..2)
-            .map(|side| {
-                let x = frames.iter().map(|f| f64::from(f[side])).collect();
-                filter(filter(x, SHELF), HIGH_PASS)
-            })
-            .collect();
-        let (block, step) = (EXPORT_RATE as usize * 4 / 10, EXPORT_RATE as usize / 10);
-        let energies: Vec<f64> = (0..)
-            .map(|i| i * step)
-            .take_while(|start| start + block <= frames.len())
-            .map(|start| {
-                (weighted.iter())
-                    .map(|w| w[start..start + block].iter().map(|y| y * y).sum::<f64>())
-                    .sum::<f64>()
-                    / block as f64
-            })
-            .collect();
-        let loudness = |e: f64| -0.691 + 10.0 * e.log10();
-        let mean = |es: &mut dyn Iterator<Item = f64>| {
-            let (sum, n) = es.fold((0.0, 0), |(s, n), e| (s + e, n + 1));
-            sum / f64::from(n)
-        };
-        let gated = mean(&mut energies.iter().copied().filter(|&e| loudness(e) > -70.0));
-        let relative = loudness(gated) - 10.0;
-        loudness(mean(
-            &mut (energies.iter().copied())
-                .filter(|&e| loudness(e) > -70.0 && loudness(e) > relative),
-        ))
-    }
-
     /// The velocity the drum grid writes, which every typical part plays at.
     const PART_VELOCITY: f32 = crate::widgets::drum_grid::NORMAL;
 
@@ -1702,7 +1681,11 @@ mod tests {
                 assert!(p.set_length(2 * BAR));
                 let frames = decode(export(&p), Format::Wav);
                 let drums = crate::widgets::drum_grid::is_drums(&inst);
-                (library.label(entry), drums, lufs(&frames))
+                (
+                    library.label(entry),
+                    drums,
+                    loudness::of(&frames, EXPORT_RATE as f32),
+                )
             })
             .collect()
     }

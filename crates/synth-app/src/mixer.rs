@@ -15,6 +15,7 @@ use synth_core::effects::{
     CompressorParams, DelayParams, DelayTime, EqCoefficients, EqParams, ReverbParams,
 };
 use synth_core::engine::{MAX_TRACKS, RETURNS, Shared};
+use synth_core::loudness::{FullPlay, Tracker};
 use synth_core::mix::{
     ATTACK_MS_RANGE, CEILING_DB_RANGE, CompressorSettings, DECAY_S_RANGE, DELAY_MS_RANGE,
     DELAY_NOTE_RANGE, EQ_GAIN_DB_RANGE, FEEDBACK_RANGE, FREQ_HZ_RANGE, KNEE_DB_RANGE,
@@ -80,10 +81,13 @@ pub struct Levels {
     master: [f32; 2],
     master_reduction: f32,
     limiter_reduction: f32,
+    /// What the Loudness readout shows: while playing, the last 3 s's loudness and the
+    /// limiter's largest reduction since the play began; else the last full play's.
+    loudness: Option<FullPlay>,
 }
 
 impl Levels {
-    pub fn read(shared: &Shared) -> Self {
+    pub fn read(shared: &Shared, loudness: &Tracker) -> Self {
         Self {
             tracks: std::array::from_fn(|i| shared.track_peaks(i)),
             track_reductions: std::array::from_fn(|i| shared.track_gain_reduction_db(i)),
@@ -91,6 +95,14 @@ impl Levels {
             master: shared.master_peaks(),
             master_reduction: shared.master_gain_reduction_db(),
             limiter_reduction: shared.limiter_gain_reduction_db(),
+            loudness: if shared.is_playing() {
+                Some(FullPlay {
+                    lufs: loudness.short_term(),
+                    limiter_db: loudness.largest(),
+                })
+            } else {
+                loudness.last()
+            },
         }
     }
 }
@@ -311,6 +323,7 @@ impl Mixer {
             gain: &mut gain,
             meters: &mut self.master,
             limiter: self.limiter.db,
+            loudness: levels.loudness,
         };
         master.show(ui, rect);
         if gain != project.master_gain_db() {
@@ -842,6 +855,7 @@ struct MasterStrip<'a> {
     meters: &'a mut StripMeters,
     /// The limiter's gain reduction, dB.
     limiter: f32,
+    loudness: Option<FullPlay>,
 }
 
 impl MasterStrip<'_> {
@@ -853,6 +867,7 @@ impl MasterStrip<'_> {
             gain,
             meters,
             limiter,
+            loudness,
         } = self;
         card(ui.painter(), &p, rect, p.muted, false);
         let mut s = Sections::new(rect);
@@ -877,22 +892,49 @@ impl MasterStrip<'_> {
         Knob::new(ceiling, travel, "Ceiling", db_text, help)
             .name("Limiter ceiling")
             .show(ui, centre, id.with("ceiling"));
-        let y = section.bottom() - 18.0;
-        let painter = ui.painter();
-        painter.text(
-            pos2(section.left() + INSET + 2.0, y),
-            Align2::LEFT_CENTER,
-            "Reduction",
-            FontId::proportional(theme::SMALL_SIZE),
-            p.muted,
-        );
-        painter.text(
-            pos2(section.right() - INSET - 2.0, y),
-            Align2::RIGHT_CENTER,
-            db_text(-limiter),
-            theme::number_font(),
-            p.text,
-        );
+        let row = |y: f32, label: &str, value: String| {
+            let painter = ui.painter();
+            painter.text(
+                pos2(section.left() + INSET + 2.0, y),
+                Align2::LEFT_CENTER,
+                label,
+                FontId::proportional(theme::SMALL_SIZE),
+                p.muted,
+            );
+            painter.text(
+                pos2(section.right() - INSET - 2.0, y),
+                Align2::RIGHT_CENTER,
+                value,
+                theme::number_font(),
+                p.text,
+            );
+            let x = section.x_range().shrink(INSET);
+            Rect::from_x_y_ranges(x, y - 9.0..=y + 9.0)
+        };
+        row(section.bottom() - 56.0, "Reduction", db_text(-limiter));
+        let (lufs, largest) = match loudness {
+            Some(play) => (lufs_text(play.lufs), db_text(-play.limiter_db)),
+            None => ("—".to_owned(), "—".to_owned()),
+        };
+        let readout = row(section.bottom() - 37.0, "Loudness", lufs.clone()).union(row(
+            section.bottom() - 18.0,
+            "Largest",
+            largest.clone(),
+        ));
+        let help = "Loudness: how loud the song sounds to the ear, in LUFS (loudness units \
+            relative to full scale; streaming services play songs at about −14). While the \
+            song plays, its last 3 seconds; after a full play, from the song's start to its \
+            end or once round the loop, that whole play. Largest: the most the limiter \
+            turned the song down in it.";
+        ui.interact(readout, id.with("loudness"), Sense::hover())
+            .on_hover_text(help)
+            .widget_info(|| WidgetInfo {
+                label: Some(format!(
+                    "Loudness {lufs}, largest limiter reduction {largest}"
+                )),
+                ..WidgetInfo::new(Role::Label)
+            });
+        tours::spot(ui, Spot::Loudness, readout);
 
         let fader = Fader {
             id: id.with("fader"),
@@ -1658,6 +1700,15 @@ pub fn signed(value: f32, decimals: usize, plus: bool) -> String {
 /// A level in dB, with a decimal: "−2.0 dB", "0.0 dB", "+3.5 dB".
 pub fn db_text(db: f32) -> String {
     format!("{} dB", signed(db, 1, true))
+}
+
+/// A loudness, with a decimal: "−14.2 LUFS", or "−∞ LUFS" for silence.
+pub fn lufs_text(lufs: f64) -> String {
+    if lufs.is_finite() {
+        format!("{} LUFS", signed(lufs as f32, 1, false))
+    } else {
+        "−∞ LUFS".to_owned()
+    }
 }
 
 /// A send's level, in whole dB, or −∞ dB when it is off.

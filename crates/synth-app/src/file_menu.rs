@@ -16,7 +16,7 @@ use synth_core::song::Project;
 
 use crate::actions::{self, Action, Availability, DIALOG_OPEN, INSTRUMENT_DIALOG_OPEN};
 use crate::autosave::{self, Autosave, LeftOver};
-use crate::export::{Export, Format};
+use crate::export::{Export, Exported, Format};
 use crate::midi_file;
 use crate::project_file::{self, EXTENSION};
 use crate::{start, theme};
@@ -53,6 +53,8 @@ pub struct FileMenu {
     mp3: Result<(), String>,
     /// Exports finished so far, the mix's or the stems'.
     exports: u64,
+    /// The last exported mix's integrated loudness, LUFS.
+    export_loudness: Option<f64>,
     /// The outcome of the last file operation.
     message: Option<Result<String, String>>,
     /// The window title as last set.
@@ -167,6 +169,7 @@ impl FileMenu {
             format: Format::default(),
             mp3: crate::export::lame().map(drop).map_err(str::to_owned),
             exports: 0,
+            export_loudness: None,
             message: None,
             title: String::new(),
             asking: None,
@@ -182,6 +185,11 @@ impl FileMenu {
     /// Exports finished so far, the mix's or the stems'.
     pub fn exports(&self) -> u64 {
         self.exports
+    }
+
+    /// The last exported mix's integrated loudness, LUFS.
+    pub fn export_loudness(&self) -> Option<f64> {
+        self.export_loudness
     }
 
     /// The export format chosen last.
@@ -799,8 +807,15 @@ impl FileMenu {
             ),
         };
         self.message = Some(match result {
-            Ok(None) => Ok(format!("Exported {done}")),
-            Ok(Some(notice)) => Ok(format!("Exported {done}. {notice}")),
+            Ok(Exported { loudness, notice }) => {
+                self.export_loudness = loudness.or(self.export_loudness);
+                let lufs = loudness.map(crate::mixer::lufs_text);
+                let mut text = format!("Exported {done}");
+                for told in lufs.into_iter().chain(notice) {
+                    text = format!("{text}. {told}");
+                }
+                Ok(text)
+            }
             Err(e) => Err(format!("Could not export {failed}: {e}")),
         });
         self.export = None;
@@ -1316,9 +1331,17 @@ pub mod tests {
         add_note(&mut h, 0);
         choose(&mut h, Dialog::ExportAudio, Some(dir.join("song")));
         wait_for_export(&mut h);
-        h.get_by_label_contains("Exported");
-        let wav = hound::WavReader::open(dir.join("song.wav")).unwrap();
+        let mut wav = hound::WavReader::open(dir.join("song.wav")).unwrap();
         assert!(wav.duration() > 0);
+        // It says the file's loudness, which the lessons see too.
+        let samples: Vec<f32> = wav.samples().map(Result::unwrap).collect();
+        let frames = samples.as_chunks::<2>().0;
+        let lufs = synth_core::loudness::of(frames, crate::export::EXPORT_RATE as f32);
+        assert!(lufs.is_finite());
+        let shown = dir.join("song.wav").display().to_string();
+        let said = crate::mixer::lufs_text(lufs);
+        h.get_by_label(&format!("Exported {shown}. {said}"));
+        assert_eq!(h.state().menu.export_loudness(), Some(lufs));
         // Exporting doesn't save the project.
         h.get_by_label("Untitled *");
         h.get_by_label("File").click();
@@ -1350,7 +1373,7 @@ pub mod tests {
         );
         answer_dialog(&mut h, Some(dir.join("song.FLAC")));
         wait_for_export(&mut h);
-        h.get_by_label(&format!("Exported {}", dir.join("song.FLAC").display()));
+        h.get_by_label_contains(&format!("Exported {}. ", dir.join("song.FLAC").display()));
         let flac_file = std::fs::read(dir.join("song.FLAC")).unwrap();
         assert_eq!(&flac_file[..4], b"fLaC");
         // FLAC first next time; a name without an extension gets its.
@@ -1408,7 +1431,7 @@ pub mod tests {
         assert_eq!(shown(&mut h).0, "Untitled.wav");
         answer_dialog(&mut h, Some(dir.join("mix")));
         wait_for_export(&mut h);
-        h.get_by_label(&format!("Exported {}", dir.join("mix.wav").display()));
+        h.get_by_label_contains(&format!("Exported {}. ", dir.join("mix.wav").display()));
         assert!(hound::WavReader::open(dir.join("mix.wav")).is_ok());
 
         std::fs::remove_dir_all(dir).unwrap();
@@ -1425,7 +1448,7 @@ pub mod tests {
         let mix = dir.join("mix.mp3");
         answer_dialog(&mut h, Some(mix.clone()));
         wait_for_export(&mut h);
-        h.get_by_label(&format!("Exported {}", mix.display()));
+        h.get_by_label_contains(&format!("Exported {}. ", mix.display()));
         assert_eq!(std::fs::read(&mix).unwrap()[..2], [0xFF, 0xFB]);
         assert_eq!(shown(&mut h).0, "Untitled.mp3", "MP3 first next time");
         answer_dialog(&mut h, None);

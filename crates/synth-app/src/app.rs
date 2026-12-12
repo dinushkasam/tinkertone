@@ -13,6 +13,7 @@ use egui_dock::{DockArea, DockState, TabViewer};
 use synth_core::automation::Param;
 use synth_core::engine::{MidiEvent, PREVIEW_SLOT, Played};
 use synth_core::instrument::{BakedInstrument, DEFAULT_MAX_RATE, Instrument, InstrumentBaker};
+use synth_core::loudness::FullPlay;
 use synth_core::meter::SignatureChange;
 use synth_core::song::{Event, GAIN_DB_RANGE, NEW_NOTE_VEL, Note, Project, Track, moved_place};
 use synth_core::tempo::TempoChange;
@@ -330,6 +331,11 @@ impl App {
     /// Whether the engine was playing after its last buffer.
     fn playing(&self) -> bool {
         self.audio.as_ref().is_ok_and(|a| a.shared.is_playing())
+    }
+
+    /// The last full play's loudness and the limiter's largest reduction during it.
+    fn last_play(&self) -> Option<FullPlay> {
+        self.audio.as_ref().ok().and_then(|a| a.loudness.last())
     }
 
     /// The fastest sample rate bakes serve: the output's, and at least 96 kHz, so a slower
@@ -2225,8 +2231,10 @@ impl App {
     /// while an instrument file dialog waits for the selected one.
     fn mixer(&mut self, ui: &mut egui::Ui) {
         let dt = ui.input(|i| i.unstable_dt);
-        let levels =
-            (self.audio.as_ref()).map_or_else(|_| Levels::default(), |a| Levels::read(&a.shared));
+        let levels = (self.audio.as_ref()).map_or_else(
+            |_| Levels::default(),
+            |a| Levels::read(&a.shared, &a.loudness),
+        );
         let locked = self.editor.dialog_open();
         let bpm = self.tempo_at_playhead().bpm;
         let playhead = self.playhead_tick().unwrap_or(0.0);
@@ -2427,6 +2435,8 @@ impl App {
             playing: self.playing(),
             range: self.arrange.range,
             exports: self.files.exports(),
+            export_loudness: self.files.export_loudness(),
+            last_play: self.last_play(),
             unsaved: self.files.unsaved(&self.project),
             keyboards: self.midi.open().count(),
         };
@@ -6428,6 +6438,40 @@ mod tests {
         for _ in 0..synth_core::engine::COMMAND_CAPACITY - places {
             audio.note_off(0);
         }
+    }
+
+    /// A full play's loudness, and the limiter's largest reduction during it, reach what
+    /// the lessons see once the frame gathers them; a play stopped halfway leaves them.
+    #[test]
+    fn a_full_plays_loudness_and_limiter_reduction_reach_the_lessons() {
+        let mut app = offline_app(None);
+        let mut engine = last_engine();
+        let track = app.project.track_mut(0).unwrap();
+        track.add_note(Note::new(0, 2 * BAR, 48)).unwrap();
+        assert!(app.project.set_length(2 * BAR));
+        // +12 dB: the limiter works.
+        app.project.set_master_gain_db(12.0);
+        app.send_everything();
+        finish_bakes(&mut app);
+        app.audio.as_mut().unwrap().play();
+        // Two bars at 120 BPM, then the buffer it stops in.
+        let out = render(&mut engine, 192_000);
+        render(&mut engine, 32);
+        assert!(!app.playing());
+        assert_eq!(app.last_play(), None, "not gathered yet");
+        app.audio.as_mut().unwrap().pump();
+        let play = app.last_play().expect("a full play");
+        let heard = synth_core::loudness::of(out.as_chunks::<2>().0, 48_000.0);
+        assert!((play.lufs - heard).abs() < 0.01, "{play:?}, {heard} LUFS");
+        assert!(play.limiter_db > 1.0, "{play:?}");
+
+        let audio = app.audio.as_mut().unwrap();
+        audio.play();
+        render(&mut engine, 48_000);
+        audio.stop();
+        render(&mut engine, 32);
+        audio.pump();
+        assert_eq!(app.last_play(), Some(play));
     }
 
     #[test]
