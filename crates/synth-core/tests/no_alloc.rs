@@ -17,6 +17,7 @@ use synth_core::instrument::{
     BakedInstrument, FilterMode, Instrument, InstrumentBaker, NoiseBand, NoiseFilter, NoiseLayer,
     Sound, ToneFilter, VoiceSettings, Zone,
 };
+use synth_core::loudness::Metered;
 use synth_core::mix::{CompressorSettings, MasterBus, Returns};
 use synth_core::partials::{Beat, MAX_PARTIALS, Partial, Partials};
 use synth_core::song::{BAR, Event, Note, Project, TimeSignature, Track};
@@ -406,6 +407,54 @@ fn applying_commands_and_rendering_do_not_allocate() {
     assert_eq!(phrases.count(), 2, "both phrases came back");
     assert!(retired.iter().any(|r| matches!(r, Retired::Song(_))));
     assert!(out.iter().any(|&s| s != 0.0));
+}
+
+#[test]
+fn the_loudness_meter_does_not_allocate() {
+    let rate = 48_000.0;
+    let (mut engine, mut tx, _rx) = Engine::with_queues(rate, Arc::default());
+    let saw = Arc::new(BakedInstrument::from_wave(
+        Baker::new().bake_curve(&Curve::saw()),
+    ));
+    tx.push(Command::SetInstrument { slot: 0, inst: saw })
+        .unwrap();
+    let mut project = Project::default();
+    let track = project.track_mut(0).unwrap();
+    track.add_note(Note::new(0, 2 * BAR, 60)).unwrap();
+    assert!(project.set_length(2 * BAR));
+    assert!(project.set_loop_range(Some((0, BAR))));
+    let song = Arc::new(project.compile(rate));
+    let end = song.end() as usize;
+    tx.push(Command::SetSong(song)).unwrap();
+    let looped = project.loop_samples(rate);
+    let mut out = vec![0.0_f32; 2 * 1000];
+    let mut metered = engine.loudness_queue();
+    let mut render = |engine: &mut Engine, frames: usize| {
+        for _ in 0..frames.div_ceil(1000) {
+            engine.process(&mut out);
+        }
+    };
+
+    assert_no_alloc(|| {
+        // Passes of the loop, a seek into it, then the song to its end without it.
+        tx.push(Command::SetLoop(looped)).unwrap();
+        tx.push(Command::Play).unwrap();
+        render(&mut engine, 2 * end);
+        tx.push(Command::Seek(1000)).unwrap();
+        render(&mut engine, end / 4);
+        tx.push(Command::SetLoop(None)).unwrap();
+        tx.push(Command::Stop).unwrap();
+        tx.push(Command::Seek(0)).unwrap();
+        tx.push(Command::Play).unwrap();
+        render(&mut engine, end + 2000);
+    });
+
+    let events: Vec<Metered> = std::iter::from_fn(|| metered.pop().ok()).collect();
+    let ends = events.iter().filter(|m| **m == Metered::End).count();
+    assert!(ends >= 4, "loop passes and the song's end: {ends}");
+    assert!(events.contains(&Metered::Broken), "the seek broke a pass");
+    let steps = events.iter().filter(|m| matches!(m, Metered::Step { .. }));
+    assert!(steps.count() > 20);
 }
 
 #[test]

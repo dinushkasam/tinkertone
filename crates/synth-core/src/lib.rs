@@ -11,6 +11,7 @@ pub mod engine;
 pub mod envelope;
 pub mod file;
 pub mod instrument;
+pub mod loudness;
 pub mod meter;
 pub mod midi_file;
 pub mod mix;
