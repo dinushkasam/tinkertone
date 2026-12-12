@@ -101,11 +101,11 @@ pub enum Spot {
     Voice,
     /// Sound's instrument name and Category; Save as… works with them.
     SoundName,
-    /// The first track's fader in the Mixer.
+    /// Each track's fader in the Mixer, the first strip's spotlit.
     Fader,
-    /// The first track's Pan knob in the Mixer.
+    /// Each track's Pan knob, with its M and S, in the Mixer, the first strip's spotlit.
     Pan,
-    /// The first track's Reverb and Delay sends in the Mixer.
+    /// Each track's Reverb and Delay sends in the Mixer, the first strip's spotlit.
     Sends,
     /// Each track's EQ in the Mixer, the first strip's spotlit.
     Eq,
@@ -245,7 +245,7 @@ pub fn spot(ui: &Ui, spot: Spot, rect: Rect) {
 
 /// [`report`] for one more place of `spot` at `rect`, which works during its steps as the
 /// first does but is never scrolled into view, and is spotlit only while the first is out
-/// of sight: each track's EQ but the first.
+/// of sight: each track strip's controls but the first strip's.
 pub fn spot_also(ui: &Ui, spot: Spot, rect: Rect) {
     report(
         ui.ctx(),

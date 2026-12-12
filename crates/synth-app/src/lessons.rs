@@ -427,7 +427,8 @@ pub mod tests {
 
     /// The second test lesson: a do step pointing at each of the Sound tab's and the
     /// Mixer's spots tier 3 needs, its check one of [`checks`]' helpers, on a song of a
-    /// Lead track, whose sound's one keyframe is harmonic 1 of three, and a Bass track.
+    /// Lead track, whose sound's one keyframe is harmonic 1 of three, a Bass track and a
+    /// Drums track.
     pub fn sounds_and_mixes() -> Lesson {
         use super::checks::{self, CENTS, DB, HZ, PERCENT, PLAIN};
         let step = |heading, text: &str, spot, tab, check: Check| Step {
@@ -457,7 +458,9 @@ pub mod tests {
                 let lead = song.track_mut(0).expect("a song has a track");
                 lead.name = "Lead".to_owned();
                 lead.instrument = std::sync::Arc::new(Instrument::new("Plain", plain));
-                song.add_track(Track::new("Bass", Instrument::init()));
+                for name in ["Bass", "Drums"] {
+                    song.add_track(Track::new(name, Instrument::init()));
+                }
                 song
             },
             slug: "sounds-and-mixes",
@@ -591,6 +594,32 @@ pub mod tests {
                     |now, _| {
                         let ceiling = now.project.master_bus().limiter.ceiling_db;
                         checks::under("Limiter's Ceiling", ceiling, -3.0, 0.1, DB)
+                    },
+                ),
+                step(
+                    "Faders",
+                    "Turn the Bass and the Drums down.",
+                    Spot::Fader,
+                    mixer,
+                    |now, _| {
+                        for name in ["Bass", "Drums"] {
+                            let gain = checks::track(now, name)?.gain_db;
+                            checks::under(&format!("{name} gain"), gain, -3.0, 0.1, DB)?;
+                        }
+                        Ok(())
+                    },
+                ),
+                step(
+                    "Pan",
+                    "Pan the Bass and the Drums right.",
+                    Spot::Pan,
+                    mixer,
+                    |now, _| {
+                        for name in ["Bass", "Drums"] {
+                            let pan = checks::track(now, name)?.pan;
+                            checks::over(&format!("{name} pan"), pan, 0.3, 0.01, PERCENT)?;
+                        }
+                        Ok(())
                     },
                 ),
             ],

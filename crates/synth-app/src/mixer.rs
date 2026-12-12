@@ -380,17 +380,17 @@ impl TrackStrip<'_> {
         };
         let clicked = actions::describe(header, &name, help, waiting).clicked();
 
-        // The tours point at the first strip's controls; every strip's EQ and compressor
-        // work with the first's.
-        let first = place == 0;
-        let (eq, compressor) = (s.next(EQ), s.next(COMP));
-        for (spot, rect) in [(Spot::Eq, eq), (Spot::Compressor, compressor)] {
-            if first {
+        // The tours spotlight the first strip's controls; every strip's work with them.
+        let report = |ui: &Ui, spot, rect| {
+            if place == 0 {
                 tours::spot(ui, spot, rect);
             } else {
                 tours::spot_also(ui, spot, rect);
             }
-        }
+        };
+        let (eq, compressor) = (s.next(EQ), s.next(COMP));
+        report(ui, Spot::Eq, eq);
+        report(ui, Spot::Compressor, compressor);
         let mut changed = eq_section(ui, eq, id.with("eq"), &name, &mut track.eq, colour);
         changed |= compressor_section(
             ui,
@@ -403,9 +403,7 @@ impl TrackStrip<'_> {
 
         let sends = s.next(SENDS);
         separator(ui.painter(), &p, sends);
-        if first {
-            tours::spot(ui, Spot::Sends, sends);
-        }
+        report(ui, Spot::Sends, sends);
         let (left, right) = knob_columns(sends);
         let y = sends.top() + 10.0 + knob::RADIUS;
         for (i, (label, x, what, help)) in [
@@ -436,9 +434,7 @@ impl TrackStrip<'_> {
 
         let pan = s.next(PAN);
         separator(ui.painter(), &p, pan);
-        if first {
-            tours::spot(ui, Spot::Pan, pan);
-        }
+        report(ui, Spot::Pan, pan);
         let y = pan.top() + 10.0 + knob::RADIUS;
         let travel = Travel::linear(PAN_RANGE, 0.0);
         let pan_name = format!("{name} pan");
@@ -494,9 +490,7 @@ impl TrackStrip<'_> {
         );
 
         let fader_rect = s.rest();
-        if first {
-            tours::spot(ui, Spot::Fader, fader_rect);
-        }
+        report(ui, Spot::Fader, fader_rect);
         let mut gain = gain_line.unwrap_or(track.gain_db);
         let fader = Fader {
             id: id.with("fader"),

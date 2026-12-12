@@ -14,13 +14,13 @@
 
 use std::borrow::Cow;
 
-use synth_core::curve::{Curve, InterpKind};
+use synth_core::curve::{Curve, InterpKind, Point};
 use synth_core::effects::{CompressorParams, DelayTime, EqParams};
 use synth_core::envelope::{Envelope, Sustain};
 use synth_core::instrument::{FilterMode, NoiseBand, NoiseLayer, Sound, ToneFilter};
 use synth_core::partials::Partial;
 use synth_core::song::Track;
-use synth_core::wave::{Harmonics, Wave};
+use synth_core::wave::{Harmonics, MAX_HARMONICS, Wave};
 
 use crate::mixer::{nearest_note, signed};
 use crate::sound::mode_name;
@@ -208,8 +208,9 @@ pub fn segments(curve: &Curve, kind: InterpKind) -> usize {
     curve.segs().iter().filter(|seg| seg.kind() == kind).count()
 }
 
-/// How many points [`differ`] compares a cycle at.
-const SHAPE_POINTS: usize = 64;
+/// How many points [`differ`] compares a cycle at: an odd count over twice the most
+/// harmonics, so every harmonic, at any phase, shows at some of them.
+const SHAPE_POINTS: usize = 2 * MAX_HARMONICS + 1;
 
 /// Whether waves `a` and `b` differ in shape anywhere in their cycle by more than
 /// `tolerance`, each scaled to a peak of 1 as a bake scales it, so one only louder doesn't
@@ -268,17 +269,69 @@ pub fn value_at(envelope: &Envelope, t: f32) -> f32 {
     let x = |i: usize| curve.points()[i].x;
     let t = match envelope.sustain() {
         Some(Sustain::Point(i)) => t.min(x(i)),
-        Some(Sustain::Loop(a, b)) if x(b) > x(a) && t > x(b) => x(a) + (t - x(a)) % (x(b) - x(a)),
+        // As playback does: at the loop's end it is back at its start, and a loop of no
+        // length holds there.
+        Some(Sustain::Loop(a, b)) if t >= x(b) => {
+            let (a, b) = (x(a), x(b));
+            if b > a { a + (t - b) % (b - a) } else { a }
+        }
         _ => t,
     };
     curve.eval(t)
 }
 
-/// When `envelope` first reaches its highest value, in seconds.
+/// When `envelope` first reaches its highest value, in seconds: at a point, or at the top
+/// or bottom of a Bézier segment's bend.
 pub fn peak_time(envelope: &Envelope) -> f32 {
-    let line = envelope.curve().polyline(16);
-    let top = (line.iter()).fold(f32::NEG_INFINITY, |m, p| m.max(p.y));
-    line.iter().find(|p| p.y == top).map_or(0.0, |p| p.x)
+    let curve = envelope.curve();
+    let points = curve.points();
+    // Every place the highest value can be, in time order.
+    let mut places = vec![points[0]];
+    for (seg, end) in points[1..].iter().enumerate() {
+        if let Some([h1, h2]) = curve.handle_points(seg) {
+            let p0 = points[seg];
+            let at = |s: f32| {
+                Point::new(
+                    cubic(p0.x, h1.x, h2.x, end.x, s),
+                    cubic(p0.y, h1.y, h2.y, end.y, s),
+                )
+            };
+            let mut turns = turns(p0.y, h1.y, h2.y, end.y);
+            turns.sort_by(f32::total_cmp);
+            places.extend(turns.into_iter().map(at));
+        }
+        places.push(*end);
+    }
+    let top = (places.iter()).fold(f32::NEG_INFINITY, |m, p| m.max(p.y));
+    places.iter().find(|p| p.y == top).map_or(0.0, |p| p.x)
+}
+
+/// A cubic Bézier through `p0` to `p3`, with handles `p1` and `p2`, at `s` from 0 to 1.
+fn cubic(p0: f32, p1: f32, p2: f32, p3: f32, s: f32) -> f32 {
+    let m = 1.0 - s;
+    m * m * m * p0 + 3.0 * m * m * s * p1 + 3.0 * m * s * s * p2 + s * s * s * p3
+}
+
+/// Where, between 0 and 1, the cubic Bézier of `p0` to `p3` turns: where its slope is 0.
+fn turns(p0: f32, p1: f32, p2: f32, p3: f32) -> Vec<f32> {
+    // The slope is 3 (a s² + b s + c).
+    let (d0, d1, d2) = (p1 - p0, p2 - p1, p3 - p2);
+    let (a, b, c) = (d0 - 2.0 * d1 + d2, 2.0 * (d1 - d0), d0);
+    let roots = if a.abs() < 1e-9 {
+        if b.abs() < 1e-9 { vec![] } else { vec![-c / b] }
+    } else {
+        let disc = b * b - 4.0 * a * c;
+        if disc < 0.0 {
+            vec![]
+        } else {
+            let root = disc.sqrt();
+            vec![(-b - root) / (2.0 * a), (-b + root) / (2.0 * a)]
+        }
+    };
+    roots
+        .into_iter()
+        .filter(|s| (0.0..=1.0).contains(s))
+        .collect()
 }
 
 /// The partials, or what to switch on.
@@ -560,6 +613,16 @@ mod tests {
         assert!(!differ(&curve, &harmonic, 0.05));
         let square = Wave::Curve(Curve::square());
         assert!(differ(&curve, &square, 0.05));
+        // A high harmonic added, at zero phase, changes the shape too, up to the last.
+        for n in [64, MAX_HARMONICS] {
+            let mut amps = vec![0.0; n];
+            amps[0] = 1.0;
+            let plain = Harmonics::new(amps.clone(), vec![0.0; n]).unwrap();
+            amps[n - 1] = 0.5;
+            let bright = Harmonics::new(amps, vec![0.0; n]).unwrap();
+            let (plain, bright) = (Wave::Harmonics(plain), Wave::Harmonics(bright));
+            assert!(differ(&plain, &bright, 0.05), "harmonic {n}");
+        }
     }
 
     #[test]
@@ -596,9 +659,24 @@ mod tests {
         // Looping from its second point (0.4 s) to its third (1 s), 1.3 s in is 0.7 s.
         let looped = Envelope::new(swell, Some(Sustain::Loop(1, 2))).unwrap();
         assert!((value_at(&looped, 1.3) - value_at(&free, 0.7)).abs() < 1e-5);
+        // At the loop's end it is back at its start, as playback is: 1, not 0.5.
+        assert_eq!(value_at(&looped, 1.0), 1.0);
         // The first of two equal tops.
         let plateau = line(&[(0.0, 0.0), (0.1, 1.0), (0.6, 1.0), (1.0, 0.0)]).unwrap();
         assert_eq!(peak_time(&Envelope::new(plateau, None).unwrap()), 0.1);
+        // A Bézier bend peaking inside its segment, at s = 1/3: 4/9 high, 0.3148 s in,
+        // past 0.3 s, where a drawing's straight pieces would put it at 0.29 s.
+        let handle = |t, dy| synth_core::curve::Handle { t, dy };
+        let bend = Interp::Bezier {
+            c1: handle(0.25, 1.0),
+            c2: handle(0.25, 0.0),
+        };
+        let swell = Curve::new(points(&[(0.0, 0.0), (1.0, 0.0)]), vec![bend]).unwrap();
+        let swell = Envelope::new(swell, None).unwrap();
+        let peak = peak_time(&swell);
+        assert!((peak - 17.0 / 54.0).abs() < 1e-5, "peaks at {peak}");
+        assert!((value_at(&swell, peak) - 4.0 / 9.0).abs() < 1e-4);
+        assert_eq!(over("Amp's peak", peak, 0.3, 0.0, SECONDS), Ok(()));
     }
 
     #[test]

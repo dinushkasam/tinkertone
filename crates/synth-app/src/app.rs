@@ -10178,7 +10178,7 @@ mod tests {
         h.run();
         // A control in each step's spot: the step spotlights it, and every other step
         // keeps it shut for a screen reader.
-        let spots: [(Role, &str); 15] = [
+        let spots: [(Role, &str); 17] = [
             (Role::Canvas, "Harmonics keyframe 1"),
             (Role::RadioButton, "Keyframe 1"),
             (Role::Canvas, "Morph envelope"),
@@ -10194,6 +10194,8 @@ mod tests {
             (Role::Slider, "Delay feedback"),
             (Role::Slider, "Master gain"),
             (Role::Slider, "Limiter ceiling"),
+            (Role::Slider, "Lead gain"),
+            (Role::Slider, "Lead pan"),
         ];
         let begun = |h: &mut Harness<'_, App>, step: usize, says: &str| {
             assert_eq!(lesson_at(h), Some((0, step)));
@@ -10432,6 +10434,38 @@ mod tests {
         drag(&mut h, ceiling.center(), ceiling.center() - vec2(0.0, 20.0));
         assert!(h.state().project.master_bus().limiter.ceiling_db > -1.0);
         set(&mut h, Role::Slider, "Limiter ceiling", -4.0);
+        done(&mut h);
+        // 16 and 17, every strip's fader and pan, not only the first's: the Bass's by the
+        // mouse, the Drums' by a screen reader, while the other strips' pans and faders
+        // stay shut.
+        let drag_down = |h: &mut Harness<'_, App>, name: &str, by: f32| {
+            let control = h.get_by_role_and_label(Role::Slider, name).rect();
+            drag(h, control.center(), control.center() + vec2(0.0, by));
+        };
+        let track = |h: &Harness<'_, App>, i: usize| h.state().project.tracks()[i].clone();
+        begun(
+            &mut h,
+            15,
+            "The Bass gain is at 0 dB. Turn it down under −3 dB.",
+        );
+        for shut in ["Bass pan", "Drums pan"] {
+            let node = h.get_by_role_and_label(Role::Slider, shut);
+            assert!(node.accesskit_node().is_disabled(), "{shut} shut");
+        }
+        drag_down(&mut h, "Bass gain", 60.0);
+        assert!(track(&h, 1).gain_db < 0.0, "the Bass's fader moved");
+        set(&mut h, Role::Slider, "Drums gain", -6.0);
+        set(&mut h, Role::Slider, "Bass gain", -6.0);
+        done(&mut h);
+        begun(&mut h, 16, "The Bass pan is at 0 %. Turn it up over 30 %.");
+        for shut in ["Bass gain", "Drums gain"] {
+            let node = h.get_by_role_and_label(Role::Slider, shut);
+            assert!(node.accesskit_node().is_disabled(), "{shut} shut");
+        }
+        drag_down(&mut h, "Bass pan", -40.0);
+        assert!(track(&h, 1).pan > 0.0, "the Bass's pan moved");
+        set(&mut h, Role::Slider, "Drums pan", 0.5);
+        set(&mut h, Role::Slider, "Bass pan", 0.5);
         h.get_by_label(tours::DONE);
         std::fs::remove_dir_all(data).unwrap();
     }
