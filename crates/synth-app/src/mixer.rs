@@ -252,6 +252,7 @@ impl Mixer {
         let mut out = MixerOutput::default();
 
         let mut x = body.left();
+        let mut spots = Vec::with_capacity(count);
         for (i, meters) in self.tracks.iter_mut().enumerate().take(count) {
             let rect = strip_at(x, width);
             let is_selected = *selected == i;
@@ -265,7 +266,8 @@ impl Mixer {
                 locked,
                 playhead,
             };
-            let (changed, clicked) = strip.show(ui, rect);
+            let (changed, clicked, places) = strip.show(ui, rect);
+            spots.push(places);
             // The strip takes an instrument dragged from the Library.
             library::drop_target(ui, rect, i);
             out.mix |= changed;
@@ -274,6 +276,11 @@ impl Mixer {
                 out.selected = true;
             }
             x += width + STRIP_GAP;
+        }
+        // Every strip's controls work in the tours' steps, the first strip's spotlit; it
+        // is scrolled to only while no strip's is in sight, so a later one stays.
+        for (k, spot) in STRIP_SPOTS.into_iter().enumerate() {
+            tours::spots(ui, spot, spots.iter().map(|places| places[k]));
         }
         x += GROUP_GAP - STRIP_GAP;
         let mut returns = *project.returns();
@@ -327,6 +334,16 @@ impl Mixer {
 // ---------------------------------------------------------------------------------------
 // The strips
 
+/// The tours' spots each track strip has, in the order [`TrackStrip::show`] gives their
+/// places.
+const STRIP_SPOTS: [Spot; 5] = [
+    Spot::Eq,
+    Spot::Compressor,
+    Spot::Sends,
+    Spot::Pan,
+    Spot::Fader,
+];
+
 /// A track's strip (MVP design §2.10): name and colour, EQ, compressor, sends, pan, M and
 /// S, and the fader beside its meter.
 struct TrackStrip<'a> {
@@ -343,8 +360,9 @@ struct TrackStrip<'a> {
 }
 
 impl TrackStrip<'_> {
-    /// Returns whether the mix changed, and whether the strip's header was clicked.
-    fn show(self, ui: &mut Ui, rect: Rect) -> (bool, bool) {
+    /// Returns whether the mix changed, whether the strip's header was clicked, and where
+    /// its [`STRIP_SPOTS`] are.
+    fn show(self, ui: &mut Ui, rect: Rect) -> (bool, bool, [Rect; 5]) {
         let p = theme::palette(ui.visuals());
         let Self {
             id,
@@ -380,10 +398,11 @@ impl TrackStrip<'_> {
         };
         let clicked = actions::describe(header, &name, help, waiting).clicked();
 
-        let mut changed = eq_section(ui, s.next(EQ), id.with("eq"), &name, &mut track.eq, colour);
+        let (eq, compressor) = (s.next(EQ), s.next(COMP));
+        let mut changed = eq_section(ui, eq, id.with("eq"), &name, &mut track.eq, colour);
         changed |= compressor_section(
             ui,
-            s.next(COMP),
+            compressor,
             id.with("compressor"),
             &name,
             &mut track.compressor,
@@ -392,11 +411,6 @@ impl TrackStrip<'_> {
 
         let sends = s.next(SENDS);
         separator(ui.painter(), &p, sends);
-        // The tours point at the first strip's controls.
-        let first = place == 0;
-        if first {
-            tours::spot(ui, Spot::Sends, sends);
-        }
         let (left, right) = knob_columns(sends);
         let y = sends.top() + 10.0 + knob::RADIUS;
         for (i, (label, x, what, help)) in [
@@ -427,9 +441,6 @@ impl TrackStrip<'_> {
 
         let pan = s.next(PAN);
         separator(ui.painter(), &p, pan);
-        if first {
-            tours::spot(ui, Spot::Pan, pan);
-        }
         let y = pan.top() + 10.0 + knob::RADIUS;
         let travel = Travel::linear(PAN_RANGE, 0.0);
         let pan_name = format!("{name} pan");
@@ -485,9 +496,6 @@ impl TrackStrip<'_> {
         );
 
         let fader_rect = s.rest();
-        if first {
-            tours::spot(ui, Spot::Fader, fader_rect);
-        }
         let mut gain = gain_line.unwrap_or(track.gain_db);
         let fader = Fader {
             id: id.with("fader"),
@@ -504,7 +512,8 @@ impl TrackStrip<'_> {
             track.gain_db = gain;
             changed = true;
         }
-        (changed, clicked)
+        let spots = [eq, compressor, sends, pan, fader_rect];
+        (changed, clicked, spots)
     }
 }
 
@@ -518,6 +527,7 @@ fn reverb_strip(
     meters: &mut StripMeters,
 ) {
     let p = theme::palette(ui.visuals());
+    tours::spot(ui, Spot::Reverb, rect);
     card(ui.painter(), &p, rect, p.muted, false);
     let mut s = Sections::new(rect);
     paint_header(ui, &p, s.next(HEADER), "Reverb", "Return", false);
@@ -599,6 +609,7 @@ fn delay_strip(
     meters: &mut StripMeters,
 ) {
     let p = theme::palette(ui.visuals());
+    tours::spot(ui, Spot::Delay, rect);
     card(ui.painter(), &p, rect, p.muted, false);
     let mut s = Sections::new(rect);
     paint_header(ui, &p, s.next(HEADER), "Delay", "Return", false);
@@ -694,7 +705,7 @@ const NOTE_VALUES: [(f32, &str, &str); 19] = [
 
 /// The note value in [`NOTE_VALUES`] nearest `value` (a fraction of a whole note), by
 /// ratio.
-fn nearest_note(value: f32) -> (f32, &'static str, &'static str) {
+pub fn nearest_note(value: f32) -> (f32, &'static str, &'static str) {
     let distance = |v: f32| (v / value).ln().abs();
     NOTE_VALUES
         .into_iter()
@@ -854,6 +865,7 @@ impl MasterStrip<'_> {
             meters,
             limiter,
         } = self;
+        tours::spot(ui, Spot::Master, rect);
         card(ui.painter(), &p, rect, p.muted, false);
         let mut s = Sections::new(rect);
         paint_header(ui, &p, s.next(HEADER), "Master", "Output", false);
@@ -868,6 +880,7 @@ impl MasterStrip<'_> {
         );
 
         let section = s.next(SENDS + PAN);
+        tours::spot(ui, Spot::Limiter, section);
         separator(ui.painter(), &p, section);
         section_label(ui.painter(), &p, section, "Limiter", true);
         let centre = pos2(section.center().x, section.top() + 34.0 + knob::RADIUS);

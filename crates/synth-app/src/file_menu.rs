@@ -74,7 +74,7 @@ pub struct FileMenu {
 }
 
 #[derive(Clone, Copy)]
-enum Dialog {
+pub enum Dialog {
     Open,
     SaveAs,
     ImportMidi,
@@ -85,20 +85,20 @@ enum Dialog {
 }
 
 /// A file dialog to show.
-struct Picking {
-    dialog: Dialog,
+pub struct Picking {
+    pub dialog: Dialog,
     /// The folder it starts in.
-    folder: Option<PathBuf>,
+    pub folder: Option<PathBuf>,
     /// The name it suggests, for a save.
-    file_name: String,
+    pub file_name: String,
     /// The file types it shows, each a name and its extensions; the first is chosen.
-    filters: Vec<(String, Vec<&'static str>)>,
+    pub filters: Vec<(String, Vec<&'static str>)>,
     /// Repainted once the choice is made.
-    ctx: Context,
+    pub ctx: Context,
 }
 
 /// Shows a file dialog on its own thread, and returns where its choice arrives.
-fn show_dialog(picking: Picking) -> Receiver<Option<PathBuf>> {
+pub fn show_dialog(picking: Picking) -> Receiver<Option<PathBuf>> {
     let (send, receive) = mpsc::channel();
     let Picking {
         dialog,
@@ -866,7 +866,7 @@ pub mod tests {
 
     /// Shows no dialog, and keeps where its choice goes, for [`answer_dialog`], and what
     /// it would show.
-    pub(super) fn test_picker(picking: Picking) -> Receiver<Option<PathBuf>> {
+    pub fn test_picker(picking: Picking) -> Receiver<Option<PathBuf>> {
         let (send, receive) = mpsc::channel();
         DIALOG.with(|dialog| *dialog.borrow_mut() = Some(send));
         let kinds = picking.filters.into_iter().map(|(kind, _)| kind).collect();

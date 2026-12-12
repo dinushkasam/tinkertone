@@ -8,8 +8,9 @@
 //!
 //! The Learn tab lists the lessons by chapter, each with how far you got in it. The
 //! lessons themselves are in a module per chapter: [`first_music`] (tier 1, §6.8) and
-//! [`songwriting`] (tier 2).
+//! [`songwriting`] (tier 2); [`checks`] has helpers for checks that read sounds and mixes.
 
+pub mod checks;
 mod first_music;
 mod songwriting;
 
@@ -424,9 +425,210 @@ pub mod tests {
         }
     }
 
+    /// The second test lesson: a do step pointing at each of the Sound tab's and the
+    /// Mixer's spots tier 3 needs, its check one of [`checks`]' helpers, on a song of a
+    /// Lead track, whose sound's one keyframe is harmonic 1 of three, a Bass track and a
+    /// Drums track.
+    pub fn sounds_and_mixes() -> Lesson {
+        use super::checks::{self, CENTS, DB, HZ, PERCENT, PLAIN};
+        let step = |heading, text: &str, spot, tab, check: Check| Step {
+            heading,
+            text: text.to_owned(),
+            kind: Kind::Do {
+                target: Some(Target::Spot(spot)),
+                tab: Some(tab),
+                check,
+                done: None,
+                open: &[],
+            },
+        };
+        let (sound, mixer) = (Tab::Sound, Tab::Mixer);
+        Lesson {
+            chapter: "Sample chapter",
+            name: "Sounds and mixes",
+            about: "Every control a sound or a mix lesson points at",
+            song: || {
+                use synth_core::instrument::{Instrument, Sound};
+                use synth_core::song::Track;
+                use synth_core::wave::{Harmonics, Wave};
+                let mut plain = Sound::init();
+                let harmonics = Harmonics::new(vec![1.0, 0.0, 0.0], vec![0.0; 3]).unwrap();
+                *plain.wave_mut(0).unwrap() = Wave::Harmonics(harmonics);
+                let mut song = Project::default();
+                let lead = song.track_mut(0).expect("a song has a track");
+                lead.name = "Lead".to_owned();
+                lead.instrument = std::sync::Arc::new(Instrument::new("Plain", plain));
+                for name in ["Bass", "Drums"] {
+                    song.add_track(Track::new(name, Instrument::init()));
+                }
+                song
+            },
+            slug: "sounds-and-mixes",
+            view: View::FIRST_MUSIC,
+            page: None,
+            steps: vec![
+                step(
+                    "Harmonics",
+                    "Drag harmonic 3's bar up.",
+                    Spot::Harmonics,
+                    sound,
+                    |now, _| checks::sounding(checks::harmonics(now, 0)?, &[1, 3], &[2], -40.0),
+                ),
+                step(
+                    "Keyframes",
+                    "Choose Curve, then add a keyframe.",
+                    Spot::Keyframes,
+                    sound,
+                    |now, _| {
+                        checks::curve(now, 0)?;
+                        if checks::sound(now).waves().len() < 2 {
+                            return Err("Click + to add a second keyframe.".into());
+                        }
+                        Ok(())
+                    },
+                ),
+                step(
+                    "Morph",
+                    "Add a point to the Morph envelope.",
+                    Spot::Morph,
+                    sound,
+                    |now, base| {
+                        if checks::sound(now).morph == checks::sound(base).morph {
+                            return Err("Double-click the Morph envelope to add a point.".into());
+                        }
+                        Ok(())
+                    },
+                ),
+                step(
+                    "Pitch",
+                    "Add a point to the Pitch envelope.",
+                    Spot::PitchEnvelope,
+                    sound,
+                    |now, base| {
+                        if checks::sound(now).pitch == checks::sound(base).pitch {
+                            return Err("Double-click the Pitch envelope to add a point.".into());
+                        }
+                        Ok(())
+                    },
+                ),
+                step("Noise", "Switch Noise on.", Spot::Noise, sound, |now, _| {
+                    checks::noise(now).map(|_| ())
+                }),
+                step(
+                    "Partials",
+                    "Switch Partials on.",
+                    Spot::Partials,
+                    sound,
+                    |now, _| checks::partials(now).map(|_| ()),
+                ),
+                step(
+                    "Tone filter",
+                    "Switch the Tone filter on, and turn its Cutoff down.",
+                    Spot::ToneFilter,
+                    sound,
+                    |now, _| {
+                        let cutoff = checks::filter(now)?.cutoff_hz;
+                        checks::under("Cutoff", cutoff, 1_000.0, 10.0, HZ)
+                    },
+                ),
+                step(
+                    "Voice",
+                    "Set Unison to 3, and turn Detune up.",
+                    Spot::Voice,
+                    sound,
+                    |now, _| {
+                        let voice = &now.instrument().expect("a track is selected").voice;
+                        checks::near("Unison", f32::from(voice.unison), 3.0, 0.0, PLAIN)?;
+                        checks::over("Detune", voice.detune_cents, 10.0, 0.5, CENTS)
+                    },
+                ),
+                step(
+                    "Keep it",
+                    "Save it as… into My instruments.",
+                    Spot::SoundName,
+                    sound,
+                    |now, base| checks::saved(now, base).map(|_| ()),
+                ),
+                step("EQ", "Cut the Bass's lows.", Spot::Eq, mixer, |now, _| {
+                    let low_cut = checks::low_cut(checks::track(now, "Bass")?)?;
+                    checks::over("Bass Low cut", low_cut, 150.0, 1.0, HZ)
+                }),
+                step(
+                    "Compressor",
+                    "Compress the Lead.",
+                    Spot::Compressor,
+                    mixer,
+                    |now, _| {
+                        let lead = checks::compressor(checks::track(now, "Lead")?)?;
+                        checks::under("Lead's Threshold", lead.threshold_db, -30.0, 0.1, DB)
+                    },
+                ),
+                step(
+                    "Reverb",
+                    "Make the room bigger.",
+                    Spot::Reverb,
+                    mixer,
+                    |now, _| {
+                        let size = now.project.returns().reverb.params.size;
+                        checks::over("Reverb's Size", size, 0.8, 0.01, PERCENT)
+                    },
+                ),
+                step("Delay", "Echo every beat.", Spot::Delay, mixer, |now, _| {
+                    checks::delay_note(now, 0.25, 0.001)
+                }),
+                step(
+                    "Master",
+                    "Turn the mix down.",
+                    Spot::Master,
+                    mixer,
+                    |now, _| {
+                        let gain = now.project.master_gain_db();
+                        checks::under("Master gain", gain, -3.0, 0.1, DB)
+                    },
+                ),
+                step(
+                    "Limiter",
+                    "Bring the Ceiling down.",
+                    Spot::Limiter,
+                    mixer,
+                    |now, _| {
+                        let ceiling = now.project.master_bus().limiter.ceiling_db;
+                        checks::under("Limiter's Ceiling", ceiling, -3.0, 0.1, DB)
+                    },
+                ),
+                step(
+                    "Faders",
+                    "Turn the Bass and the Drums down.",
+                    Spot::Fader,
+                    mixer,
+                    |now, _| {
+                        for name in ["Bass", "Drums"] {
+                            let gain = checks::track(now, name)?.gain_db;
+                            checks::under(&format!("{name} gain"), gain, -3.0, 0.1, DB)?;
+                        }
+                        Ok(())
+                    },
+                ),
+                step(
+                    "Pan",
+                    "Pan the Bass and the Drums right.",
+                    Spot::Pan,
+                    mixer,
+                    |now, _| {
+                        for name in ["Bass", "Drums"] {
+                            let pan = checks::track(now, name)?.pan;
+                            checks::over(&format!("{name} pan"), pan, 0.3, 0.01, PERCENT)?;
+                        }
+                        Ok(())
+                    },
+                ),
+            ],
+        }
+    }
+
     #[test]
     fn every_question_has_one_right_answer_and_every_answer_says_why() {
-        for lesson in lessons().iter().chain([&sample()]) {
+        for lesson in lessons().iter().chain([&sample(), &sounds_and_mixes()]) {
             for step in &lesson.steps {
                 let Kind::Question { answers, .. } = &step.kind else {
                     continue;
@@ -453,7 +655,7 @@ pub mod tests {
     #[test]
     fn every_lessons_songs_open_as_saved_and_its_examples_play_one_instrument() {
         let opens = |song: Project| project_from_bytes(&project_to_bytes(&song)) == Ok(song);
-        for lesson in lessons().iter().chain([&sample()]) {
+        for lesson in lessons().iter().chain([&sample(), &sounds_and_mixes()]) {
             assert!(opens((lesson.song)()), "{}", lesson.name);
             for step in &lesson.steps {
                 let examples = match &step.kind {

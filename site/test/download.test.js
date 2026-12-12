@@ -2,7 +2,7 @@ import { createPagesEventContext } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { beforeAll, describe, expect, it } from "vitest";
 import { onRequest } from "../functions/download/[name].js";
-import { latestJson, releasePackages } from "../lib/release.js";
+import { latestJson, msixVersion, releasePackages } from "../lib/release.js";
 
 // A release from before the rename, named audio-synth-…, as v0.2.0-beta.1 is in the bucket.
 const PACKAGE = "audio-synth-v0.2.0-linux-x86_64.tar.gz";
@@ -192,5 +192,22 @@ describe("a release's packages, for the Downloads workflow", () => {
     const three = packages.slice(1).map((p) => `tinkertone-v0.3.0-${p}`);
     expect(() => releasePackages("v0.3.0", three)).toThrow("has no linux-x86_64.tar.gz package");
     expect(() => releasePackages("0.3.0", [])).toThrow();
+  });
+});
+
+describe("a release's Microsoft Store version, for the Release workflow", () => {
+  it("rises from each beta to its release, and on to the next", () => {
+    const tags = ["v0.2.0-beta.1", "v0.3.0-beta.1", "v0.3.0-beta.98", "v0.3.0", "v0.3.1-beta.2", "v0.3.1", "v0.4.0-beta.1", "v1.0.0"];
+    const versions = tags.map(msixVersion);
+    expect(versions).toEqual(["1.2.1.0", "1.3.1.0", "1.3.98.0", "1.3.99.0", "1.3.102.0", "1.3.199.0", "1.4.1.0", "2.0.99.0"]);
+    const order = (v) => v.split(".").reduce((sum, n) => sum * 65536 + Number(n), 0);
+    for (let i = 1; i < versions.length; i++) expect(order(versions[i]), tags[i]).toBeGreaterThan(order(versions[i - 1]));
+  });
+
+  it("is refused for a tag that doesn't map", () => {
+    for (const tag of ["0.3.0", "v0.3.0-rc.1", "v0.3.0-beta", "v0.3.0-beta.99", "v0.3.0-beta.1.2", "v0.3.0+1", "v0.3.655", "v0.3.655-beta.1", "v0.65536.0", "v65535.0.0"]) {
+      expect(() => msixVersion(tag), tag).toThrow("has no Microsoft Store version");
+    }
+    expect(msixVersion("v65534.65535.654")).toBe("65535.65535.65499.0");
   });
 });
