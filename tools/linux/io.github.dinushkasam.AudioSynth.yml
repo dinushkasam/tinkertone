@@ -34,13 +34,24 @@ modules:
         path: ../../target/flatpak/package
       - type: file
         path: io.github.dinushkasam.AudioSynth.desktop
+      # The app's icon, at each size and as its SVG master (design §10, The icon).
+      - type: dir
+        path: ../../crates/synth-app/assets/icon
+        dest: icon
     build-commands:
       # The app loads LAME from its own folder.
       - install -Dm755 tinkertone-pipewire /app/bin/tinkertone
       - install -Dm755 libmp3lame.so.0 -t /app/bin
       - install -Dm644 io.github.dinushkasam.AudioSynth.desktop -t /app/share/applications
+      # The icon, named after the app ID ($FLATPAK_ID, which follows app-id above), where the
+      # desktop looks for the desktop entry's Icon.
+      - |
+        for size in 16 24 32 48 64 128 256 512; do
+          install -Dm644 "icon/tinkertone-$size.png" "/app/share/icons/hicolor/${size}x${size}/apps/$FLATPAK_ID.png"
+        done
+        install -Dm644 icon/tinkertone.svg "/app/share/icons/hicolor/scalable/apps/$FLATPAK_ID.svg"
       # The app's licence where Flatpak's tools look for it.
       - install -Dm644 LICENSE -t /app/share/licenses/io.github.dinushkasam.AudioSynth
       # The rest of the package: its README, licences, LAME's source and the example songs.
-      - rm tinkertone tinkertone-pipewire tinkertone-alsa libmp3lame.so.0 io.github.dinushkasam.AudioSynth.desktop
+      - rm -r tinkertone tinkertone-pipewire tinkertone-alsa libmp3lame.so.0 io.github.dinushkasam.AudioSynth.desktop icon
       - mkdir -p /app/share/tinkertone && cp -R . /app/share/tinkertone

@@ -129,6 +129,15 @@ jobs:
       - name: Build
         run: cargo build --release --locked -p synth-app --target ${{ matrix.target }}
 
+      # The exe's resources (crates/synth-app/build.rs): its icon, and the name Task Manager
+      # and the file's properties show. The exe would run without them, iconless.
+      - name: Check the exe's icon and name (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $name = (Get-Item "target/${{ matrix.target }}/release/tinkertone.exe").VersionInfo.FileDescription
+          if ($name -ne 'TinkerTone') { throw "tinkertone.exe has no resources: its description is '$name', not TinkerTone." }
+
       # The Linux package also carries a build without PipeWire's host, which links no
       # libpipewire-0.3, for systems without it; its launcher, tinkertone, picks one (design §8).
       - name: Build without PipeWire (Linux)

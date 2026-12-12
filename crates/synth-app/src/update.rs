@@ -1,6 +1,7 @@
 //! The update check (beta design §5.3): at launch, at most once a day, the app reads the
 //! site's `latest.json` on a thread of its own, and the status bar names a newer version,
-//! with a link to the download page. Nothing updates by itself.
+//! with a link to the download page. Nothing updates by itself. A build from a store
+//! never checks: its store updates it (v0.3 design D25).
 
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::time::{Duration, SystemTime};
@@ -18,6 +19,39 @@ pub const SITE: &str = "https://tinkertone.moonlitmedow.com";
 const TIMEOUT: Duration = Duration::from_secs(10);
 /// How long after a check the next launch checks again, s.
 const DAY: u64 = 24 * 60 * 60;
+
+/// The store this build is made for, named at build time by `TINKERTONE_STORE`:
+/// `microsoft-store` or `flathub`. Unset, it is an ordinary build, which checks for updates.
+pub const STORE: Option<Store> = Store::named(option_env!("TINKERTONE_STORE"));
+
+/// A store the app is published in, which keeps its builds up to date.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Store {
+    MicrosoftStore,
+    Flathub,
+}
+
+impl Store {
+    /// The store `name` names; any other name fails the build.
+    const fn named(name: Option<&str>) -> Option<Self> {
+        match name {
+            None => None,
+            Some(name) => match name.as_bytes() {
+                b"microsoft-store" => Some(Self::MicrosoftStore),
+                b"flathub" => Some(Self::Flathub),
+                _ => panic!("TINKERTONE_STORE is microsoft-store or flathub"),
+            },
+        }
+    }
+
+    /// The store's name, as a sentence names it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::MicrosoftStore => "the Microsoft Store",
+            Self::Flathub => "Flathub",
+        }
+    }
+}
 
 /// What `latest.json` holds; fields added later are passed over.
 #[derive(Deserialize)]
@@ -39,11 +73,20 @@ pub enum UpdateCheck {
 
 impl Default for UpdateCheck {
     fn default() -> Self {
-        Self::Due((!cfg!(test)).then(|| SITE.to_owned()))
+        Self::new((!cfg!(test)).then(|| SITE.to_owned()), STORE)
     }
 }
 
 impl UpdateCheck {
+    /// A check of `site` for a build from `store`: none for a store's build, which its
+    /// store updates.
+    fn new(site: Option<String>, store: Option<Store>) -> Self {
+        match store {
+            Some(_) => Self::Done(None),
+            None => Self::Due(site),
+        }
+    }
+
     /// Starts the check at the first call, if `settings` allow it and none started in the
     /// last day, keeping its time in `settings`: a check that fails counts too, so the site
     /// is asked at most once a day. Later calls take the answer once it has come; the
@@ -162,8 +205,13 @@ mod tests {
 
     /// Polls a check started at `site` until it has its answer, as frames would.
     fn check(site: &str, settings: &mut Settings) -> Option<String> {
+        check_from(site, None, settings)
+    }
+
+    /// As [`check`], in a build from `store`.
+    fn check_from(site: &str, store: Option<Store>, settings: &mut Settings) -> Option<String> {
         let ctx = Context::default();
-        let mut check = UpdateCheck::Due(Some(site.to_owned()));
+        let mut check = UpdateCheck::new(Some(site.to_owned()), store);
         let deadline = Instant::now() + Duration::from_secs(20);
         loop {
             check.poll(&ctx, settings);
@@ -211,6 +259,29 @@ mod tests {
         std::thread::sleep(Duration::from_millis(300));
         assert_eq!(connections.count(), 0);
         assert_eq!(settings.last_update_check, None);
+    }
+
+    #[test]
+    fn a_store_build_never_checks() {
+        for store in [Store::MicrosoftStore, Store::Flathub] {
+            let (site, connections) = serving(&next_major());
+            let mut settings = Settings::default();
+            assert_eq!(check_from(&site, Some(store), &mut settings), None);
+            // Time for a stray request to arrive.
+            std::thread::sleep(Duration::from_millis(300));
+            assert_eq!(connections.count(), 0, "{store:?}");
+            assert_eq!(settings.last_update_check, None);
+        }
+    }
+
+    #[test]
+    fn the_build_names_its_store() {
+        assert_eq!(Store::named(None), None);
+        assert_eq!(
+            Store::named(Some("microsoft-store")),
+            Some(Store::MicrosoftStore)
+        );
+        assert_eq!(Store::named(Some("flathub")), Some(Store::Flathub));
     }
 
     #[test]
