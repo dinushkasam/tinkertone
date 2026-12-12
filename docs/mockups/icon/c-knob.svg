@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <!-- C: a synth knob turned two-thirds up, with a wave on its face. -->
+  <rect x="24" y="24" width="464" height="464" rx="104" fill="#F6F7F9" stroke="#DADDE3" stroke-width="8"/>
+  <!-- The value arc: 270 degrees of travel from bottom left, filled to two-thirds. -->
+  <path d="M 129 403 A 180 180 0 1 1 383 403" fill="none" stroke="#DADDE3" stroke-width="36" stroke-linecap="round"/>
+  <path d="M 129 403 A 180 180 0 1 1 436 256" fill="none" stroke="#F97316" stroke-width="36" stroke-linecap="round"/>
+  <circle cx="256" cy="276" r="128" fill="#1C1F24"/>
+  <path d="M 176 276 C 200 196, 232 196, 256 276 S 312 356, 336 276"
+        fill="none" stroke="#F97316" stroke-width="28" stroke-linecap="round"/>
+</svg>
