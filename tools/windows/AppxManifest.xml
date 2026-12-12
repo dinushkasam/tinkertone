@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The Microsoft Store's MSIX (v0.3 design §6.1). The release workflow sets Version from the
+     tag (site/lib/release.js, msixVersion) and packs this with TinkerTone.exe, LAME and the
+     licences; the logos in Assets/ come from tools/render-icon.py. The identity is the one
+     Partner Center gave the reserved name TinkerTone. -->
+<Package
+  xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+  xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+  xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+  IgnorableNamespaces="uap rescap">
+  <Identity
+    Name="DinushkaSamaranayake.TinkerTone"
+    Publisher="CN=3B83B131-9188-4C1D-AD92-631DB5413F91"
+    Version="0.0.0.0"
+    ProcessorArchitecture="x64" />
+  <Properties>
+    <DisplayName>TinkerTone</DisplayName>
+    <PublisherDisplayName>Dinushka Samaranayake</PublisherDisplayName>
+    <Logo>Assets\StoreLogo.png</Logo>
+  </Properties>
+  <!-- Windows 10 1809 (17763) or later; tested up to Windows 11 24H2 (26100). -->
+  <Dependencies>
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.17763.0" MaxVersionTested="10.0.26100.0" />
+    <!-- The C runtime Rust's MSVC builds load (vcruntime140.dll), which a Windows install may
+         lack. The Store installs this package with the app. -->
+    <PackageDependency
+      Name="Microsoft.VCLibs.140.00.UWPDesktop"
+      MinVersion="14.0.24217.0"
+      Publisher="CN=Microsoft Corporation, O=Microsoft Corporation, L=Redmond, S=Washington, C=US" />
+  </Dependencies>
+  <Resources>
+    <Resource Language="en-us" />
+  </Resources>
+  <Applications>
+    <Application Id="TinkerTone" Executable="TinkerTone.exe" EntryPoint="Windows.FullTrustApplication">
+      <uap:VisualElements
+        DisplayName="TinkerTone"
+        Description="Make music with instruments you can shape, and learn how it works."
+        BackgroundColor="transparent"
+        Square150x150Logo="Assets\Square150x150Logo.png"
+        Square44x44Logo="Assets\Square44x44Logo.png" />
+    </Application>
+  </Applications>
+  <Capabilities>
+    <rescap:Capability Name="runFullTrust" />
+  </Capabilities>
+</Package>
