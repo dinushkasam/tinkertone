@@ -380,10 +380,21 @@ impl TrackStrip<'_> {
         };
         let clicked = actions::describe(header, &name, help, waiting).clicked();
 
-        let mut changed = eq_section(ui, s.next(EQ), id.with("eq"), &name, &mut track.eq, colour);
+        // The tours point at the first strip's controls; every strip's EQ and compressor
+        // work with the first's.
+        let first = place == 0;
+        let (eq, compressor) = (s.next(EQ), s.next(COMP));
+        for (spot, rect) in [(Spot::Eq, eq), (Spot::Compressor, compressor)] {
+            if first {
+                tours::spot(ui, spot, rect);
+            } else {
+                tours::spot_also(ui, spot, rect);
+            }
+        }
+        let mut changed = eq_section(ui, eq, id.with("eq"), &name, &mut track.eq, colour);
         changed |= compressor_section(
             ui,
-            s.next(COMP),
+            compressor,
             id.with("compressor"),
             &name,
             &mut track.compressor,
@@ -392,8 +403,6 @@ impl TrackStrip<'_> {
 
         let sends = s.next(SENDS);
         separator(ui.painter(), &p, sends);
-        // The tours point at the first strip's controls.
-        let first = place == 0;
         if first {
             tours::spot(ui, Spot::Sends, sends);
         }
@@ -518,6 +527,7 @@ fn reverb_strip(
     meters: &mut StripMeters,
 ) {
     let p = theme::palette(ui.visuals());
+    tours::spot(ui, Spot::Reverb, rect);
     card(ui.painter(), &p, rect, p.muted, false);
     let mut s = Sections::new(rect);
     paint_header(ui, &p, s.next(HEADER), "Reverb", "Return", false);
@@ -599,6 +609,7 @@ fn delay_strip(
     meters: &mut StripMeters,
 ) {
     let p = theme::palette(ui.visuals());
+    tours::spot(ui, Spot::Delay, rect);
     card(ui.painter(), &p, rect, p.muted, false);
     let mut s = Sections::new(rect);
     paint_header(ui, &p, s.next(HEADER), "Delay", "Return", false);
@@ -694,7 +705,7 @@ const NOTE_VALUES: [(f32, &str, &str); 19] = [
 
 /// The note value in [`NOTE_VALUES`] nearest `value` (a fraction of a whole note), by
 /// ratio.
-fn nearest_note(value: f32) -> (f32, &'static str, &'static str) {
+pub fn nearest_note(value: f32) -> (f32, &'static str, &'static str) {
     let distance = |v: f32| (v / value).ln().abs();
     NOTE_VALUES
         .into_iter()
@@ -854,6 +865,7 @@ impl MasterStrip<'_> {
             meters,
             limiter,
         } = self;
+        tours::spot(ui, Spot::Master, rect);
         card(ui.painter(), &p, rect, p.muted, false);
         let mut s = Sections::new(rect);
         paint_header(ui, &p, s.next(HEADER), "Master", "Output", false);
@@ -868,6 +880,7 @@ impl MasterStrip<'_> {
         );
 
         let section = s.next(SENDS + PAN);
+        tours::spot(ui, Spot::Limiter, section);
         separator(ui.painter(), &p, section);
         section_label(ui.painter(), &p, section, "Limiter", true);
         let centre = pos2(section.center().x, section.top() + 34.0 + knob::RADIUS);
