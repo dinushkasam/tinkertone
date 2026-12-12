@@ -6,7 +6,7 @@
 //! everything above the audition strip scrolls when the pane is too short for it.
 
 use std::path::PathBuf;
-use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::sync::mpsc::{Receiver, TryRecvError};
 
 use eframe::egui::accesskit::Role;
 use eframe::egui::text::{LayoutJob, TextWrapping};
@@ -31,6 +31,7 @@ use synth_core::wave::Wave;
 
 use crate::actions::{self, Action, Availability, DIALOG_OPEN, WaveShape};
 use crate::app::AUDITION_VELOCITY;
+use crate::file_menu::{self, Picking};
 use crate::keyboard::{NoteEvent, NoteHolds};
 use crate::mixer::{capitalised, db_text, hz_text, percent, signed};
 use crate::presets;
@@ -130,8 +131,10 @@ pub struct SoundView {
     wheeling: bool,
     /// Whether Pick from Library was pressed in this frame.
     pick: bool,
-    /// Whether an instrument file was saved in this frame.
-    saved: bool,
+    /// The file an instrument was saved to in this frame.
+    saved: Option<PathBuf>,
+    /// Shows file dialogs; tests answer them instead.
+    picker: fn(Picking) -> Receiver<Option<PathBuf>>,
 }
 
 #[derive(Clone, Copy)]
@@ -171,8 +174,8 @@ pub struct SoundOutput {
     pub gesture: bool,
     /// Pick from Library was pressed: the app shows the Library.
     pub pick: bool,
-    /// An instrument file was saved: the Library reads My instruments again.
-    pub saved: bool,
+    /// An instrument file was saved there: the Library reads My instruments again.
+    pub saved: Option<PathBuf>,
 }
 
 impl Default for SoundView {
@@ -198,7 +201,8 @@ impl SoundView {
             sounding: None,
             wheeling: false,
             pick: false,
-            saved: false,
+            saved: None,
+            picker: file_menu::show_dialog,
         }
     }
 
@@ -211,10 +215,17 @@ impl SoundView {
     /// Opens the instrument file dialog as Open… does, with the choice to come through the
     /// sender returned rather than from a real dialog.
     #[cfg(test)]
-    pub fn hold_open_dialog(&mut self) -> mpsc::Sender<Option<PathBuf>> {
-        let (send, receive) = mpsc::channel();
+    pub fn hold_open_dialog(&mut self) -> std::sync::mpsc::Sender<Option<PathBuf>> {
+        let (send, receive) = std::sync::mpsc::channel();
         self.dialog = Some((Dialog::Open, receive));
         send
+    }
+
+    /// Answers file dialogs as a test says, with `file_menu::tests::pick_in_dialog`, rather
+    /// than showing them.
+    #[cfg(test)]
+    pub fn answer_dialogs_in_tests(&mut self) {
+        self.picker = file_menu::tests::test_picker;
     }
 
     /// The zone the view shows.
@@ -478,6 +489,8 @@ impl SoundView {
         let mut changed = actions::describe(response, "Name", help, Ok(())).changed();
         let category = self.category(ui, pos2(field.right() + 6.0, y), inst);
         changed |= category.0;
+        let named = Rect::from_min_max(field.min, pos2(category.1, field.bottom()));
+        tours::spot(ui, Spot::SoundName, named);
 
         // Pick from Library at the right, then Save as… and Open….
         let idle: Availability = if self.dialog.is_none() {
@@ -606,25 +619,18 @@ impl SoundView {
     /// isn't there yet), so a saved instrument joins the Library unless you choose
     /// elsewhere.
     fn start_dialog(&mut self, ctx: &Context, dialog: Dialog, name: &str) {
-        let (send, receive) = mpsc::channel();
-        let ctx = ctx.clone();
-        let file_name = format!("{name}.json");
-        // Without the folder, the dialog starts where the system chooses.
-        let folder = (self.folder.clone()).filter(|folder| std::fs::create_dir_all(folder).is_ok());
-        std::thread::spawn(move || {
-            let mut picker = rfd::FileDialog::new().add_filter("Instrument", &["json"]);
-            if let Some(folder) = folder {
-                picker = picker.set_directory(folder);
-            }
-            let path = match dialog {
-                Dialog::Open => picker.pick_file(),
-                Dialog::Save => picker.set_file_name(file_name).save_file(),
-            };
-            // Fails only if the app closed meanwhile.
-            let _ = send.send(path);
-            ctx.request_repaint();
-        });
-        self.dialog = Some((dialog, receive));
+        let picking = Picking {
+            dialog: match dialog {
+                Dialog::Open => file_menu::Dialog::Open,
+                Dialog::Save => file_menu::Dialog::SaveAs,
+            },
+            // Without the folder, the dialog starts where the system chooses.
+            folder: (self.folder.clone()).filter(|folder| std::fs::create_dir_all(folder).is_ok()),
+            file_name: format!("{name}.json"),
+            filters: vec![("Instrument".to_owned(), vec![".json"])],
+            ctx: ctx.clone(),
+        };
+        self.dialog = Some((dialog, (self.picker)(picking)));
     }
 
     /// Opens or saves the file chosen in the dialog, once the choice arrives. Returns
@@ -658,7 +664,7 @@ impl SoundView {
             Dialog::Save => {
                 self.message = Some(match presets::save(&path, inst) {
                     Ok(()) => {
-                        self.saved = true;
+                        self.saved = Some(path.clone());
                         Ok(format!("Saved {shown}"))
                     }
                     Err(e) => Err(format!("Could not save {shown}: {e}")),
@@ -801,6 +807,11 @@ impl SoundView {
         if count < MAX_KEYFRAMES && add_tile(ui, thumb(count)) {
             command = Some(KeyframeCommand::Add);
         }
+        let tiles = Rect::from_min_max(
+            pos2(strip.left(), top),
+            pos2(strip.right(), top + rows as f32 * THUMB_ROW),
+        );
+        tours::spot(ui, Spot::Keyframes, tiles);
         if let Some(command) = command {
             changed |= self.keyframe_command(sound, command);
         }
@@ -815,6 +826,7 @@ impl SoundView {
             p.muted,
         );
         let morph = Rect::from_min_max(pos2(strip.left(), morph_top + 18.0), strip.max);
+        tours::spot(ui, Spot::Morph, morph);
         let lines = (0..count)
             .map(|k| YLine {
                 y: if count > 1 {
@@ -1032,6 +1044,9 @@ impl SoundView {
 
         let area = Rect::from_min_max(pos2(rect.left(), zoom_top + 36.0), rect.max);
         tours::spot(ui, Spot::Wave, area);
+        if matches!(wave, Wave::Harmonics(_)) {
+            tours::spot(ui, Spot::Harmonics, area);
+        }
         changed |= in_rect(ui, area, "wave", |ui| match wave {
             Wave::Curve(curve) => {
                 let points = curve.points().len();
@@ -1069,6 +1084,7 @@ impl SoundView {
     /// Partials (design §2.9): overtones at their own ratios as bars over the harmonic
     /// grid, their level envelope, and the selected one's fields.
     fn partials(&mut self, ui: &mut Ui, rect: Rect, sound: &mut Sound, colour: Color32) -> bool {
+        tours::spot(ui, Spot::Partials, rect);
         let summary = match &sound.partials {
             Some(partials) => {
                 let n = partials.partials().len();
@@ -1125,6 +1141,7 @@ impl SoundView {
     /// level envelope, the selected band's own level envelope if it has one, and whether
     /// the amp scales the noise.
     fn noise(&mut self, ui: &mut Ui, rect: Rect, sound: &mut Sound, colour: Color32) -> bool {
+        tours::spot(ui, Spot::Noise, rect);
         let summary = match &sound.noise {
             Some(noise) => {
                 let n = noise.bands().len();
@@ -1268,6 +1285,7 @@ impl SoundView {
                     .changed()
             });
         }
+        tours::spot(ui, Spot::PitchEnvelope, pitch);
         changed |= in_rect(ui, pitch, "pitch", |ui| {
             CurveEditor::envelope("pitch", &mut sound.pitch, Domain::PITCH)
                 .colour(colour)
@@ -1320,7 +1338,6 @@ impl SoundView {
         // Tone filter.
         sub(ui, y + 12.0, "Tone filter");
         let switch_row = Rect::from_min_size(pos2(content.left(), y), vec2(content.width(), 24.0));
-        tours::spot(ui, Spot::ToneFilter, switch_row);
         let mut on = inst.filter.is_some();
         let help = "Shapes the keyframes and partials of every zone; the noise has its own \
                     bands. Off, the tone passes as it is.";
@@ -1341,6 +1358,7 @@ impl SoundView {
             pos2(content.left(), y),
             pos2(content.right(), y + 32.0 + 68.0 + 16.0 + 64.0),
         );
+        tours::spot(ui, Spot::ToneFilter, switch_row.union(filter_rows));
         let mut rows = ui.new_child(
             UiBuilder::new()
                 .id_salt("tone filter")
@@ -1360,6 +1378,7 @@ impl SoundView {
         y += 12.0;
 
         // Voice.
+        let voice_top = y;
         sub(ui, y + 12.0, "Voice");
         let voice = &mut inst.voice;
         let seg = Rect::from_min_size(pos2(content.right() - 96.0, y), vec2(96.0, CONTROL_HEIGHT));
@@ -1503,6 +1522,8 @@ impl SoundView {
         );
         changed |= knob.show(ui, centre(2.0), Id::unique("attack")).changed();
         y += 64.0 + 12.0;
+        let voice_rows = Rect::from_x_y_ranges(content.x_range(), voice_top..=y);
+        tours::spot(ui, Spot::Voice, voice_rows);
         rule(ui, &p, content, y);
 
         // Gain, at the bottom.
@@ -2334,7 +2355,7 @@ fn default_filter_envelope() -> Envelope {
     Envelope::new(curve, None).expect("a valid envelope")
 }
 
-fn mode_name(mode: FilterMode) -> &'static str {
+pub fn mode_name(mode: FilterMode) -> &'static str {
     match mode {
         FilterMode::LowPass => "Low-pass",
         FilterMode::BandPass => "Band-pass",
@@ -2407,7 +2428,7 @@ mod tests {
                     state.events.extend(out.audition);
                     state.velocity = out.velocity;
                     state.picks += usize::from(out.pick);
-                    state.saves += usize::from(out.saved);
+                    state.saves += usize::from(out.saved.is_some());
                 }),
                 State {
                     view: SoundView::default(),
@@ -2543,7 +2564,7 @@ mod tests {
         std::fs::write(dir.join("broken.json"), "{}").unwrap();
         let mut h = harness();
         let choose = |h: &mut Harness<'_, State>, dialog, path: Option<PathBuf>| {
-            let (send, receive) = mpsc::channel();
+            let (send, receive) = std::sync::mpsc::channel();
             h.state_mut().view.dialog = Some((dialog, receive));
             h.run();
             // The buttons wait for the dialog.

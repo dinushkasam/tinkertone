@@ -549,6 +549,19 @@ impl Library {
         }
     }
 
+    /// The name of the instrument My instruments lists from the file at `path`, if it lists
+    /// one from there.
+    pub fn saved_name(&self, path: &Path) -> Option<&str> {
+        let file = path.file_name()?.to_string_lossy();
+        if path.parent() != self.folder.as_deref() {
+            return None;
+        }
+        let key = format!("{}/{file}", Category::Mine.name());
+        (self.entries.iter())
+            .find(|entry| entry.key == key)
+            .map(|entry| entry.name.as_str())
+    }
+
     /// The search field takes the keyboard on the next frame, as Pick from Library asks.
     pub fn focus_search(&mut self) {
         self.focus_search = true;

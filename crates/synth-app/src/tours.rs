@@ -82,14 +82,43 @@ pub enum Spot {
     Wave,
     /// Sound's Amp envelope.
     AmpEnvelope,
-    /// Sound's Tone filter switch.
+    /// Sound's Tone filter: its switch, Type, Envelope and knobs.
     ToneFilter,
-    /// The first track's fader in the Mixer.
+    /// Sound's keyframe tiles, with the tile adding one; their kind, Curve or Harmonics,
+    /// over the wave editor, works with them.
+    Keyframes,
+    /// Sound's harmonic bars, where the keyframe shown is made of harmonics.
+    Harmonics,
+    /// Sound's Morph envelope, under the keyframes.
+    Morph,
+    /// Sound's Pitch envelope, in the Envelopes card.
+    PitchEnvelope,
+    /// Sound's Noise card: its switch, bands, Follows amp and level lanes.
+    Noise,
+    /// Sound's Partials card: its switch, overtones, level lane and fields.
+    Partials,
+    /// Sound's Voice: Unison, the knobs under it, Legato, Glide and Attack.
+    Voice,
+    /// Sound's instrument name and Category; Save as… works with them.
+    SoundName,
+    /// Each track's fader in the Mixer, the first in sight spotlit.
     Fader,
-    /// The first track's Pan knob in the Mixer.
+    /// Each track's Pan knob, with its M and S, in the Mixer, the first in sight spotlit.
     Pan,
-    /// The first track's Reverb and Delay sends in the Mixer.
+    /// Each track's Reverb and Delay sends in the Mixer, the first in sight spotlit.
     Sends,
+    /// Each track's EQ in the Mixer, the first in sight spotlit.
+    Eq,
+    /// Each track's compressor in the Mixer, the first in sight spotlit.
+    Compressor,
+    /// The Mixer's Reverb return.
+    Reverb,
+    /// The Mixer's Delay return.
+    Delay,
+    /// The Mixer's Master strip, its Limiter included.
+    Master,
+    /// The Master strip's Limiter.
+    Limiter,
     /// The transport's Tempo field.
     Tempo,
     /// The transport's Time signature menu.
@@ -140,6 +169,11 @@ impl Spot {
                 A::PreviousInversion,
                 A::PlaceChord,
             ],
+            // Their buttons, outside the spot: the kind over the wave editor, its zoom, and
+            // Save as… beside the name.
+            Spot::Keyframes => &[A::ConvertToCurve, A::ConvertToHarmonics],
+            Spot::Wave | Spot::Harmonics => &[A::CurveZoomIn, A::CurveZoomOut, A::CurveFit],
+            Spot::SoundName => &[A::SaveInstrument],
             _ => &[],
         }
     }
@@ -206,6 +240,27 @@ pub fn spot(ui: &Ui, spot: Spot, rect: Rect) {
         rect.intersect(ui.clip_rect()),
     ) {
         ui.scroll_to_rect(rect, Some(Align::Center));
+    }
+}
+
+/// [`report`] for a spot of `ui` with a place in each of `rects`, as each track strip's
+/// fader is: every one works during its steps, the first in sight is spotlit, and the
+/// first is scrolled into view only while none is in sight, so one scrolled to stays.
+pub fn spots(ui: &Ui, spot: Spot, rects: impl IntoIterator<Item = Rect>) {
+    let mut first = None;
+    let mut none_shown = true;
+    for rect in rects {
+        first.get_or_insert(rect);
+        let hidden = report(
+            ui.ctx(),
+            Target::Spot(spot),
+            rect,
+            rect.intersect(ui.clip_rect()),
+        );
+        none_shown &= hidden;
+    }
+    if let Some(first) = first.filter(|_| none_shown) {
+        ui.scroll_to_rect(first, Some(Align::Center));
     }
 }
 
@@ -333,6 +388,8 @@ pub struct Seen<'a> {
     pub unsaved: bool,
     /// MIDI keyboards playing.
     pub keyboards: usize,
+    /// The names of the instruments saved into My instruments so far, oldest first.
+    pub saved: Cow<'a, [String]>,
 }
 
 impl Seen<'_> {
@@ -347,6 +404,7 @@ impl Seen<'_> {
             exports: self.exports,
             unsaved: self.unsaved,
             keyboards: self.keyboards,
+            saved: Cow::Owned(self.saved.clone().into_owned()),
         }
     }
 
@@ -361,7 +419,7 @@ impl Seen<'_> {
     }
 
     /// The selected track's instrument.
-    fn instrument(&self) -> Option<&Instrument> {
+    pub fn instrument(&self) -> Option<&Instrument> {
         (self.project.tracks().get(self.selected)).map(|track| &*track.instrument)
     }
 
