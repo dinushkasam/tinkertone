@@ -1,0 +1,18 @@
+Audio Synth's one change to LAME 3.100, made on 2026-12-05 (T11.1) and applied by
+tools/build-lame.sh on Linux and macOS (Windows exports through include/lame.def, which
+doesn't name it).
+
+include/libmp3lame.sym lists the names the shared library exports. It names
+lame_init_old, which libmp3lame/lame.c defines as static, so newer linkers refuse to
+export a name they can't find. This takes that one line out; no code changes.
+
+Apply it in lame-3.100/ with: patch -p1 < lame-3.100-export-list.patch
+
+--- a/include/libmp3lame.sym
++++ b/include/libmp3lame.sym
+@@ -1,5 +1,4 @@
+ lame_init
+-lame_init_old
+ lame_set_num_samples
+ lame_get_num_samples
+ lame_set_in_samplerate

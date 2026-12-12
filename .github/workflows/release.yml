@@ -1,0 +1,297 @@
+# Builds the app on Linux, macOS and Windows and publishes the packages as a GitHub release,
+# then copies them to the site (downloads.yml). Run it by hand: Actions → Release → Run workflow.
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Tag to release, such as v0.1.0; made on the chosen branch's latest commit if it doesn't exist yet
+        required: true
+        type: string
+      draft:
+        description: Keep the release as a draft, to check it before publishing it by hand
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  # One small Linux job before the builds. It checks the tag, so a wrong one fails before any
+  # macOS or Windows runner starts, and lists the libraries' licences for all three packages.
+  # cargo-about publishes no Intel Mac binary, so the macOS build used to compile it: three
+  # minutes at macOS's rate, more than the rest of this job.
+  licences:
+    name: Tag and licences
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    env:
+      CARGO_ABOUT_VERSION: 0.9.3
+      CARGO_ABOUT_SHA256: 3ad1e94ea1e63d69d1961f4fb15ccbbe9575d906111f96d2cb4dce6df48f71b4
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install the toolchain rust-toolchain.toml pins
+        run: rustup toolchain install
+
+      # The update check compares the app's version with the newest release's tag (beta
+      # design §5.3), so a release built at another version would announce itself forever.
+      # The site takes X.Y.Z or X.Y.Z-pre only, so build metadata (+…) is refused too.
+      - name: Check the tag is v and synth-app's version
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "synth-app") | .version')
+          case "$version" in *+*) echo "::error::The version $version has build metadata (+…), which the site refuses. Use X.Y.Z or X.Y.Z-pre."; exit 1 ;; esac
+          if [ "$TAG" != "v$version" ]; then
+            echo "::error::The tag $TAG isn't v$version, synth-app's version. Set the version in Cargo.toml's [workspace.package] first."
+            exit 1
+          fi
+
+      # cargo-about's own Linux build, checked against the checksum pinned above.
+      - name: Install cargo-about
+        run: |
+          name="cargo-about-$CARGO_ABOUT_VERSION-x86_64-unknown-linux-musl"
+          curl -sSfL -o "$RUNNER_TEMP/$name.tar.gz" "https://github.com/EmbarkStudios/cargo-about/releases/download/$CARGO_ABOUT_VERSION/$name.tar.gz"
+          echo "$CARGO_ABOUT_SHA256  $RUNNER_TEMP/$name.tar.gz" | sha256sum -c
+          tar -xzf "$RUNNER_TEMP/$name.tar.gz" -C "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/$name" >> "$GITHUB_PATH"
+
+      # cargo about's --locked also means offline, and nothing is built here, so the crates'
+      # sources are fetched first, for every platform.
+      - name: Fetch the crates
+        run: cargo fetch --locked
+
+      # The licences of the libraries built into each package (tools/about.toml); a library
+      # under a licence not accepted there fails the release. One file per build target below.
+      - name: List the libraries' licences
+        run: |
+          mkdir licences
+          for target in x86_64-unknown-linux-gnu aarch64-apple-darwin x86_64-pc-windows-msvc; do
+            cargo about generate --locked --fail -m crates/synth-app/Cargo.toml -c tools/about.toml --target "$target" tools/about.hbs -o "licences/$target.md"
+          done
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: licences
+          path: licences/
+          if-no-files-found: error
+          # As long as the packages, so a build re-run days later still finds it.
+          retention-days: 7
+
+  build:
+    name: Build (${{ matrix.name }})
+    needs: licences
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # cpal's PipeWire host builds against PipeWire 0.3.53 or newer: 22.04 has 0.3.48,
+          # 24.04 has 1.0 (with glibc 2.39, the oldest the tar.gz then runs on; the Flatpak
+          # brings its own).
+          - name: linux-x86_64
+            os: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+          # GitHub's Apple silicon runners are often not to be had: their jobs wait 15 minutes
+          # and are cancelled (runner-images #15291; five times running on 2026-12-03). Xcode
+          # builds for Apple silicon on Intel too, so an Intel runner builds the arm64 app.
+          # GitHub ends its Intel macOS runners in fall 2027.
+          - name: macos-arm64
+            os: macos-15-intel
+            target: aarch64-apple-darwin
+          - name: windows-x86_64
+            os: windows-latest
+            target: x86_64-pc-windows-msvc
+    runs-on: ${{ matrix.os }}
+    env:
+      PACKAGE: tinkertone-${{ inputs.tag }}-${{ matrix.name }}
+    steps:
+      - uses: actions/checkout@v4
+
+      # PipeWire's bindings are made at build time by bindgen, which needs clang. Flatpak
+      # builds the Flatpak.
+      - name: Install ALSA, D-Bus and PipeWire headers, and Flatpak
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev libdbus-1-dev libpipewire-0.3-dev clang pkg-config flatpak flatpak-builder
+
+      - name: Install the toolchain rust-toolchain.toml pins, for the package's target
+        run: rustup toolchain install && rustup target add ${{ matrix.target }}
+
+      # The release profile keeps line tables, for crash reports' backtraces (beta design
+      # §5.2). On macOS they stay in the build's object files unless put in a dSYM, which
+      # the package carries beside the app.
+      - name: Keep line tables in a dSYM (macOS)
+        if: runner.os == 'macOS'
+        run: echo CARGO_PROFILE_RELEASE_SPLIT_DEBUGINFO=packed >> "$GITHUB_ENV"
+
+      - name: Build
+        run: cargo build --release --locked -p synth-app --target ${{ matrix.target }}
+
+      # The Linux package also carries a build without PipeWire's host, which links no
+      # libpipewire-0.3, for systems without it; its launcher, tinkertone, picks one (design §8).
+      - name: Build without PipeWire (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          dir=target/${{ matrix.target }}/release
+          mv "$dir/tinkertone" "$dir/tinkertone-pipewire"
+          cargo build --release --locked -p synth-app --target ${{ matrix.target }} --no-default-features
+          mv "$dir/tinkertone" "$dir/tinkertone-alsa"
+          if ldd "$dir/tinkertone-alsa" | grep pipewire; then exit 1; fi
+          cp tools/linux/tinkertone "$dir/tinkertone"
+
+      # LAME, the MP3 encoder, is a separate library beside the app (LGPL; beta design
+      # §4.1), built here from its release tarball for the package's processor: on the
+      # Intel Mac, cross-compiled for Apple silicon, for the macOS the app itself needs.
+      - name: Build LAME (Linux)
+        if: runner.os == 'Linux'
+        run: tools/build-lame.sh target/${{ matrix.target }}/release
+      - name: Build LAME (macOS)
+        if: runner.os == 'macOS'
+        env:
+          LAME_HOST: aarch64-apple-darwin
+          CC: clang -arch arm64 -mmacosx-version-min=11.0
+        run: tools/build-lame.sh target/${{ matrix.target }}/release
+      - name: Build LAME (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: tools/build-lame.ps1 -Destination target/${{ matrix.target }}/release
+
+      # A library for the wrong processor would only fail on the user's machine.
+      - name: Check LAME's processor
+        shell: bash
+        run: |
+          dir=target/${{ matrix.target }}/release
+          case "$RUNNER_OS" in
+            Linux) file -L "$dir/libmp3lame.so.0" | tee /dev/stderr | grep -q 'x86-64' ;;
+            macOS) lipo -info "$dir/libmp3lame.0.dylib" | tee /dev/stderr | grep -q 'architecture: arm64$' ;;
+            Windows)
+              # The PE header's machine field: 0x8664 is x86-64.
+              machine=$(od -An -tx2 -j $(( $(od -An -tu4 -j 60 -N4 "$dir/libmp3lame.dll") + 4 )) -N2 "$dir/libmp3lame.dll" | tr -d ' ')
+              echo "machine $machine"; [ "$machine" = 8664 ] ;;
+          esac
+
+      # The LAME crate's test encodes a second twice through the library just built: byte
+      # identical, with a LAME tag giving its exact length. LAME_REQUIRED fails the build if
+      # the library isn't there, rather than leaving the test ignored. The Mac builds for
+      # another processor than its own, so only Linux and Windows run it.
+      - name: Test LAME
+        if: runner.os != 'macOS'
+        env:
+          LAME_REQUIRED: 1
+        run: cargo test --release --locked -p lame --target ${{ matrix.target }}
+
+      # The licences job's list for this package's target.
+      - uses: actions/download-artifact@v4
+        with:
+          name: licences
+          path: licences
+      - name: Take this target's licences
+        shell: bash
+        run: cp "licences/${{ matrix.target }}.md" THIRD-PARTY-LICENSES.md
+
+      - name: Package
+        shell: bash
+        run: |
+          mkdir "$PACKAGE"
+          # The program, tinkertone: on Linux the launcher and its two builds; on Windows
+          # TinkerTone.exe, as a Windows program is named.
+          exe=target/${{ matrix.target }}/release/tinkertone
+          case "$RUNNER_OS" in
+            Linux) cp "$exe" "$exe-pipewire" "$exe-alsa" "$PACKAGE/" ;;
+            macOS) cp "$exe" "$PACKAGE/" ;;
+            Windows) cp "$exe.exe" "$PACKAGE/TinkerTone.exe" ;;
+          esac
+          cp LICENSE README.md library/SOURCES.md THIRD-PARTY-LICENSES.md crates/synth-app/assets/fonts/*-OFL.txt "$PACKAGE/"
+          cp -R examples "$PACKAGE/"
+          # LAME beside the app, with its licence and, as the LGPL asks, its source as
+          # built: the tarball, the one patch and the build scripts (tools/LAME.md).
+          case "$RUNNER_OS" in
+            Linux) lame=libmp3lame.so.0 ;;
+            macOS) lame=libmp3lame.0.dylib ;;
+            Windows) lame=libmp3lame.dll ;;
+          esac
+          cp "target/${{ matrix.target }}/release/$lame" "$PACKAGE/"
+          cp target/lame/lame-3.100/COPYING "$PACKAGE/LAME-COPYING.txt"
+          cp tools/LAME.md "$PACKAGE/LAME.md"
+          mkdir "$PACKAGE/LAME-source"
+          cp target/lame/lame-3.100.tar.gz tools/lame-3.100-export-list.patch tools/build-lame.sh tools/build-lame.ps1 "$PACKAGE/LAME-source/"
+          # The line tables, for crash reports' backtraces: a dSYM on macOS and a PDB on
+          # Windows, beside the app, where its backtraces look for them. The PDB keeps the name
+          # the build gave it, tinkertone.pdb, which the program records and looks for.
+          case "$RUNNER_OS" in
+            # Cargo leaves the dSYM in release/ as a link into its build folder, so copy what
+            # it points to (-L), then check its UUID is the program's (#279).
+            macOS)
+              cp -RL "$exe.dSYM" "$PACKAGE/"
+              app=$(xcrun dwarfdump --uuid "$PACKAGE/tinkertone" | cut -d' ' -f2)
+              dsym=$(xcrun dwarfdump --uuid "$PACKAGE/tinkertone.dSYM" | cut -d' ' -f2)
+              if [ -z "$app" ] || [ "$app" != "$dsym" ]; then
+                echo "::error::tinkertone.dSYM ($dsym) isn't tinkertone's ($app), so crash reports would name no lines."
+                exit 1
+              fi
+              ;;
+            Windows) cp "target/${{ matrix.target }}/release/tinkertone.pdb" "$PACKAGE/" ;;
+          esac
+          if [ "$RUNNER_OS" = Windows ]; then
+            7z a "$PACKAGE.zip" "$PACKAGE"
+          else
+            tar -czf "$PACKAGE.tar.gz" "$PACKAGE"
+          fi
+
+      # The Flatpak (beta design §5.4), from the Linux package's files
+      # (tools/linux/io.github.dinushkasam.AudioSynth.yml). Installing it fetches the runtime
+      # from Flathub.
+      - name: Flatpak (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          mkdir -p target/flatpak && cp -R "$PACKAGE" target/flatpak/package
+          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          flatpak-builder --user --install-deps-from=flathub --disable-rofiles-fuse --state-dir=target/flatpak/state --repo=target/flatpak/repo target/flatpak/build tools/linux/io.github.dinushkasam.AudioSynth.yml
+          flatpak build-bundle --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo target/flatpak/repo "$PACKAGE.flatpak" io.github.dinushkasam.AudioSynth
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.PACKAGE }}
+          path: ${{ env.PACKAGE }}.*
+          if-no-files-found: error
+          # Long enough to re-run a failed Publish; GitHub's default 90 days keeps every run's
+          # ~120 MB, so a few runs pass the free plan's 500 MB of artifact storage.
+          retention-days: 7
+
+  release:
+    name: Publish
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      # Only the packages: the licences job's artifact is no release file.
+      - uses: actions/download-artifact@v4
+        with:
+          path: packages
+          pattern: tinkertone-*
+          merge-multiple: true
+
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >
+          gh release create "${{ inputs.tag }}" packages/*
+          --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA"
+          --title "TinkerTone ${{ inputs.tag }}" --generate-notes
+          ${{ inputs.draft && '--draft' || '' }}
+
+  # A release made with the workflow's own token starts no other workflow, so one published
+  # here is copied to the site from here; a draft is copied when you publish it.
+  downloads:
+    name: Downloads
+    needs: release
+    # Skipped, starting no runner, until Cloudflare is set up (README, Releases).
+    if: ${{ !inputs.draft && vars.CLOUDFLARE_ACCOUNT_ID != '' }}
+    permissions:
+      contents: read
+    uses: ./.github/workflows/downloads.yml
+    with:
+      tag: ${{ inputs.tag }}
+    secrets:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}

@@ -1,0 +1,22 @@
+# The Cloudflare Pages project: the site mdBook builds into book/, and the Functions in
+# functions/ (design §12, Site). The Site workflow deploys it. The project, the bucket and
+# the database keep the app's old name, Audio Synth: renaming them would make new ones.
+name = "audio-synth"
+pages_build_output_dir = "book"
+compatibility_date = "2026-08-01"
+
+[[r2_buckets]]
+binding = "DOWNLOADS"
+bucket_name = "audio-synth-downloads"
+
+[[d1_databases]]
+binding = "REPORTS"
+database_name = "audio-synth-reports"
+# The Site workflow puts the database's real ID here before it deploys; this stands in for
+# local runs and the tests.
+database_id = "00000000-0000-0000-0000-000000000000"
+migrations_dir = "migrations"
+
+[vars]
+# The repository whose issues the reports open (design §12, Site).
+REPORTS_REPO = "dinushkasam/audio-synth"

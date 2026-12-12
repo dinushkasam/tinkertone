@@ -1,0 +1,504 @@
+//! The audio path must not allocate or free memory.
+
+use std::sync::Arc;
+
+use assert_no_alloc::{AllocDisabler, assert_no_alloc};
+use synth_core::automation::Param;
+use synth_core::bake::Baker;
+use synth_core::curve::{Curve, Interp, Point};
+use synth_core::effects::{
+    Compressor, CompressorCoefficients, CompressorParams, Delay, DelayCoefficients, DelayParams,
+    DelayTime, Eq, EqCoefficients, EqParams, Limiter, LimiterCoefficients, LimiterParams, LowCut,
+    Peak, Reverb, ReverbCoefficients, ReverbParams,
+};
+use synth_core::engine::{Command, Engine, MidiEvent, PREVIEW_SLOT, Retired, Strip};
+use synth_core::envelope::{Envelope, Sustain};
+use synth_core::instrument::{
+    BakedInstrument, FilterMode, Instrument, InstrumentBaker, NoiseBand, NoiseFilter, NoiseLayer,
+    Sound, ToneFilter, VoiceSettings, Zone,
+};
+use synth_core::mix::{CompressorSettings, MasterBus, Returns};
+use synth_core::partials::{Beat, MAX_PARTIALS, Partial, Partials};
+use synth_core::song::{BAR, Event, Note, Project, TimeSignature, Track};
+
+#[global_allocator]
+static ALLOCATOR: AllocDisabler = AllocDisabler;
+
+/// Two keyframes morphing back and forth, a looping pitch envelope (vibrato), four
+/// filtered noise bands that release with the note, one with a level of its own and a
+/// gain over 1, a tone filter that follows the key, the velocity and an envelope, and
+/// three unison copies spread around a place set by the key, varying from note to note.
+fn moving_instrument() -> Instrument {
+    let linear = |points: &[(f32, f32)]| {
+        let pts = points.iter().map(|&(x, y)| Point::new(x, y)).collect();
+        Curve::new(pts, vec![Interp::Linear; points.len() - 1]).unwrap()
+    };
+    let mut sound = Sound::init();
+    sound.push_wave(Curve::square()).unwrap();
+    sound.morph = Envelope::new(
+        linear(&[(0.0, 0.0), (0.01, 1.0), (0.02, 0.0)]),
+        Some(Sustain::Loop(0, 2)),
+    )
+    .unwrap();
+    sound.pitch = Envelope::new(
+        linear(&[(0.0, 0.0), (0.005, 1.0), (0.01, -1.0), (0.1, 0.0)]),
+        Some(Sustain::Loop(1, 2)),
+    )
+    .unwrap();
+    let band = |mode, cutoff_hz, gain| NoiseBand {
+        filter: NoiseFilter {
+            mode,
+            cutoff_hz,
+            q: 0.7,
+        },
+        gain,
+        level: None,
+    };
+    let level = Envelope::new(
+        linear(&[(0.0, 0.0), (0.01, 0.5), (0.05, 0.0)]),
+        Some(Sustain::Point(1)),
+    )
+    .unwrap();
+    let own = Envelope::new(
+        linear(&[(0.0, 1.0), (0.02, 0.2), (0.04, 0.6)]),
+        Some(Sustain::Point(2)),
+    )
+    .unwrap();
+    let bands = vec![
+        band(FilterMode::HighPass, 7_000.0, 1.0),
+        band(FilterMode::BandPass, 2_000.0, 0.5),
+        band(FilterMode::LowPass, 300.0, 0.25),
+        NoiseBand {
+            level: Some(own),
+            ..band(FilterMode::BandPass, 4_000.0, 4.0)
+        },
+    ];
+    sound.noise = Some(NoiseLayer::new(level, bands).unwrap());
+    let mut inst = Instrument::new("Moving", sound);
+    inst.filter = Some(ToneFilter {
+        mode: FilterMode::LowPass,
+        cutoff_hz: 1_000.0,
+        resonance: 0.5,
+        key_track: 1.0,
+        velocity_octaves: 2.0,
+        envelope: Some((
+            Envelope::new(
+                linear(&[(0.0, 1.0), (0.1, 0.3), (0.2, 0.0)]),
+                Some(Sustain::Point(1)),
+            )
+            .unwrap(),
+            3.0,
+        )),
+    });
+    inst.voice = VoiceSettings {
+        unison: 3,
+        detune_cents: 15.0,
+        spread: 0.8,
+        key_pan: 0.7,
+        velocity_curve: 2.0,
+        variation: 0.5,
+        ..VoiceSettings::default()
+    };
+    inst
+}
+
+/// `count` partials stretched like a piano string's, each quieter and shorter than the
+/// last, under a level envelope that releases with the note.
+fn partials(count: usize) -> Partials {
+    let level = Envelope::new(
+        Curve::new(
+            vec![
+                Point::new(0.0, 1.0),
+                Point::new(0.1, 0.8),
+                Point::new(0.2, 0.0),
+            ],
+            vec![Interp::Linear; 2],
+        )
+        .unwrap(),
+        Some(Sustain::Point(1)),
+    )
+    .unwrap();
+    let partials = (1..=count)
+        .map(|n| {
+            let n = n as f32;
+            Partial {
+                ratio: n * (1.0 + 0.0004 * n * n).sqrt(),
+                gain: 1.0 / n,
+                attack: 0.002 * n,
+                decay: 2.0 / n,
+                knee: Some(12.0),
+                decay2: Some(4.0 / n),
+                // Every other partial beats, so the beats' path runs too.
+                beat: (n as usize).is_multiple_of(2).then_some(Beat {
+                    hz: 1.5,
+                    depth: 0.5,
+                    decay: 3.0 / n,
+                    phase: 90.0,
+                }),
+            }
+        })
+        .collect();
+    Partials::new(level, partials).unwrap()
+}
+
+/// Two velocity layers over every key, crossfading between 0.4 and 0.6, in two choke
+/// groups: the moving sound with every partial it can have softly, a saw with a few
+/// partials, its own keyframe level, a boost and fine tables loudly. Each note chokes the
+/// notes before it.
+fn crossfading_instrument() -> Instrument {
+    let mut soft = moving_instrument().zones()[0].clone();
+    soft.sound.partials = Some(partials(MAX_PARTIALS));
+    let mut loud = Sound::init();
+    *loud.wave_mut(0).unwrap() = Curve::saw().into();
+    loud.partials = Some(partials(5));
+    loud.tone_level = Some(partials(1).level);
+    loud.boost = 1.5;
+    loud.fine_tables = true;
+    let zones = vec![
+        Zone {
+            velocities: (0.0, 0.6),
+            choke: Some(1),
+            ..soft
+        },
+        Zone {
+            velocities: (0.4, 1.0),
+            choke: Some(2),
+            ..Zone::everywhere(loud)
+        },
+    ];
+    Instrument::from_zones("Crossfading", zones).unwrap()
+}
+
+/// A track's strip, and the returns' and master's settings, with every effect on: a
+/// resonant EQ, compressors working hard, both sends up and the limiter's ceiling low.
+/// `shift` moves each setting, for a second set to change to.
+fn effects_on(project: &mut Project, shift: f32) -> (Strip, [Command; 3]) {
+    let rate = 48_000.0;
+    let mut eq = EqParams {
+        low_cut: LowCut {
+            on: true,
+            freq_hz: 60.0 + 20.0 * shift,
+        },
+        peak: Peak {
+            freq_hz: 900.0,
+            gain_db: 9.0 - 12.0 * shift,
+            q: 2.0,
+        },
+        ..EqParams::default()
+    };
+    eq.high_shelf.gain_db = -6.0;
+    let compressor = CompressorSettings {
+        on: true,
+        params: CompressorParams {
+            threshold_db: -30.0 + 6.0 * shift,
+            makeup_db: 6.0,
+            ..CompressorParams::default()
+        },
+    };
+    let mut track = Track::new("Effects", Instrument::init());
+    (track.eq, track.compressor) = (eq, compressor);
+    track.sends_db = [-3.0 * shift, -6.0 + 3.0 * shift];
+    let mut returns = Returns::default();
+    returns.reverb.params.size = 0.3 + 0.5 * shift;
+    returns.delay.params.time = DelayTime::Note(0.125 + 0.0625 * shift);
+    returns.delay.params.ping_pong = shift > 0.5;
+    returns.delay.level_db = -3.0 * shift;
+    assert!(project.set_returns(returns));
+    let master = MasterBus {
+        eq,
+        compressor,
+        limiter: LimiterParams {
+            ceiling_db: -6.0 - 3.0 * shift,
+        },
+    };
+    assert!(project.set_master_bus(master));
+    assert!(project.set_tempo(0, 100.0 + 20.0 * f64::from(shift)));
+    let [reverb, delay] = project.return_params(rate);
+    let commands = [
+        Command::SetReturn {
+            bus: 0,
+            params: reverb,
+        },
+        Command::SetReturn {
+            bus: 1,
+            params: delay,
+        },
+        Command::SetMaster {
+            params: project.master_params(rate),
+        },
+    ];
+    (track.strip(false, rate), commands)
+}
+
+#[test]
+fn applying_commands_and_rendering_do_not_allocate() {
+    let (mut engine, mut tx, mut rx) = Engine::with_queues(48_000.0, Arc::default());
+    let saw = Arc::new(BakedInstrument::from_wave(
+        Baker::new().bake_curve(&Curve::saw()),
+    ));
+    let moving = Arc::new(InstrumentBaker::new().bake(&moving_instrument()));
+    // A preview of the moving instrument played legato with a quicker attack: a phrase of
+    // overlapping notes joining one voice, then another in its place.
+    let mut legato = moving_instrument();
+    legato.voice.legato = true;
+    legato.voice.attack = 0.01;
+    tx.push(Command::SetInstrument {
+        slot: PREVIEW_SLOT,
+        inst: Arc::new(InstrumentBaker::new().bake(&legato)),
+    })
+    .unwrap();
+    let phrase = |key: u8| -> Arc<[Event]> {
+        (0..8)
+            .map(|i| Event {
+                at: 100 * i,
+                hold: 250,
+                key: key + i as u8,
+                vel: 0.8,
+            })
+            .collect()
+    };
+    let (first_phrase, second_phrase) = (phrase(60), phrase(48));
+    tx.push(Command::SetInstrument { slot: 0, inst: saw })
+        .unwrap();
+    tx.push(Command::SetInstrument {
+        slot: 0,
+        inst: moving,
+    })
+    .unwrap();
+    // Track 1 crossfades two zones, legato with a quicker attack; the MIDI keyboard below
+    // plays it at 0.5, and the computer keyboard joins zones and goes back.
+    let mut crossfading = crossfading_instrument();
+    crossfading.voice.legato = true;
+    crossfading.voice.attack = 0.01;
+    let crossfading = Arc::new(InstrumentBaker::new().bake(&crossfading));
+    tx.push(Command::SetInstrument {
+        slot: 1,
+        inst: crossfading,
+    })
+    .unwrap();
+    tx.push(Command::NoteOn {
+        slot: 1,
+        key: 64,
+        vel: 0.5,
+    })
+    .unwrap();
+    let mut project = Project::default();
+    let (strip, commands) = effects_on(&mut project, 0.0);
+    tx.push(Command::SetStrip { track: 0, strip }).unwrap();
+    tx.push(Command::SetStrip { track: 1, strip }).unwrap();
+    for command in commands {
+        tx.push(command).unwrap();
+    }
+    let (changed_strip, changed) = effects_on(&mut project, 1.0);
+    // 20 notes on 16 voices: four steals.
+    for key in 40..60 {
+        tx.push(Command::NoteOn {
+            slot: 0,
+            key,
+            vel: 0.8,
+        })
+        .unwrap();
+    }
+    tx.push(Command::NoteOff { key: 50 }).unwrap();
+    // A song of 40 overlapping notes on 32 voices (steals again), looping every 1000
+    // samples or so, through a tempo change, which times the delay again, its gain and pan
+    // automated across the change, and with a time signature change, which the metronome
+    // looks up.
+    let mut project = Project::default();
+    let track = project.track_mut(0).unwrap();
+    for i in 0..40 {
+        track.add_note(Note::new(i, 40, 50 + i as u8)).unwrap();
+    }
+    assert!(project.set_loop_range(Some((0, 40))));
+    assert!(project.set_tempo(20, 90.0));
+    for (tick, db, pan) in [(5, -12.0, -1.0), (30, 0.0, 0.5), (35, -6.0, 1.0)] {
+        assert!(project.set_point(0, Param::Gain, tick, db));
+        assert!(project.set_point(0, Param::Pan, tick, pan));
+    }
+    let three_four = TimeSignature { beats: 3, unit: 4 };
+    assert!(project.set_time_signature(BAR, three_four));
+    tx.push(Command::SetSong(Arc::new(project.compile(48_000.0))))
+        .unwrap();
+    tx.push(Command::SetLoop(project.loop_samples(48_000.0)))
+        .unwrap();
+    tx.push(Command::Play).unwrap();
+    let swapped = Arc::new(project.compile(48_000.0));
+    let without_track = Arc::new(project.compile(48_000.0));
+    let moved = Arc::new(project.compile(48_000.0));
+    // Not a whole number of blocks.
+    let mut out = vec![0.0_f32; 2 * 1000];
+    let mut midi = engine.midi_queue();
+    let mut played = engine.played_queue();
+
+    assert_no_alloc(|| {
+        // Recording with the metronome, while a MIDI keyboard on track 1 plays notes, one
+        // held by the pedal, and the lift; each note joins the one before. The computer
+        // keyboard's note on track 1 is joined by a louder one, which is let go.
+        tx.push(Command::Metronome(true)).unwrap();
+        tx.push(Command::Record { count_in: false }).unwrap();
+        tx.push(Command::MidiTarget(1)).unwrap();
+        tx.push(Command::NoteOn {
+            slot: 1,
+            key: 76,
+            vel: 1.0,
+        })
+        .unwrap();
+        tx.push(Command::NoteOff { key: 76 }).unwrap();
+        let events = [
+            MidiEvent::Pedal(true),
+            MidiEvent::NoteOn { key: 70, vel: 0.5 },
+            MidiEvent::NoteOff { key: 70 },
+            MidiEvent::NoteOn { key: 72, vel: 1.0 },
+            MidiEvent::Pedal(false),
+        ];
+        for event in events {
+            midi.push(event).unwrap();
+        }
+        engine.process(&mut out);
+        // A preview plays over it, gives way to another, and stops.
+        tx.push(Command::Preview(Some(first_phrase))).unwrap();
+        engine.process(&mut out);
+        tx.push(Command::Preview(Some(second_phrase))).unwrap();
+        engine.process(&mut out);
+        tx.push(Command::Preview(None)).unwrap();
+        engine.process(&mut out);
+        // Gains, sends and every effect gliding and fading to new settings.
+        tx.push(Command::SetStrip {
+            track: 0,
+            strip: changed_strip,
+        })
+        .unwrap();
+        for command in changed {
+            tx.push(command).unwrap();
+        }
+        tx.push(Command::SetSong(swapped)).unwrap();
+        tx.push(Command::Seek(100)).unwrap();
+        engine.process(&mut out);
+        tx.push(Command::MoveTrack {
+            from: 0,
+            to: 3,
+            song: moved,
+        })
+        .unwrap();
+        engine.process(&mut out);
+        tx.push(Command::RemoveTrack {
+            track: 0,
+            song: without_track,
+        })
+        .unwrap();
+        engine.process(&mut out);
+        tx.push(Command::Stop).unwrap();
+        engine.process(&mut out);
+        // The effects' tails ring on.
+        engine.process(&mut out);
+        // A count-in's clicks.
+        tx.push(Command::Record { count_in: true }).unwrap();
+        engine.process(&mut out);
+        tx.push(Command::Stop).unwrap();
+        engine.process(&mut out);
+    });
+
+    assert!(played.pop().is_ok(), "notes were recorded");
+
+    let retired: Vec<Retired> = std::iter::from_fn(|| rx.pop().ok()).collect();
+    assert!(matches!(retired[0], Retired::Instrument(_)));
+    let phrases = retired.iter().filter(|r| matches!(r, Retired::Phrase(_)));
+    assert_eq!(phrases.count(), 2, "both phrases came back");
+    assert!(retired.iter().any(|r| matches!(r, Retired::Song(_))));
+    assert!(out.iter().any(|&s| s != 0.0));
+}
+
+#[test]
+fn effects_do_not_allocate_as_they_process_or_change() {
+    let sr = 48_000.0;
+    let eq_params = |gain_db| EqParams {
+        low_cut: LowCut {
+            on: true,
+            freq_hz: 50.0,
+        },
+        peak: Peak {
+            freq_hz: 900.0,
+            gain_db,
+            q: 2.0,
+        },
+        ..EqParams::default()
+    };
+    let compressor_params = |threshold_db| CompressorParams {
+        threshold_db,
+        ratio: 3.0,
+        knee_db: 6.0,
+        attack_ms: 5.0,
+        release_ms: 60.0,
+        makeup_db: 2.0,
+    };
+    let reverb_params = |size| ReverbParams {
+        size,
+        decay_s: 2.0,
+        damping: 0.5,
+        pre_delay_ms: 20.0,
+        width: 1.0,
+    };
+    let delay_params = |time, ping_pong| DelayParams {
+        time,
+        feedback: 0.6,
+        high_cut_hz: 4_000.0,
+        ping_pong,
+    };
+    // The coefficients come from the UI thread; the processors are built with the engine.
+    let eq_later = EqCoefficients::new(eq_params(-6.0), sr);
+    let compressor_later = CompressorCoefficients::new(compressor_params(-30.0), sr);
+    let reverb_later = ReverbCoefficients::new(reverb_params(1.0), sr);
+    let delay_later = DelayCoefficients::new(delay_params(DelayTime::Note(0.25), true), 100.0, sr);
+    let limiter_later = LimiterCoefficients::new(LimiterParams { ceiling_db: -3.0 }, sr);
+    let mut eq = Eq::new(sr, EqCoefficients::new(eq_params(6.0), sr));
+    let mut compressor = Compressor::new(
+        sr,
+        CompressorCoefficients::new(compressor_params(-12.0), sr),
+    );
+    let mut reverb = Reverb::new(sr, ReverbCoefficients::new(reverb_params(0.2), sr));
+    let mut delay = Delay::new(
+        sr,
+        DelayCoefficients::new(delay_params(DelayTime::Ms(120.0), false), 100.0, sr),
+    );
+    let mut limiter = Limiter::new(sr, LimiterCoefficients::new(LimiterParams::default(), sr));
+    let input_l: Vec<f32> = (0..1_000)
+        .map(|i| ((i * 37) % 101) as f32 / 25.0 - 2.0)
+        .collect();
+    let input_r: Vec<f32> = input_l.iter().rev().copied().collect();
+    let (mut left, mut right) = (input_l.clone(), input_r.clone());
+    let mut reduction = 0.0;
+
+    assert_no_alloc(|| {
+        // Each effect gets the same loud block, as a track's or return's bus would.
+        let mut run = |process: &mut dyn FnMut(&mut [f32], &mut [f32])| {
+            left.copy_from_slice(&input_l);
+            right.copy_from_slice(&input_r);
+            process(&mut left, &mut right);
+        };
+        for block in 0..8 {
+            if block == 2 {
+                eq.set(eq_later);
+                compressor.set(compressor_later);
+                reverb.set(reverb_later);
+                delay.set(delay_later);
+                limiter.set(limiter_later);
+            }
+            run(&mut |l, r| eq.process(l, r));
+            run(&mut |l, r| compressor.process(l, r));
+            run(&mut |l, r| reverb.process(l, r));
+            run(&mut |l, r| delay.process(l, r));
+            run(&mut |l, r| limiter.process(l, r));
+        }
+        reduction = compressor.gain_reduction_db() + limiter.gain_reduction_db();
+        eq.reset();
+        compressor.reset();
+        reverb.reset();
+        delay.reset();
+        limiter.reset();
+    });
+
+    assert!(
+        reduction > 0.0,
+        "the compressor and limiter turned the blocks down"
+    );
+}

@@ -1,0 +1,18 @@
+{
+  "name": "Grand piano",
+  "category": "Keys",
+  "sources": [
+    { "files": "vcsl/Chordophones/Zithers/Grand Piano, Steinway B/NoSus/JHPiano_NoSus_Close_{key}_{layer}_rr1.wav" }
+  ],
+  "layers": [
+    { "name": "pp", "aliases": ["vl2"], "velocities": [0.0, 0.45], "velocity": 0.25 },
+    { "name": "mf", "aliases": ["vl3"], "velocities": [0.3, 0.8], "velocity": 0.55 },
+    { "name": "ff", "aliases": ["vl4"], "velocities": [0.65, 1.0], "velocity": 0.9 }
+  ],
+  "zone_spacing": 2,
+  "high_pass": true,
+  "hold": "ring",
+  "keyframes": 4,
+  "partials": 32,
+  "voice": { "unison": 2, "detune_cents": 1.5, "spread": 0.2, "key_pan": 0.5 }
+}

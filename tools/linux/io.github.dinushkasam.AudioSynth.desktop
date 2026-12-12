@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=TinkerTone
+Comment=Make songs with synthesized instruments
+Exec=tinkertone
+Terminal=false
+Categories=AudioVideo;Audio;Music;

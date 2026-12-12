@@ -1,0 +1,34 @@
+# cargo-about's settings for the release packages' THIRD-PARTY-LICENSES.md (README, Releases).
+# The licences a library may be used under, preferred first where it offers a choice. A
+# library under none of them fails the release, so a new licence gets looked at first.
+accepted = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "BSD-1-Clause",
+    "ISC",
+    "Zlib",
+    "BSL-1.0",
+    "Unicode-3.0",
+    "Unlicense",
+    "0BSD",
+    "MPL-2.0",
+    "OFL-1.1",
+    "Ubuntu-font-1.0",
+    # webpki-roots' list of Mozilla's trusted certificate authorities, for the update check.
+    "CDLA-Permissive-2.0",
+]
+# Only what is compiled into the app; our own crates aren't published.
+ignore-build-dependencies = true
+ignore-dev-dependencies = true
+private = { ignore = true }
+
+# vorbis_rs's crate carries no licence file; its repository's names the copyright holder.
+[vorbis_rs.clarify]
+license = "BSD-3-Clause"
+[[vorbis_rs.clarify.git]]
+path = "LICENSE"
+license = "BSD-3-Clause"
+checksum = "86c9ae504639a2a0e68f46f244a95daa9011b955aa0d02cf70f09c06d10e26e4"

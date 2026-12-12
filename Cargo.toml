@@ -1,0 +1,84 @@
+[workspace]
+resolver = "3"
+members = ["crates/synth-core", "crates/synth-app", "crates/synth-analysis", "crates/lame"]
+
+[workspace.package]
+version = "0.2.1-beta"
+edition = "2024"
+rust-version = "1.95"
+publish = false
+license = "GPL-3.0-or-later"
+
+# Versions shared by the crates; a dependency is listed here once a crate uses it.
+[workspace.dependencies]
+synth-core = { path = "crates/synth-core" }
+lame = { path = "crates/lame" }
+assert_no_alloc = "1.1"
+cpal = "0.18"
+egui_kittest = "0.37"
+eframe = { version = "0.37", features = ["persistence"] }
+# The dockable main area (MVP design §2.1); `serde` keeps its layout between sessions.
+egui_dock = { version = "0.22", features = ["serde"] }
+# Material Symbols as an icon font (MVP design §2.2).
+egui_material_icons = "0.9"
+# FLAC export (beta design §4.1), pure Rust; without `rayon`, so it encodes on the export's thread.
+flac-codec = "1.3"
+# Gzips song and instrument files (design §10), with its pure Rust backend.
+flate2 = "1.1"
+hound = "3.5"
+# Loads LAME, the MP3 encoder, from beside the app (beta design §4.1).
+libloading = "0.8"
+# Saving the headless mockup renders as PNG files.
+image = { version = "0.25", default-features = false, features = ["png"] }
+# MIDI keyboards, through ALSA (MVP design §4.5).
+midir = "0.11"
+# MIDI files (MVP design §4.5), without the `parallel` feature's thread pool.
+midly = { version = "0.5", default-features = false, features = ["std"] }
+# Locks without poisoning, shared by the MIDI devices' threads.
+parking_lot = "0.12"
+proptest = "1.12"
+realfft = "3.5"
+rfd = "0.18"
+rtrb = "0.4"
+# TLS for `ureq`, with ring's crypto rather than the default aws-lc-rs, a much larger C
+# library to build.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+# Compares the app's version with the newest release's (beta design §5.3).
+semver = "1"
+# `rc`: tracks share their instrument and notes until changed (MVP design §3.3).
+serde = { version = "1", features = ["derive", "rc"] }
+# Exact float parsing, so a saved project opens equal (design §10).
+serde_json = { version = "1", features = ["float_roundtrip"] }
+# Reads the recordings that instruments are measured from (MVP design §5.2).
+symphonia = { version = "0.6", default-features = false, features = ["aiff", "flac", "pcm", "wav"] }
+# Blocking HTTP for the update check (beta design §5.3), over rustls with the Mozilla roots
+# built in.
+ureq = { version = "3.6", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
+# OGG Vorbis export (beta design §4.1). Without the default features the Ogg stream serial is
+# ours, not random, so an export is byte-identical twice.
+vorbis_rs = { version = "0.5", default-features = false }
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+
+# Audio has to run in real time even in debug builds: optimise our code a little
+# and dependencies fully, keeping debug assertions (and the allocation checks) on.
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3
+
+# Release builds keep line tables for our own crates, so a crash report's backtrace names
+# their files and lines (beta design §5.2); the libraries' frames keep their names. Line tables
+# for every library would make the Linux app 239 MB rather than 75. macOS keeps them in a
+# dSYM and Windows in a PDB, which the release packages carry beside the app (README,
+# Releases).
+[profile.release]
+debug = "line-tables-only"
+
+[profile.release.package."*"]
+debug = false

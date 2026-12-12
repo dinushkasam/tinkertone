@@ -1,0 +1,36 @@
+{
+  "roles": {
+    "Violin": ["melody"],
+    "Flute": ["melody"],
+    "Organ": ["melody"],
+    "Continuo": ["harmony"],
+    "Ground bass": ["bass"]
+  },
+  "sections": [
+    {
+      "name": "Ground bass",
+      "bars": ["- - - -", "- - - -"],
+      "about": "The bass plays eight notes, one a beat: D A B F# G D G A. This is a ground bass, a bass line that repeats all through the piece, nine times here. A chord needs three or more different notes at once, so there are none yet."
+    },
+    {
+      "name": "The canon",
+      "bars": ["D A Bm F#m", "G D G A", "D A Bm F#m", "G D G A"],
+      "about": "From bar 3 the piano, called the continuo here, builds a chord on every bass note, so the chords change each beat: D, A, Bm, F#m, G, D, G, A (m means minor). The violin starts the tune. At bar 5 the flute plays the same tune from its start, two bars behind. A piece where voices play one tune, each starting later, is a canon, like a round you sing."
+    },
+    {
+      "name": "Three voices",
+      "bars": ["D A(G) Bm F#m(E)", "G D G A(G)", "D A(G) Bm F#m(E)", "G D G A(D,G)", "D(E) A(G) Bm(C#) F#m(E)", "G(A) D G A(D,G)"],
+      "about": "At bar 7 the organ joins with the tune, two bars behind the flute. The violin, still leading, moves to quick notes, two to a beat; the flute takes them up at bar 9 and the organ at bar 11. The chords under them never change."
+    },
+    {
+      "name": "Long notes",
+      "bars": ["D(E) A Bm(C#) F#m", "G(A) D G A(D)", "D(E) A Bm(C#) F#m", "G(A) D G A", "D A Bm F#m", "G D G A"],
+      "about": "Each voice in turn holds long notes for two bars while the others keep moving: the violin at bar 13, the flute at bar 15, the organ at bar 17. The ground bass keeps going round underneath."
+    },
+    {
+      "name": "Ending",
+      "bars": ["D"],
+      "about": "Everyone holds one D major chord, the home chord of the piece's key, D major."
+    }
+  ]
+}

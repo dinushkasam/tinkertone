@@ -1,0 +1,38 @@
+{
+  "roles": {
+    "Flute": ["melody"],
+    "Fiddle": ["melody"],
+    "Drone": ["harmony"],
+    "Bass": ["bass"],
+    "Frame drum": ["rhythm"],
+    "Tambourine": ["rhythm"],
+    "Tabor": ["rhythm"]
+  },
+  "sections": [
+    {
+      "name": "Intro",
+      "bars": ["-", "-", "-", "-"],
+      "about": "A drone, the organ holding D and A, sounds under the whole song. The frame drum beats on 1 and 3, with a quick extra beat just before the next bar. From bar 3 the bass rocks between D and A, and the tambourine plays three notes to every beat. A chord needs three or more different notes, so D and A alone make none."
+    },
+    {
+      "name": "First tune",
+      "bars": ["Dm(C,E)", "C(D,A)", "Dm(E)", "G(A)", "Dm(E,G)", "C(D,F,A)", "Am(D) G(A)", "-"],
+      "about": "The flute plays the tune, in long-short pairs that give it a lilt. Its chords are Dm, C, Dm, G (m means minor), and bar 11 holds two, Am then G. The key is D Dorian: D minor with a B instead of a Bb, the bright-sad sound of many folk tunes. Bar 12 comes home to the open D and A."
+    },
+    {
+      "name": "Second tune",
+      "bars": ["F(D,E)", "C(D,A)", "G(F,A)", "Dm", "F(D,E)", "C(D,A)", "G(E,F,A)", "C(D,A)"],
+      "about": "The fiddle, a violin played in folk style, takes over with a second tune over new chords: F, C, G, Dm, then F, C, G, C. The tabor, a small drum, now plays on beats 2 and 4. From bar 17 the flute comes back with long held notes above the fiddle: a countermelody, a line of its own that moves against the fiddle's. A tabor roll at the end of bar 20 leads back to the first tune."
+    },
+    {
+      "name": "Together",
+      "bars": ["Dm(C,E,B)", "C(D,A,B)", "Dm(C,E,B)", "G(E,A)", "Dm(C,E,G,B)", "C(D,F,A)", "Am(D) G(E,A)", "Dm"],
+      "about": "Flute and fiddle play the first tune together over its chords, the fiddle a little lower in harmony: different notes that fit the same chords."
+    },
+    {
+      "name": "Ending",
+      "bars": ["-"],
+      "about": "Everything stops on D and A, the open sound the song began with."
+    }
+  ]
+}

@@ -1,0 +1,1760 @@
+//! The Mixer (MVP design §2.10): a strip per track, the Reverb and Delay returns, and the
+//! master, as in the approved mockup. Every control edits the project, so each change is
+//! one undo step and the app sends it to the engine; the meters show what the engine
+//! measured in its last buffer.
+
+use eframe::egui::Popup;
+use eframe::egui::{
+    self, Align2, Color32, ComboBox, CornerRadius, DragValue, FontId, Grid, Id, Mesh, Painter,
+    PopupCloseBehavior, Pos2, Rect, Response, RichText, Role, Sense, Shape, Slider, Stroke,
+    StrokeKind, Ui, UiBuilder, WidgetInfo, pos2, text::LayoutJob, vec2,
+};
+use egui_material_icons::icons::ICON_POWER_SETTINGS_NEW;
+use synth_core::automation::Param;
+use synth_core::effects::{
+    CompressorParams, DelayParams, DelayTime, EqCoefficients, EqParams, ReverbParams,
+};
+use synth_core::engine::{MAX_TRACKS, RETURNS, Shared};
+use synth_core::mix::{
+    ATTACK_MS_RANGE, CEILING_DB_RANGE, CompressorSettings, DECAY_S_RANGE, DELAY_MS_RANGE,
+    DELAY_NOTE_RANGE, EQ_GAIN_DB_RANGE, FEEDBACK_RANGE, FREQ_HZ_RANGE, KNEE_DB_RANGE,
+    LOW_CUT_HZ_RANGE, MAKEUP_DB_RANGE, PEAK_Q_RANGE, PRE_DELAY_MS_RANGE, RATIO_RANGE,
+    RELEASE_MS_RANGE, RETURN_DB_RANGE, SEND_DB_RANGE, SEND_OFF_DB, THRESHOLD_DB_RANGE,
+};
+use synth_core::song::{GAIN_DB_RANGE, PAN_RANGE, Project, Track};
+
+use crate::actions::{self, Action, INSTRUMENT_DIALOG_OPEN};
+use crate::library;
+use crate::theme::{self, Palette};
+use crate::tours::{self, Spot};
+use crate::tracks::{name_stand_in, pan_label};
+use crate::widgets::knob::{self, Knob, Readout, Travel};
+use crate::widgets::meter::{FLOOR_DB, Meter};
+
+/// Why an automated track's fader or pan can't be moved, in its tooltip.
+pub const GAIN_AUTOMATED: &str =
+    "It follows the track's volume automation in Arrange. Clear it there to set it here.";
+pub const PAN_AUTOMATED: &str =
+    "It follows the track's pan automation in Arrange. Clear it there to set it here.";
+
+/// Heights of a strip's sections, top to bottom, px. The fader takes the rest.
+const HEADER: f32 = 52.0;
+const EQ: f32 = 80.0;
+const COMP: f32 = 56.0;
+const SENDS: f32 = 80.0;
+const PAN: f32 = 80.0;
+/// The least the fader section gets; a shorter pane scrolls.
+const FADER_MIN: f32 = 200.0;
+/// Space around the strips, inside the tab's own margin, px.
+const PAD: f32 = 4.0;
+/// Gaps between strips in a group, and between the tracks, the returns and the master.
+const STRIP_GAP: f32 = 8.0;
+const GROUP_GAP: f32 = 20.0;
+/// How much wider the master strip is than the others, px.
+const MASTER_EXTRA: f32 = 24.0;
+/// The narrowest and the widest a strip gets; with more tracks than fit, the pane
+/// scrolls. The narrowest keeps a strip's two knobs' labels and readouts apart.
+const MIN_WIDTH: f32 = 124.0;
+const MAX_WIDTH: f32 = 148.0;
+/// Inner padding of a strip, px.
+const INSET: f32 = 8.0;
+/// The ticks of the fader's scale, dB.
+const SCALE: [f32; 9] = [12.0, 6.0, 0.0, -6.0, -12.0, -24.0, -36.0, -48.0, -60.0];
+/// A compressor's gain-reduction bar is full at this many dB.
+const GR_FULL_DB: f32 = 12.0;
+/// How fast a gain-reduction readout falls back, in dB per second.
+const GR_FALL_DB_PER_S: f32 = 24.0;
+/// The response curves span 20 Hz to 20 kHz, ±15 dB, drawn at this rate.
+const CURVE_RATE: f32 = 48_000.0;
+const CURVE_DB: f32 = 15.0;
+/// The reverb's size, damping and width run from 0 to 1.
+const UNIT: std::ops::RangeInclusive<f32> = 0.0..=1.0;
+
+/// What the engine measured in its last buffer, for the meters.
+#[derive(Clone, Debug, Default)]
+pub struct Levels {
+    /// Each track's left and right peaks, and its compressor's gain reduction in dB.
+    tracks: [[f32; 2]; MAX_TRACKS],
+    track_reductions: [f32; MAX_TRACKS],
+    returns: [[f32; 2]; RETURNS],
+    master: [f32; 2],
+    master_reduction: f32,
+    limiter_reduction: f32,
+}
+
+impl Levels {
+    pub fn read(shared: &Shared) -> Self {
+        Self {
+            tracks: std::array::from_fn(|i| shared.track_peaks(i)),
+            track_reductions: std::array::from_fn(|i| shared.track_gain_reduction_db(i)),
+            returns: std::array::from_fn(|i| shared.return_peaks(i)),
+            master: shared.master_peaks(),
+            master_reduction: shared.master_gain_reduction_db(),
+            limiter_reduction: shared.limiter_gain_reduction_db(),
+        }
+    }
+}
+
+/// A gain reduction as a readout shows it, in dB (0 or more): it follows a deeper
+/// reduction at once and falls back at [`GR_FALL_DB_PER_S`].
+#[derive(Clone, Copy, Debug, Default)]
+struct Reduction {
+    db: f32,
+}
+
+impl Reduction {
+    fn update(&mut self, db: f32, dt: f32) {
+        self.db = db.max(self.db - GR_FALL_DB_PER_S * dt).max(0.0);
+    }
+}
+
+/// A strip's meters: its level, a side each, and its compressor's gain reduction.
+#[derive(Default)]
+struct StripMeters {
+    sides: [Meter; 2],
+    reduction: Reduction,
+}
+
+impl StripMeters {
+    fn update(&mut self, peaks: [f32; 2], reduction: f32, dt: f32) {
+        for (meter, peak) in self.sides.iter_mut().zip(peaks) {
+            meter.update(peak, dt);
+        }
+        self.reduction.update(reduction, dt);
+    }
+
+    fn level_db(&self) -> f32 {
+        self.sides[0].level_db().max(self.sides[1].level_db())
+    }
+
+    fn clipped(&self) -> bool {
+        self.sides.iter().any(Meter::clipped)
+    }
+
+    fn is_moving(&self) -> bool {
+        self.sides.iter().any(Meter::is_moving) || self.reduction.db > 0.0
+    }
+}
+
+/// The Mixer's own state: its meters.
+#[derive(Default)]
+pub struct Mixer {
+    tracks: [StripMeters; MAX_TRACKS],
+    returns: [StripMeters; RETURNS],
+    master: StripMeters,
+    limiter: Reduction,
+}
+
+/// What the Mixer changed this frame, for the app to send to the engine.
+#[derive(Debug, Default, PartialEq)]
+pub struct MixerOutput {
+    /// A track's gain, pan, mute, solo, sends, EQ or compressor.
+    pub mix: bool,
+    /// The reverb's or the delay's settings or level.
+    pub returns: bool,
+    /// The master's EQ, compressor, gain or limiter.
+    pub master: bool,
+    /// Another track was selected.
+    pub selected: bool,
+}
+
+/// Where the strips go: their width, and the size of everything they cover.
+struct Geometry {
+    width: f32,
+    size: egui::Vec2,
+}
+
+impl Geometry {
+    /// Strips for `tracks` tracks in a pane `available` big: as wide as fit, within
+    /// [`MIN_WIDTH`] and [`MAX_WIDTH`], and as tall as the pane, but at least tall enough
+    /// for every section.
+    fn new(available: egui::Vec2, tracks: usize) -> Self {
+        let strips = tracks + 2;
+        let gaps = tracks as f32 * STRIP_GAP + 2.0 * GROUP_GAP;
+        let room = available.x - 2.0 * PAD - gaps - MASTER_EXTRA;
+        let width = (room / (strips + 1) as f32)
+            .clamp(MIN_WIDTH, MAX_WIDTH)
+            .floor();
+        let needed = (strips + 1) as f32 * width + gaps + MASTER_EXTRA + 2.0 * PAD;
+        let height = HEADER + EQ + COMP + SENDS + PAN + FADER_MIN + 2.0 * PAD;
+        Self {
+            width,
+            size: vec2(available.x.max(needed), available.y.max(height)),
+        }
+    }
+}
+
+impl Mixer {
+    /// Whether a meter or a gain-reduction readout is still falling, so the Mixer needs
+    /// drawing again.
+    pub fn meters_moving(&self) -> bool {
+        (self.tracks.iter())
+            .chain(&self.returns)
+            .chain([&self.master])
+            .any(StripMeters::is_moving)
+            || self.limiter.db > 0.0
+    }
+
+    /// Track `from` went to place `to`: its meters go with it.
+    pub fn track_moved(&mut self, from: usize, to: usize) {
+        if from < to {
+            self.tracks[from..=to].rotate_left(1);
+        } else {
+            self.tracks[to..=from].rotate_right(1);
+        }
+    }
+
+    /// Track `track` is gone: the meters after it move up.
+    pub fn track_removed(&mut self, track: usize) {
+        self.tracks[track..].rotate_left(1);
+        self.tracks[MAX_TRACKS - 1] = StripMeters::default();
+    }
+
+    /// Shows the strips of `project`, `selected` the selected track's raised, with the
+    /// meters at `levels`; `dt` is the time since the last frame, and `bpm` the tempo at
+    /// the playhead, at which the delay's time switches between a note value and ms. An
+    /// automated gain or pan shows its line's value at `playhead` (a tick), locked.
+    /// While `locked` (an instrument file dialog is open for the selected track),
+    /// selecting another strip waits; the mix stays live.
+    #[expect(clippy::too_many_arguments)]
+    pub fn show(
+        &mut self,
+        ui: &mut Ui,
+        project: &mut Project,
+        selected: &mut usize,
+        levels: &Levels,
+        dt: f32,
+        bpm: f64,
+        playhead: f64,
+        locked: bool,
+    ) -> MixerOutput {
+        let count = project.tracks().len();
+        for (i, meters) in self.tracks.iter_mut().enumerate() {
+            if i < count {
+                meters.update(levels.tracks[i], levels.track_reductions[i], dt);
+            } else {
+                *meters = StripMeters::default();
+            }
+        }
+        for (meters, peaks) in self.returns.iter_mut().zip(levels.returns) {
+            meters.update(peaks, 0.0, dt);
+        }
+        (self.master).update(levels.master, levels.master_reduction, dt);
+        self.limiter.update(levels.limiter_reduction, dt);
+
+        let geometry = Geometry::new(ui.available_size(), count);
+        let (content, _) = ui.allocate_exact_size(geometry.size, Sense::hover());
+        let body = content.shrink(PAD);
+        let width = geometry.width;
+        let strip_at =
+            |x: f32, w: f32| Rect::from_min_max(pos2(x, body.top()), pos2(x + w, body.bottom()));
+        let base = ui.make_persistent_id("mixer");
+        let mut out = MixerOutput::default();
+
+        let mut x = body.left();
+        for (i, meters) in self.tracks.iter_mut().enumerate().take(count) {
+            let rect = strip_at(x, width);
+            let is_selected = *selected == i;
+            let track = project.track_mut(i).expect("an existing track");
+            let strip = TrackStrip {
+                id: base.with(("track", i)),
+                track,
+                place: i,
+                meters,
+                selected: is_selected,
+                locked,
+                playhead,
+            };
+            let (changed, clicked) = strip.show(ui, rect);
+            // The strip takes an instrument dragged from the Library.
+            library::drop_target(ui, rect, i);
+            out.mix |= changed;
+            if clicked && !is_selected {
+                *selected = i;
+                out.selected = true;
+            }
+            x += width + STRIP_GAP;
+        }
+        x += GROUP_GAP - STRIP_GAP;
+        let mut returns = *project.returns();
+        let [reverb_meters, delay_meters] = &mut self.returns;
+        let reverb_id = base.with("reverb");
+        reverb_strip(
+            ui,
+            strip_at(x, width),
+            reverb_id,
+            &mut returns.reverb,
+            reverb_meters,
+        );
+        x += width + STRIP_GAP;
+        let delay_id = base.with("delay");
+        let delay_rect = strip_at(x, width);
+        delay_strip(
+            ui,
+            delay_rect,
+            delay_id,
+            &mut returns.delay,
+            bpm,
+            delay_meters,
+        );
+        if returns != *project.returns() && project.set_returns(returns) {
+            out.returns = true;
+        }
+
+        let master_width = width + MASTER_EXTRA;
+        let rect = strip_at(body.right() - master_width, master_width);
+        let mut bus = *project.master_bus();
+        let mut gain = project.master_gain_db();
+        let master = MasterStrip {
+            id: base.with("master"),
+            bus: &mut bus,
+            gain: &mut gain,
+            meters: &mut self.master,
+            limiter: self.limiter.db,
+        };
+        master.show(ui, rect);
+        if gain != project.master_gain_db() {
+            project.set_master_gain_db(gain);
+            out.master = true;
+        }
+        if bus != *project.master_bus() && project.set_master_bus(bus) {
+            out.master = true;
+        }
+        out
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// The strips
+
+/// A track's strip (MVP design §2.10): name and colour, EQ, compressor, sends, pan, M and
+/// S, and the fader beside its meter.
+struct TrackStrip<'a> {
+    id: Id,
+    track: &'a mut Track,
+    /// Its track's place, which names it while the track's name is blank.
+    place: usize,
+    meters: &'a mut StripMeters,
+    selected: bool,
+    /// Selecting it waits for an instrument file dialog.
+    locked: bool,
+    /// The playhead's tick, where an automated gain or pan shows its line's value.
+    playhead: f64,
+}
+
+impl TrackStrip<'_> {
+    /// Returns whether the mix changed, and whether the strip's header was clicked.
+    fn show(self, ui: &mut Ui, rect: Rect) -> (bool, bool) {
+        let p = theme::palette(ui.visuals());
+        let Self {
+            id,
+            track,
+            place,
+            meters,
+            selected,
+            locked,
+            playhead,
+        } = self;
+        let colour = theme::track_colour(track.colour);
+        card(ui.painter(), &p, rect, colour, selected);
+        let mut s = Sections::new(rect);
+        // A blank name shows its stand-in, muted, and names the strip's controls.
+        let stand_in = name_stand_in(&track.name, place);
+        let name = stand_in.clone().unwrap_or_else(|| track.name.clone());
+        let header_rect = s.next(HEADER);
+        // Waiting, it can't be clicked, and says why.
+        let mut header_ui = ui.new_child(UiBuilder::new().max_rect(header_rect));
+        if locked {
+            header_ui.disable();
+        }
+        let header = header_ui.interact(header_rect, id.with("header"), Sense::click());
+        header.widget_info(|| WidgetInfo::selected(Role::Button, true, selected, &name));
+        let dim = track.mute || stand_in.is_some();
+        paint_header(ui, &p, header_rect, &name, &track.instrument.name, dim);
+        let help = "Selects the track: Sound and the Piano roll show it, and the keyboard \
+                    plays it.";
+        let waiting = if locked {
+            Err(INSTRUMENT_DIALOG_OPEN)
+        } else {
+            Ok(())
+        };
+        let clicked = actions::describe(header, &name, help, waiting).clicked();
+
+        let mut changed = eq_section(ui, s.next(EQ), id.with("eq"), &name, &mut track.eq, colour);
+        changed |= compressor_section(
+            ui,
+            s.next(COMP),
+            id.with("compressor"),
+            &name,
+            &mut track.compressor,
+            meters.reduction.db,
+        );
+
+        let sends = s.next(SENDS);
+        separator(ui.painter(), &p, sends);
+        // The tours point at the first strip's controls.
+        let first = place == 0;
+        if first {
+            tours::spot(ui, Spot::Sends, sends);
+        }
+        let (left, right) = knob_columns(sends);
+        let y = sends.top() + 10.0 + knob::RADIUS;
+        for (i, (label, x, what, help)) in [
+            (
+                "Reverb",
+                left,
+                "reverb send",
+                "How much of the track goes to the reverb, after its fader; none at the \
+                 bottom.",
+            ),
+            (
+                "Delay",
+                right,
+                "delay send",
+                "How much of the track goes to the delay, after its fader; none at the \
+                 bottom.",
+            ),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let send = &mut track.sends_db[i];
+            let travel = Travel::linear(SEND_DB_RANGE, SEND_OFF_DB);
+            let name = format!("{name} {what}");
+            let knob = Knob::new(send, travel, label, send_text, help).name(&name);
+            changed |= knob.show(ui, pos2(x, y), id.with(what)).changed();
+        }
+
+        let pan = s.next(PAN);
+        separator(ui.painter(), &p, pan);
+        if first {
+            tours::spot(ui, Spot::Pan, pan);
+        }
+        let y = pan.top() + 10.0 + knob::RADIUS;
+        let travel = Travel::linear(PAN_RANGE, 0.0);
+        let pan_name = format!("{name} pan");
+        // While automated, the pan and the fader show the line's value at the playhead,
+        // locked.
+        let automated = |param| track.automation().line(param).value(playhead);
+        let (gain_line, pan_line) = (automated(Param::Gain), automated(Param::Pan));
+        let mut pan_value = pan_line.unwrap_or(track.pan);
+        let mut pan_ui = ui.new_child(UiBuilder::new().max_rect(pan));
+        if pan_line.is_some() {
+            pan_ui.disable();
+        }
+        let knob = Knob::new(
+            &mut pan_value,
+            travel,
+            "Pan",
+            pan_label,
+            "Where the track sits.",
+        )
+        .bipolar()
+        .name(&pan_name)
+        .why_disabled(PAN_AUTOMATED);
+        if knob
+            .show(&mut pan_ui, pos2(left, y), id.with("pan"))
+            .changed()
+            && pan_line.is_none()
+        {
+            track.pan = pan_value;
+            changed = true;
+        }
+        let chip = vec2(22.0, 22.0);
+        let mute = Rect::from_center_size(pos2(right - 13.0, y), chip);
+        let solo = Rect::from_center_size(pos2(right + 13.0, y), chip);
+        changed |= chip_toggle(
+            ui,
+            mute,
+            id,
+            &name,
+            Action::Mute,
+            "M",
+            &mut track.mute,
+            theme::WARNING,
+        );
+        changed |= chip_toggle(
+            ui,
+            solo,
+            id,
+            &name,
+            Action::Solo,
+            "S",
+            &mut track.solo,
+            p.accent,
+        );
+
+        let fader_rect = s.rest();
+        if first {
+            tours::spot(ui, Spot::Fader, fader_rect);
+        }
+        let mut gain = gain_line.unwrap_or(track.gain_db);
+        let fader = Fader {
+            id: id.with("fader"),
+            name: &name,
+            what: "gain",
+            help: "The track's volume, −60 to +12 dB.",
+            db: &mut gain,
+            range: GAIN_DB_RANGE,
+            meters,
+            limiter: None,
+            locked: gain_line.map(|_| GAIN_AUTOMATED),
+        };
+        if fader.show(ui, fader_rect) && gain_line.is_none() {
+            track.gain_db = gain;
+            changed = true;
+        }
+        (changed, clicked)
+    }
+}
+
+/// The Reverb return (MVP design §2.10): size, decay, damping, pre-delay and width, and
+/// its level.
+fn reverb_strip(
+    ui: &mut Ui,
+    rect: Rect,
+    id: Id,
+    bus: &mut synth_core::mix::ReturnBus<ReverbParams>,
+    meters: &mut StripMeters,
+) {
+    let p = theme::palette(ui.visuals());
+    card(ui.painter(), &p, rect, p.muted, false);
+    let mut s = Sections::new(rect);
+    paint_header(ui, &p, s.next(HEADER), "Reverb", "Return", false);
+    let rows = return_rows(&mut s);
+    separator(ui.painter(), &p, rows[0]);
+    let (left, right) = knob_columns(rows[0]);
+    let y = |row: Rect| row.top() + 14.0 + knob::RADIUS;
+    let defaults = ReverbParams::default();
+    let r = &mut bus.params;
+    let knobs: [(&mut f32, Travel, &str, Readout, &str, Pos2); 5] = [
+        (
+            &mut r.size,
+            Travel::linear(UNIT, defaults.size),
+            "Size",
+            percent,
+            "How big the room sounds.",
+            pos2(left, y(rows[0])),
+        ),
+        (
+            &mut r.decay_s,
+            Travel::log(DECAY_S_RANGE, defaults.decay_s),
+            "Decay",
+            seconds,
+            "How long the tail takes to die away by 60 dB.",
+            pos2(right, y(rows[0])),
+        ),
+        (
+            &mut r.damping,
+            Travel::linear(UNIT, defaults.damping),
+            "Damping",
+            percent,
+            "How much sooner the highs die away than the lows.",
+            pos2(left, y(rows[1])),
+        ),
+        (
+            &mut r.pre_delay_ms,
+            Travel::linear(PRE_DELAY_MS_RANGE, defaults.pre_delay_ms),
+            "Pre-delay",
+            ms_text,
+            "How long before the reverb starts.",
+            pos2(right, y(rows[1])),
+        ),
+        (
+            &mut r.width,
+            Travel::linear(UNIT, defaults.width),
+            "Width",
+            percent,
+            "How wide the reverb spreads, from mono to full stereo.",
+            pos2(rows[2].center().x, y(rows[2])),
+        ),
+    ];
+    for (value, travel, label, readout, help, centre) in knobs {
+        let name = format!("Reverb {}", label.to_lowercase());
+        let knob = Knob::new(value, travel, label, readout, help).name(&name);
+        knob.show(ui, centre, id.with(label));
+    }
+    let fader = Fader {
+        id: id.with("fader"),
+        name: "Reverb",
+        what: "level",
+        help: "How loud the reverb comes back into the mix, −60 to +12 dB.",
+        db: &mut bus.level_db,
+        range: RETURN_DB_RANGE,
+        meters,
+        limiter: None,
+        locked: None,
+    };
+    fader.show(ui, s.rest());
+}
+
+/// The Delay return (MVP design §2.10): its time in note values or ms, feedback, high cut
+/// and ping-pong, and its level. `bpm` turns note values into ms and back.
+fn delay_strip(
+    ui: &mut Ui,
+    rect: Rect,
+    id: Id,
+    bus: &mut synth_core::mix::ReturnBus<DelayParams>,
+    bpm: f64,
+    meters: &mut StripMeters,
+) {
+    let p = theme::palette(ui.visuals());
+    card(ui.painter(), &p, rect, p.muted, false);
+    let mut s = Sections::new(rect);
+    paint_header(ui, &p, s.next(HEADER), "Delay", "Return", false);
+    let rows = return_rows(&mut s);
+    separator(ui.painter(), &p, rows[0]);
+    let d = &mut bus.params;
+    delay_time(ui, rows[0], id, &mut d.time, bpm);
+
+    let (left, right) = knob_columns(rows[1]);
+    let y = rows[1].top() + 14.0 + knob::RADIUS;
+    let defaults = DelayParams::default();
+    let help = "How loud each repeat is against the one before.";
+    let travel = Travel::linear(FEEDBACK_RANGE, defaults.feedback);
+    Knob::new(&mut d.feedback, travel, "Feedback", percent, help)
+        .name("Delay feedback")
+        .show(ui, pos2(left, y), id.with("feedback"));
+    let help = "Each repeat loses the highs above this.";
+    let travel = Travel::log(FREQ_HZ_RANGE, defaults.high_cut_hz);
+    Knob::new(&mut d.high_cut_hz, travel, "High cut", hz_text, help)
+        .name("Delay high cut")
+        .show(ui, pos2(right, y), id.with("high cut"));
+
+    let row = rows[2].shrink2(vec2(INSET, 0.0));
+    let switch = Rect::from_min_size(pos2(row.left(), row.top() + 22.0), vec2(30.0, 16.0));
+    let text_width = 72.0;
+    let hit = Rect::from_min_max(
+        switch.min,
+        pos2(switch.right() + 8.0 + text_width, switch.bottom()),
+    );
+    let response = ui.interact(hit.expand(4.0), id.with("ping-pong"), Sense::click());
+    let on = d.ping_pong;
+    response.widget_info(|| WidgetInfo::selected(Role::Switch, true, on, "Ping-pong"));
+    let help = "The repeats bounce between left and right.";
+    if actions::describe(response, "Ping-pong", help, Ok(())).clicked() {
+        d.ping_pong = !d.ping_pong;
+    }
+    let painter = ui.painter();
+    let on = d.ping_pong;
+    painter.rect_filled(switch, 8.0, if on { p.accent } else { p.border });
+    let x = if on {
+        switch.right() - 8.0
+    } else {
+        switch.left() + 8.0
+    };
+    let dot = if on { Color32::WHITE } else { p.panel };
+    painter.circle_filled(pos2(x, switch.center().y), 5.5, dot);
+    painter.text(
+        pos2(switch.right() + 8.0, switch.center().y),
+        Align2::LEFT_CENTER,
+        "Ping-pong",
+        FontId::proportional(theme::TEXT_SIZE),
+        p.text,
+    );
+
+    let fader = Fader {
+        id: id.with("fader"),
+        name: "Delay",
+        what: "level",
+        help: "How loud the delay comes back into the mix, −60 to +12 dB.",
+        db: &mut bus.level_db,
+        range: RETURN_DB_RANGE,
+        meters,
+        limiter: None,
+        locked: None,
+    };
+    fader.show(ui, s.rest());
+}
+
+/// The note values the delay offers, as fractions of a whole note, with their names:
+/// from a whole note to a 64th, each straight, dotted and as a triplet, within
+/// [`DELAY_NOTE_RANGE`].
+const NOTE_VALUES: [(f32, &str, &str); 19] = [
+    (1.0, "1/1", ""),
+    (2.0 / 3.0, "1/1T", "triplet"),
+    (3.0 / 4.0, "1/2.", "dotted"),
+    (1.0 / 2.0, "1/2", ""),
+    (1.0 / 3.0, "1/2T", "triplet"),
+    (3.0 / 8.0, "1/4.", "dotted"),
+    (1.0 / 4.0, "1/4", ""),
+    (1.0 / 6.0, "1/4T", "triplet"),
+    (3.0 / 16.0, "1/8.", "dotted"),
+    (1.0 / 8.0, "1/8", ""),
+    (1.0 / 12.0, "1/8T", "triplet"),
+    (3.0 / 32.0, "1/16.", "dotted"),
+    (1.0 / 16.0, "1/16", ""),
+    (1.0 / 24.0, "1/16T", "triplet"),
+    (3.0 / 64.0, "1/32.", "dotted"),
+    (1.0 / 32.0, "1/32", ""),
+    (1.0 / 48.0, "1/32T", "triplet"),
+    (3.0 / 128.0, "1/64.", "dotted"),
+    (1.0 / 64.0, "1/64", ""),
+];
+
+/// The note value in [`NOTE_VALUES`] nearest `value` (a fraction of a whole note), by
+/// ratio.
+fn nearest_note(value: f32) -> (f32, &'static str, &'static str) {
+    let distance = |v: f32| (v / value).ln().abs();
+    NOTE_VALUES
+        .into_iter()
+        .min_by(|a, b| distance(a.0).total_cmp(&distance(b.0)))
+        .expect("note values")
+}
+
+/// A note value (a fraction of a whole note) at `bpm`, in ms.
+fn note_ms(value: f32, bpm: f64) -> f32 {
+    (f64::from(value) * 4.0 * 60_000.0 / bpm) as f32
+}
+
+/// `time` in the other unit at `bpm`, keeping the echo where it was: ms within
+/// [`DELAY_MS_RANGE`], or the nearest note value offered.
+fn switched(time: DelayTime, bpm: f64) -> DelayTime {
+    match time {
+        DelayTime::Note(value) => {
+            let ms = note_ms(value, bpm);
+            DelayTime::Ms(
+                ms.round()
+                    .clamp(*DELAY_MS_RANGE.start(), *DELAY_MS_RANGE.end()),
+            )
+        }
+        DelayTime::Ms(ms) => {
+            let value = (f64::from(ms) * bpm / (4.0 * 60_000.0)) as f32;
+            let value = value.clamp(*DELAY_NOTE_RANGE.start(), *DELAY_NOTE_RANGE.end());
+            DelayTime::Note(nearest_note(value).0)
+        }
+    }
+}
+
+/// The delay's time: Note or ms, then a note value to pick or a number of ms.
+fn delay_time(ui: &mut Ui, row: Rect, id: Id, time: &mut DelayTime, bpm: f64) {
+    let p = theme::palette(ui.visuals());
+    let inner = row.shrink2(vec2(INSET, 0.0));
+    let label_y = inner.top() + 22.0;
+    ui.painter().text(
+        pos2(inner.left(), label_y),
+        Align2::LEFT_CENTER,
+        "Time",
+        FontId::proportional(theme::SMALL_SIZE),
+        p.muted,
+    );
+    let ms_rect = Rect::from_min_size(pos2(inner.right() - 28.0, label_y - 9.0), vec2(28.0, 18.0));
+    let note_rect =
+        Rect::from_min_size(pos2(ms_rect.left() - 40.0, ms_rect.top()), vec2(38.0, 18.0));
+    let in_notes = matches!(time, DelayTime::Note(_));
+    let segments = [
+        (
+            note_rect,
+            "Note",
+            "Delay time as a note value",
+            "The time follows the tempo, as a note value.",
+            true,
+        ),
+        (
+            ms_rect,
+            "ms",
+            "Delay time in ms",
+            "The time is a number of milliseconds, whatever the tempo.",
+            false,
+        ),
+    ];
+    for (rect, text, name, help, notes) in segments {
+        let on = in_notes == notes;
+        let response = ui.interact(rect, id.with(name), Sense::click());
+        response.widget_info(|| WidgetInfo::selected(Role::RadioButton, true, on, name));
+        if actions::describe(response, text, help, Ok(())).clicked() && !on {
+            *time = switched(*time, bpm);
+        }
+        segment(ui.painter(), &p, rect, text, on);
+    }
+
+    let field = Rect::from_min_size(
+        pos2(inner.left(), label_y + 16.0),
+        vec2(inner.width(), theme::CONTROL_HEIGHT),
+    );
+    let help = "How long until each repeat.";
+    match time {
+        DelayTime::Note(value) => {
+            let (_, name, kind) = nearest_note(*value);
+            let exact = NOTE_VALUES.iter().any(|&(v, ..)| v == *value);
+            let shown = if exact {
+                name.to_owned()
+            } else {
+                format!("≈{name}")
+            };
+            let mut job = LayoutJob::default();
+            job.append(
+                &shown,
+                0.0,
+                egui::TextFormat::simple(theme::number_font(), p.text),
+            );
+            job.append(
+                kind,
+                6.0,
+                egui::TextFormat::simple(FontId::proportional(theme::SMALL_SIZE), p.muted),
+            );
+            let mut chosen = *value;
+            let menu = ui.scope_builder(UiBuilder::new().max_rect(field), |ui| {
+                ComboBox::from_id_salt(id.with("note value"))
+                    .selected_text(job)
+                    .width(field.width())
+                    .height(f32::INFINITY)
+                    .show_ui(ui, |ui| {
+                        for (v, name, kind) in NOTE_VALUES {
+                            let text = if kind.is_empty() {
+                                name.to_owned()
+                            } else {
+                                format!("{name}  {kind}")
+                            };
+                            ui.selectable_value(&mut chosen, v, text);
+                        }
+                    })
+            });
+            let response = menu.inner.response;
+            response.widget_info(|| WidgetInfo::labeled(Role::ComboBox, true, "Delay time"));
+            actions::describe(response, "Time", help, Ok(()));
+            if chosen != *value {
+                *time = DelayTime::Note(chosen);
+            }
+        }
+        DelayTime::Ms(ms) => {
+            let drag = DragValue::new(ms)
+                .range(DELAY_MS_RANGE)
+                .speed(1.0)
+                .fixed_decimals(0)
+                .suffix(" ms");
+            let response = ui.put(field, drag);
+            response.widget_info(|| WidgetInfo {
+                label: Some("Delay time".to_owned()),
+                ..WidgetInfo::drag_value(true, f64::from(*ms))
+            });
+            actions::describe(response, "Time", help, Ok(()));
+        }
+    }
+}
+
+/// The master strip (MVP design §2.10): EQ, compressor, the limiter's ceiling, and the
+/// fader beside a meter that also shows the limiter's gain reduction.
+struct MasterStrip<'a> {
+    id: Id,
+    bus: &'a mut synth_core::mix::MasterBus,
+    gain: &'a mut f32,
+    meters: &'a mut StripMeters,
+    /// The limiter's gain reduction, dB.
+    limiter: f32,
+}
+
+impl MasterStrip<'_> {
+    fn show(self, ui: &mut Ui, rect: Rect) {
+        let p = theme::palette(ui.visuals());
+        let Self {
+            id,
+            bus,
+            gain,
+            meters,
+            limiter,
+        } = self;
+        card(ui.painter(), &p, rect, p.muted, false);
+        let mut s = Sections::new(rect);
+        paint_header(ui, &p, s.next(HEADER), "Master", "Output", false);
+        eq_section(ui, s.next(EQ), id.with("eq"), "Master", &mut bus.eq, p.text);
+        compressor_section(
+            ui,
+            s.next(COMP),
+            id.with("compressor"),
+            "Master",
+            &mut bus.compressor,
+            meters.reduction.db,
+        );
+
+        let section = s.next(SENDS + PAN);
+        separator(ui.painter(), &p, section);
+        section_label(ui.painter(), &p, section, "Limiter", true);
+        let centre = pos2(section.center().x, section.top() + 34.0 + knob::RADIUS);
+        let ceiling = &mut bus.limiter.ceiling_db;
+        let help = "The loudest the output gets: the limiter turns peaks down to it.";
+        let travel = Travel::linear(CEILING_DB_RANGE, -1.0);
+        Knob::new(ceiling, travel, "Ceiling", db_text, help)
+            .name("Limiter ceiling")
+            .show(ui, centre, id.with("ceiling"));
+        let y = section.bottom() - 18.0;
+        let painter = ui.painter();
+        painter.text(
+            pos2(section.left() + INSET + 2.0, y),
+            Align2::LEFT_CENTER,
+            "Reduction",
+            FontId::proportional(theme::SMALL_SIZE),
+            p.muted,
+        );
+        painter.text(
+            pos2(section.right() - INSET - 2.0, y),
+            Align2::RIGHT_CENTER,
+            db_text(-limiter),
+            theme::number_font(),
+            p.text,
+        );
+
+        let fader = Fader {
+            id: id.with("fader"),
+            name: "Master",
+            what: "gain",
+            help: "The volume of the whole mix, −60 to +12 dB.",
+            db: gain,
+            range: GAIN_DB_RANGE,
+            meters,
+            limiter: Some(limiter),
+            locked: None,
+        };
+        fader.show(ui, s.rest());
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// Sections
+
+/// Cuts a strip into its sections, top to bottom.
+struct Sections {
+    rect: Rect,
+    y: f32,
+}
+
+impl Sections {
+    fn new(rect: Rect) -> Self {
+        Self {
+            rect,
+            y: rect.top(),
+        }
+    }
+
+    /// The next section, `height` high.
+    fn next(&mut self, height: f32) -> Rect {
+        let r = Rect::from_min_max(
+            pos2(self.rect.left(), self.y),
+            pos2(self.rect.right(), self.y + height),
+        );
+        self.y += height;
+        r
+    }
+
+    /// The rest of the strip.
+    fn rest(&self) -> Rect {
+        Rect::from_min_max(pos2(self.rect.left(), self.y), self.rect.max)
+    }
+}
+
+/// The three rows of knobs a return strip shows where a track strip has its EQ,
+/// compressor, sends and pan.
+fn return_rows(s: &mut Sections) -> [Rect; 3] {
+    let total = EQ + COMP + SENDS + PAN;
+    let row = (total / 3.0).floor();
+    [s.next(row), s.next(row), s.next(total - 2.0 * row)]
+}
+
+/// The x of the left and right knob columns in `rect`.
+fn knob_columns(rect: Rect) -> (f32, f32) {
+    let inner = rect.shrink2(vec2(INSET, 0.0));
+    let quarter = inner.width() / 4.0;
+    (inner.left() + quarter, inner.right() - quarter)
+}
+
+/// The EQ (MVP design §2.10): its label and on/off switch, and its response curve in
+/// `colour`, which opens its settings. `strip` names the strip. True if it changed.
+fn eq_section(
+    ui: &mut Ui,
+    rect: Rect,
+    id: Id,
+    strip: &str,
+    eq: &mut EqParams,
+    colour: Color32,
+) -> bool {
+    let p = theme::palette(ui.visuals());
+    let before = *eq;
+    separator(ui.painter(), &p, rect);
+    section_label(ui.painter(), &p, rect, "EQ", eq.on);
+    let help = "Switches the EQ on or off. Off, it leaves the sound alone and keeps its \
+                settings.";
+    power_toggle(
+        ui,
+        rect,
+        id.with("on"),
+        &format!("{strip} EQ"),
+        "EQ",
+        help,
+        &mut eq.on,
+    );
+
+    let plot = Rect::from_min_max(
+        pos2(rect.left() + INSET, rect.top() + 32.0),
+        pos2(rect.right() - INSET, rect.bottom() - 8.0),
+    );
+    let response = ui.interact(plot, id.with("curve"), Sense::click());
+    let name = format!("{strip} EQ settings");
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, true, &name));
+    paint_curve(ui.painter(), &p, plot, eq, colour, response.hovered());
+    let help = "Low cut, low shelf, peak and high shelf, drawn as the response. Click to \
+                set them.";
+    let response = actions::describe(response, "EQ settings", help, Ok(()));
+    Popup::from_toggle_button_response(&response)
+        .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
+        .show(|ui| eq_settings(ui, strip, eq));
+    *eq != before
+}
+
+/// The EQ's response, from 20 Hz to 20 kHz on a log scale and ±15 dB, in `plot`: filled
+/// in `colour` while on, dashed and muted while off.
+fn paint_curve(
+    painter: &Painter,
+    p: &Palette,
+    plot: Rect,
+    eq: &EqParams,
+    colour: Color32,
+    hovered: bool,
+) {
+    let fill = if hovered {
+        theme::mix(p.background, p.raised, 0.6)
+    } else {
+        p.background
+    };
+    painter.rect_filled(plot, theme::CONTROL_RADIUS, fill);
+    let grid = Stroke::new(1.0, theme::mix(p.background, p.border, 0.6));
+    // 100 Hz, 1 kHz and 10 kHz.
+    for f in [1.0 / 3.0, 2.0 / 3.0] {
+        painter.vline(plot.left() + plot.width() * f, plot.y_range(), grid);
+    }
+    let zero = plot.center().y;
+    painter.hline(plot.x_range(), zero, Stroke::new(1.0, p.border));
+    let coefficients = EqCoefficients::new(EqParams { on: true, ..*eq }, CURVE_RATE);
+    let half = plot.height() / 2.0 - 3.0;
+    let points: Vec<Pos2> = (0..=64)
+        .map(|i| {
+            let t = i as f32 / 64.0;
+            let hz = 20.0 * 1_000.0_f32.powf(t);
+            let db = coefficients
+                .gain_db(hz, CURVE_RATE)
+                .clamp(-CURVE_DB, CURVE_DB);
+            pos2(
+                plot.left() + 2.0 + (plot.width() - 4.0) * t,
+                zero - db / CURVE_DB * half,
+            )
+        })
+        .collect();
+    if eq.on {
+        let mut mesh = Mesh::default();
+        let fill = theme::mix(p.background, colour, 0.22);
+        for (i, point) in points.iter().enumerate() {
+            mesh.colored_vertex(*point, fill);
+            mesh.colored_vertex(pos2(point.x, zero), fill);
+            if i > 0 {
+                let k = 2 * i as u32;
+                mesh.add_triangle(k - 2, k - 1, k);
+                mesh.add_triangle(k - 1, k, k + 1);
+            }
+        }
+        painter.add(Shape::mesh(mesh));
+        painter.add(Shape::line(points, Stroke::new(1.5, colour)));
+    } else {
+        painter.add(Shape::dashed_line(
+            &points,
+            Stroke::new(1.0, p.muted),
+            3.0,
+            3.0,
+        ));
+    }
+}
+
+/// The EQ's settings, in a popup under its curve.
+fn eq_settings(ui: &mut Ui, strip: &str, eq: &mut EqParams) {
+    ui.label(RichText::new(format!("{strip} EQ")).font(theme::heading_font()));
+    ui.spacing_mut().slider_width = 150.0;
+    Grid::new("eq settings")
+        .num_columns(2)
+        .spacing([12.0, 6.0])
+        .show(ui, |ui| {
+            let help = "Takes out the lows below its frequency, 12 dB an octave.";
+            labelled(ui, "Low cut", help, |ui| {
+                ui.checkbox(&mut eq.low_cut.on, "")
+            });
+            let help = "Where the low cut is 3 dB down.";
+            labelled(ui, "Low cut frequency", help, |ui| {
+                ui.add(hz_slider(&mut eq.low_cut.freq_hz, LOW_CUT_HZ_RANGE))
+            });
+            let help = "Where the low shelf has half its gain.";
+            labelled(ui, "Low shelf frequency", help, |ui| {
+                ui.add(hz_slider(&mut eq.low_shelf.freq_hz, FREQ_HZ_RANGE))
+            });
+            let help = "Turns the lows up or down.";
+            labelled(ui, "Low shelf gain", help, |ui| {
+                ui.add(db_slider(&mut eq.low_shelf.gain_db, EQ_GAIN_DB_RANGE))
+            });
+            let help = "The middle of the peak.";
+            labelled(ui, "Peak frequency", help, |ui| {
+                ui.add(hz_slider(&mut eq.peak.freq_hz, FREQ_HZ_RANGE))
+            });
+            let help = "Turns the band around the peak's frequency up or down.";
+            labelled(ui, "Peak gain", help, |ui| {
+                ui.add(db_slider(&mut eq.peak.gain_db, EQ_GAIN_DB_RANGE))
+            });
+            let help = "How narrow the peak is: higher is narrower.";
+            labelled(ui, "Peak Q", help, |ui| {
+                ui.add(Slider::new(&mut eq.peak.q, PEAK_Q_RANGE).logarithmic(true))
+            });
+            let help = "Where the high shelf has half its gain.";
+            labelled(ui, "High shelf frequency", help, |ui| {
+                ui.add(hz_slider(&mut eq.high_shelf.freq_hz, FREQ_HZ_RANGE))
+            });
+            let help = "Turns the highs up or down.";
+            labelled(ui, "High shelf gain", help, |ui| {
+                ui.add(db_slider(&mut eq.high_shelf.gain_db, EQ_GAIN_DB_RANGE))
+            });
+        });
+}
+
+/// The compressor (MVP design §2.10): its label and on/off switch, and its gain-reduction
+/// meter at `reduction` dB, which opens its settings. `strip` names the strip. True if it
+/// changed.
+fn compressor_section(
+    ui: &mut Ui,
+    rect: Rect,
+    id: Id,
+    strip: &str,
+    compressor: &mut CompressorSettings,
+    reduction: f32,
+) -> bool {
+    let p = theme::palette(ui.visuals());
+    let before = *compressor;
+    separator(ui.painter(), &p, rect);
+    section_label(ui.painter(), &p, rect, "Compressor", compressor.on);
+    let help = "Switches the compressor on or off. Off, it leaves the sound alone and keeps \
+                its settings.";
+    let name = format!("{strip} compressor");
+    power_toggle(
+        ui,
+        rect,
+        id.with("on"),
+        &name,
+        "Compressor",
+        help,
+        &mut compressor.on,
+    );
+
+    let row = Rect::from_min_max(pos2(rect.left(), rect.top() + 30.0), rect.max);
+    let response = ui.interact(row, id.with("settings"), Sense::click());
+    let settings = format!("{strip} compressor settings");
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, true, &settings));
+    if response.hovered() {
+        let hover = row.shrink2(vec2(INSET / 2.0, 2.0));
+        ui.painter().rect_filled(
+            hover,
+            theme::CONTROL_RADIUS,
+            theme::mix(p.panel, p.raised, 0.8),
+        );
+    }
+    let y = rect.top() + 40.0;
+    let left = rect.left() + INSET + 2.0;
+    let painter = ui.painter();
+    painter.text(
+        pos2(left, y),
+        Align2::LEFT_CENTER,
+        "GR",
+        FontId::proportional(theme::SMALL_SIZE),
+        p.muted,
+    );
+    let on = compressor.on;
+    let readout = if on {
+        signed(-reduction, 1, false)
+    } else {
+        "off".to_owned()
+    };
+    painter.text(
+        pos2(rect.right() - INSET - 2.0, y),
+        Align2::RIGHT_CENTER,
+        readout,
+        theme::number_font(),
+        if on { p.text } else { p.muted },
+    );
+    // Gain reduction grows from the left over 0 to −12 dB.
+    let bar = Rect::from_min_max(
+        pos2(left + 22.0, y - 3.0),
+        pos2(rect.right() - INSET - 40.0, y + 3.0),
+    );
+    painter.rect_filled(bar, 2.0, p.background);
+    if on && reduction > 0.0 {
+        let filled = Rect::from_min_size(
+            bar.min,
+            vec2(
+                bar.width() * (reduction / GR_FULL_DB).min(1.0),
+                bar.height(),
+            ),
+        );
+        painter.rect_filled(filled, 2.0, p.accent);
+    }
+    meter_node(
+        ui,
+        bar,
+        id.with("gr"),
+        &format!("{strip} gain reduction"),
+        -reduction,
+    );
+
+    let help = "Threshold, ratio, knee, attack, release and make-up gain. Click to set them.";
+    let response = actions::describe(response, "Compressor settings", help, Ok(()));
+    Popup::from_toggle_button_response(&response)
+        .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
+        .show(|ui| compressor_settings(ui, strip, &mut compressor.params));
+    *compressor != before
+}
+
+/// The compressor's settings, in a popup under its meter.
+fn compressor_settings(ui: &mut Ui, strip: &str, c: &mut CompressorParams) {
+    ui.label(RichText::new(format!("{strip} compressor")).font(theme::heading_font()));
+    ui.spacing_mut().slider_width = 150.0;
+    Grid::new("compressor settings")
+        .num_columns(2)
+        .spacing([12.0, 6.0])
+        .show(ui, |ui| {
+            let help = "The level where it starts turning the sound down.";
+            labelled(ui, "Threshold", help, |ui| {
+                ui.add(db_slider(&mut c.threshold_db, THRESHOLD_DB_RANGE))
+            });
+            let help = "How many dB over the threshold go in for each that comes out.";
+            labelled(ui, "Ratio", help, |ui| {
+                let ratio = Slider::new(&mut c.ratio, RATIO_RANGE)
+                    .logarithmic(true)
+                    .fixed_decimals(1)
+                    .suffix(":1");
+                ui.add(ratio)
+            });
+            let help = "How gently it starts: the width of the bend around the threshold.";
+            labelled(ui, "Knee", help, |ui| {
+                ui.add(db_slider(&mut c.knee_db, KNEE_DB_RANGE))
+            });
+            let help = "How fast it turns down a louder sound.";
+            labelled(ui, "Attack", help, |ui| {
+                ui.add(ms_slider(&mut c.attack_ms, ATTACK_MS_RANGE))
+            });
+            let help = "How fast it lets go again.";
+            labelled(ui, "Release", help, |ui| {
+                ui.add(ms_slider(&mut c.release_ms, RELEASE_MS_RANGE))
+            });
+            let help = "Turns the compressed sound back up.";
+            labelled(ui, "Make-up gain", help, |ui| {
+                ui.add(db_slider(&mut c.makeup_db, MAKEUP_DB_RANGE))
+            });
+        });
+}
+
+/// A grid row: `label`, then the control `add` puts beside it, named by the label and
+/// explained by `help`.
+fn labelled(ui: &mut Ui, label: &str, help: &str, add: impl FnOnce(&mut Ui) -> Response) {
+    let caption = ui.label(label);
+    let response = add(ui).labelled_by(caption.id);
+    actions::describe(response, label, help, Ok(()));
+    ui.end_row();
+}
+
+fn hz_slider(value: &mut f32, range: std::ops::RangeInclusive<f32>) -> Slider<'_> {
+    Slider::new(value, range)
+        .logarithmic(true)
+        .fixed_decimals(0)
+        .suffix(" Hz")
+}
+
+fn db_slider(value: &mut f32, range: std::ops::RangeInclusive<f32>) -> Slider<'_> {
+    Slider::new(value, range).fixed_decimals(1).suffix(" dB")
+}
+
+fn ms_slider(value: &mut f32, range: std::ops::RangeInclusive<f32>) -> Slider<'_> {
+    Slider::new(value, range)
+        .logarithmic(true)
+        .fixed_decimals(1)
+        .suffix(" ms")
+}
+
+/// A strip's fader section: its readout, then the fader with its scale beside the
+/// meters, a side each, with their clip light; on the master, also the limiter's gain
+/// reduction.
+struct Fader<'a> {
+    id: Id,
+    /// The strip's name, and what the fader sets, which together name the fader.
+    name: &'a str,
+    what: &'a str,
+    help: &'a str,
+    db: &'a mut f32,
+    range: std::ops::RangeInclusive<f32>,
+    meters: &'a mut StripMeters,
+    /// The limiter's gain reduction, dB, on the master.
+    limiter: Option<f32>,
+    /// Why it can't be moved, for its tooltip: an automated gain follows its line.
+    locked: Option<&'static str>,
+}
+
+impl Fader<'_> {
+    /// True if the fader moved.
+    fn show(self, ui: &mut Ui, rect: Rect) -> bool {
+        let p = theme::palette(ui.visuals());
+        separator(ui.painter(), &p, rect);
+        let inner = rect.shrink(INSET);
+        let fader_w = 26.0;
+        let scale_w = 30.0;
+        let bar_w = 6.0;
+        let extra = if self.limiter.is_some() {
+            bar_w + 6.0
+        } else {
+            0.0
+        };
+        let meters_w = 2.0 * bar_w + 3.0 + extra;
+        let group = fader_w + 6.0 + scale_w + 6.0 + meters_w;
+        let left = (inner.center().x - group / 2.0).round();
+
+        let readout = Rect::from_center_size(
+            pos2(
+                inner.center().x,
+                inner.top() + 4.0 + theme::CONTROL_HEIGHT / 2.0,
+            ),
+            vec2(group.max(72.0), theme::CONTROL_HEIGHT),
+        );
+        let labels = if self.limiter.is_some() { 18.0 } else { 0.0 };
+        let top = readout.bottom() + 24.0;
+        let bottom = inner.bottom() - 8.0 - labels;
+        let travel = Travel::linear(self.range.clone(), 0.0);
+        let y_of = |db: f32| bottom - travel.position(db) * (bottom - top);
+
+        // The fader: dragging it moves the cap with the pointer.
+        let fader = Rect::from_min_max(pos2(left, top), pos2(left + fader_w, bottom));
+        let mut cap_ui = ui.new_child(UiBuilder::new().max_rect(rect));
+        if self.locked.is_some() {
+            cap_ui.disable();
+        }
+        let mut response = cap_ui.interact(
+            fader.expand2(vec2(0.0, 7.0)),
+            self.id,
+            Sense::click_and_drag(),
+        );
+        if travel.adjust(ui, &response, self.db, vec2(0.0, -1.0), bottom - top) {
+            response.mark_changed();
+        }
+        let name = format!("{} {}", self.name, self.what);
+        travel.declare(ui, &response, *self.db, &name);
+        let help = format!("{} Double-click for 0 dB.", self.help);
+        let label = capitalised(self.what);
+        let availability = self.locked.map_or(Ok(()), Err);
+        let response = actions::describe(response, &label, &help, availability);
+        let changed = response.changed();
+
+        let painter = ui.painter();
+        painter.rect(
+            readout,
+            theme::CONTROL_RADIUS,
+            p.background,
+            Stroke::new(1.0, p.border),
+            StrokeKind::Inside,
+        );
+        painter.text(
+            readout.center(),
+            Align2::CENTER_CENTER,
+            db_text(*self.db),
+            theme::number_font(),
+            p.text,
+        );
+        let scale_x = left + fader_w + 6.0 + scale_w / 2.0;
+        for db in SCALE {
+            let text = signed(db, 0, true);
+            let colour = if db == 0.0 { p.text } else { p.muted };
+            painter.text(
+                pos2(scale_x, y_of(db)),
+                Align2::CENTER_CENTER,
+                text,
+                theme::number_font(),
+                colour,
+            );
+        }
+        paint_fader(
+            // A locked fader's painter dims it.
+            cap_ui.painter(),
+            &p,
+            fader,
+            travel.position(*self.db),
+            response.hovered() || response.dragged(),
+        );
+
+        // The meters span −60 to 0 dB, level with the scale; the clip light sits above.
+        let meter_top = y_of(0.0);
+        let meter_bottom = y_of(FLOOR_DB);
+        let first = left + fader_w + 6.0 + scale_w + 6.0;
+        let mut x = first;
+        for meter in &self.meters.sides {
+            let bar = Rect::from_min_max(pos2(x, meter_top), pos2(x + bar_w, meter_bottom));
+            meter.paint_vertical(painter, bar, p.background);
+            x += bar_w + 3.0;
+        }
+        let sides = Rect::from_min_max(pos2(first, meter_top), pos2(x - 3.0, meter_bottom));
+        let level = self.meters.level_db();
+        meter_node(
+            ui,
+            sides,
+            self.id.with("level"),
+            &format!("{} level", self.name),
+            level,
+        );
+        let clip = Rect::from_min_max(
+            pos2(first, meter_top - 12.0),
+            pos2(x - 3.0, meter_top - 5.0),
+        );
+        let clipped = self.meters.clipped();
+        let response = ui.interact(clip.expand(4.0), self.id.with("clip"), Sense::click());
+        let clip_name = format!("{} clip", self.name);
+        response.widget_info(|| WidgetInfo::selected(Role::Button, true, clipped, &clip_name));
+        let help = "Lights when the level goes over 0 dB, and stays lit until you click it.";
+        if actions::describe(response, "Clip", help, Ok(())).clicked() {
+            for side in &mut self.meters.sides {
+                side.clear_clip();
+            }
+        }
+        let painter = ui.painter();
+        if clipped {
+            painter.rect_filled(clip, 2.0, theme::ERROR);
+        } else {
+            painter.rect(
+                clip,
+                2.0,
+                p.background,
+                Stroke::new(1.0, p.border),
+                StrokeKind::Inside,
+            );
+        }
+
+        if let Some(reduction) = self.limiter {
+            // The limiter's gain reduction hangs down from 0 dB, in the accent.
+            let gx = x + 3.0;
+            let track = Rect::from_min_max(pos2(gx, meter_top), pos2(gx + bar_w, meter_bottom));
+            painter.rect_filled(track, 2.0, p.background);
+            if reduction > 0.0 {
+                let reduced = Rect::from_min_max(track.min, pos2(track.right(), y_of(-reduction)));
+                painter.rect_filled(reduced, 2.0, p.accent);
+            }
+            painter.text(
+                pos2(track.center().x, meter_bottom + 16.0),
+                Align2::CENTER_CENTER,
+                "GR",
+                FontId::proportional(theme::SMALL_SIZE),
+                p.muted,
+            );
+            meter_node(
+                ui,
+                track,
+                self.id.with("limiter"),
+                "Limiter gain reduction",
+                -reduction,
+            );
+        }
+        changed
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// Small parts
+
+/// A strip's card, with a band of `colour` along its top. The selected track's is raised.
+fn card(painter: &Painter, p: &Palette, rect: Rect, colour: Color32, selected: bool) {
+    let fill = if selected { p.raised } else { p.panel };
+    painter.rect(
+        rect,
+        theme::PANEL_RADIUS,
+        fill,
+        Stroke::new(1.0, p.border),
+        StrokeKind::Inside,
+    );
+    let band = Rect::from_min_size(rect.min, vec2(rect.width(), 4.0));
+    let radius = CornerRadius {
+        nw: theme::PANEL_RADIUS,
+        ne: theme::PANEL_RADIUS,
+        sw: 0,
+        se: 0,
+    };
+    painter.rect_filled(band, radius, colour);
+}
+
+/// The strip's name and, under it, what it holds; muted when `dim`, as for a muted track.
+fn paint_header(ui: &Ui, p: &Palette, rect: Rect, name: &str, sub: &str, dim: bool) {
+    let painter = ui.painter().with_clip_rect(rect.shrink2(vec2(INSET, 0.0)));
+    let left = rect.left() + INSET + 2.0;
+    painter.text(
+        pos2(left, rect.top() + 22.0),
+        Align2::LEFT_CENTER,
+        name,
+        theme::heading_font(),
+        if dim { p.muted } else { p.text },
+    );
+    painter.text(
+        pos2(left, rect.top() + 39.0),
+        Align2::LEFT_CENTER,
+        sub,
+        FontId::proportional(theme::SMALL_SIZE),
+        p.muted,
+    );
+}
+
+/// A thin line across the top of a section.
+fn separator(painter: &Painter, p: &Palette, section: Rect) {
+    painter.hline(
+        section.x_range().shrink(1.0),
+        section.top(),
+        Stroke::new(1.0, p.border),
+    );
+}
+
+/// A section's label, muted while it is switched off.
+fn section_label(painter: &Painter, p: &Palette, section: Rect, label: &str, on: bool) {
+    painter.text(
+        pos2(section.left() + INSET + 2.0, section.top() + 18.0),
+        Align2::LEFT_CENTER,
+        label,
+        FontId::proportional(theme::SMALL_SIZE),
+        if on { p.text } else { p.muted },
+    );
+}
+
+/// A section's on/off switch at its top right: the accent while on, muted while off.
+/// `name` names it for screen readers; `label` and `help` make its tooltip.
+fn power_toggle(
+    ui: &mut Ui,
+    section: Rect,
+    id: Id,
+    name: &str,
+    label: &str,
+    help: &str,
+    on: &mut bool,
+) {
+    let p = theme::palette(ui.visuals());
+    let rect = Rect::from_center_size(
+        pos2(section.right() - INSET - 10.0, section.top() + 18.0),
+        vec2(20.0, 20.0),
+    );
+    let response = ui.interact(rect, id, Sense::click());
+    let state = *on;
+    response.widget_info(|| WidgetInfo::selected(Role::Button, true, state, name));
+    if actions::describe(response, label, help, Ok(())).clicked() {
+        *on = !*on;
+    }
+    let (fill, colour) = if *on {
+        (theme::mix(p.panel, p.accent, 0.2), p.accent)
+    } else {
+        (p.background, p.muted)
+    };
+    let painter = ui.painter();
+    painter.rect_filled(rect, theme::CHIP_RADIUS, fill);
+    painter.text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        ICON_POWER_SETTINGS_NEW.codepoint,
+        FontId::new(14.0, ICON_POWER_SETTINGS_NEW.font_family()),
+        colour,
+    );
+}
+
+/// A small square toggle at `rect` showing `letter`, M or S: filled with `colour` while
+/// on. Named for its strip and explained by `action`'s tooltip. True when it changed.
+#[expect(clippy::too_many_arguments)]
+fn chip_toggle(
+    ui: &mut Ui,
+    rect: Rect,
+    strip: Id,
+    name: &str,
+    action: Action,
+    letter: &str,
+    on: &mut bool,
+    colour: Color32,
+) -> bool {
+    let p = theme::palette(ui.visuals());
+    let response = ui.interact(rect, strip.with(letter), Sense::click());
+    let state = *on;
+    let name = format!("{name} {}", action.label().to_lowercase());
+    response.widget_info(|| WidgetInfo::selected(Role::Button, true, state, &name));
+    let clicked = actions::tooltip(response, action, Ok(())).clicked();
+    if clicked {
+        *on = !*on;
+    }
+    let (fill, text, stroke) = if *on {
+        (colour, theme::text_on(colour), Stroke::NONE)
+    } else {
+        (p.raised, p.muted, Stroke::new(1.0, p.border))
+    };
+    let painter = ui.painter();
+    painter.rect(rect, theme::CHIP_RADIUS, fill, stroke, StrokeKind::Inside);
+    painter.text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        letter,
+        FontId::proportional(theme::SMALL_SIZE),
+        text,
+    );
+    clicked
+}
+
+/// One half of a two-way choice, such as Note or ms.
+fn segment(painter: &Painter, p: &Palette, rect: Rect, text: &str, on: bool) {
+    let (fill, colour, stroke) = if on {
+        (theme::mix(p.panel, p.accent, 0.28), p.text, Stroke::NONE)
+    } else {
+        (p.background, p.muted, Stroke::new(1.0, p.border))
+    };
+    painter.rect(rect, theme::CHIP_RADIUS, fill, stroke, StrokeKind::Inside);
+    painter.text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        text,
+        FontId::proportional(theme::SMALL_SIZE),
+        colour,
+    );
+}
+
+/// A vertical fader in `rect`: its slot, filled below the cap, and the cap at `value`
+/// (0 bottom, 1 top), lighter while `active`.
+fn paint_fader(painter: &Painter, p: &Palette, rect: Rect, value: f32, active: bool) {
+    let slot = Rect::from_center_size(rect.center(), vec2(4.0, rect.height()));
+    painter.rect_filled(slot, 2.0, p.background);
+    let y = rect.bottom() - rect.height() * value;
+    let filled = Rect::from_min_max(pos2(slot.left(), y), slot.max);
+    painter.rect_filled(filled, 2.0, theme::mix(p.panel, p.accent, 0.6));
+    let cap = Rect::from_center_size(pos2(rect.center().x, y), vec2(rect.width(), 14.0));
+    let fill = if active {
+        theme::mix(p.raised, p.text, 0.12)
+    } else {
+        p.raised
+    };
+    painter.rect(cap, 4, fill, Stroke::new(1.0, p.border), StrokeKind::Inside);
+    painter.hline(cap.x_range().shrink(5.0), y, Stroke::new(2.0, p.text));
+}
+
+/// A meter for screen readers: `name`, showing `db`.
+fn meter_node(ui: &Ui, rect: Rect, id: Id, name: &str, db: f32) {
+    let response = ui.interact(rect, id, Sense::hover());
+    response.widget_info(|| WidgetInfo {
+        label: Some(name.to_owned()),
+        value: Some(f64::from(db)),
+        ..WidgetInfo::new(Role::Meter)
+    });
+}
+
+// ---------------------------------------------------------------------------------------
+// Readouts
+
+/// `value` with `decimals` decimals, the typographic minus below 0 and, if `plus`, a plus
+/// above it; never "−0".
+pub fn signed(value: f32, decimals: usize, plus: bool) -> String {
+    let text = format!("{:.decimals$}", value.abs());
+    let zero = text.chars().all(|c| matches!(c, '0' | '.'));
+    if zero {
+        text
+    } else if value < 0.0 {
+        format!("−{text}")
+    } else if plus {
+        format!("+{text}")
+    } else {
+        text
+    }
+}
+
+/// A level in dB, with a decimal: "−2.0 dB", "0.0 dB", "+3.5 dB".
+pub fn db_text(db: f32) -> String {
+    format!("{} dB", signed(db, 1, true))
+}
+
+/// A send's level, in whole dB, or −∞ dB when it is off.
+fn send_text(db: f32) -> String {
+    if db <= SEND_OFF_DB {
+        "−∞ dB".to_owned()
+    } else {
+        format!("{} dB", signed(db, 0, true))
+    }
+}
+
+/// A fraction 0 to 1 as a percentage.
+pub fn percent(value: f32) -> String {
+    format!("{:.0} %", value * 100.0)
+}
+
+/// Milliseconds, whole.
+fn ms_text(ms: f32) -> String {
+    format!("{ms:.0} ms")
+}
+
+/// Seconds, with a decimal below 10.
+fn seconds(s: f32) -> String {
+    if s < 10.0 {
+        format!("{s:.1} s")
+    } else {
+        format!("{s:.0} s")
+    }
+}
+
+/// A frequency: Hz below 1 kHz, else kHz with a decimal.
+pub fn hz_text(hz: f32) -> String {
+    if hz < 1_000.0 {
+        format!("{hz:.0} Hz")
+    } else {
+        format!("{:.1} kHz", hz / 1_000.0)
+    }
+}
+
+/// `text` with its first letter a capital.
+pub fn capitalised(text: &str) -> String {
+    let mut chars = text.chars();
+    chars.next().map_or_else(String::new, |first| {
+        first.to_uppercase().chain(chars).collect()
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn switching_the_delay_between_note_values_and_ms_keeps_the_echo_where_it_was() {
+        // A dotted eighth at 120 BPM is 375 ms, a dotted sixteenth 187.5 ms.
+        assert_eq!(
+            switched(DelayTime::Note(3.0 / 16.0), 120.0),
+            DelayTime::Ms(375.0)
+        );
+        assert_eq!(
+            switched(DelayTime::Note(3.0 / 32.0), 120.0),
+            DelayTime::Ms(188.0)
+        );
+        assert_eq!(
+            switched(DelayTime::Ms(250.0), 120.0),
+            DelayTime::Note(1.0 / 8.0)
+        );
+        // Between note values, the nearest; past the longest, the longest.
+        assert_eq!(
+            switched(DelayTime::Ms(240.0), 120.0),
+            DelayTime::Note(1.0 / 8.0)
+        );
+        assert_eq!(
+            switched(DelayTime::Ms(2_000.0), 300.0),
+            DelayTime::Note(1.0)
+        );
+        // A whole note at 20 BPM is longer than the delay goes.
+        assert_eq!(switched(DelayTime::Note(1.0), 20.0), DelayTime::Ms(2_000.0));
+    }
+
+    #[test]
+    fn with_more_strips_than_fit_the_mixer_scrolls_rather_than_squeeze_them() {
+        let pane = vec2(900.0, 400.0);
+        let few = Geometry::new(pane, 2);
+        assert_eq!(few.width, MAX_WIDTH);
+        assert_eq!(few.size.x, pane.x, "two tracks fit");
+        let many = Geometry::new(pane, MAX_TRACKS);
+        assert_eq!(many.width, MIN_WIDTH);
+        assert!(many.size.x > pane.x);
+        assert!(many.size.y > pane.y, "too short for a fader");
+    }
+
+    #[test]
+    fn readouts_use_the_minus_sign_and_never_show_minus_zero() {
+        assert_eq!(db_text(-2.04), "−2.0 dB");
+        assert_eq!(db_text(-0.01), "0.0 dB");
+        assert_eq!(db_text(3.5), "+3.5 dB");
+        assert_eq!(send_text(SEND_OFF_DB), "−∞ dB");
+        assert_eq!(send_text(-9.2), "−9 dB");
+    }
+}

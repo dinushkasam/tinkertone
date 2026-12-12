@@ -1,0 +1,19 @@
+{
+  "name": "Electric piano",
+  "category": "Keys",
+  "sources": [
+    { "files": "jrhodes3d/A_*__{key}_{layer}.flac" }
+  ],
+  "layers": [
+    { "name": "pp", "aliases": ["5"], "velocities": [0.0, 0.3], "velocity": 0.15 },
+    { "name": "p", "aliases": ["4"], "velocities": [0.2, 0.5], "velocity": 0.35 },
+    { "name": "mf", "aliases": ["3"], "velocities": [0.4, 0.7], "velocity": 0.55 },
+    { "name": "f", "aliases": ["2"], "velocities": [0.6, 0.88], "velocity": 0.75 },
+    { "name": "ff", "aliases": ["1"], "velocities": [0.82, 1.0], "velocity": 0.9 }
+  ],
+  "hold": "ring",
+  "release": 0.3,
+  "keyframes": 4,
+  "partials": 32,
+  "layer_step_db": 3
+}

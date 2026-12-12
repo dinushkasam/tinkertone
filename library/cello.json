@@ -1,0 +1,27 @@
+{
+  "name": "Cello",
+  "category": "Strings",
+  "sources": [
+    { "files": "iowa/Cello.arco.{layer}.sulC.{key}.stereo.aif", "keys": ["C2", "Ab2"] },
+    { "files": "iowa/Cello.arco.{layer}.sulC.{range}.aiff", "keys": ["C2", "Ab2"] },
+    { "files": "iowa/Cello.arco.{layer}.sulG.{key}.stereo.aif", "keys": ["A2", "Db3"] },
+    { "files": "iowa/Cello.arco.{layer}.sulG.{range}.aiff", "keys": ["A2", "Db3"] },
+    { "files": "iowa/Cello.arco.{layer}.sulD.{key}.stereo.aif", "keys": ["D3", "Ab3"] },
+    { "files": "iowa/Cello.arco.{layer}.sulD.{range}.aiff", "keys": ["D3", "Ab3"] },
+    { "files": "iowa/Cello.arco.{layer}.sulA.{key}.stereo.aif", "keys": ["A3", "A5"] },
+    { "files": "iowa/Cello.arco.{layer}.sulA.{range}.aiff", "keys": ["A3", "A5"] }
+  ],
+  "layers": [
+    { "name": "pp", "velocities": [0.0, 0.45], "velocity": 0.25 },
+    { "name": "mf", "velocities": [0.3, 0.8], "velocity": 0.55 },
+    { "name": "ff", "velocities": [0.65, 1.0], "velocity": 0.9 }
+  ],
+  "zone_spacing": 3,
+  "keys": ["C2", "A5"],
+  "keyframes": 4,
+  "partials": 0,
+  "hold": "loop",
+  "release": 0.3,
+  "tune": true,
+  "voice": { "legato": true, "glide": 0.05, "attack": 0.05 }
+}

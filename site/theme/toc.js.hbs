@@ -1,0 +1,50 @@
+// The Learn panel (design §12, Site), in place of mdBook's table of contents. It is built
+// from SUMMARY.md, so a new part of lessons shows up by itself: the Learn pages listed before
+// the first part at its top, then each part as a named group of its pages. Only pages under
+// learn/ are listed; the top bar links the site's other pages.
+//
+// This is a script, as mdBook's is, so the pages don't each carry a copy of the list.
+const learnPanel = [
+{{#each chapters}}{{#if part}}    { part: '{{ part }}' },
+{{else}}{{#if path}}    { name: '{{ name }}', path: '{{ path }}' },
+{{/if}}{{/if}}{{/each}}];
+
+// An address as a page's own: Cloudflare Pages serves `a/index.html` as `a/` and `b.html` as
+// `b`, so both forms of a page compare equal.
+function learnPanelPage(pathname) {
+    return pathname.replace(/index\.html$/, '').replace(/\.html$/, '').replace(/\/$/, '');
+}
+
+class LearnPanel extends HTMLElement {
+    connectedCallback() {
+        // Names and paths come HTML-escaped from the template.
+        let html = '';
+        let group = 0;
+        for (const item of learnPanel) {
+            if (item.part !== undefined) {
+                if (group > 0) {
+                    html += '</ol>';
+                }
+                group += 1;
+                html += '<h2 class="panel-part" id="panel-part-' + group + '">' + item.part + '</h2>'
+                    + '<ol class="panel-pages" aria-labelledby="panel-part-' + group + '">';
+            } else if (item.path.startsWith('learn/')) {
+                const link = '<a href="' + path_to_root + item.path.replace(/\.md$/, '.html') + '">'
+                    + item.name + '</a>';
+                html += group > 0 ? '<li>' + link + '</li>' : '<p class="panel-start">' + link + '</p>';
+            }
+        }
+        if (group > 0) {
+            html += '</ol>';
+        }
+        this.innerHTML = html;
+
+        const here = learnPanelPage(document.location.pathname);
+        for (const link of this.querySelectorAll('a')) {
+            if (learnPanelPage(new URL(link.href).pathname) === here) {
+                link.setAttribute('aria-current', 'page');
+            }
+        }
+    }
+}
+window.customElements.define('mdbook-sidebar-scrollbox', LearnPanel);

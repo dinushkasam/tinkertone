@@ -1,0 +1,30 @@
+{
+  "roles": {
+    "Piano": ["harmony", "melody"],
+    "Guitar": ["harmony"],
+    "Bass": ["bass"],
+    "Drums": ["rhythm"]
+  },
+  "sections": [
+    {
+      "name": "Intro",
+      "bars": ["Am", "F", "C", "G", "Am", "F(E)", "C(F)", "G(E)"],
+      "about": "Four chords go round twice: Am, F, C and G. A chord is three or more notes played together; Am is A minor, the song's key, its home. The piano plays each chord on beats 1 and 3, and the bass plays its root, the note it is named after, then climbs to the fifth (five notes up) and the root again, an octave higher. Kick and hi-hat keep time. At bar 5 the guitar picks the chords one string at a time and the snare comes in on beats 2 and 4. A snare roll ends bar 8."
+    },
+    {
+      "name": "Verse",
+      "bars": ["F(G)", "G(E)", "C(F)", "Am", "F(E)", "G(F)", "E", "E"],
+      "about": "The verse is the first part with the tune. The piano plays it over its own chords, which change to F, G, C, Am, F, G, E, E. E major has a G#, a note from outside the key, and it pulls hard back home to Am. The guitar strums now, and the drummer moves from the hi-hat to the ride cymbal. The toms fill the end of bar 16."
+    },
+    {
+      "name": "Chorus",
+      "bars": ["Am", "F(E)", "C(F)", "G(E)", "Am(G,B)", "F(E)", "C(F)", "G(E)"],
+      "about": "The chorus is the part a song builds to. Here the intro's four chords come back, and the tune climbs higher, up to a high C in bars 19, 21 and 22. The guitar picks again and the hi-hat returns, so the tune stands out. The toms fill the end of bar 24."
+    },
+    {
+      "name": "Ending",
+      "bars": ["Am(G)"],
+      "about": "Everyone plays one long Am, the home chord, and the crash cymbal rings out."
+    }
+  ]
+}

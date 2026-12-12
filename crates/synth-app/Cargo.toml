@@ -1,0 +1,53 @@
+[package]
+name = "synth-app"
+description = "TinkerTone, the desktop app: editors, audio output, files."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+# The program is named for the app, TinkerTone, in every package (README, Releases); the
+# package keeps its name, so `cargo run -p synth-app` still runs it.
+[[bin]]
+name = "tinkertone"
+path = "src/main.rs"
+
+[features]
+default = ["pipewire"]
+# PipeWire's own host, so the engine's callback runs in a real-time thread. It links
+# libpipewire-0.3, so the Linux package also carries a build without it, for systems
+# without that library (design §8).
+pipewire = ["cpal/pipewire"]
+
+[dependencies]
+assert_no_alloc.workspace = true
+# Real-time priority through RtKit (MVP design §4.7).
+cpal = { workspace = true, features = ["realtime-dbus"] }
+eframe.workspace = true
+egui_dock.workspace = true
+egui_material_icons.workspace = true
+flac-codec.workspace = true
+hound.workspace = true
+# MP3 export, through LAME's library beside the app (beta design §4.1).
+lame.workspace = true
+midir.workspace = true
+parking_lot.workspace = true
+rfd.workspace = true
+rtrb.workspace = true
+rustls.workspace = true
+semver.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+synth-core.workspace = true
+ureq.workspace = true
+vorbis_rs.workspace = true
+
+[dev-dependencies]
+egui_kittest = { workspace = true, features = ["wgpu"] }
+image.workspace = true
+# Decodes the exports back, as players will.
+symphonia = { workspace = true, features = ["mp3", "ogg", "vorbis"] }
+
+[lints]
+workspace = true

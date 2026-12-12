@@ -1,0 +1,109 @@
+{
+  "name": "Drums",
+  "category": "Drums",
+  "unpitched": true,
+  "partials": 16,
+  "sources": [
+    {
+      "files": "vcsl/Membranophones/Struck Membranophones/Bass Drum 1/BDrumNew_hit_{layer}_rr1_Sum.wav",
+      "key": "C2",
+      "layers": [
+        { "name": "v2", "velocities": [0.0, 0.3] },
+        { "name": "v3", "velocities": [0.2, 0.55] },
+        { "name": "v5", "velocities": [0.45, 0.8] },
+        { "name": "v7", "velocities": [0.7, 1.0] }
+      ]
+    },
+    {
+      "files": "vcsl/Membranophones/Struck Membranophones/Snare Drum, Modern 1/Snare2_HitSN_{layer}_rr1_Mid.wav",
+      "key": "D2",
+      "layers": [
+        { "name": "v3", "velocities": [0.0, 0.25] },
+        { "name": "v5", "velocities": [0.15, 0.45] },
+        { "name": "v6", "velocities": [0.35, 0.65] },
+        { "name": "v7", "velocities": [0.55, 0.85] },
+        { "name": "v9", "velocities": [0.75, 1.0] }
+      ]
+    },
+    {
+      "files": "vcsl/Membranophones/Struck Membranophones/Tom 2/Stick/TomL_HitS_{layer}_rr1_Mid.wav",
+      "key": "A2",
+      "level_db": -2,
+      "layers": [
+        { "name": "v2", "velocities": [0.0, 0.38] },
+        { "name": "v3", "velocities": [0.28, 0.72] },
+        { "name": "v4", "velocities": [0.62, 1.0] }
+      ]
+    },
+    {
+      "files": "vcsl/Membranophones/Struck Membranophones/Tom 1/Stick/TomH_HitS_{layer}_rr1_Mid.wav",
+      "key": "C3",
+      "level_db": -2,
+      "layers": [
+        { "name": "v2", "velocities": [0.0, 0.38] },
+        { "name": "v3", "velocities": [0.28, 0.72] },
+        { "name": "v4", "velocities": [0.62, 1.0] }
+      ]
+    },
+    {
+      "files": "vcsl/Idiophones/Struck Idiophones/Hi-Hat Cymbal/HiHat_HitC_{layer}_rr1_Mid.wav",
+      "key": "F#2",
+      "level_db": -6,
+      "choke": 1,
+      "layers": [
+        { "name": "v1", "velocities": [0.0, 0.3] },
+        { "name": "v2", "velocities": [0.2, 0.55] },
+        { "name": "v3", "velocities": [0.45, 0.8] },
+        { "name": "v4", "velocities": [0.7, 1.0] }
+      ]
+    },
+    {
+      "files": "vcsl/Idiophones/Struck Idiophones/Hi-Hat Cymbal/HiHat_Close_rr1_Mid.wav",
+      "key": "G#2",
+      "level_db": -6,
+      "layer": "pedal",
+      "choke": 1,
+      "layers": [{ "name": "pedal", "velocities": [0.0, 1.0] }]
+    },
+    {
+      "files": "vcsl/Idiophones/Struck Idiophones/Hi-Hat Cymbal/HiHat_HitO_rr1_Mid.wav",
+      "key": "A#2",
+      "level_db": -6,
+      "layer": "open",
+      "choke": 1,
+      "layers": [{ "name": "open", "velocities": [0.0, 1.0] }]
+    },
+    {
+      "files": "vcsl/Idiophones/Struck Idiophones/Suspended Cymbal 2/susCymb2_hit_stick_{layer}1.wav",
+      "key": "C#3",
+      "level_db": -3,
+      "layers": [
+        { "name": "pp", "velocities": [0.0, 0.38] },
+        { "name": "mp", "velocities": [0.28, 0.72] },
+        { "name": "mf", "velocities": [0.62, 1.0] }
+      ]
+    },
+    {
+      "files": "vcsl/Idiophones/Struck Idiophones/Suspended Cymbal 1/susCymb1_hit_stick_{layer}1.wav",
+      "key": "D#3",
+      "level_db": -6,
+      "layers": [
+        { "name": "pp", "velocities": [0.0, 0.38] },
+        { "name": "mp", "velocities": [0.28, 0.72] },
+        { "name": "f", "velocities": [0.62, 1.0] }
+      ]
+    },
+    {
+      "files": "vcsl/Idiophones/Struck Idiophones/Suspended Cymbal 1/susCymb1_hit_bell_{layer}1.wav",
+      "key": "F3",
+      "level_db": -6,
+      "layers": [
+        { "name": "pp", "velocities": [0.0, 0.38] },
+        { "name": "mf", "velocities": [0.28, 0.72] },
+        { "name": "fff", "velocities": [0.62, 1.0] }
+      ]
+    }
+  ],
+  "voice": { "velocity_curve": 1.5, "variation": 0.75 },
+  "recorded_dynamics": true
+}

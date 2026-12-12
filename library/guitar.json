@@ -1,0 +1,24 @@
+{
+  "name": "Acoustic guitar",
+  "category": "Guitars",
+  "sources": [
+    { "files": "iowa/Guitar.{layer}.sul_E.{range}.mono.aif" },
+    { "files": "iowa/Guitar.{layer}.sulB.{key}.mono.aif" },
+    { "files": "iowa/Guitar.{layer}.sulB.{range}.mono.aif" },
+    { "files": "iowa/Guitar.{layer}.sulG.{range}.mono.aif" },
+    { "files": "iowa/Guitar.{layer}.sulD.{range}.mono.aif" },
+    { "files": "iowa/Guitar.{layer}.sulA.{range}.mono.aif" },
+    { "files": "iowa/Guitar.{layer}.sulE.{range}.mono.aif" }
+  ],
+  "layers": [
+    { "name": "pp", "velocities": [0.0, 0.45], "velocity": 0.25 },
+    { "name": "mf", "velocities": [0.3, 0.8], "velocity": 0.55 },
+    { "name": "ff", "velocities": [0.65, 1.0], "velocity": 0.9 }
+  ],
+  "zone_spacing": 3,
+  "keys": ["E2", "B5"],
+  "high_pass": true,
+  "keyframes": 4,
+  "partials": 32,
+  "recorded_dynamics": true
+}

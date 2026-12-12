@@ -1,0 +1,20 @@
+[book]
+title = "TinkerTone"
+language = "en"
+src = "src"
+
+[build]
+build-dir = "book"
+
+[output.html]
+# The 404 page's links need the site's root.
+site-url = "/"
+no-section-label = true
+# The site's navigation (design §12, Site): theme/index.hbs, theme/toc.js.hbs and these.
+additional-css = ["theme/site.css"]
+additional-js = ["theme/site.js"]
+# The Learn panel lists pages, never the headings of the page open.
+sidebar-header-nav = false
+
+[output.html.print]
+enable = false

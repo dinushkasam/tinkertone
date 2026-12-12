@@ -1,0 +1,2154 @@
+//! `synth-analyze build`: a manifest's recordings made into an instrument and its report
+//! (MVP design §5.2, §5.5). The recordings are read and cut into notes; the zones are
+//! laid out over the keys and the velocity layers; each zone's note is measured, fitted
+//! into a sound, rendered through the engine and compared with its recording, fitted
+//! again with more keyframes or partials if its overtones miss; and the instrument and
+//! the report are written beside the manifest.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use synth_core::bake::{level_in, top_harmonic_in};
+use synth_core::engine::key_freq;
+use synth_core::instrument::{Instrument, MAX_BOOST, MAX_KEYFRAMES, MAX_NOISE_GAIN, Zone};
+use synth_core::partials::MAX_PARTIALS;
+
+use crate::analysis::{
+    Note, analyse, analyse_harmonic, analyse_unpitched, cut_notes, detect_named_key, key_name,
+    median, onset, split_notes,
+};
+use crate::audio;
+use crate::check::{self, Check, Join, LEVEL_DB};
+use crate::envelopes;
+use crate::manifest::{Layer, Manifest, layer_named, parse_key};
+use crate::measure::{Measures, compare};
+use crate::sound::{Carrier, FEWEST_NOISE_BANDS, Fitted, Hold, Settings, fit_sound};
+use crate::{report, resynth};
+
+/// A sustain loop's join is measured over this many wraps.
+const JOIN_WRAPS: usize = 3;
+/// A note named by its file is checked to sound within this many semitones of its key.
+const KEY_SLACK: f32 = 2.0;
+/// A high-passed recording ([`Manifest::high_pass`]) is cut off at this share of its
+/// lowest key's frequency: an octave under it.
+const HIGH_PASS_UNDER: f32 = 0.5;
+/// The velocity an instrument's levels are set and checked at ([`set_levels`]).
+pub const REFERENCE_VELOCITY: f32 = 0.9;
+/// Where the top layer's median zone peaks at [`REFERENCE_VELOCITY`], dBFS: about where
+/// the presets peak there on G4 (−12 to −7 dBFS).
+pub const PEAK_DBFS: f32 = -10.0;
+
+/// One recorded note that may become a zone.
+#[derive(Clone, Debug)]
+pub struct Recorded {
+    /// The file's name and the note's key, such as `Flute.vib.mf.B3B4 A4`.
+    pub name: String,
+    /// Its source, by its place in the manifest's.
+    pub source: usize,
+    /// Its layer, by its place in its source's layers.
+    pub layer: usize,
+    pub key: u8,
+    /// Its detected pitch, Hz (the key's, for unpitched notes).
+    pub f0: f32,
+    pub sample_rate: f32,
+    /// The note, mixed to mono.
+    pub signal: Vec<f32>,
+    pub choke: Option<u8>,
+}
+
+/// A zone laid out: where it plays, and which recorded note it plays.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Planned {
+    pub keys: (u8, u8),
+    pub velocities: (f32, f32),
+    pub layer: usize,
+    /// Its note, by its place among the recorded notes.
+    pub recorded: usize,
+}
+
+/// One fit tried for a zone: the keyframes and partials it used, whether its noise was
+/// fitted to what its partials leave ([`Settings::noise_past_partials`]), whether its
+/// bands had levels of their own ([`Settings::noise_band_levels`]), whether its partials
+/// could beat ([`Settings::beats`]), whether its tables were fine
+/// ([`Settings::fine_tables`]), and its overtone and noise errors, dB.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Attempt {
+    pub keyframes: usize,
+    pub partials: usize,
+    pub overtones_db: f32,
+    pub noise_past_partials: bool,
+    pub noise_band_levels: bool,
+    /// How many noise bands it fitted.
+    pub noise_bands: usize,
+    pub beats: bool,
+    pub fine_tables: bool,
+    pub noise_db: f32,
+}
+
+/// A zone fitted and checked.
+#[derive(Clone, Debug)]
+pub struct Fit {
+    pub planned: Planned,
+    pub name: String,
+    /// Its layer's name.
+    pub layer: String,
+    pub root: u8,
+    /// The velocity it was checked at.
+    pub velocity: f32,
+    pub fitted: Fitted,
+    pub check: Check,
+    /// Every fit tried, the kept one among them.
+    pub attempts: Vec<Attempt>,
+    /// The sustain loop's join, for a looping zone.
+    pub join: Option<Join>,
+    /// What the ceiling reaches ([`crate::resynth::ceiling`]): the most a fit could.
+    pub ceiling: Measures,
+    /// What its amp carries ([`CARRIERS`]), chosen by [`choose_carriers`].
+    pub carrier: Carrier,
+    /// The zone fitted with each carrier it may use, its own among them.
+    pub candidates: Vec<Candidate>,
+    /// The gain its amp was scaled by to set its level ([`set_levels`]), dB: 0 for the
+    /// zone that needs the most, negative for the rest.
+    pub gain_db: f32,
+    /// Its recorded note, as measured.
+    pub note: Note,
+}
+
+/// A zone fitted with one of the [`CARRIERS`]: its sound, its check, and its peak at amp
+/// 1 and [`REFERENCE_VELOCITY`], dBFS.
+#[derive(Clone, Debug)]
+pub struct Candidate {
+    pub carrier: Carrier,
+    pub fitted: Fitted,
+    pub check: Check,
+    pub peak_db: f32,
+}
+
+/// How an instrument's levels were set ([`set_levels`]), as played.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Levels {
+    /// The instrument's gain.
+    pub gain: f32,
+    /// The peak of the top layer's median zone at [`REFERENCE_VELOCITY`], dBFS (a kit's
+    /// pieces each less its source's `level_db`).
+    pub peak_dbfs: f32,
+    /// Each layer under the top one, loudest first.
+    pub steps: Vec<Step>,
+    /// The zones that would need their amp over 1, which play too quietly.
+    pub capped: Vec<Capped>,
+}
+
+/// A layer's step under the next louder one at the same velocity: by the median over the
+/// keys both have, of the difference in the zones' peaks.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Step {
+    /// The layer's name.
+    pub layer: String,
+    /// The step set for it, dB.
+    pub set_db: f32,
+    /// The step as played, dB.
+    pub played_db: f32,
+}
+
+/// A zone that plays short of its level: its sound at amp 1 is too quiet, or the zone at
+/// its keys in the next louder layer plays short and holds it under.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Capped {
+    /// The zone, by its place among the fits.
+    pub zone: usize,
+    /// The loudest it may play, its peak at gain 1 and [`REFERENCE_VELOCITY`], dBFS.
+    pub ceiling_dbfs: f32,
+    /// How far short of its level it plays, dB.
+    pub short_db: f32,
+}
+
+/// What a build made.
+#[derive(Debug)]
+pub struct Built {
+    pub instrument: Instrument,
+    pub fits: Vec<Fit>,
+    pub levels: Levels,
+    /// Keys a layer has no recording near, and recordings left out, in words.
+    pub notes: Vec<String>,
+    pub report: String,
+    pub instrument_path: PathBuf,
+    pub report_path: PathBuf,
+}
+
+/// Builds the instrument `manifest_path` describes from the recordings under
+/// `recordings`: writes `<name>.instrument.json` beside the manifest and the report
+/// `reports/<name>.md` under its folder, `<name>` being the manifest's file name without
+/// `.json`.
+pub fn build(manifest_path: &Path, recordings: &Path) -> Result<Built, String> {
+    let manifest = Manifest::read(manifest_path)?;
+    let stem = manifest_path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .ok_or_else(|| format!("{}: no file name", manifest_path.display()))?;
+    let dir = manifest_path.parent().unwrap_or(Path::new(""));
+    let mut notes = Vec::new();
+    let recorded = gather(&manifest, recordings, &mut notes)?;
+    if recorded.is_empty() {
+        return Err("no recorded notes found for the manifest's sources".to_owned());
+    }
+    let planned = plan(&manifest, &recorded, &mut notes);
+    eprintln!(
+        "Fitting {} zones from {} recorded notes...",
+        planned.len(),
+        recorded.len()
+    );
+    let mut fits = fit_all(&manifest, &recorded, &planned)?;
+    choose_carriers(&manifest, &recorded, &mut fits)?;
+    let levels = set_levels(&manifest, &recorded, &mut fits)?;
+
+    let zones: Vec<Zone> = fits
+        .iter()
+        .map(|f| Zone {
+            keys: f.planned.keys,
+            velocities: f.planned.velocities,
+            root: f.root,
+            fixed_pitch: manifest.unpitched,
+            choke: recorded[f.planned.recorded].choke,
+            sound: f.fitted.sound.clone(),
+        })
+        .collect();
+    // Each zone's onset as played (#174), for the report.
+    let onsets = (fits.iter().zip(&zones))
+        .map(|(f, zone)| {
+            let note = &recorded[f.planned.recorded];
+            let rate = note.sample_rate;
+            let len = note.signal.len();
+            let rendered = check::render(zone, f.root, f.velocity, rate, f.fitted.held, len)?;
+            Ok(check::onset_ms(&rendered, rate))
+        })
+        .collect::<Result<Vec<f32>, String>>()?;
+    let mut instrument =
+        Instrument::from_zones(manifest.name.clone(), zones).map_err(|e| e.to_string())?;
+    instrument.voice = manifest.voice;
+    instrument.category = manifest.category;
+    instrument.gain = levels.gain;
+    instrument.check().map_err(|e| e.to_string())?;
+
+    let instrument_path = dir.join(format!("{stem}.instrument.json"));
+    let report_path = dir.join("reports").join(format!("{stem}.md"));
+    let report = report::write(&manifest, manifest_path, &fits, &onsets, &levels, &notes);
+    // Plain JSON on one line, as the app embeds it (design §9).
+    fs::write(
+        &instrument_path,
+        synth_core::file::instrument_to_json(&instrument),
+    )
+    .map_err(|e| format!("{}: {e}", instrument_path.display()))?;
+    fs::create_dir_all(dir.join("reports")).map_err(|e| format!("{}: {e}", dir.display()))?;
+    fs::write(&report_path, &report).map_err(|e| format!("{}: {e}", report_path.display()))?;
+    Ok(Built {
+        instrument,
+        fits,
+        levels,
+        notes,
+        report,
+        instrument_path,
+        report_path,
+    })
+}
+
+/// Reads every source's files and cuts them into notes: one per file whose name (or
+/// source) gives its key, every note of a run otherwise, within the source's keys. A key
+/// and layer already recorded by an earlier source keeps that one. Recordings left out
+/// go into `notes`.
+pub fn gather(
+    manifest: &Manifest,
+    recordings: &Path,
+    notes: &mut Vec<String>,
+) -> Result<Vec<Recorded>, String> {
+    let range = manifest.key_range()?;
+    let mut out: Vec<Recorded> = Vec::new();
+    for (index, source) in manifest.sources.iter().enumerate() {
+        let layers = manifest.layers_of(source);
+        let own = crate::manifest::key_range(&source.keys)?;
+        let files = crate::manifest::expand(recordings, &source.files, layers)?;
+        if files.is_empty() {
+            notes.push(format!("No files match `{}`.", source.files));
+        }
+        for (path, named) in files {
+            let file = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or_default()
+                .to_owned();
+            let stem = path
+                .file_stem()
+                .and_then(|n| n.to_str())
+                .unwrap_or_default()
+                .to_owned();
+            let layer = match (named.layer, &source.layer) {
+                (Some(layer), _) => layer,
+                (None, Some(name)) => layer_named(layers, name).expect("checked with the manifest"),
+                (None, None) if layers.len() == 1 => 0,
+                (None, None) => {
+                    notes.push(format!("`{file}`: its name gives no layer; left out."));
+                    continue;
+                }
+            };
+            let audio = audio::read(&path).map_err(|e| e.to_string())?;
+            let sample_rate = audio.sample_rate as f32;
+            let key = named
+                .key
+                .or_else(|| source.key.as_deref().and_then(parse_key));
+            let mono = if manifest.high_pass {
+                let lowest = key.or(named.range.map(|r| r.0)).unwrap_or(range.0);
+                let cutoff = HIGH_PASS_UNDER * key_freq(lowest) as f32;
+                audio::high_pass(&audio.mono(), sample_rate, cutoff)
+            } else {
+                audio.mono()
+            };
+            let mut found: Vec<Recorded> = Vec::new();
+            if let Some(key) = key {
+                let piece = split_notes(&mono, sample_rate)
+                    .into_iter()
+                    .max_by_key(|r| r.len())
+                    .unwrap_or(0..mono.len());
+                let start = piece.start + onset(&mono[piece.clone()], sample_rate);
+                let signal = mono[start..piece.end].to_vec();
+                let mut f0 = key_freq(key) as f32;
+                if !manifest.unpitched {
+                    let slack = 2.0_f32.powf(KEY_SLACK / 12.0);
+                    let heard = detect_named_key(&signal, sample_rate, f0 / slack, f0 * slack);
+                    match heard {
+                        Some((k, f)) if k == key => f0 = f,
+                        other => {
+                            let heard = other.map_or("no pitch".to_owned(), |(k, _)| key_name(k));
+                            notes.push(format!(
+                                "`{file}`: named {}, heard {heard}; left out.",
+                                key_name(key)
+                            ));
+                            continue;
+                        }
+                    }
+                }
+                found.push(Recorded {
+                    name: stem.clone(),
+                    source: index,
+                    layer,
+                    key,
+                    f0,
+                    sample_rate,
+                    signal,
+                    choke: source.choke,
+                });
+            } else {
+                let keys = named.range.unwrap_or(range);
+                for cut in cut_notes(&mono, sample_rate, keys) {
+                    let start = cut.range.start + onset(&mono[cut.range.clone()], sample_rate);
+                    found.push(Recorded {
+                        name: format!("{stem} {}", key_name(cut.key)),
+                        source: index,
+                        layer,
+                        key: cut.key,
+                        f0: cut.f0,
+                        sample_rate,
+                        signal: mono[start..cut.range.end].to_vec(),
+                        choke: source.choke,
+                    });
+                }
+                // A run may cut a key twice, its note and a stray piece (the tail of the
+                // note before, as its pitch wanders into the room's noise): keep the longest.
+                found.sort_by_key(|n| (n.key, std::cmp::Reverse(n.signal.len())));
+                found.dedup_by_key(|n| n.key);
+            }
+            for note in found {
+                let taken = out.iter().any(|o| {
+                    o.layer == note.layer
+                        && o.key == note.key
+                        && manifest.layers_of(&manifest.sources[o.source]) == layers
+                });
+                let wanted = |(lo, hi): (u8, u8)| (lo..=hi).contains(&note.key);
+                if wanted(range) && wanted(own) && !taken {
+                    out.push(note);
+                }
+            }
+        }
+    }
+    out.sort_by_key(|r| (r.key, r.source, r.layer));
+    Ok(out)
+}
+
+/// Lays out the zones (MVP design §5.2, step 6): one per recorded note chosen, its keys
+/// up to halfway to its neighbours', and the velocity layers over the same keys.
+///
+/// Roots are every [`Manifest::zone_spacing`] semitones from the lowest key recorded
+/// (each layer taking its recording nearest the root, within half the spacing), or every
+/// key recorded. The outermost zones reach half the spacing beyond their roots. An
+/// unpitched instrument has one zone per key recorded, on that key alone, with the
+/// layers of the first source recording it. Where a layer has no recording, the layers
+/// either side of it reach over its velocities instead; such gaps go into `notes`.
+pub fn plan(manifest: &Manifest, recorded: &[Recorded], notes: &mut Vec<String>) -> Vec<Planned> {
+    let mut keys: Vec<u8> = recorded.iter().map(|r| r.key).collect();
+    keys.dedup();
+    let spacing = if manifest.unpitched {
+        0
+    } else {
+        manifest.zone_spacing
+    };
+    let roots: Vec<u8> = if spacing == 0 {
+        keys.clone()
+    } else {
+        let (lo, hi) = (keys[0], keys[keys.len() - 1]);
+        (lo..=hi)
+            .step_by(usize::from(spacing))
+            .filter(|&root| keys.iter().any(|&k| k.abs_diff(root) <= spacing / 2))
+            .collect()
+    };
+    let reach = |i: usize| -> u8 {
+        if spacing > 0 {
+            spacing / 2
+        } else if roots.len() > 1 {
+            let neighbour = if i == 0 { roots[1] } else { roots[i - 1] };
+            neighbour.abs_diff(roots[i]) / 2
+        } else {
+            0
+        }
+    };
+    let mut planned = Vec::new();
+    for (i, &root) in roots.iter().enumerate() {
+        // The root's source: a key's recordings may come from several sources, but its
+        // zones share one set of layers, the first source's.
+        let first = recorded
+            .iter()
+            .filter(|r| r.key.abs_diff(root) <= spacing / 2)
+            .min_by_key(|r| (r.key.abs_diff(root), r.source))
+            .map_or(0, |r| r.source);
+        let layers = manifest.layers_of(&manifest.sources[first]);
+        let same = |r: &Recorded| manifest.layers_of(&manifest.sources[r.source]) == layers;
+        let keys = if manifest.unpitched {
+            (root, root)
+        } else {
+            let lo = if i == 0 {
+                root.saturating_sub(reach(i))
+            } else {
+                ((u16::from(roots[i - 1]) + u16::from(root)) / 2 + 1) as u8
+            };
+            let hi = if i + 1 == roots.len() {
+                root.saturating_add(reach(i)).min(127)
+            } else {
+                ((u16::from(root) + u16::from(roots[i + 1])) / 2) as u8
+            };
+            (lo, hi)
+        };
+        let tolerance = spacing / 2;
+        let chosen: Vec<(usize, usize)> = (0..layers.len())
+            .filter_map(|layer| {
+                recorded
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, r)| {
+                        r.layer == layer && r.key.abs_diff(root) <= tolerance && same(r)
+                    })
+                    .min_by_key(|(_, r)| (r.key.abs_diff(root), r.key, r.source))
+                    .map(|(at, _)| (layer, at))
+            })
+            .collect();
+        if chosen.len() < layers.len() {
+            let missing: Vec<&str> = (0..layers.len())
+                .filter(|l| !chosen.iter().any(|(c, _)| c == l))
+                .map(|l| layers[l].name.as_str())
+                .collect();
+            notes.push(format!(
+                "{}: no {} recording; the other layers cover its velocities.",
+                key_name(root),
+                missing.join(", ")
+            ));
+        }
+        let layers_present: Vec<usize> = chosen.iter().map(|&(l, _)| l).collect();
+        for ((layer, at), velocities) in chosen.iter().zip(spread(layers, &layers_present)) {
+            planned.push(Planned {
+                keys,
+                velocities,
+                layer: *layer,
+                recorded: *at,
+            });
+        }
+    }
+    planned
+}
+
+/// The velocities of `present` layers (places in `layers`, in order): each its own,
+/// except that where layers are missing, the softest present starts at 0, the loudest
+/// present ends at 1, and two present layers with a gap between them meet in the middle
+/// of it.
+fn spread(layers: &[Layer], present: &[usize]) -> Vec<(f32, f32)> {
+    let mut v: Vec<(f32, f32)> = present
+        .iter()
+        .map(|&l| {
+            let [soft, loud] = layers[l].velocities;
+            (soft, loud)
+        })
+        .collect();
+    let Some(&first) = present.first() else {
+        return v;
+    };
+    if first != 0 {
+        v[0].0 = 0.0;
+    }
+    if present[present.len() - 1] != layers.len() - 1 {
+        let last = v.len() - 1;
+        v[last].1 = 1.0;
+    }
+    for i in 1..v.len() {
+        if v[i - 1].1 < v[i].0 {
+            let middle = 0.5 * (v[i - 1].1 + v[i].0);
+            v[i - 1].1 = middle;
+            v[i].0 = middle;
+        }
+    }
+    v
+}
+
+/// Fits every planned zone, on as many threads as the machine has.
+fn fit_all(
+    manifest: &Manifest,
+    recorded: &[Recorded],
+    planned: &[Planned],
+) -> Result<Vec<Fit>, String> {
+    let done = AtomicUsize::new(0);
+    parallel(planned.len(), |i| {
+        let zone = &planned[i];
+        let fit = fit_zone(manifest, &recorded[zone.recorded], zone);
+        let finished = done.fetch_add(1, Ordering::Relaxed) + 1;
+        eprintln!(
+            "  [{finished}/{}] {}",
+            planned.len(),
+            recorded[zone.recorded].name
+        );
+        fit.map_err(|e| format!("{}: {e}", recorded[zone.recorded].name))
+    })
+    .into_iter()
+    .collect()
+}
+
+/// `work` for each index under `count`, on as many threads as the machine has, in order.
+fn parallel<T: Send>(count: usize, work: impl Fn(usize) -> T + Sync) -> Vec<T> {
+    let next = AtomicUsize::new(0);
+    let threads = std::thread::available_parallelism()
+        .map_or(1, |n| n.get())
+        .min(count.max(1));
+    let mut results: Vec<(usize, T)> = std::thread::scope(|scope| {
+        let workers: Vec<_> = (0..threads)
+            .map(|_| {
+                scope.spawn(|| {
+                    let mut mine = Vec::new();
+                    loop {
+                        let i = next.fetch_add(1, Ordering::Relaxed);
+                        if i >= count {
+                            break;
+                        }
+                        mine.push((i, work(i)));
+                    }
+                    mine
+                })
+            })
+            .collect();
+        workers
+            .into_iter()
+            .flat_map(|w| w.join().expect("a fitting thread panicked"))
+            .collect()
+    });
+    results.sort_by_key(|(i, _)| *i);
+    results.into_iter().map(|(_, r)| r).collect()
+}
+
+/// Sets every zone's level and the instrument's gain (MVP design §5.3, Levels). Each
+/// zone's note was fitted with its loudest point at 1, which left the recordings' levels
+/// to the velocity curve alone. Now:
+/// - each zone plays as loud against the others of its layer as its recording does
+///   against theirs ([`check::balance`]), recordings of one layer being a fair guide
+///   across the keyboard; a kit's pieces, recorded apart, are each levelled on their own;
+/// - each layer peaks, at the same velocity and on top of the velocity curve,
+///   [`Manifest::layer_step_db`] under the next louder one, or as far under it as its
+///   recordings do with `recorded_dynamics` (but never louder), by the median over the
+///   keys both have;
+/// - the top layer's median zone peaks at [`PEAK_DBFS`] at [`REFERENCE_VELOCITY`] (a kit
+///   piece's at its source's `level_db` under that), or as near as keeps at least half the
+///   top layer's zones within amp 1 ([`piece_shift`]): the amps are scaled to that at gain
+///   1; a zone that would need its amp over 1 keeps it at 1 and is boosted the rest of
+///   the way ([`synth_core::instrument::Sound::boost`], at most [`MAX_BOOST`]), and no
+///   zone plays louder than the zone at its keys in the next louder layer at the same
+///   velocity where that one still plays short (both listed in [`Levels::capped`]); the
+///   headroom left over goes into the instrument's gain, so the zone that needs the most
+///   plays its loudest point at 1.
+///
+/// The zones are then checked again, and each one's balance and each layer's step are
+/// measured on what now plays.
+fn set_levels(
+    manifest: &Manifest,
+    recorded: &[Recorded],
+    fits: &mut [Fit],
+) -> Result<Levels, String> {
+    let curve = manifest.voice.velocity_curve;
+    let peaks = |fits: &[Fit]| -> Result<Vec<f32>, String> {
+        parallel(fits.len(), |i| {
+            let f = &fits[i];
+            let zone = zone_for(
+                manifest,
+                &recorded[f.planned.recorded],
+                &f.planned,
+                &f.fitted,
+            );
+            check::peak_db(&zone, manifest.voice, REFERENCE_VELOCITY)
+        })
+        .into_iter()
+        .collect()
+    };
+    let before = peaks(fits)?;
+    let needed: Vec<f32> = (fits.iter())
+        .map(|f| check::needed(f.check.measures.gain_db, f.velocity, curve))
+        .collect();
+    let Plan {
+        ranks,
+        pieces,
+        groups,
+        layer_pairs,
+        wanted,
+    } = plan_levels(manifest, recorded, fits, &before, &needed)?;
+    let top = layer_pairs.len() - 1;
+    // No zone plays louder than its amp at 1 and the most boost allow, nor louder at the
+    // same velocity than a zone it steps under that plays short ([`hold_under`]).
+    let most = 20.0 * MAX_BOOST.log10();
+    let mut gains: Vec<f32> = wanted.iter().map(|g| g.min(most)).collect();
+    hold_under(&mut gains, &wanted, &before, &layer_pairs);
+    let capped: Vec<Capped> = (0..fits.len())
+        .filter(|&i| wanted[i] > gains[i])
+        .map(|i| Capped {
+            zone: i,
+            ceiling_dbfs: before[i] + gains[i],
+            short_db: wanted[i] - gains[i],
+        })
+        .collect();
+    let headroom = (gains.iter().copied())
+        .fold(f32::NEG_INFINITY, f32::max)
+        .min(0.0);
+    gains.iter_mut().for_each(|g| *g -= headroom);
+    let gain = 10.0_f32.powf(headroom / 20.0);
+
+    let shared: &[Fit] = fits;
+    let rechecked = parallel(shared.len(), |i| {
+        let f = &shared[i];
+        let mut fitted = f.fitted.clone();
+        let scale = 10.0_f32.powf(gains[i] / 20.0);
+        if scale > 1.0 {
+            // Past amp 1: the whole sound is boosted, its amp and noise left as they are.
+            // Within the most even where dB to gain and back rounds over it.
+            fitted.sound.boost = scale.min(MAX_BOOST);
+        } else {
+            fitted.sound.amp = envelopes::scaled(&fitted.sound.amp, scale)?;
+            // Noise at its own level is not scaled by the amp, so it is scaled with it.
+            if let Some(noise) = fitted.sound.noise.as_mut().filter(|n| !n.follows_amp) {
+                noise.level = envelopes::scaled(&noise.level, scale)?;
+            }
+        }
+        let r = &recorded[f.planned.recorded];
+        let check = check_fit(manifest, r, &f.planned, &f.note, &fitted, f.velocity)?;
+        Ok::<_, String>((fitted, check))
+    });
+    for ((f, result), g) in fits.iter_mut().zip(rechecked).zip(gains) {
+        let (fitted, check) = result.map_err(|e| format!("{}: {e}", f.name))?;
+        (f.gain_db, f.fitted, f.check) = (g, fitted, check);
+    }
+    let zones: Vec<(f32, f32, usize)> = (0..fits.len())
+        .map(|i| (fits[i].check.measures.gain_db, fits[i].velocity, groups[i]))
+        .collect();
+    for (f, b) in fits.iter_mut().zip(check::balance(&zones, curve)) {
+        f.check.balance_db = b;
+    }
+
+    let after = peaks(fits)?;
+    let tops: Vec<f32> = (0..fits.len())
+        .filter(|&i| ranks[i] == 0)
+        .map(|i| after[i] - manifest.sources[pieces[i]].level_db)
+        .collect();
+    let steps = (1..=top)
+        .filter(|rank| !layer_pairs[*rank].is_empty())
+        .map(|rank| {
+            let pairs = &layer_pairs[rank];
+            Step {
+                layer: layer_label(fits, &ranks, rank),
+                set_db: median(pairs.iter().map(|p| p.2).collect()).unwrap_or(0.0),
+                played_db: median(pairs.iter().map(|&(j, i, _)| after[j] - after[i]).collect())
+                    .unwrap_or(0.0),
+            }
+        })
+        .collect();
+    Ok(Levels {
+        gain,
+        peak_dbfs: median(tops).unwrap_or(f32::NAN) + db(gain),
+        steps,
+        capped,
+    })
+}
+
+/// `x` in dB.
+fn db(x: f32) -> f32 {
+    20.0 * x.max(1e-9).log10()
+}
+
+/// The levels [`set_levels`] sets, before any zone is held to its amp at 1.
+struct Plan {
+    /// Each zone's layer, by its place under the loudest of its source's.
+    ranks: Vec<usize>,
+    /// Each zone's piece: its source in a kit, 0 otherwise.
+    pieces: Vec<usize>,
+    /// Each zone's layer group, levelled on its own: its piece's rank.
+    groups: Vec<usize>,
+    /// For each rank, its zones with the zone each steps under, as `(louder, softer,
+    /// step set)`.
+    layer_pairs: Vec<Vec<(usize, usize, f32)>>,
+    /// How far each zone's amp is scaled to play its level, dB (over 0: past amp 1).
+    wanted: Vec<f32>,
+}
+
+/// Plans [`set_levels`]' levels from each zone's peak at amp 1 (`before`) and what it
+/// [`check::needed`] to sound as recorded (`needed`).
+fn plan_levels(
+    manifest: &Manifest,
+    recorded: &[Recorded],
+    fits: &[Fit],
+    before: &[f32],
+    needed: &[f32],
+) -> Result<Plan, String> {
+    let curve = manifest.voice.velocity_curve;
+    let ranks: Vec<usize> = fits
+        .iter()
+        .map(|f| {
+            let source = &manifest.sources[recorded[f.planned.recorded].source];
+            manifest.layers_of(source).len() - 1 - f.planned.layer
+        })
+        .collect();
+    let recorded_peak = |f: &Fit| {
+        let signal = &recorded[f.planned.recorded].signal;
+        db(signal.iter().fold(0.0_f32, |m, s| m.max(s.abs())))
+    };
+    // Each zone with the zone at its keys in the nearest louder layer there, and the step
+    // set between them.
+    let pairs = |rank: usize| -> Vec<(usize, usize, f32)> {
+        (0..fits.len())
+            .filter(|&i| ranks[i] == rank)
+            .filter_map(|i| {
+                let j = (0..fits.len())
+                    .filter(|&j| ranks[j] < rank && fits[j].planned.keys == fits[i].planned.keys)
+                    .max_by_key(|&j| ranks[j])?;
+                let (louder, softer) = (&fits[j], &fits[i]);
+                let step = if manifest.recorded_dynamics {
+                    let velocities = 20.0 * curve * (louder.velocity / softer.velocity).log10();
+                    (recorded_peak(louder) - recorded_peak(softer) - velocities).max(0.0)
+                } else {
+                    (rank - ranks[j]) as f32 * manifest.layer_step_db
+                };
+                Some((j, i, step))
+            })
+            .collect()
+    };
+    let top = ranks.iter().copied().max().unwrap_or(0);
+    let layer_pairs: Vec<Vec<(usize, usize, f32)>> = (0..=top).map(pairs).collect();
+
+    // A kit's pieces were recorded apart, so each is levelled on its own, its top layer
+    // peaking at its source's `level_db` from the reference (the kit's mix); a pitched
+    // instrument is one piece, its layers balanced across the keyboard.
+    let sources: Vec<usize> = fits
+        .iter()
+        .map(|f| recorded[f.planned.recorded].source)
+        .collect();
+    let pieces: Vec<usize> = (sources.iter())
+        .map(|&s| if manifest.unpitched { s } else { 0 })
+        .collect();
+    let groups: Vec<usize> = (0..fits.len())
+        .map(|i| pieces[i] * (top + 1) + ranks[i])
+        .collect();
+
+    // Each zone's peak at the reference velocity, gain 1, sounding as its recording does
+    // against the others; then each layer's offset from its piece's top layer.
+    let level: Vec<f32> = before.iter().zip(needed).map(|(p, n)| p + n).collect();
+    let mut offsets = vec![0.0_f32; groups.iter().max().map_or(0, |g| g + 1)];
+    for (rank, pairs) in layer_pairs.iter().enumerate().skip(1) {
+        let mut wanted: BTreeMap<usize, Vec<f32>> = BTreeMap::new();
+        for &(j, i, step) in pairs {
+            let offset = offsets[groups[j]] + level[j] - level[i] - step;
+            wanted.entry(groups[i]).or_default().push(offset);
+        }
+        let unpaired =
+            (0..fits.len()).find(|&i| ranks[i] == rank && !wanted.contains_key(&groups[i]));
+        if let Some(i) = unpaired {
+            return Err(format!("{}: no louder layer to step under", fits[i].name));
+        }
+        for (g, w) in wanted {
+            offsets[g] = median(w).unwrap_or(0.0);
+        }
+    }
+    let mut tops: BTreeMap<usize, (Vec<f32>, Vec<f32>)> = BTreeMap::new();
+    for i in (0..fits.len()).filter(|&i| ranks[i] == 0) {
+        let (levels, needs) = tops.entry(pieces[i]).or_default();
+        levels.push(level[i]);
+        needs.push(needed[i]);
+    }
+    let shifts: BTreeMap<usize, f32> = (tops.into_iter())
+        .map(|(p, (levels, needs))| {
+            let target = PEAK_DBFS + manifest.sources[p].level_db;
+            (p, piece_shift(target, levels, needs))
+        })
+        .collect();
+    let wanted: Vec<f32> = (0..fits.len())
+        .map(|i| needed[i] + offsets[groups[i]] + shifts.get(&pieces[i]).copied().unwrap_or(0.0))
+        .collect();
+    Ok(Plan {
+        ranks,
+        pieces,
+        groups,
+        layer_pairs,
+        wanted,
+    })
+}
+
+/// Chooses each zone's carrier among its [`Candidate`]s ([`choose`]) by the level
+/// [`set_levels`] wants for it, before the levels are set: they are planned with every
+/// zone at its loudest candidate, as loud as it can play; a candidate then falls short of
+/// its zone's level by as far as it would need its amp over 1 and its boost past the most
+/// ([`MAX_BOOST`]).
+fn choose_carriers(
+    manifest: &Manifest,
+    recorded: &[Recorded],
+    fits: &mut [Fit],
+) -> Result<(), String> {
+    let curve = manifest.voice.velocity_curve;
+    let needed =
+        |f: &Fit, c: &Candidate| check::needed(c.check.measures.gain_db, f.velocity, curve);
+    // Planned from the carriers before the keyframes' own level, so zones that keep theirs
+    // keep their levels too.
+    let loudest: Vec<(f32, f32)> = (fits.iter())
+        .map(|f| {
+            let c = (f.candidates.iter())
+                .filter(|c| c.carrier != Carrier::Own)
+                .max_by(|a, b| a.peak_db.total_cmp(&b.peak_db))
+                .expect("a fit has a candidate");
+            (c.peak_db, needed(f, c))
+        })
+        .collect();
+    let (before, needs): (Vec<f32>, Vec<f32>) = loudest.into_iter().unzip();
+    let wanted = plan_levels(manifest, recorded, fits, &before, &needs)?.wanted;
+    for (i, f) in fits.iter_mut().enumerate() {
+        // The zone's shift from sounding as recorded, the same whatever carries its amp, less
+        // the most it may be boosted past amp 1 (`set_levels`): only beyond that is it short.
+        let lift = wanted[i] - needs[i] - 20.0 * MAX_BOOST.log10();
+        let short = |c: &Candidate| (needed(f, c) + lift).max(0.0);
+        let c = &f.candidates[choose_kept(&f.candidates, short)];
+        if c.fitted != f.fitted {
+            (f.carrier, f.fitted, f.check) = (c.carrier, c.fitted.clone(), c.check.clone());
+            let r = &recorded[f.planned.recorded];
+            f.join = join_of(manifest, r, &f.planned, &f.note, &f.fitted, f.velocity)?;
+        }
+    }
+    Ok(())
+}
+
+/// [`choose`] among `candidates`, each falling `short` of its level (dB): among those
+/// before the keyframes' own level ([`Carrier::Own`], the last), if the one it picks
+/// there meets every target, so that a zone that met them keeps its fit; otherwise among
+/// all of them.
+fn choose_kept(candidates: &[Candidate], short: impl Fn(&Candidate) -> f32) -> usize {
+    let scored = |n: usize| (candidates[..n].iter()).map(|c| (&c.check, short(c), c.peak_db));
+    let before = (candidates.iter())
+        .take_while(|c| c.carrier != Carrier::Own)
+        .count();
+    let kept = choose(scored(before));
+    let c = &candidates[kept];
+    if c.check.misses().is_empty() && short(c) <= check::BALANCE_DB {
+        kept
+    } else {
+        choose(scored(candidates.len()))
+    }
+}
+
+/// Which of a zone's candidates to keep, by place, from each one's check, how far short
+/// of its level it plays (dB) and its peak at amp 1: the one whose worst miss relative to
+/// its target is least ([`Check::worst_miss`], the shortfall judged as balance), then the
+/// one missing fewest targets, then the louder, then the first.
+fn choose<'a>(candidates: impl Iterator<Item = (&'a Check, f32, f32)>) -> usize {
+    let score = |(check, short, peak): (&Check, f32, f32)| {
+        let misses = check.misses().len() + usize::from(short > check::BALANCE_DB);
+        (check.worst_miss(short), misses, -peak)
+    };
+    candidates
+        .map(score)
+        .enumerate()
+        .min_by(|(_, a), (_, b)| {
+            (a.0.total_cmp(&b.0))
+                .then(a.1.cmp(&b.1))
+                .then(a.2.total_cmp(&b.2))
+        })
+        .map_or(0, |(i, _)| i)
+}
+
+/// How far a piece's amps are scaled from playing as their recordings do (by what each
+/// zone [`check::needed`]), dB: so its top layer's median zone peaks at `target`, from
+/// the top layer's zones' peaks as recorded (`levels`, at gain 1), or as near as keeps at
+/// least half of them within amp 1, from what each needs (`needs`).
+fn piece_shift(target: f32, levels: Vec<f32>, needs: Vec<f32>) -> f32 {
+    let wanted = target - median(levels).unwrap_or(target);
+    wanted.min(-median(needs).unwrap_or(0.0))
+}
+
+/// Lowers each zone's amp `gains` (dB) so it peaks no louder at the same velocity than the
+/// zone it steps under in `layer_pairs` (by rank, loudest first, as `(louder, softer,
+/// step)`) where that zone plays short of what it `wanted`, from their peaks at amp 1
+/// (`before`): velocity then still makes a note louder where a louder zone can't reach
+/// its level. (Elsewhere the steps keep it louder by the median over the keys; holding
+/// every softer zone under its louder one cost the flute 6 zones' balance and the guitar
+/// 8.)
+fn hold_under(
+    gains: &mut [f32],
+    wanted: &[f32],
+    before: &[f32],
+    layer_pairs: &[Vec<(usize, usize, f32)>],
+) {
+    for pairs in layer_pairs.iter().skip(1) {
+        for &(j, i, _) in pairs {
+            if gains[j] < wanted[j] {
+                gains[i] = gains[i].min(before[j] + gains[j] - before[i]);
+            }
+        }
+    }
+}
+
+/// The name of the layer `rank` places under the loudest: its zones' layer, or for a kit
+/// whose pieces name theirs differently, its place.
+fn layer_label(fits: &[Fit], ranks: &[usize], rank: usize) -> String {
+    let mut names = (fits.iter().zip(ranks))
+        .filter(|(_, r)| **r == rank)
+        .map(|(f, _)| f.layer.as_str());
+    let first = names.next().unwrap_or_default();
+    if names.all(|n| n == first) {
+        first.to_owned()
+    } else {
+        format!("{rank} under the loudest")
+    }
+}
+
+/// The settings each fit of a zone may use: the manifest's, then more keyframes and
+/// partials on a miss, up to 8 and [`MAX_PARTIALS`], then 16 keyframes. An unpitched
+/// note's modes are measured once, as many as its partials, so more would find nothing:
+/// it is fitted eight ways instead, its noise fitted to all the recording's, then to what
+/// its partials leave; with its bands at one level, then each at its own; and with
+/// [`FEWEST_NOISE_BANDS`] bands, then as many as the manifest allows. Each with partials
+/// is tried as it is, then with partials that may beat ([`Settings::beats`]).
+fn attempts(manifest: &Manifest) -> Vec<Settings> {
+    let settings = |keyframes, partials, noise_past_partials, noise_band_levels| Settings {
+        keyframes,
+        partials,
+        noise_bands: manifest.noise_bands,
+        hold: manifest.hold,
+        release: manifest.release,
+        noise_past_partials,
+        noise_band_levels,
+        carrier: Carrier::Keyframes(0.0),
+        fine_tables: false,
+        noise_follows_amp: true,
+        tune: manifest.tune,
+        beats: false,
+    };
+    let (keyframes, partials) = (manifest.keyframes, manifest.partials);
+    let mut out = if manifest.unpitched {
+        let fewest = FEWEST_NOISE_BANDS.min(manifest.noise_bands);
+        let counts: &[usize] = if fewest < manifest.noise_bands {
+            &[fewest, manifest.noise_bands]
+        } else {
+            &[fewest]
+        };
+        (counts.iter())
+            .flat_map(|&noise_bands| {
+                [(false, false), (true, false), (false, true), (true, true)].map(|(past, own)| {
+                    Settings {
+                        noise_bands,
+                        ..settings(keyframes, partials, past, own)
+                    }
+                })
+            })
+            .collect()
+    } else {
+        vec![
+            settings(keyframes, partials, false, false),
+            settings(
+                keyframes.clamp(6, MAX_KEYFRAMES),
+                (2 * partials).min(MAX_PARTIALS),
+                false,
+                false,
+            ),
+            settings(
+                keyframes.clamp(8, MAX_KEYFRAMES),
+                if partials == 0 { 0 } else { MAX_PARTIALS },
+                false,
+                false,
+            ),
+            settings(
+                MAX_KEYFRAMES,
+                if partials == 0 { 0 } else { MAX_PARTIALS },
+                false,
+                false,
+            ),
+        ]
+    };
+    out.dedup();
+    out.into_iter()
+        .flat_map(|s| {
+            let beating = Settings { beats: true, ..s };
+            std::iter::once(s).chain((s.partials > 0).then_some(beating))
+        })
+        .collect()
+}
+
+/// Measures a recorded note: at its modes for an unpitched manifest; at its harmonic
+/// places for one without partials, whose keyframes play every overtone there, so a
+/// stretch fitted to scattered peaks can't misplace the overtones the keyframes are
+/// drawn from; otherwise at the places its fitted stretch puts them.
+pub fn measure_note(manifest: &Manifest, recorded: &Recorded) -> Note {
+    let sr = recorded.sample_rate;
+    if manifest.unpitched {
+        analyse_unpitched(&recorded.signal, sr, manifest.partials.max(1))
+    } else if manifest.partials == 0 {
+        analyse_harmonic(&recorded.signal, sr, recorded.f0)
+    } else {
+        analyse(&recorded.signal, sr, recorded.f0)
+    }
+}
+
+/// How far a check falls short of its targets: its misses, then its overtones, level
+/// and noise over their targets, summed.
+fn shortfall(check: &Check) -> (usize, f32) {
+    let m = &check.measures;
+    let over = [
+        m.overtones_db / check.overtones_target(),
+        m.level_db / LEVEL_DB,
+        m.noise_db / check.noise_target(),
+    ];
+    let sum = over.iter().filter(|v| !v.is_nan()).sum();
+    (check.misses().len(), sum)
+}
+/// The carriers a zone with partials and keyframes may use ([`Carrier`]): the keyframes'
+/// level at their least share, at the share a tenth of the counted frames fall under, the
+/// partials' level, and, last, the keyframes at a level of their own.
+const CARRIERS: [Carrier; 4] = [
+    Carrier::Keyframes(0.0),
+    Carrier::Keyframes(0.1),
+    Carrier::Partials,
+    Carrier::Own,
+];
+
+/// Measures, fits and checks one zone, fitting again with more keyframes and partials
+/// while its overtones miss, each fit with partials with beats too, and keeping the
+/// closest fit: by its overtones, or for an unpitched note by its [`shortfall`]. A zone
+/// with partials and keyframes is then fitted with each of the other [`CARRIERS`] too
+/// ([`Fit::candidates`]), and keeps the one [`choose`] prefers, none playing short of its
+/// level yet: the build chooses again once it knows the levels ([`choose_carriers`]; MVP
+/// design §5.3, Levels).
+pub fn fit_zone(
+    manifest: &Manifest,
+    recorded: &Recorded,
+    planned: &Planned,
+) -> Result<Fit, String> {
+    let note = measure_note(manifest, recorded);
+    let layer = &manifest.layers_of(&manifest.sources[recorded.source])[planned.layer];
+    let velocity = layer.check_velocity();
+    let mut tried = Vec::new();
+    let mut best: Option<(Fitted, Check, Settings)> = None;
+    let fit_checked = |settings: &Settings| -> Result<(Fitted, Check), String> {
+        let fitted = fit_sound(&note, recorded.key, settings)?;
+        let check = check_fit(manifest, recorded, planned, &note, &fitted, velocity)?;
+        let calibrated = calibrate_noise(&fitted, &check, |f| {
+            check_fit(manifest, recorded, planned, &note, f, velocity)
+        })?;
+        Ok(calibrated.unwrap_or((fitted, check)))
+    };
+    let attempt = |settings: Settings,
+                   best: &mut Option<(Fitted, Check, Settings)>,
+                   tried: &mut Vec<Attempt>|
+     -> Result<(bool, bool), String> {
+        let (fitted, check) = fit_checked(&settings)?;
+        let has_partials = !fitted.partials.is_empty();
+        tried.push(Attempt {
+            keyframes: fitted.keyframes.len(),
+            partials: fitted.partials.len(),
+            overtones_db: check.measures.overtones_db,
+            noise_past_partials: settings.noise_past_partials,
+            noise_band_levels: settings.noise_band_levels,
+            noise_bands: fitted.noise_bands,
+            beats: settings.beats,
+            fine_tables: settings.fine_tables,
+            noise_db: check.measures.noise_db,
+        });
+        let met = check.overtones_met() && !manifest.unpitched;
+        let better = best.as_ref().is_none_or(|(_, b, _)| {
+            let had = b.misses();
+            if settings.beats && check.misses().iter().any(|m| !had.contains(m)) {
+                // A fit with beats is kept only if it adds no miss: a beat on an overtone the
+                // pitch is read from moves the pitch, as the guitar's ff Db5 came 0.1 dB
+                // closer in its overtones and missed its pitch by 2.4 cents.
+                false
+            } else if manifest.unpitched {
+                shortfall(&check) < shortfall(b)
+            } else {
+                check.measures.overtones_db < b.measures.overtones_db
+                    || b.measures.overtones_db.is_nan()
+            }
+        });
+        if better {
+            *best = Some((fitted, check, settings));
+        }
+        Ok((met, has_partials))
+    };
+    // Whether the last fit had partials, so its try with beats may differ from it.
+    let mut had_partials = false;
+    for settings in attempts(manifest) {
+        if settings.beats && !had_partials {
+            continue;
+        }
+        let met;
+        (met, had_partials) = attempt(settings, &mut best, &mut tried)?;
+        // A fit's beats are tried even where it meets the target: its overtones may only
+        // just do, and a carrier chosen for its level may then miss them.
+        if met && (settings.beats || !had_partials) {
+            break;
+        }
+    }
+    // A note high enough that the octave tables drop overtones below half the sample rate,
+    // whose best fit misses its overtones, is fitted again with fine tables, its best
+    // settings otherwise.
+    let (f0, sr) = (note.nominal_f0, note.sample_rate);
+    let holds = |fine| level_in(f0, sr, fine).map_or(0, |l| top_harmonic_in(l, fine));
+    let met = best.as_ref().is_some_and(|(_, c, _)| c.overtones_met());
+    if !met && !manifest.unpitched && holds(true) > holds(false) {
+        let settings = best.as_ref().expect("at least one attempt").2;
+        let fine = Settings {
+            fine_tables: true,
+            ..settings
+        };
+        attempt(fine, &mut best, &mut tried)?;
+    }
+    let (fitted, check, settings) = best.expect("at least one attempt");
+    let peak = |fitted: &Fitted| {
+        let zone = zone_for(manifest, recorded, planned, fitted);
+        check::peak_db(&zone, manifest.voice, REFERENCE_VELOCITY)
+    };
+    let several =
+        !manifest.unpitched && !fitted.partials.is_empty() && fitted.sound.tone_gain > 0.0;
+    let others = if several { &CARRIERS[1..] } else { &[] };
+    // A pitched note's noise may also play at its own level.
+    let ways: &[bool] = if !manifest.unpitched && fitted.sound.noise.is_some() {
+        &[true, false]
+    } else {
+        &[true]
+    };
+    let tries: Vec<Settings> = (std::iter::once(settings.carrier).chain(others.iter().copied()))
+        .flat_map(|carrier| {
+            ways.iter().map(move |&noise_follows_amp| Settings {
+                carrier,
+                noise_follows_amp,
+                ..settings
+            })
+        })
+        .skip(1)
+        .collect();
+    let mut candidates = vec![Candidate {
+        carrier: settings.carrier,
+        peak_db: peak(&fitted)?,
+        fitted,
+        check,
+    }];
+    for tried in tries {
+        let (fitted, check) = fit_checked(&tried)?;
+        candidates.push(Candidate {
+            carrier: tried.carrier,
+            check,
+            peak_db: peak(&fitted)?,
+            fitted,
+        });
+    }
+    let chosen = candidates[choose_kept(&candidates, |_| 0.0)].clone();
+    let (_, ceiling) = resynth::ceiling(&note, recorded.signal.len());
+    let join = join_of(manifest, recorded, planned, &note, &chosen.fitted, velocity)?;
+    Ok(Fit {
+        planned: planned.clone(),
+        name: recorded.name.clone(),
+        layer: layer.name.clone(),
+        root: recorded.key,
+        velocity,
+        fitted: chosen.fitted,
+        check: chosen.check,
+        attempts: tried,
+        join,
+        ceiling,
+        carrier: chosen.carrier,
+        candidates,
+        gain_db: 0.0,
+        note,
+    })
+}
+
+/// The sustain loop's join of `fitted`, the sound of `recorded` (measured as `note`) laid
+/// out as `planned`, at `velocity`, if it loops.
+fn join_of(
+    manifest: &Manifest,
+    recorded: &Recorded,
+    planned: &Planned,
+    note: &Note,
+    fitted: &Fitted,
+    velocity: f32,
+) -> Result<Option<Join>, String> {
+    let Some(looped) = fitted.looped else {
+        return Ok(None);
+    };
+    let zone = zone_for(manifest, recorded, planned, fitted);
+    check::measure_join(note, &zone, recorded.key, velocity, &looped, JOIN_WRAPS).map(Some)
+}
+
+/// Renders `fitted`, the sound of `recorded` (measured as `note`) laid out as `planned`,
+/// through the engine at `velocity`, and compares the render with the recording. A looping
+/// zone is compared only up to its loop's end, where it is let go: its release is a fade
+/// designed, not fitted, so the render's frames after it are left out.
+fn check_fit(
+    manifest: &Manifest,
+    recorded: &Recorded,
+    planned: &Planned,
+    note: &Note,
+    fitted: &Fitted,
+    velocity: f32,
+) -> Result<Check, String> {
+    let zone = zone_for(manifest, recorded, planned, fitted);
+    let rendered = check::render(
+        &zone,
+        recorded.key,
+        velocity,
+        recorded.sample_rate,
+        fitted.held,
+        recorded.signal.len(),
+    )?;
+    let mut render = note.measure_render(&rendered);
+    if let Some(l) = fitted.looped {
+        render.truncate((l.end * note.frame_rate()).round() as usize + 1);
+    }
+    let mut measures = compare(note, &render);
+    // A tuned render is compared with the recording shifted as its pitch was.
+    measures.pitch_cents -= fitted.tuned_cents;
+    if fitted.sound.fine_tables {
+        measures.fine_tables(render.nominal_f0, render.sample_rate);
+    }
+    Ok(Check {
+        measures,
+        decaying: fitted.hold != Hold::Loop || !fitted.partials.is_empty(),
+        unpitched: manifest.unpitched,
+        balance_db: f32::NAN,
+    })
+}
+
+/// Noise renders off by less than this on the whole, dB, are left as fitted.
+const NOISE_CALIBRATION_DB: f32 = 0.25;
+
+/// `fitted`, whose noise misses its target in `check`, with its noise bands' gains moved
+/// by how far the render's noise sits from the recording's on the whole (the median over
+/// the octaves compared), if that brings its noise closer and its [`shortfall`] down
+/// (noise moved near a drum's modes can push its overtones further off); `check_fit`
+/// checks a fit. The fit's own estimate of the noise misses what the render shows by a
+/// share common to every octave, as where the strike smears it.
+fn calibrate_noise(
+    fitted: &Fitted,
+    check: &Check,
+    check_fit: impl Fn(&Fitted) -> Result<Check, String>,
+) -> Result<Option<(Fitted, Check)>, String> {
+    let Some(noise) = fitted.sound.noise.as_ref() else {
+        return Ok(None);
+    };
+    if !check.misses().contains(&check::Measure::Noise) {
+        return Ok(None);
+    }
+    let bands = &check.measures.noise_bands;
+    let Some(offset) = median(bands.iter().map(|&(_, a, b)| a - b).collect()) else {
+        return Ok(None);
+    };
+    if offset.abs() < NOISE_CALIBRATION_DB {
+        return Ok(None);
+    }
+    let mut calibrated = fitted.clone();
+    let mut layer = noise.clone();
+    for band in layer.bands_mut() {
+        band.gain = (band.gain * 10.0_f32.powf(offset / 20.0)).min(MAX_NOISE_GAIN);
+    }
+    calibrated.sound.noise = Some(layer);
+    let again = check_fit(&calibrated)?;
+    let better =
+        again.measures.noise_db < check.measures.noise_db && shortfall(&again) < shortfall(check);
+    Ok(better.then_some((calibrated, again)))
+}
+
+/// The zone a fitted note makes.
+fn zone_for(manifest: &Manifest, recorded: &Recorded, planned: &Planned, fitted: &Fitted) -> Zone {
+    Zone {
+        keys: planned.keys,
+        velocities: planned.velocities,
+        root: recorded.key,
+        fixed_pitch: manifest.unpitched,
+        choke: recorded.choke,
+        sound: fitted.sound.clone(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use synth_core::instrument::InstrumentBaker;
+
+    use super::*;
+    use crate::synthetic::{SR, Sustained};
+
+    /// A run of notes at `keys`, each 0.9 s with vibrato, let go at 0.65 s, with 0.3 s of
+    /// a quiet room's noise around each; `harmonics` overtones (fewer for a softer layer)
+    /// at `gain`.
+    fn run(keys: &[u8], harmonics: usize, gain: f32) -> Vec<f32> {
+        let mut seed = 1_u32;
+        let mut room = || -> Vec<f32> {
+            (0..(0.3 * SR) as usize)
+                .map(|_| {
+                    seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                    1e-5 * ((seed >> 8) as f32 / (1 << 24) as f32 - 0.5)
+                })
+                .collect()
+        };
+        let mut out = room();
+        for &key in keys {
+            let note = Sustained {
+                f0: key_freq(key) as f32,
+                harmonics,
+                release: 0.65,
+                seconds: 0.9,
+                ..Sustained::flute()
+            };
+            out.extend(note.signal().iter().map(|s| gain * s));
+            out.extend(room());
+        }
+        out
+    }
+
+    #[test]
+    fn noise_missing_by_a_share_common_to_every_octave_is_moved_by_it() {
+        let signal = Sustained::flute().signal();
+        let note = crate::analysis::analyse(&signal, SR, 440.0);
+        let settings = Settings {
+            keyframes: 4,
+            partials: 16,
+            noise_bands: 3,
+            noise_past_partials: false,
+            noise_band_levels: false,
+            carrier: Carrier::Keyframes(0.0),
+            noise_follows_amp: true,
+            hold: Hold::Auto,
+            release: 0.15,
+            tune: false,
+            beats: false,
+            fine_tables: false,
+        };
+        let fitted = fit_sound(&note, 69, &settings).unwrap();
+        let check_fit = |f: &Fitted| -> Result<Check, String> {
+            let mut zone = Zone::everywhere(f.sound.clone());
+            zone.root = 69;
+            let rendered = check::render(&zone, 69, 0.8, SR, f.held, signal.len())?;
+            let mut render = note.measure_render(&rendered);
+            if let Some(l) = f.looped {
+                render.truncate((l.end * note.frame_rate()).round() as usize + 1);
+            }
+            Ok(Check {
+                measures: compare(&note, &render),
+                decaying: false,
+                unpitched: false,
+                balance_db: f32::NAN,
+            })
+        };
+        // Its bands' gains a quarter of the fit's: the noise 12 dB short in every octave.
+        let mut quiet = fitted.clone();
+        let mut layer = quiet.sound.noise.clone().unwrap();
+        layer.bands_mut().iter_mut().for_each(|b| b.gain *= 0.25);
+        quiet.sound.noise = Some(layer);
+        let check = check_fit(&quiet).unwrap();
+        let (moved, again) = calibrate_noise(&quiet, &check, check_fit).unwrap().unwrap();
+        // Measured: the gains back within 0.14 dB of the fit's; the noise 0.4 dB off, from
+        // 9.8 dB.
+        let gains = |f: &Fitted| -> Vec<f32> {
+            let noise = f.sound.noise.as_ref().unwrap();
+            noise.bands().iter().map(|b| b.gain).collect()
+        };
+        for (m, f) in gains(&moved).iter().zip(gains(&fitted)) {
+            assert!((20.0 * (m / f).log10()).abs() < 0.5, "{m} against {f}");
+        }
+        assert!(again.measures.noise_db < 1.0, "{:?}", again.measures);
+        // A fit whose noise meets its target is left alone.
+        assert!(
+            calibrate_noise(&moved, &again, check_fit)
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn a_manifest_builds_an_instrument_and_its_report() {
+        let root =
+            std::env::temp_dir().join(format!("synth-analysis-build-{}", std::process::id()));
+        let recordings = root.join("recordings");
+        let library = root.join("library");
+        fs::create_dir_all(recordings.join("test")).unwrap();
+        fs::create_dir_all(&library).unwrap();
+        // A soft run over C4, D4 and E4, and a loud one that lacks D4. The soft run is
+        // 20 dB quieter, 10 dB more than its checked velocity (0.3) plays it.
+        let write = |name: &str, signal: &[f32]| {
+            audio::write_wav(&recordings.join("test").join(name), SR as u32, signal).unwrap();
+        };
+        write("Test.pp.C4E4.wav", &run(&[60, 62, 64], 4, 0.1));
+        write("Test.ff.C4E4.wav", &run(&[60, 64], 10, 1.0));
+        write("Other.ff.C4E4.wav", &run(&[60], 10, 1.0));
+        let manifest = library.join("test.json");
+        fs::write(
+            &manifest,
+            r#"{
+                "name": "Test",
+                "category": "Woodwinds",
+                "sources": [{ "files": "test/Test.{layer}.{range}.wav" }],
+                "layers": [
+                    { "name": "pp", "velocities": [0.0, 0.6], "velocity": 0.3 },
+                    { "name": "ff", "velocities": [0.4, 1.0], "velocity": 0.9 }
+                ],
+                "zone_spacing": 2,
+                "keyframes": 3
+            }"#,
+        )
+        .unwrap();
+
+        let built = build(&manifest, &recordings).unwrap();
+
+        // The instrument is written beside the manifest, on one line (the Library embeds
+        // it), and reads back as built.
+        assert_eq!(built.instrument_path, library.join("test.instrument.json"));
+        assert_eq!(
+            built.instrument.category,
+            synth_core::instrument::Category::Woodwinds
+        );
+        let saved = fs::read_to_string(&built.instrument_path).unwrap();
+        assert_eq!(saved.lines().count(), 1);
+        assert_eq!(
+            synth_core::file::instrument_from_json(&saved).unwrap(),
+            built.instrument
+        );
+        // One zone per recorded note chosen, keys halfway to the neighbours', the layers
+        // overlapping where both were recorded and the soft one alone at D4.
+        let places: Vec<_> = built
+            .instrument
+            .zones()
+            .iter()
+            .map(|z| (z.keys, z.velocities, z.root))
+            .collect();
+        assert_eq!(
+            places,
+            [
+                ((59, 61), (0.0, 0.6), 60),
+                ((59, 61), (0.4, 1.0), 60),
+                ((62, 63), (0.0, 1.0), 62),
+                ((64, 65), (0.0, 0.6), 64),
+                ((64, 65), (0.4, 1.0), 64),
+            ]
+        );
+        let baked = InstrumentBaker::new().bake(&built.instrument);
+        assert_eq!(baked.choose(60, 0.5).unwrap().zones().len(), 2);
+        assert_eq!(baked.choose(62, 0.9).unwrap().zones().len(), 1);
+        // Every zone loops, joins seamlessly and meets its targets.
+        for fit in &built.fits {
+            assert_eq!(fit.fitted.hold, Hold::Loop, "{}", fit.name);
+            assert!(fit.join.unwrap().seamless(), "{}: {:?}", fit.name, fit.join);
+            assert_eq!(
+                fit.check.misses(),
+                [],
+                "{}: {:?}",
+                fit.name,
+                fit.check.measures
+            );
+            // Its ceiling, the measured note played back directly, comes closer still.
+            let ceiling = &fit.ceiling;
+            assert!(
+                ceiling.overtones_db < 1.0 && ceiling.level_db < 0.5 && ceiling.noise_db < 2.0,
+                "{}: {ceiling:?}",
+                fit.name
+            );
+        }
+        // The soft run, 20 dB quieter, plays 6 dB under the loud one at the same velocity
+        // (the default step), each layer's zones as loud as each other as recorded, and
+        // the loud zones peak at −10 dBFS at velocity 0.9, the headroom in the gain.
+        let levels = &built.levels;
+        assert_eq!(levels.steps.len(), 1, "{levels:?}");
+        let step = &levels.steps[0];
+        assert_eq!((step.layer.as_str(), step.set_db), ("pp", 6.0));
+        assert!((step.played_db - 6.0).abs() < 1.0, "{levels:?}");
+        assert!((levels.peak_dbfs - PEAK_DBFS).abs() < 1.0, "{levels:?}");
+        assert_eq!(built.instrument.gain, levels.gain);
+        let gains = |layer: &str| -> Vec<f32> {
+            (built.fits.iter())
+                .filter(|f| f.layer == layer)
+                .map(|f| f.gain_db)
+                .collect()
+        };
+        let (soft, loud) = (gains("pp"), gains("ff"));
+        let spread = |g: &[f32]| {
+            g.iter().fold(f32::MIN, |a, &b| a.max(b)) - g.iter().fold(f32::MAX, |a, &b| a.min(b))
+        };
+        assert!(
+            spread(&soft) < 0.5 && spread(&loud) < 0.5,
+            "{soft:?} {loud:?}"
+        );
+        assert_eq!(
+            loud.iter().fold(f32::MIN, |a, &b| a.max(b)),
+            0.0,
+            "{loud:?}"
+        );
+        assert!(levels.gain > 0.0 && levels.gain <= 1.0, "{levels:?}");
+        // The report lists every zone and what was missing.
+        let report = fs::read_to_string(library.join("reports").join("test.md")).unwrap();
+        assert_eq!(report, built.report);
+        for zone in ["pp C4", "ff C4", "pp D4", "pp E4", "ff E4"] {
+            assert!(report.contains(&format!("| {zone} |")), "{zone}:\n{report}");
+        }
+        assert!(
+            report.contains("**5 of 5 zones meet every target.**"),
+            "{report}"
+        );
+        assert!(report.contains("D4: no ff recording"), "{report}");
+        assert!(report.contains("## Ceiling"), "{report}");
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_high_passed_run_cuts_into_its_notes_under_rumble_louder_than_they_are() {
+        let root =
+            std::env::temp_dir().join(format!("synth-analysis-rumble-{}", std::process::id()));
+        let recordings = root.join("recordings");
+        fs::create_dir_all(recordings.join("test")).unwrap();
+        // Two quiet notes over a 6 Hz rumble 15 dB louder, as under the Iowa guitar's.
+        let notes = run(&[60, 64], 6, 0.1);
+        let rumbling: Vec<f32> = notes
+            .iter()
+            .enumerate()
+            .map(|(n, s)| s + 0.4 * (std::f32::consts::TAU * 6.0 * n as f32 / SR).sin())
+            .collect();
+        let path = recordings.join("test").join("Test.mf.C4E4.wav");
+        audio::write_wav(&path, SR as u32, &rumbling).unwrap();
+        let manifest = |high_pass: bool| -> Manifest {
+            serde_json::from_str(&format!(
+                r#"{{
+                    "name": "Test",
+                    "sources": [{{ "files": "test/Test.{{layer}}.{{range}}.wav" }}],
+                    "layers": [{{ "name": "mf", "velocities": [0.0, 1.0] }}],
+                    "high_pass": {high_pass}
+                }}"#
+            ))
+            .unwrap()
+        };
+        let cut = |high_pass: bool| -> Vec<(u8, f32)> {
+            gather(&manifest(high_pass), &recordings, &mut Vec::new())
+                .unwrap()
+                .iter()
+                .map(|r| (r.key, r.signal.len() as f32 / SR))
+                .collect()
+        };
+        let high_passed = cut(true);
+        assert_eq!(high_passed.len(), 2, "{high_passed:?}");
+        for ((key, seconds), expected) in high_passed.iter().zip([60, 64]) {
+            assert_eq!(*key, expected);
+            assert!((0.8..1.2).contains(seconds), "{seconds} s");
+        }
+        // Unfiltered, the rumble hides the gaps between the notes.
+        assert_ne!(cut(false).len(), 2);
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_run_that_cuts_a_key_twice_keeps_its_longest_note() {
+        let root =
+            std::env::temp_dir().join(format!("synth-analysis-twice-{}", std::process::id()));
+        let recordings = root.join("recordings");
+        fs::create_dir_all(recordings.join("test")).unwrap();
+        // A stray 0.3 s piece at C4, then the run's C4 and E4, 0.9 s each.
+        let stray = Sustained {
+            f0: key_freq(60) as f32,
+            release: 0.2,
+            seconds: 0.3,
+            ..Sustained::flute()
+        };
+        let mut signal = stray.signal();
+        signal.extend(run(&[60, 64], 6, 1.0));
+        let path = recordings.join("test").join("Test.mf.C4E4.wav");
+        audio::write_wav(&path, SR as u32, &signal).unwrap();
+        let manifest: Manifest = serde_json::from_str(
+            r#"{
+                "name": "Test",
+                "sources": [{ "files": "test/Test.{layer}.{range}.wav" }],
+                "layers": [{ "name": "mf", "velocities": [0.0, 1.0] }]
+            }"#,
+        )
+        .unwrap();
+        let notes: Vec<(u8, f32)> = gather(&manifest, &recordings, &mut Vec::new())
+            .unwrap()
+            .iter()
+            .map(|r| (r.key, r.signal.len() as f32 / SR))
+            .collect();
+        assert_eq!(notes.len(), 2, "{notes:?}");
+        assert_eq!(notes[0].0, 60);
+        assert!(notes[0].1 > 0.8, "{notes:?}");
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_kit_gives_each_piece_its_own_key_layers_and_choke_group() {
+        let root = std::env::temp_dir().join(format!("synth-analysis-kit-{}", std::process::id()));
+        let recordings = root.join("recordings");
+        let library = root.join("library");
+        fs::create_dir_all(recordings.join("kit")).unwrap();
+        fs::create_dir_all(&library).unwrap();
+        let write = |name: &str, gain: f32, modes: &[(f32, f32)]| {
+            let signal: Vec<f32> = crate::synthetic::drum(modes, 0.6)
+                .iter()
+                .map(|s| gain * s)
+                .collect();
+            audio::write_wav(&recordings.join("kit").join(name), SR as u32, &signal).unwrap();
+        };
+        let kick = [(60.0, 0.4), (110.0, 0.3), (170.0, 0.2)];
+        let hat = [(3500.0, 0.1), (5200.0, 0.08), (7100.0, 0.06)];
+        write("Kick_v2.wav", 0.02, &kick);
+        write("Kick_v7.wav", 1.0, &kick);
+        write("Hat_closed_mf.wav", 0.5, &hat);
+        write("Hat_closed_ff.wav", 0.9, &hat);
+        write("Hat_open.wav", 0.7, &hat);
+        let manifest = library.join("kit.json");
+        fs::write(
+            &manifest,
+            r#"{
+                "name": "Kit",
+                "category": "Drums",
+                "unpitched": true,
+                "recorded_dynamics": true,
+                "partials": 4,
+                "layers": [
+                    { "name": "mf", "velocities": [0.0, 0.6] },
+                    { "name": "ff", "velocities": [0.5, 1.0] }
+                ],
+                "sources": [
+                    {
+                        "files": "kit/Kick_{layer}.wav", "key": "C2",
+                        "layers": [
+                            { "name": "v2", "velocities": [0.0, 0.25] },
+                            { "name": "v5", "velocities": [0.25, 0.75] },
+                            { "name": "v7", "velocities": [0.75, 1.0] }
+                        ]
+                    },
+                    {
+                        "files": "kit/Hat_closed_{layer}.wav", "key": "F#2", "choke": 1,
+                        "level_db": -6
+                    },
+                    {
+                        "files": "kit/Hat_open.wav", "key": "A#2", "choke": 1,
+                        "layers": [{ "name": "all", "velocities": [0.0, 1.0] }]
+                    }
+                ]
+            }"#,
+        )
+        .unwrap();
+
+        let built = build(&manifest, &recordings).unwrap();
+
+        // One zone per key at fixed pitch, each with its source's layers (the kick's v5
+        // missing, its neighbours meeting in the middle) and choke group.
+        let places: Vec<_> = built
+            .instrument
+            .zones()
+            .iter()
+            .map(|z| (z.keys, z.velocities, z.root, z.fixed_pitch, z.choke))
+            .collect();
+        assert_eq!(
+            places,
+            [
+                ((36, 36), (0.0, 0.5), 36, true, None),
+                ((36, 36), (0.5, 1.0), 36, true, None),
+                ((42, 42), (0.0, 0.6), 42, true, Some(1)),
+                ((42, 42), (0.5, 1.0), 42, true, Some(1)),
+                ((46, 46), (0.0, 1.0), 46, true, Some(1)),
+            ]
+        );
+        // Each is checked at its own layer's velocity and named for it.
+        let checked: Vec<_> = built
+            .fits
+            .iter()
+            .map(|f| (f.layer.as_str(), f.velocity))
+            .collect();
+        assert_eq!(
+            checked,
+            [
+                ("v2", 0.125),
+                ("v7", 0.875),
+                ("mf", 0.3),
+                ("ff", 0.75),
+                ("all", 0.5)
+            ]
+        );
+        for zone in ["v2 C2", "v7 C2", "mf Gb2", "ff Gb2", "all Bb2"] {
+            assert!(
+                built.report.contains(&format!("| {zone} |")),
+                "{zone}:\n{}",
+                built.report
+            );
+        }
+        assert!(
+            built.report.contains("C2: no v5 recording"),
+            "{}",
+            built.report
+        );
+        // Held to the targets for unpitched notes: no pitch, no vibrato.
+        assert!(built.fits.iter().all(|f| f.check.unpitched));
+        assert!(
+            built.report.contains(
+                "| Target | | | | | | ≤ 8 | ≤ 64 | ≤ 4 dB | ≤ 1 dB | – | – | – | ≤ 2 dB |"
+            ),
+            "{}",
+            built.report
+        );
+        // Each is fitted sixteen times, its noise to all the recording's, then to what its
+        // partials leave; its bands at one level, then each at its own; with 3 bands, then
+        // up to 8; each without beats and with them.
+        for fit in &built.fits {
+            let tried: Vec<(bool, bool, bool)> = (fit.attempts.iter())
+                .map(|a| (a.noise_past_partials, a.noise_band_levels, a.beats))
+                .collect();
+            let all = [(false, false), (true, false), (false, true), (true, true)];
+            let want: Vec<_> = (all.iter())
+                .flat_map(|&(past, own)| [(past, own, false), (past, own, true)])
+                .collect();
+            assert_eq!(tried, [&want[..], &want[..]].concat(), "{}", fit.name);
+            assert!(fit.attempts[..8].iter().all(|a| a.noise_bands == 3));
+        }
+        // Steps as recorded, less the velocity curve's between the layers' velocities: the
+        // kick's v2 is 34 dB under its v7, 16.9 dB more than 0.125 against 0.875 gives,
+        // and stands for the missing v5 too; the closed hat's mf, 5.1 dB under its ff,
+        // would play louder than it at the same velocity (0.3 against 0.75 gives 8 dB), so
+        // it plays as loud.
+        let steps: Vec<(&str, f32)> = (built.levels.steps.iter())
+            .map(|s| (s.layer.as_str(), s.set_db))
+            .collect();
+        assert_eq!(steps.len(), 2, "{steps:?}");
+        assert_eq!(steps[0], ("mf", 0.0));
+        assert_eq!(steps[1].0, "v2");
+        assert!((steps[1].1 - 17.1).abs() < 0.5, "{steps:?}");
+        for s in &built.levels.steps {
+            assert!((s.played_db - s.set_db).abs() < 1.0, "{:?}", built.levels);
+        }
+        // Each piece's loudest layer peaks at the reference at velocity 0.9, less its
+        // level in the kit's mix: the closed hat's 6 dB under the kick's and open hat's.
+        let zones = built.instrument.zones();
+        let peak = |z: usize| {
+            check::peak_db(&zones[z], built.instrument.voice, REFERENCE_VELOCITY).unwrap()
+                + 20.0 * built.instrument.gain.log10()
+        };
+        let tops = [peak(1), peak(3), peak(4)];
+        for (top, level) in tops.iter().zip([0.0, -6.0, 0.0]) {
+            assert!((top - PEAK_DBFS - level).abs() < 1.0, "{tops:?}");
+        }
+        assert!(
+            (built.levels.peak_dbfs - PEAK_DBFS).abs() < 1.0,
+            "{:?}",
+            built.levels
+        );
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_piece_peaks_at_its_target_or_as_near_as_half_its_top_zones_reach() {
+        // Top zones peaking at −2, 0 and 2 dBFS as recorded, needing their amps 5, 4 and
+        // 3 dB down: 10 dB down puts the median at −10 dBFS.
+        assert_eq!(
+            piece_shift(-10.0, vec![-2.0, 0.0, 2.0], vec![-5.0, -4.0, -3.0]),
+            -10.0
+        );
+        // Zones too quiet at amp 1 for −10 dBFS: their amps go only as far up as keeps the
+        // median zone within 1.
+        assert_eq!(
+            piece_shift(-10.0, vec![-30.0, -28.0, -26.0], vec![5.0, 6.0, 7.0]),
+            -6.0
+        );
+    }
+
+    #[test]
+    fn a_zone_plays_no_louder_than_one_it_steps_under_that_plays_short() {
+        // ff (0) at amp 1 peaks at −20 dBFS, held there 5 dB short of its level; pp (1),
+        // whose sound peaks at −4 dBFS at amp 1, would play at −14 dBFS, over it: it is
+        // held at −20. mf (2), stepping under pp, follows. A zone (4) louder than the one
+        // it steps under (3), which plays its level, keeps its amp.
+        let wanted = vec![5.0, -10.0, -12.0, -20.0, -14.0];
+        let mut gains = vec![0.0, -10.0, -12.0, -20.0, -14.0];
+        let before = [-20.0, -4.0, -4.0, -4.0, -4.0];
+        let pairs = vec![vec![], vec![(0, 1, 6.0), (3, 4, 6.0)], vec![(1, 2, 6.0)]];
+        hold_under(&mut gains, &wanted, &before, &pairs);
+        assert_eq!(gains, [0.0, -16.0, -16.0, -20.0, -14.0]);
+    }
+
+    /// Two notes of each layer, C4 recorded `louder` times as loud as E4: with the median
+    /// of the ff zones at −10 dBFS, ff C4 peaks 20·log₁₀(louder) / 2 dB over it, and pp C4,
+    /// 6 dB under it at the same velocity, too.
+    fn built_apart(louder: f32) -> Built {
+        let root = std::env::temp_dir().join(format!(
+            "synth-analysis-capped-{}-{louder}",
+            std::process::id()
+        ));
+        let recordings = root.join("recordings");
+        let library = root.join("library");
+        fs::create_dir_all(recordings.join("test")).unwrap();
+        fs::create_dir_all(&library).unwrap();
+        let write = |name: &str, signal: &[f32]| {
+            audio::write_wav(&recordings.join("test").join(name), SR as u32, signal).unwrap();
+        };
+        for layer in ["pp", "ff"] {
+            write(&format!("Test.{layer}.C4C4.wav"), &run(&[60], 10, 1.0));
+            write(
+                &format!("Test.{layer}.E4E4.wav"),
+                &run(&[64], 10, 1.0 / louder),
+            );
+        }
+        let manifest = library.join("test.json");
+        fs::write(
+            &manifest,
+            r#"{
+                "name": "Test",
+                "sources": [{ "files": "test/Test.{layer}.{range}.wav" }],
+                "layers": [
+                    { "name": "pp", "velocities": [0.0, 0.6], "velocity": 0.3 },
+                    { "name": "ff", "velocities": [0.4, 1.0], "velocity": 0.9 }
+                ],
+                "keyframes": 3
+            }"#,
+        )
+        .unwrap();
+        let built = build(&manifest, &recordings).unwrap();
+        fs::remove_dir_all(&root).unwrap();
+        built
+    }
+
+    #[test]
+    fn zones_too_quiet_at_full_amp_for_their_level_are_boosted_up_to_12_db() {
+        // 30 dB apart: ff C4 would peak 15 dB over −10 dBFS, past full scale at amp 1.
+        let built = built_apart(31.6);
+        assert!(built.levels.capped.is_empty(), "{:?}", built.levels.capped);
+        for f in &built.fits {
+            let boost = f.fitted.sound.boost;
+            assert_eq!(boost > 1.0, f.root == 60, "{} {}: {boost}", f.layer, f.root);
+            assert!(f.check.balance_db.abs() <= 1.0, "{}: {:?}", f.name, f.check);
+        }
+    }
+
+    #[test]
+    fn zones_too_quiet_even_boosted_the_most_are_capped() {
+        // 60 dB apart: ff C4 would peak 30 dB over −10 dBFS, past full scale and 12 dB more.
+        let built = built_apart(1000.0);
+        let capped: Vec<(&str, u8, f32, f32)> = (built.levels.capped.iter())
+            .map(|c| {
+                let f = &built.fits[c.zone];
+                (f.layer.as_str(), f.root, c.ceiling_dbfs, c.short_db)
+            })
+            .collect();
+        assert_eq!(capped.len(), 2, "{capped:?}");
+        let (ff, pp) = (capped[1], capped[0]);
+        assert_eq!((ff.0, ff.1, pp.0, pp.1), ("ff", 60, "pp", 60), "{capped:?}");
+        assert!(ff.3 > 3.0 && ff.2 > 6.0, "{capped:?}");
+        let boost = built.fits[capped_zone(&built, "ff")].fitted.sound.boost;
+        assert!((boost - MAX_BOOST).abs() < 1e-4, "{boost}");
+        // As loud as ff C4 at its peak.
+        assert!((pp.2 - ff.2).abs() < 0.01 && pp.3 > 1.0, "{capped:?}");
+        assert!(built.report.contains("| ff C4 |"), "{}", built.report);
+        assert!(built.report.contains("Short by"), "{}", built.report);
+    }
+
+    #[test]
+    fn every_row_of_the_reports_zone_table_has_a_cell_for_each_column() {
+        // 10 dB apart: a louder value of its own keeps its fixture's folder apart.
+        let built = built_apart(3.16);
+        // Under "## Zones": the header, the rule, a row per zone and the targets.
+        let rows: Vec<&str> = (built.report.lines())
+            .skip_while(|l| *l != "## Zones")
+            .skip(2)
+            .take_while(|l| l.starts_with('|'))
+            .collect();
+        assert_eq!(rows.len(), built.fits.len() + 3, "{rows:?}");
+        let cells = |row: &str| row.matches('|').count();
+        for row in &rows {
+            assert_eq!(cells(row), cells(rows[0]), "{row}");
+        }
+    }
+
+    /// The place of `layer`'s capped zone.
+    fn capped_zone(built: &Built, layer: &str) -> usize {
+        (built.levels.capped.iter())
+            .map(|c| c.zone)
+            .find(|&z| built.fits[z].layer == layer)
+            .unwrap()
+    }
+
+    /// A3 stretched as a piano string, overtone k dying away in 4 / √k s, with 4 partials,
+    /// as one zone.
+    fn string() -> (Manifest, Recorded, Planned) {
+        let manifest: Manifest = serde_json::from_str(
+            r#"{ "name": "Test", "sources": [{ "files": "test/Test.wav" }], "partials": 4 }"#,
+        )
+        .unwrap();
+        let signal = crate::synthetic::plucked(220.0, 4e-4, 12, |k| 4.0 / (k as f32).sqrt(), 2.0);
+        let recorded = Recorded {
+            name: "Test A3".to_owned(),
+            source: 0,
+            layer: 0,
+            key: 57,
+            f0: 220.0,
+            sample_rate: SR,
+            signal,
+            choke: None,
+        };
+        let planned = Planned {
+            keys: (57, 57),
+            velocities: (0.0, 1.0),
+            layer: 0,
+            recorded: 0,
+        };
+        (manifest, recorded, planned)
+    }
+
+    #[test]
+    fn a_string_keeps_the_carrier_that_misses_least_and_plays_loudest() {
+        // Its amp carrying the keyframes, the string plays 25 dB or more under the partials
+        // at amp 1, and misses its noise by 2 dB (half its 4 dB target); the partials, by
+        // their overtones 0.9 dB past their 3 dB target, a third of it.
+        let (manifest, recorded, planned) = string();
+        let fit = fit_zone(&manifest, &recorded, &planned).unwrap();
+        // Each carrier, with its noise following the amp and at its own level.
+        assert_eq!(fit.candidates.len(), 2 * CARRIERS.len());
+        assert_eq!(fit.carrier, Carrier::Partials, "{:?}", fit.check.measures);
+        let worst = fit.check.worst_miss(0.0);
+        for c in &fit.candidates {
+            assert!(c.check.worst_miss(0.0) >= worst, "{:?}", c.check.measures);
+        }
+        let zone = zone_for(&manifest, &recorded, &planned, &fit.fitted);
+        let peak = check::peak_db(&zone, manifest.voice, REFERENCE_VELOCITY).unwrap();
+        assert!(peak > -10.0, "{peak} dBFS, {:?}", fit.carrier);
+    }
+
+    #[test]
+    fn a_fit_with_partials_is_tried_with_beats_even_where_it_meets_its_target() {
+        // The string with every overtone a partial meets its overtones at once; its beats
+        // are tried all the same, and nothing more.
+        let (mut manifest, recorded, planned) = string();
+        manifest.partials = 12;
+        let fit = fit_zone(&manifest, &recorded, &planned).unwrap();
+        let tried: Vec<(usize, bool)> = (fit.attempts.iter())
+            .map(|a| (a.partials, a.beats))
+            .collect();
+        assert_eq!(tried, [(12, false), (12, true)], "{:?}", fit.attempts);
+        assert!(fit.attempts[0].overtones_db <= 3.0, "{:?}", fit.attempts);
+    }
+
+    #[test]
+    fn a_zone_far_short_of_its_level_takes_the_carrier_that_reaches_it() {
+        // The string fitted with the keyframes at their least share, every carrier's noise
+        // taken as met, and the partials' overtones missing by `overtones` dB; its level,
+        // as the only zone, is to peak at −10 dBFS, which the keyframes fall over 10 dB
+        // short of at amp 1, and the partials reach.
+        let (manifest, recorded, planned) = string();
+        let mut fit = fit_zone(&manifest, &recorded, &planned).unwrap();
+        // The carriers before the keyframes' own level, each with its noise following the
+        // amp.
+        (fit.candidates).retain(|c| {
+            c.carrier != Carrier::Own && c.fitted.sound.noise.as_ref().is_none_or(|n| n.follows_amp)
+        });
+        for c in &mut fit.candidates {
+            c.check.measures.noise_db = 0.0;
+        }
+        let least = fit.candidates[0].clone();
+        assert_eq!(least.carrier, Carrier::Keyframes(0.0));
+        (fit.carrier, fit.fitted, fit.check) = (least.carrier, least.fitted, least.check);
+        let carrier = |overtones: f32| {
+            let mut fits = vec![fit.clone()];
+            fits[0].candidates[2].check.measures.overtones_db = overtones;
+            choose_carriers(&manifest, std::slice::from_ref(&recorded), &mut fits).unwrap();
+            (fits[0].carrier, fits[0].fitted.sound.tone_gain)
+        };
+        let partials = fit.candidates[2].fitted.sound.tone_gain;
+        // The partials' overtones 1.5 dB past their 3 dB target: the partials.
+        assert_eq!(carrier(4.5), (Carrier::Partials, partials));
+        // 60 dB past: the keyframes, at the share that plays louder.
+        let tenth = fit.candidates[1].fitted.sound.tone_gain;
+        assert_eq!(carrier(60.0), (Carrier::Keyframes(0.1), tenth));
+        // Needing 15 dB more than the partials, which play 8 dB over the zone's level at
+        // amp 1, the keyframes would need their amp 7 dB over 1: a boost lifts them that far
+        // (#162), so they aren't short, and take the zone where the partials' overtones miss
+        // by 1.5 dB.
+        let mut near = fit.clone();
+        let gain_db = near.candidates[2].check.measures.gain_db;
+        for c in &mut near.candidates[..2] {
+            c.check.measures.gain_db = gain_db + 15.0;
+        }
+        near.candidates[2].check.measures.overtones_db = 4.5;
+        let mut fits = vec![near];
+        choose_carriers(&manifest, std::slice::from_ref(&recorded), &mut fits).unwrap();
+        assert_eq!(fits[0].carrier, Carrier::Keyframes(0.1));
+    }
+
+    #[test]
+    fn a_zone_meeting_its_targets_keeps_its_carrier_and_one_missing_them_may_take_own_levels() {
+        let (manifest, recorded, planned) = string();
+        let mut candidates = fit_zone(&manifest, &recorded, &planned).unwrap().candidates;
+        let own = (candidates.iter())
+            .position(|c| c.carrier == Carrier::Own)
+            .unwrap();
+        for c in &mut candidates {
+            let m = &mut c.check.measures;
+            (m.overtones_db, m.level_db, m.noise_db) = (2.0, 0.5, 1.0);
+        }
+        // Every carrier meets its targets, its own levels closest: the zone keeps the
+        // others' choice.
+        candidates[own].check.measures.overtones_db = 0.5;
+        let kept = &candidates[choose_kept(&candidates, |_| 0.0)];
+        assert!(kept.check.misses().is_empty(), "{:?}", kept.check);
+        assert_ne!(kept.carrier, Carrier::Own);
+        // The others miss their overtones: its own levels, which meet them.
+        for c in &mut candidates[..own] {
+            c.check.measures.overtones_db = 4.0;
+        }
+        let chosen = &candidates[choose_kept(&candidates, |_| 0.0)];
+        assert_eq!(chosen.carrier, Carrier::Own);
+    }
+
+    #[test]
+    fn a_note_too_high_for_octave_tables_to_hold_its_overtones_is_fitted_with_fine_tables() {
+        // G6 with 14 harmonics, each 4 dB under the last: at 44.1 kHz all 14 lie below half
+        // the sample rate, and the 10 within 40 dB of the first are measured, but octave
+        // tables hold 7.
+        let manifest: Manifest =
+            serde_json::from_str(r#"{ "name": "Test", "sources": [{ "files": "t.wav" }] }"#)
+                .unwrap();
+        let f0 = key_freq(91) as f32;
+        let recorded = Recorded {
+            name: "Test G6".to_owned(),
+            source: 0,
+            layer: 0,
+            key: 91,
+            f0,
+            sample_rate: SR,
+            signal: Sustained {
+                f0,
+                harmonics: 14,
+                ..Sustained::flute()
+            }
+            .signal(),
+            choke: None,
+        };
+        let planned = Planned {
+            keys: (91, 91),
+            velocities: (0.0, 1.0),
+            layer: 0,
+            recorded: 0,
+        };
+        let fit = fit_zone(&manifest, &recorded, &planned).unwrap();
+        assert!(fit.fitted.sound.fine_tables, "{:?}", fit.attempts);
+        let octaves = (fit.attempts.iter())
+            .filter(|a| !a.fine_tables)
+            .map(|a| a.overtones_db)
+            .fold(f32::INFINITY, f32::min);
+        let fine = fit.check.measures.overtones_db;
+        assert!(
+            fit.check.overtones_met() && octaves > fine + 3.0,
+            "{octaves} {fine} dB"
+        );
+    }
+
+    #[test]
+    fn a_zone_takes_the_carrier_whose_worst_miss_against_its_target_is_least() {
+        let check = |overtones_db| Check {
+            measures: Measures {
+                gain_db: 0.0,
+                overtones_db,
+                overtone_errors: Vec::new(),
+                tables_top: 0,
+                overtones_in_tables_db: overtones_db,
+                level_db: 0.5,
+                level_errors: Vec::new(),
+                pitch_cents: 0.0,
+                vibrato: (None, None),
+                noise_db: 2.0,
+                noise_short_db: 0.0,
+                noise_bands: Vec::new(),
+            },
+            decaying: true,
+            unpitched: false,
+            balance_db: f32::NAN,
+        };
+        let keyframes = check(2.0);
+        // Each as (keyframes short, partials' overtones): the keyframes peak at −56 dBFS at
+        // amp 1, the partials at −12, reaching the zone's level.
+        let choice = |short: f32, overtones: f32| {
+            let partials = check(overtones);
+            choose([(&keyframes, short, -56.0), (&partials, 0.0, -12.0)].into_iter())
+        };
+        // Keyframes 40 dB short, as B♭0's, against partials 1 dB past the 3 dB overtone
+        // target: the partials.
+        assert_eq!(choice(40.0, 4.0), 1);
+        // 2 dB short (one balance target past it) against partials 6 dB past (two
+        // overtone targets): the keyframes.
+        assert_eq!(choice(2.0, 9.0), 0);
+        // Relative to each target: 3 dB short (two past it) is worse than overtones 4.5 dB
+        // past theirs (one and a half).
+        assert_eq!(choice(3.0, 7.5), 1);
+        // Both within their targets: the louder.
+        assert_eq!(choice(0.5, 2.5), 1);
+    }
+
+    #[test]
+    fn each_source_gives_only_its_own_keys() {
+        let root =
+            std::env::temp_dir().join(format!("synth-analysis-strings-{}", std::process::id()));
+        fs::create_dir_all(root.join("test")).unwrap();
+        // The same run played on two strings; each key is taken from the one chosen for it.
+        for string in ["sulG", "sulD"] {
+            let name = format!("Test.pp.{string}.C4E4.wav");
+            audio::write_wav(
+                &root.join("test").join(name),
+                SR as u32,
+                &run(&[60, 62, 64], 4, 0.5),
+            )
+            .unwrap();
+        }
+        let manifest: Manifest = serde_json::from_str(
+            r#"{
+                "name": "Test",
+                "sources": [
+                    { "files": "test/Test.{layer}.sulG.{range}.wav", "keys": ["C4", "C4"] },
+                    { "files": "test/Test.{layer}.sulD.{range}.wav", "keys": ["D4", "E4"] }
+                ],
+                "layers": [{ "name": "pp", "velocities": [0.0, 1.0] }]
+            }"#,
+        )
+        .unwrap();
+
+        let recorded = gather(&manifest, &root, &mut Vec::new()).unwrap();
+
+        let names: Vec<_> = recorded.iter().map(|r| r.name.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "Test.pp.sulG.C4E4 C4",
+                "Test.pp.sulD.C4E4 D4",
+                "Test.pp.sulD.C4E4 E4"
+            ]
+        );
+        fs::remove_dir_all(&root).unwrap();
+    }
+}

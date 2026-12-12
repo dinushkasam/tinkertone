@@ -1,0 +1,56 @@
+# Learn
+
+TinkerTone teaches music by doing. Its lessons run inside the app, on songs of their own. These pages explain the ideas behind each lesson, so you can read them again whenever you like.
+
+## Lessons in the app
+
+**First music** is a chapter of ten lessons. It is for someone who has never written a note. It starts with the beat and ends with a loop of drums, a bass line and a tune, all your own.
+
+**Songwriting** is a chapter of twelve more. It goes on from First music: keys and chords, bass lines and drums that fit, verses and choruses, and ends with a whole song of your own.
+
+To start a lesson, open the **Learn** tab in TinkerTone, beside the Library. It lists the lessons under **First music** and **Songwriting**, each with how far you got. The start screen and the **Help** menu list them too.
+
+A lesson works like this:
+
+- some steps explain an idea, with **Listen** buttons that play a short example;
+- some ask you to do something in the song, and say what to try until it's done;
+- some ask a question, often by ear, such as "Which one is faster?";
+- the last step sums up what you learnt.
+
+If you don't have TinkerTone yet, [download it](../download/index.md).
+
+## Pages for each lesson
+
+Each page explains the ideas of one lesson, with TinkerTone's own recordings of the lesson's examples to listen to. They're the same notes on the same instruments, with a little of the room sound a song gets, so they may sound fuller than the Listen buttons.
+
+### First music
+
+1. [Beat and tempo](beat-and-tempo/index.md): the steady pulse of music, and how fast it goes.
+2. [Bars and counting](bars-and-counting/index.md): beats in groups of four and of three.
+3. [A first drum beat](a-first-drum-beat/index.md): the kick and the snare.
+4. [Hi-hats and groove](hi-hats-and-groove/index.md): eighth notes and accents.
+5. [Long and short](long-and-short/index.md): note lengths and rests.
+6. [High and low](high-and-low/index.md): semitones, sharps and flats, and octaves.
+7. [Steps and the major scale](steps-and-the-major-scale/index.md): half steps, whole steps and the major scale.
+8. [A melody from the scale](a-melody-from-the-scale/index.md): a tune that comes home.
+9. [Repeat and change](repeat-and-change/index.md): playing an idea again, a little different.
+10. [Your first loop](your-first-loop/index.md): drums, a bass line and a tune, going round.
+
+### Songwriting
+
+11. [Minor keys and mood](minor-keys-and-mood/index.md): major and minor keys, relative and parallel keys.
+12. [Major and minor chords](major-and-minor-chords/index.md): triads, roots and chord quality.
+13. [The chords of a key](the-chords-of-a-key/index.md): Roman numerals and the home chord.
+14. [Progressions](progressions/index.md): rows of chords a song goes round, such as I–V–vi–IV.
+15. [Smooth chords](smooth-chords/index.md): inversions and voice leading.
+16. [Melody over chords](melody-over-chords/index.md): strong beats and chord notes.
+17. [Bass lines](bass-lines/index.md): roots, fifths and passing notes.
+18. [Drums that fit](drums-that-fit/index.md): sections and fills.
+19. [Verse and chorus](verse-and-chorus/index.md): a chorus that lifts.
+20. [Who plays what](who-plays-what/index.md): the four roles: melody, harmony, bass and rhythm.
+21. [Building energy](building-energy/index.md): velocity and volume automation.
+22. [A whole song](a-whole-song/index.md): a song of your own, with all of Songwriting.
+
+## Words
+
+The [glossary](glossary.md) explains every word the lessons use, in a sentence or two, with a link to the page that tells you more.

@@ -1,0 +1,291 @@
+/*
+The site's navigation (design §12, Site), over mdBook's own CSS and in its colours
+(variables.css): a top bar with the site's sections, the Learn panel on the Learn pages
+only, and named links between lessons.
+*/
+
+:root {
+    /* The top bar's height; the Learn panel starts below it. */
+    --menu-bar-height: 56px;
+}
+
+/* A link straight to the page, for the keyboard: hidden until it has the focus. */
+.skip-link {
+    position: absolute;
+    left: -9999px;
+    z-index: 200;
+}
+.skip-link:focus {
+    left: 8px;
+    top: 8px;
+    padding: 8px 12px;
+    background-color: var(--bg);
+    color: var(--fg);
+}
+
+/* Focus rings on every link and button the chrome adds, at 3:1 or more against what's
+   behind them in all five themes: --links on the page (3.7:1 at least, Rust and Navy),
+   --sidebar-fg on the panel (6.1:1 at least, Coal). */
+.site-bar a:focus-visible,
+.site-bar button:focus-visible,
+.lesson-nav a:focus-visible,
+.skip-link:focus-visible {
+    outline: 3px solid var(--links);
+    outline-offset: 2px;
+}
+.learn-panel a:focus-visible {
+    outline: 3px solid var(--sidebar-fg);
+    outline-offset: -3px;
+}
+
+/* The top bar. book.js moves mdBook's menu bar as the page scrolls; this one stays put. */
+#mdbook-menu-bar.site-bar {
+    position: sticky;
+    top: 0 !important;
+    z-index: 102;
+    display: grid;
+    grid-template-columns: auto 1fr auto;
+    grid-template-areas: "name nav tools";
+    align-items: center;
+    column-gap: 24px;
+    box-sizing: border-box;
+    height: var(--menu-bar-height);
+    margin: 0;
+    padding: 0 16px;
+    background-color: var(--bg);
+    border-block-end: 1px solid var(--table-border-color);
+}
+
+.site-bar .site-name {
+    grid-area: name;
+    flex: none;
+    font-size: 2rem;
+    font-weight: 600;
+    line-height: 1.2;
+    color: var(--fg);
+    text-align: start;
+    text-decoration: none;
+    overflow: visible;
+}
+
+.site-nav {
+    grid-area: nav;
+    display: flex;
+    gap: 4px;
+}
+.site-nav a {
+    padding: 8px 12px;
+    border-radius: 6px;
+    font-size: 1.6rem;
+    line-height: 1.2;
+    color: var(--fg);
+    text-decoration: none;
+}
+.site-nav a:hover {
+    background-color: var(--theme-hover);
+}
+/* The current section keeps the text's own colour, which --links is too faint for in Rust,
+   Coal and Navy; the underline marks it. */
+.site-nav a[aria-current] {
+    font-weight: 600;
+    color: var(--fg);
+    box-shadow: inset 0 -3px 0 var(--links);
+}
+
+.site-tools {
+    grid-area: tools;
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+}
+#mdbook-menu-bar .site-tools .icon-button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 40px;
+    min-height: 40px;
+    padding: 0;
+    border-radius: 6px;
+    line-height: 1;
+}
+/* mdBook sets its icons' line height to its bar's height; here they sit in their buttons. */
+#mdbook-menu-bar.site-bar .fa-svg {
+    padding: 0;
+    line-height: 1;
+}
+.site-tools .icon-button:hover {
+    background-color: var(--theme-hover);
+}
+html:not(.js) .site-tools button {
+    display: none;
+}
+.site-bar .theme-popup {
+    left: auto;
+    right: 0;
+    top: calc(100% + 6px);
+    font-size: 1.4rem;
+}
+
+/* The Lessons button: only on the Learn pages, where there is a panel to open. */
+.panel-toggle {
+    display: none;
+    align-items: center;
+    gap: 8px;
+    min-height: 40px;
+    padding: 0 12px;
+    border: 1px solid var(--table-border-color);
+    border-radius: 6px;
+    background: none;
+    color: var(--fg);
+    font: inherit;
+    font-size: 1.5rem;
+    cursor: pointer;
+}
+html.learn-page .panel-toggle {
+    display: inline-flex;
+}
+.panel-toggle:hover,
+.panel-toggle[aria-expanded="true"] {
+    background-color: var(--theme-hover);
+}
+
+/* The page sits right under the bar; mdBook's pulls it up under a bar that hides. */
+.page {
+    margin-block-start: 0;
+}
+
+/* The Learn panel: below the bar, and nowhere but the Learn pages. */
+html:not(.learn-page) #mdbook-sidebar {
+    display: none !important;
+}
+.sidebar.learn-panel {
+    top: var(--menu-bar-height);
+    z-index: 101;
+    font-size: 1.5rem;
+    border-inline-end: 1px solid var(--table-border-color);
+}
+.learn-panel .sidebar-scrollbox {
+    padding: 16px 12px 32px;
+}
+.learn-panel .panel-start {
+    margin: 0 0 8px;
+}
+.learn-panel .panel-part {
+    margin: 20px 10px 6px;
+    font-size: 1.3rem;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--sidebar-fg);
+}
+.learn-panel ol {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+.learn-panel a {
+    display: block;
+    padding: 6px 10px;
+    border-radius: 6px;
+    line-height: 1.35;
+    color: var(--sidebar-fg);
+    text-decoration: none;
+}
+/* The panel's text stays --sidebar-fg: mdBook's --sidebar-active is under 3:1 on the panel
+   in Coal and Navy. The open page is bold, with a bar. */
+.learn-panel a:hover {
+    text-decoration: underline;
+}
+.learn-panel a[aria-current="page"] {
+    font-weight: 700;
+    box-shadow: inset 3px 0 0 var(--sidebar-fg);
+}
+
+/* Previous and next, by name, at the end of a lesson. */
+.lesson-nav {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    max-width: var(--content-max-width);
+    margin: 48px auto 40px;
+    padding-block-start: 24px;
+    border-block-start: 1px solid var(--table-border-color);
+}
+.lesson-nav:empty {
+    display: none;
+}
+.lesson-nav .nav-chapters {
+    position: static;
+    float: none;
+    display: block;
+    min-width: 0;
+    max-width: 100%;
+    margin: 0;
+    padding: 12px 16px;
+    border: 1px solid var(--table-border-color);
+    border-radius: 8px;
+    font-size: 1.6rem;
+    text-align: start;
+    text-decoration: none;
+    transition: none;
+}
+/* mdBook's `.content a:link` would make them --links, under 4.5:1 in Rust, Coal and Navy. */
+.lesson-nav .nav-chapters:link,
+.lesson-nav .nav-chapters:visited {
+    color: var(--fg);
+}
+.lesson-nav .nav-chapters.next {
+    margin-inline-start: auto;
+    text-align: end;
+}
+.lesson-nav .nav-chapters:hover {
+    background-color: var(--theme-hover);
+}
+
+/* Narrow windows: the bar takes two rows, the sections under the name and the buttons. */
+@media only screen and (max-width: 759px) {
+    :root {
+        --menu-bar-height: 89px;
+    }
+    #mdbook-menu-bar.site-bar {
+        grid-template-columns: 1fr auto;
+        grid-template-areas:
+            "name tools"
+            "nav nav";
+        grid-template-rows: 48px 40px;
+        padding: 0 8px;
+    }
+    .site-bar .site-name {
+        padding-inline-start: 4px;
+    }
+    .site-nav a {
+        padding: 6px 10px;
+        font-size: 1.5rem;
+    }
+}
+
+/* The narrowest phones, 320 px: the name, Lessons, Search and Colours fit in one row. */
+@media only screen and (max-width: 379px) {
+    #mdbook-menu-bar.site-bar {
+        column-gap: 8px;
+    }
+    .panel-toggle {
+        gap: 6px;
+        padding: 0 8px;
+    }
+}
+
+/* Phones: the panel opens over the page rather than pushing it aside. */
+@media only screen and (max-width: 619px) {
+    #mdbook-sidebar-toggle-anchor:checked ~ .page-wrapper {
+        transform: none;
+    }
+    .sidebar.learn-panel {
+        width: min(320px, 85vw);
+        box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
+    }
+    .learn-panel .sidebar-resize-handle {
+        display: none;
+    }
+}

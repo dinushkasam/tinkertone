@@ -1,0 +1,46 @@
+# Summary
+
+<!--
+The site's navigation comes from this list (design §12, Site):
+- the pages before the first part are the site's own: the top bar links them, and the
+  Learn start page opens the Learn panel;
+- each part (`# Title`) is a group in the Learn panel, its pages in order, and its
+  pages link the one before and after. A new chapter of lessons is a new part.
+-->
+
+[TinkerTone](index.md)
+[Download](download/index.md)
+[Privacy](privacy.md)
+[Learn](learn/index.md)
+
+# First music
+
+- [Beat and tempo](learn/beat-and-tempo/index.md)
+- [Bars and counting](learn/bars-and-counting/index.md)
+- [A first drum beat](learn/a-first-drum-beat/index.md)
+- [Hi-hats and groove](learn/hi-hats-and-groove/index.md)
+- [Long and short](learn/long-and-short/index.md)
+- [High and low](learn/high-and-low/index.md)
+- [Steps and the major scale](learn/steps-and-the-major-scale/index.md)
+- [A melody from the scale](learn/a-melody-from-the-scale/index.md)
+- [Repeat and change](learn/repeat-and-change/index.md)
+- [Your first loop](learn/your-first-loop/index.md)
+
+# Songwriting
+
+- [Minor keys and mood](learn/minor-keys-and-mood/index.md)
+- [Major and minor chords](learn/major-and-minor-chords/index.md)
+- [The chords of a key](learn/the-chords-of-a-key/index.md)
+- [Progressions](learn/progressions/index.md)
+- [Smooth chords](learn/smooth-chords/index.md)
+- [Melody over chords](learn/melody-over-chords/index.md)
+- [Bass lines](learn/bass-lines/index.md)
+- [Drums that fit](learn/drums-that-fit/index.md)
+- [Verse and chorus](learn/verse-and-chorus/index.md)
+- [Who plays what](learn/who-plays-what/index.md)
+- [Building energy](learn/building-energy/index.md)
+- [A whole song](learn/a-whole-song/index.md)
+
+# Words
+
+- [Glossary](learn/glossary.md)

@@ -1,0 +1,747 @@
+# TinkerTone — Tasks
+
+Design: [design.md](design.md) for the POC and what exists, [mvp-design.md](mvp-design.md) for the MVP, [beta-design.md](beta-design.md) for the beta, [v0.3-design.md](v0.3-design.md) for 0.3. Each task has a GitHub issue, linked after its name, and each milestone a GitHub milestone. A task's PR ticks its box; "Done when" items only you can check (listening, another app, a sign-off) stay open checkboxes in that PR until you confirm them.
+
+Conventions:
+
+- One branch and pull request per task; the PR says `Closes #<issue>` and ticks the task's box here. It is merged once the checks below pass.
+- Commit messages start with the task ID, e.g. `T0.2: curve evaluation`.
+- Every task leaves `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test` passing.
+- M0 predates the remote: its tasks went straight to `main`, and its review fixes came in [#1](https://github.com/dinushkasam/audio-synth/pull/1).
+- From 0.3 on, the work is in the public repository [`dinushkasam/tinkertone`](https://github.com/dinushkasam/tinkertone) (v0.3-design §6.5). Issue and PR numbers before it refer to the private repository it started from.
+
+## M0 — Hear a drawn wave
+
+Exit: you draw a cycle, hold a key, and hear every edit live; a C7 saw shows no aliasing.
+
+- [x] **T0.1 Workspace** — [#2](https://github.com/dinushkasam/audio-synth/issues/2)
+  - Before starting: run `rustup update stable` (egui 0.37 needs Rust 1.95 or newer; local stable is 1.91).
+  - Cargo workspace (edition 2024, resolver 3) with `synth-core` (library) and `synth-app` (binary).
+  - `rust-toolchain.toml` pins the current stable (1.100.0) with rustfmt and clippy.
+  - Lints and shared dependency versions (design §12) live in the root manifest; a dependency is added there when a crate first uses it (cargo warns about unused ones).
+  - Done when: `cargo build`, `cargo test` and `cargo clippy --all-targets -- -D warnings` pass, and `cargo run -p synth-app` opens a window titled "Audio Synth POC".
+- [x] **T0.2 Curve model and evaluation** (needs T0.1) — [#3](https://github.com/dinushkasam/audio-synth/issues/3)
+  - `Curve`, `Point`, `Interp`, `Handle` with serde.
+  - `eval(x)` and `sample(n)`; bezier x(s) = x solved by bisection; right-continuous jumps.
+  - Done when tests show:
+    - each interpolation, jumps and the wrap evaluate correctly;
+    - in a property test, random handles always give finite values and a monotonic x(s).
+- [x] **T0.3 Curve editing** (needs T0.2) — [#4](https://github.com/dinushkasam/audio-synth/issues/4)
+  - Domain type: x range, fixed ends, y range.
+  - Insert, remove and move points; set the interpolation (Linear → Bezier keeps the shape); move a handle.
+  - Basic shapes: sine, triangle, saw, square.
+  - Done when: a property test applies 10 000 random edits and every invariant in design §3 holds after each one.
+- [x] **T0.4 Wave baking** (needs T0.2) — [#5](https://github.com/dinushkasam/audio-synth/issues/5)
+  - 2048-point FFT bake into 10 band-limited levels, with DC removal, a shared normalisation factor and a guard sample.
+  - Harmonic magnitudes 1–32 for display.
+  - Done when tests show:
+    - mean ≈ 0;
+    - no energy above each level's limit;
+    - level 0 peaks at 1.0;
+    - a sine stays a sine at every level;
+    - a flat curve gives silence without NaN.
+- [x] **T0.5 Oscillator, voice pool, offline render** (needs T0.4) — [#6](https://github.com/dinushkasam/audio-synth/issues/6)
+  - `Engine::process` in blocks of at most 32 samples; f64 phase; table level choice. (The crossfade when a voice's level changes moved to T1.3: pitch is constant per note until the pitch envelope exists, so it could neither run nor be tested here.)
+  - A fixed gate envelope (5 ms attack and release) until M1.
+  - A 16-voice audition pool that steals the oldest voice (preferring released ones).
+  - An `Offline` renderer for tests (and later WAV export).
+  - Done when:
+    - A4 renders at 440 Hz ± 0.01 Hz;
+    - a C7 saw's inharmonic energy is at least 60 dB below the fundamental (a naive table lookup fails this);
+    - `process` runs under `assert_no_alloc` in a test.
+- [x] **T0.6 Audio output and keyboard audition** (needs T0.5) — [#7](https://github.com/dinushkasam/audio-synth/issues/7)
+  - cpal default host, device and config; f32 output, converted for other formats.
+  - `Engine` runs in the callback, wrapped in `assert_no_alloc` in debug builds.
+  - rtrb command and retired queues; atomics for callback load.
+  - Computer-keyboard audition (design §9).
+  - Done when: holding A plays a saw at C4 cleanly, Z and X shift the octave, and a debug run shows callback load with no allocation aborts.
+- [x] **T0.7 Curve editor widget** (needs T0.3) — [#8](https://github.com/dinushkasam/audio-synth/issues/8)
+  - egui widget drawing grid, curve (traced exactly by `Curve::polyline`), points and handles; the interactions in design §9; axes that follow the domain.
+  - Returns an egui `Response` whose `changed()` reports edits (the egui convention; `drag_stopped()` marks the end of a drag).
+  - Wave mode draws the next cycle faded and shows the shape buttons.
+  - Done when:
+    - you can draw a sine, a square (Hold) and a saw;
+    - no interaction produces an invalid curve;
+    - a 64-point curve redraws at 60 fps.
+- [x] **T0.8 Live edit loop** (needs T0.4, T0.6, T0.7) — [#9](https://github.com/dinushkasam/audio-synth/issues/9)
+  - Each edit is baked and sent with `SetInstrument`.
+  - Harmonics bar chart under the editor.
+  - Retired `Arc`s are dropped on the UI thread.
+  - Done when: dragging a point while holding a key changes the sound without dropouts, and the chart follows the drag.
+
+## M1 — Instrument-like sounds
+
+Exit: you approve 8 presets, and a kick and a piano-ish sound can be built from curves alone.
+
+- [x] **T1.1 Envelopes** (needs M0) — [#10](https://github.com/dinushkasam/audio-synth/issues/10)
+  - `Envelope` and `Sustain::{Point, Loop}`; 1 kHz bake.
+  - Clock rules from design §4: held, loop, note-off, scaled release with its fallback, one-shot, end.
+  - Done when: unit tests cover each rule, including note-off during the attack and a sustain level below 0.001.
+- [x] **T1.2 Instrument model and bake** (needs T1.1) — [#11](https://github.com/dinushkasam/audio-synth/issues/11)
+  - `Instrument`: 1–8 keyframes, morph, amp, pitch, tone gain, optional noise, gain.
+  - Bake to `BakedInstrument`; JSON serde.
+  - Done when:
+    - a JSON round trip gives an equal instrument;
+    - baking an 8-keyframe instrument takes under 8 ms in a release build (fits a 60 fps frame).
+- [x] **T1.3 Voice engine with envelopes and morph** (needs T1.2) — [#12](https://github.com/dinushkasam/audio-synth/issues/12)
+  - Per-block amp (ramped), pitch (semitones → ratio), morph (keyframe crossfade), velocity and gain.
+  - When pitch moves a voice to another table level, crossfade the two levels across that block (moved here from T0.5).
+  - One clock per envelope; the voice ends at amp's end, fading over 5 ms if needed.
+  - Done when offline tests show:
+    - an A4 whose pitch envelope starts at +12 semitones renders 880 Hz at the start;
+    - morph 0 → 1 moves the spectrum from keyframe 1 to keyframe 2;
+    - the RMS over time follows the amp curve;
+    - voices are freed when amp ends.
+- [x] **T1.4 Noise layer** (needs T1.3) — [#13](https://github.com/dinushkasam/audio-synth/issues/13)
+  - xorshift32 seeded per (track, note sequence number).
+  - TPT state-variable filter (low-, band-, high-pass; the band-pass has unity gain at its centre); level envelope; tone gain.
+  - Done when:
+    - the same seed gives identical output;
+    - a 5 kHz high-pass attenuates a 500 Hz band by at least 30 dB;
+    - tone gain 0 leaves noise only.
+- [x] **T1.5 Instrument editor UI** (needs T1.3, T1.4) — [#14](https://github.com/dinushkasam/audio-synth/issues/14)
+  - Keyframe tabs: add, duplicate, delete.
+  - Lanes for amp, pitch, morph and noise with domain axes; sustain and loop marking; filter and gain controls.
+  - Done when: starting from "Init", you can build a kick in the UI and hear each change live.
+- [x] **T1.6 Presets** (needs T1.5) — [#15](https://github.com/dinushkasam/audio-synth/issues/15)
+  - The 8 presets in design §11 as JSON in `presets/`, embedded in the binary; a 9th, Flute, was added at the M1 review.
+  - Preset picker; import and export of a preset file (rfd).
+  - Done when:
+    - you approve each preset by ear;
+    - a test renders each preset for 2 s at velocity 1 with finite samples, |mean| < 0.001, and peak ≤ 1.0 before the master clipper.
+
+## M2 — One track
+
+Exit: you compose a looped phrase on one track and edit it while it plays.
+
+- [x] **T2.1 Song model** (needs M1) — [#16](https://github.com/dinushkasam/audio-synth/issues/16)
+  - `Project`, `Track`, `Note` (960 PPQ).
+  - Add, move, resize and delete notes, keeping each track sorted; serde.
+  - Done when: unit tests cover each edit and the sort order.
+- [x] **T2.2 Song compilation** (needs T2.1) — [#17](https://github.com/dinushkasam/audio-synth/issues/17)
+  - Ticks → samples per event in f64; `CompiledSong` with the song end.
+  - Done when: tests show exact sample positions at 60, 120 and 173 BPM, at both 44.1 and 48 kHz.
+- [x] **T2.3 Sequencer** (needs T2.2) — [#18](https://github.com/dinushkasam/audio-synth/issues/18)
+  - Transport commands (play, stop, seek, loop) and per-track cursors.
+  - Blocks cut at note-ons and at the loop end; hold countdown per voice.
+  - Loop wrap and stop release voices; cursors re-seek on `SetSong`.
+  - Done when offline tests show:
+    - notes start on their exact sample;
+    - loops wrap exactly;
+    - swapping in an identical song mid-render gives bit-identical output.
+- [x] **T2.4 Piano roll** (needs T2.1) — [#19](https://github.com/dinushkasam/audio-synth/issues/19)
+  - Grid with bars and beats; a key strip that auditions.
+  - Add, move, resize and delete notes with snap; scroll and zoom.
+  - Playhead; ruler seek and loop range.
+  - Done when: every piano-roll interaction in design §9 works on a 500-note track at 60 fps.
+- [x] **T2.5 Transport bar** (needs T2.3, T2.4) — [#20](https://github.com/dinushkasam/audio-synth/issues/20)
+  - Play/stop (Space), BPM, loop toggle, snap; the view follows the playhead.
+  - Done when: you can loop 4 bars, edit notes while they play, and hear the changes on the next pass.
+- [x] **T2.6 Fade on steal** (needs T2.3) — [#21](https://github.com/dinushkasam/audio-synth/issues/21)
+  - A 4-slot tail pool; a stolen voice fades out over 5 ms.
+  - Done when: a voice-level test shows a stolen voice reaching silence within 5 ms with a steadily falling gain, and 24 overlapping notes on one track keep 16 sounding.
+
+## M3 — Song
+
+Exit: the POC exit criteria in design §1 hold.
+
+- [x] **T3.1 Tracks and mixer** (needs M2) — [#22](https://github.com/dinushkasam/audio-synth/issues/22)
+  - Add, remove and rename tracks (up to 16); a preset picker per track.
+  - Gain (dB), pan, mute, solo, sent as `SetTrackMix`; meters.
+  - Done when: 4 tracks with different presets play together and every control is audible.
+- [x] **T3.2 Master bus** (needs T3.1) — [#23](https://github.com/dinushkasam/audio-synth/issues/23)
+  - Master gain, soft clipper, master meter, callback-load display.
+  - Done when: tests show the clipper is the identity below −1 dBFS, continuous, and never above 1.0.
+- [x] **T3.3 Project files** (needs T3.1) — [#24](https://github.com/dinushkasam/audio-synth/issues/24)
+  - New, Open, Save, Save As (rfd); `format` and `version` fields; an unsaved-changes marker.
+  - Done when:
+    - save then load gives an equal project;
+    - opening an unknown version shows an error and keeps the open project.
+- [x] **T3.4 WAV export** (needs T3.3) — [#25](https://github.com/dinushkasam/audio-synth/issues/25)
+  - A worker thread with its own `Engine` at 48 kHz.
+  - 32-bit float stereo, release tails capped at 10 s, a progress bar.
+  - Done when: exporting the same project twice gives byte-identical files, and they open in Audacity.
+- [x] **T3.5 Demo songs and performance check** (needs T3.4) — [#26](https://github.com/dinushkasam/audio-synth/issues/26)
+  - Two demo projects in `examples/`, each with at least 4 tracks:
+    - classical: Pachelbel's Canon in D (public domain) — ground bass, continuo, and violin, flute and organ in canon (`canon-in-d.synth.json`);
+    - medieval fantasy: "The Lantern Road", an original D Dorian jig — flute, fiddle, drone, bass, frame drum, tambourine and tabor (`the-lantern-road.synth.json`).
+  - Done when: they play without dropouts at the default buffer size with callback load under 25 %, and you sign off the POC exit criteria.
+
+## M4 — Foundation
+
+Exit: the app has its new shell, look and shortcuts, every edit can be undone, saving is safe, and the analysis spike has set the realism targets.
+
+- [x] **T4.1 Analysis spike** (needs M3) — [#53](https://github.com/dinushkasam/audio-synth/issues/53)
+  - The first pieces of `crates/synth-analysis` (mvp-design §5.6): reading AIFF and WAV (`symphonia`), pitch (YIN), overtone tracking, loudness and pitch envelopes.
+  - `tools/fetch-recordings.sh` and `tools/recordings.lock` for two Iowa notes, flute A4 at mf and violin A4 at ff; `recordings/` is git-ignored.
+  - Two renders per note:
+    - the POC engine, with curve keyframes from the measured overtones, the measured envelopes and one noise band;
+    - additive resynthesis of the measured overtones, as the ceiling.
+  - The §5.3 measures for both renders, a report, and WAV pairs to compare.
+  - Done when: you have heard the pairs, and the §5.3 targets, keyframe count, zone spacing and number of noise bands are agreed and written into mvp-design.
+- [x] **T4.2 Visual design and mockups** (needs M3) — [#54](https://github.com/dinushkasam/audio-synth/issues/54)
+  - The theme of mvp-design §2.2: Inter and JetBrains Mono embedded, dark and light colours, spacing, corners and motion; Material Symbols icons.
+  - Static mock screens drawn with egui (sample data, no behaviour) for the shell and every view in §2: Arrange, Piano roll, Sound, Mixer, Library, the start screen and a tour step. They are rendered headless in both themes into `docs/mockups/`.
+  - Done when: you approve the mockups, and the theme applies to the existing app.
+- [x] **T4.3 Docking shell** (needs T4.2) — [#55](https://github.com/dinushkasam/audio-synth/issues/55)
+  - The transport bar, track list and status bar are fixed; the device, load, voices and keyboard octave move to the status bar.
+  - An `egui_dock` area with the existing views as tabs: Piano roll, and Sound (today's instrument editor). Later views join it as they are built.
+  - The View menu, ready-made layouts and Reset layout.
+  - The layout, panel sizes, theme and UI scale persist (eframe persistence; `egui_dock` with `serde`).
+  - Done when: UI tests split, merge, close and reopen tabs and reset the layout, and the layout and theme survive a restart.
+- [x] **T4.4 Action registry, tooltips, icons and shortcuts** (needs T4.3) — [#56](https://github.com/dinushkasam/audio-synth/issues/56)
+  - The registry of mvp-design §2.3: every command once, with its label, icon, tooltip, shortcut, and an availability check that gives a reason.
+  - Built from it:
+    - the File, View and Help menus (the Edit menu comes with its first commands in T4.6);
+    - icon buttons on the transport bar and track rows;
+    - tooltips, with disabled reasons, on every control;
+    - the §2.3 shortcuts for the commands that exist.
+  - Done when: a test walks the registry, checking that every action has a label, a tooltip, and a shortcut that clashes neither with another action nor with the computer-keyboard piano. UI tests check tooltips and disabled reasons on the controls.
+- [x] **T4.5 Model v2 and file upgrades** (needs M3) — [#57](https://github.com/dinushkasam/audio-synth/issues/57)
+  - Copy-on-write tracks: instrument and notes in `Arc`s, with serde's `rc` feature (mvp-design §3.3).
+  - Version 2 of projects and instruments (§3.1, §3.2, §3.4):
+    - projects gain a time signature (4/4 until T5.2), length, track colours and scale;
+    - an instrument is a set of zones, each holding a POC sound;
+    - later tasks add their own fields with defaults, so files saved during development keep opening.
+  - Version 1 projects and preset files upgrade when opened; files save as version 2 under the new format names.
+  - Done when: the POC demo songs and presets open upgraded and render bit-identically to before; save then open gives an equal project (proptest); editing a copy leaves the original unchanged.
+- [x] **T4.6 Undo and redo** (needs T4.4, T4.5) — [#58](https://github.com/dinushkasam/audio-synth/issues/58)
+  - A history of 200 snapshots (mvp-design §2.13, §3.3).
+    - A drag or slider move is one step.
+    - The Edit menu, with Undo naming the step, and Redo.
+    - Shortcuts: Ctrl+Z, Ctrl+Shift+Z and Ctrl+Y.
+  - After undo or redo, only the changed tracks, instruments and song are sent again.
+  - Done when: UI tests undo and redo every kind of project edit that exists, each drag is one step, and undoing back to the saved state clears the `*`.
+- [x] **T4.7 Unsaved changes, autosave and recent files** (needs T4.6) — [#59](https://github.com/dinushkasam/audio-synth/issues/59)
+  - Save, Don't save or Cancel before New, Open and quitting.
+  - Autosave every 60 s while there are unsaved changes, into eframe's storage folder; after a crash, the recovered copy is offered at launch.
+  - File → Open recent, with the last 10 files.
+  - Done when: UI tests cover each answer to the prompt, autosave on a simulated clock, recovery after a simulated crash, and the recent list across restarts.
+- [x] **T4.8 Settings and device choice** (needs T4.4) — [#60](https://github.com/dinushkasam/audio-synth/issues/60)
+  - Settings (mvp-design §2.14):
+    - output device, buffer size and sample rate;
+    - the computer-keyboard piano on or off;
+    - theme, accent, UI scale and Reduce motion.
+  - Changing the device restarts the audio stream and sends everything again; a missing device falls back to the default, with a notice.
+  - Done when: tests show the settings persist and a stream restart sends the instruments, song and mix again; you switch device or buffer size while the app runs, and it keeps playing.
+
+## M5 — Composing
+
+Exit: you write a multi-track song in 3/4 with triplets, using the Arrange view, many-note edits, velocities and a MIDI keyboard, and import a MIDI file.
+
+- [x] **T5.1 Song length and loop points** (needs T4.6) — [#61](https://github.com/dinushkasam/audio-synth/issues/61)
+  - The end marker (mvp-design §2.8):
+    - dragged or typed;
+    - playback stops at it, and export renders up to it plus the tails;
+    - notes placed past it extend it.
+  - The loop: each edge dragged on its own, drag to move it, right-click Set loop start and Set loop end, transport fields, and Ctrl+[ and Ctrl+].
+  - Done when: UI and engine tests cover every loop interaction, stopping at the end, the export length and the extending end, each change undoable.
+- [x] **T5.2 Time signatures and triplet snaps** (needs T5.1) — [#62](https://github.com/dinushkasam/audio-synth/issues/62)
+  - Time signatures 2/4, 3/4, 4/4, 5/4, 6/8, 7/8, 9/8 and 12/8 (§2.4). Bars, the ruler, the grid, the default loop and the end marker follow them.
+  - Snaps: bar, beat, 1/8, 1/16, 1/32, 1/8T, 1/16T and off. The compiled song carries the beat and bar lengths.
+  - Done when: tests check the bar length of every signature, snapping to triplets, and a 3/4 song's loop and end; upgraded POC files stay in 4/4.
+- [x] **T5.3 Piano roll tools and editing many notes** (needs T4.6) — [#63](https://github.com/dinushkasam/audio-synth/issues/63)
+  - Select, draw and erase tools (keys 1, 2, 3); box-select, Shift to add, Ctrl+A (§2.7).
+  - Selected notes move, resize, transpose, quantize and delete together.
+    - Ctrl-drag copies.
+    - Cut, copy, paste and duplicate.
+    - The arrow keys nudge and transpose.
+    - Alt still ignores the snap.
+  - Done when: UI tests cover each operation on several notes, each as one undo step.
+- [x] **T5.4 Velocity lane** (needs T5.3) — [#64](https://github.com/dinushkasam/audio-synth/issues/64)
+  - A lane under the notes with a bar per note: drag one, or draw a line across several; selected notes change together.
+  - Done when: UI tests set single and ramped velocities, and a render test hears them.
+- [x] **T5.5 Arrange view and track reordering** (needs T5.2) — [#65](https://github.com/dinushkasam/audio-synth/issues/65)
+  - The Arrange tab (§2.6):
+    - lanes with each track's notes, under the ruler, loop, end marker and playhead;
+    - range selection across lanes, with cut, copy, paste, duplicate and delete;
+    - insert and delete bars;
+    - double-click opens Piano roll.
+  - Tracks reorder by dragging in the track list; the engine's `MoveTrack` keeps sounding notes with their tracks.
+  - Arrange joins Compose, above the Piano roll, and Compose becomes the layout the app starts in and Reset layout restores (mvp-design §2.1).
+  - Done when: UI tests cover the range operations across tracks, and an engine test moves a track while notes sound, with every track playing on unchanged.
+- [x] **T5.6 Scale helper and ghost notes** (needs T5.3) — [#66](https://github.com/dinushkasam/audio-synth/issues/66)
+  - A key and scale picker: major, minor, the church modes, pentatonic and blues. Rows outside the scale are shaded, and notes can optionally snap to it.
+  - Other tracks' notes shown faintly, on or off.
+  - Done when: tests check scale membership for every scale and that snapping moves notes to the nearest degree, and a render shows ghost notes only from other tracks.
+- [x] **T5.7 MIDI keyboard input** (needs T4.8) — [#67](https://github.com/dinushkasam/audio-synth/issues/67)
+  - `midir` input; Settings gains the MIDI input device (§2.14).
+  - A lock-free MIDI queue into the engine, carrying notes with velocity and the sustain pedal.
+  - `MidiTarget` follows the selected track.
+  - Keys light on the key strip, and devices may come and go.
+  - Done when: engine tests play queued MIDI events at their velocities and hold note-offs under the pedal; you play a USB keyboard and hear velocity and pedal.
+- [x] **T5.8 Recording with metronome and count-in** (needs T5.2, T5.7) — [#68](https://github.com/dinushkasam/audio-synth/issues/68)
+  - A record arm per track; Record (Ctrl+R) with an optional one-bar count-in; Metronome (Ctrl+M).
+  - The engine stamps the notes played and returns them.
+    - On stop they join the armed track, optionally quantised, as one undo step.
+    - Pedal-held notes lengthen.
+    - The computer keyboard records too.
+  - Done when: an engine test records MIDI events at known samples offline and gets the right ticks; a UI test makes a recording one undo step; you record a phrase from a MIDI keyboard.
+- [x] **T5.9 MIDI file import and export** (needs T5.2) — [#69](https://github.com/dinushkasam/audio-synth/issues/69)
+  - Import (`midly`):
+    - up to 16 tracks with notes, listing any left out;
+    - channel 10 becomes the drums, and other channels get the nearest instrument for their General MIDI program (POC presets until M7);
+    - the first tempo and time signature.
+  - Export: notes, tempo and time signature, with drums on channel 10.
+  - Done when: export then import gives the same notes, tempo and time signature, and a type-1 file of a public-domain piece imports into playable tracks.
+
+## M6 — Sound engine
+
+Exit: zoned instruments with spectral keyframes, partials, a tone filter, unison and effects play within the performance budget, and the Sound and Mixer views edit them.
+
+- [x] **T6.1 Stereo tracks and smoothing** (needs T4.5) — [#70](https://github.com/dinushkasam/audio-synth/issues/70)
+  - Stereo voices and track buses. Pan is a constant-power balance that keeps the POC's result for a centred voice (mvp-design §4.3).
+  - Gains and pans glide over 20 ms; `SetStrip` and `SetMaster` replace `SetTrackMix` and `SetMasterGain`.
+  - The null test stays in the suite as the lasting check that upgraded POC files sound as before, presets included: T4.5 checked that once, by hashes (M4 review).
+  - Done when: the POC demo songs and presets null against their POC renders below −60 dBFS; a gain jump ramps over 20 ms without a step; the audio thread still doesn't allocate.
+- [x] **T6.2 Zones and baking** (needs T6.1) — [#71](https://github.com/dinushkasam/audio-synth/issues/71)
+  - Zone choice (§4.1): the key table, velocity crossfades, root keys and fixed pitch.
+  - Baking (§4.2):
+    - zone-aware tables up to 96 kHz, each level only as long as it needs, re-baked for faster devices;
+    - a cache keyed by content and levels;
+    - background baking.
+  - Done when:
+    - tests check zone choice, crossfade weights and fixed pitch, and that culled tables render like full ones within −60 dB;
+    - a 100-zone instrument loads without stalling the UI;
+    - memory per zone meets the §4.2 budget.
+- [x] **T6.3 Spectral keyframes** (needs T6.2) — [#72](https://github.com/dinushkasam/audio-synth/issues/72)
+  - `Wave::Harmonics` (up to 512 harmonics), baked by inverse FFT, with editable harmonic bars (§3.2).
+  - Conversion both ways: a curve to harmonics by FFT, and harmonics to a curve by RDP and bezier fitting.
+  - A morph that keeps up with a fast-darkening release: either harmonic levels morphed in dB, or keyframes placed densely where the spectrum changes fast. The task picks one (analysis spike, finding 8).
+  - Done when:
+    - a harmonics keyframe bakes to the same table as the equivalent curve;
+    - conversions round-trip within a set spectral error;
+    - morphing between keyframes with shared phases moves each harmonic's level smoothly;
+    - a note whose upper overtones fade 30 dB faster than its fundamental over 0.2 s keeps them within 3 dB between keyframes.
+- [x] **T6.4 Partials** (needs T6.2) — [#73](https://github.com/dinushkasam/audio-synth/issues/73)
+  - The partials layer (§3.2, §4.1): up to 32 partials with ratio, gain, attack and decay, and a level envelope.
+  - Recursive oscillators renormalised per block; partials below −90 dB are skipped.
+  - Done when: tests measure each partial's frequency and decay against its settings, stretched ratios give the expected inharmonic spectrum, and the audio thread doesn't allocate.
+- [x] **T6.5 Tone filter, noise bands, unison, variation and choke groups** (needs T6.2) — [#74](https://github.com/dinushkasam/audio-synth/issues/74)
+  - The tone filter, with key tracking, velocity and an envelope.
+  - Noise bands (1–3), each filtering its own noise source so their powers add (analysis spike, finding 5). A noise layer saved before bands, with one `filter`, opens as one band.
+  - Unison (1–3) with detune and spread; key-to-pan; the velocity curve.
+  - Seeded per-hit variation, and choke groups (§3.2, §4.1).
+  - Done when: a test per feature passes:
+    - the cutoff follows key, velocity and envelope;
+    - the bands' spectra, adding in power where they overlap;
+    - the unison beating rate;
+    - pan positions;
+    - variation is deterministic and in range;
+    - a choke fades the other voices in 5 ms.
+- [x] **T6.6 Effects and returns** (needs T6.1) — [#75](https://github.com/dinushkasam/audio-synth/issues/75)
+  - Track EQ, compressor and sends.
+  - Reverb (feedback delay network) and delay returns.
+  - Master EQ, compressor and limiter, with export making up for the look-ahead.
+  - Denormals flushed, and all memory allocated up front (§4.3).
+  - Done when: DSP tests check:
+    - EQ responses, the compressor curve, reverb decay within 10 %, and delay time and feedback;
+    - a limiter that never exceeds its ceiling, and exports that start on the beat;
+    - deterministic renders with effects.
+
+    You listen to each effect.
+- [x] **T6.7 Sound and Mixer views** (needs T6.3, T6.4, T6.5, T6.6) — [#76](https://github.com/dinushkasam/audio-synth/issues/76)
+  - Sound (§2.9):
+    - the zone map: split at a key or velocity, merge, drag edges, and set the root key, fixed pitch and choke group;
+    - sections for waves, partials, noise and envelopes;
+    - curve editors that zoom and scroll (§2.9), for the dense curves analysis draws;
+    - whole-instrument settings, and the audition strip.
+  - Mixer (§2.10): a strip per track, the two returns and the master.
+  - The Mix layout (Mixer above Arrange) joins View → Layout (§2.1).
+  - Done when: UI tests cover zone editing, zooming and scrolling a curve editor to move one point of a dense analysed wave, and every mixer control, each undoable; you compare the views with the approved mockups.
+- [x] **T6.8 Benchmarks and polyphony** (needs T6.4, T6.5, T6.6) — [#77](https://github.com/dinushkasam/audio-synth/issues/77)
+  - 32 voices per track and 8 tails; cpal's `realtime-dbus`; `cargo bench` with the §4.7 cases and their budgets.
+  - Done when: the worst buffer stays under 50 % of its time in every benchmark on the development machine, with the results in the PR.
+
+## M7 — Real instruments
+
+Exit: the five instrument sets meet their measured targets and you approve them by ear; the Library holds them.
+
+Closed on 2026-12-01: you approved the five instruments by ear and checked the done-when items. The zones that still miss a target are listed in each report (`library/reports/`), and the two engine features those misses name most, a second decay stage for partials ([#138](https://github.com/dinushkasam/audio-synth/issues/138)) and noise at its own level ([#139](https://github.com/dinushkasam/audio-synth/issues/139)), move to M8.
+
+- [x] **T7.1 Analysis crate and command** (needs T4.1, T6.3, T6.4, T6.5) — [#78](https://github.com/dinushkasam/audio-synth/issues/78)
+  - The full pipeline of mvp-design §5.2:
+    - cutting runs into notes;
+    - pitch and vibrato, with the spike's rules for vibrato and quiet frames (§5.2);
+    - overtone tracking with the stretch fit;
+    - noise bands;
+    - fitting keyframes, partials, envelopes, zones and velocity layers;
+      - envelopes are thinned with their error measured as the engine draws them: the spike thinned level envelopes in dB while the engine joins points in plain amplitude, so a dropped point could leave a segment about 5 dB off (M4 review);
+    - sustain loops over whole vibrato cycles, and the recorded release after note-off, so a note lasts as long as its key;
+    - the comparison report.
+  - `synth-analyze build <manifest>`, the manifests, `tools/fetch-recordings.sh` for every source with checksums, and `library/SOURCES.md`.
+  - Done when:
+    - on synthetic signals the analysis recovers known overtones, stretch and noise within tolerances;
+    - a manifest builds an instrument and its report;
+    - on an analysed instrument, a short key press goes straight to the release and a long one sustains, and you hear no seam in the loop.
+- [x] **T7.2 Flute** (needs T7.1) — [#79](https://github.com/dinushkasam/audio-synth/issues/79)
+  - Built from the Iowa flute (§5.4).
+  - Done when: every zone meets its targets in the report, and you approve the flute solo and in a mix.
+- [x] **T7.3 Violin** (needs T7.1) — [#80](https://github.com/dinushkasam/audio-synth/issues/80)
+  - Built from the Iowa violin (§5.4).
+  - Done when: every zone meets its targets, and you approve the violin solo and in a mix.
+- [x] **T7.4 Acoustic guitar** (needs T7.1) — [#81](https://github.com/dinushkasam/audio-synth/issues/81)
+  - Built from the Iowa guitar (§5.4).
+  - Done when: every zone meets its targets, and you approve the guitar solo and in a mix.
+- [x] **T7.5 Grand piano** (needs T7.1) — [#82](https://github.com/dinushkasam/audio-synth/issues/82)
+  - Built from the VCSL Steinway B (§5.4).
+  - Done when: every zone meets its targets, and you approve the piano solo, in a mix and with the sustain pedal.
+- [x] **T7.6 Drum kit** (needs T7.1) — [#83](https://github.com/dinushkasam/audio-synth/issues/83)
+  - Built from the VCSL drums (§5.4), on the General MIDI drum keys, with a hi-hat choke group.
+  - Done when: every piece meets its targets, and you approve the kit in a groove.
+- [x] **T7.7 Library view** (needs T6.7) — [#84](https://github.com/dinushkasam/audio-synth/issues/84)
+  - The Library tab (§2.11):
+    - categories, search and favourites;
+    - previews through the preview slot;
+    - use by double-click or drag;
+    - My instruments.
+
+    The library instruments are embedded, within 25 MB.
+  - Library joins Compose, on the right (§2.1).
+  - Done when: UI tests cover search, favourites across restarts, and using an instrument as an undoable copy into the track; a preview plays without touching any track.
+
+## M8 — Guidance and polish
+
+Exit: the MVP exit criteria in mvp-design §1 hold. Signed off on 2026-12-03 ([#90](https://github.com/dinushkasam/audio-synth/issues/90)).
+
+- [x] **T8.1 Start screen and templates** (needs T4.7, T7.7) — [#85](https://github.com/dinushkasam/audio-synth/issues/85)
+  - The start screen (§2.12): new song settings, templates, demo songs, recent projects, tours and recovered autosaves. Opening a template asks about unsaved changes, as New does.
+  - Two runs of the app at once keep their autosaves apart: each run's copy is its own (or a lock lets one run autosave), so neither deletes or overwrites the other's, and the start screen offers every copy left over (M4 review).
+  - Done when: UI tests open each template with its tracks and instruments, opening one with unsaved changes asks first, and the recent and recovery entries work, with two runs' copies kept apart.
+- [x] **T8.2 Guided tours** (needs T8.1) — [#86](https://github.com/dinushkasam/audio-synth/issues/86)
+  - The tours engine:
+    - steps as data, pointing at named UI anchors;
+    - the dimmed spotlight with its card;
+    - completion checks, tab switching, and progress kept.
+  - The five tours of §2.12.
+  - Done when: tests drive each tour to completion step by step, and you try "First notes".
+- [x] **T8.3 Empty states and shortcut overview** (needs T8.2) — [#87](https://github.com/dinushkasam/audio-synth/issues/87)
+  - Hints in empty views, and the shortcut overview (Ctrl+/) built from the action registry.
+  - Done when: UI tests show each empty state's hint, and the overview lists every shortcut.
+- [x] **T8.4 Demo songs re-voiced, plus a band demo** (needs T7.2, T7.3, T7.4, T7.5, T7.6) — [#88](https://github.com/dinushkasam/audio-synth/issues/88)
+  - Canon in D and The Lantern Road with the real instruments and reverb.
+  - A new band demo: piano, guitar, bass and drums.
+  - All saved as version 2.
+  - Done when: you approve the three songs by ear, and the demo test opens and renders each below the clipper.
+- [x] **T8.5 Accessibility and polish** (needs T8.3) — [#89](https://github.com/dinushkasam/audio-synth/issues/89)
+  - Keyboard navigation with visible focus; contrast in both themes; Reduce motion; accessible names.
+  - A polish pass against the mockups.
+  - Done when: a test reaches every interactive control by keyboard, text contrast is at least 4.5:1 in both themes, and you approve the final look.
+- [x] **T8.6 MVP exit check** (needs T6.8, T8.4, T8.5) — [#90](https://github.com/dinushkasam/audio-synth/issues/90)
+  - Every exit criterion is run:
+    - benchmarks and listening, for performance;
+    - null tests, for compatibility;
+    - the determinism check;
+    - a first-time user on "First notes";
+    - your instrument approvals.
+  - Done when: you sign off the MVP exit criteria.
+
+## M9 — Instruments
+
+Exit: every recorded instrument speaks on time, the five new sets meet their measured targets and you approve them by ear, and the demos and templates use them.
+
+Closed on 2026-12-04: you approved the five new instruments, the guitar's notes, the audition strip and the templates' bass by ear, and closed the milestone. Of the new sets' 226 zones, 30 still miss a target without being held to their ceiling. They are accepted as known limits ([#216](https://github.com/dinushkasam/audio-synth/issues/216)), as the MVP's are (#172). Each report in `library/reports/` lists them.
+
+- [x] **T9.1 Notes that speak on time** (needs M8) — [#174](https://github.com/dinushkasam/audio-synth/issues/174)
+  - Find why most of the guitar's notes start 50–180 ms late: the cut keeping a lead-in before the pluck, or the fit's amp rising slowly. Fix it in the analysis, then rebuild the guitar.
+  - A test plays every zone that rings or plays once (no sustain loop) and measures its onset: the time from its key to within 20 dB of its peak. Each build's report lists every zone's onset, looping ones too.
+  - Done when:
+    - no plucked or struck zone (guitar, piano, drums) takes more than 25 ms (20 ms in the plan; beta-design §2.1 says why);
+    - you hear no drag on the guitar's C4 and A notes.
+- [x] **T9.2 Electric bass** (needs T9.1) — [#176](https://github.com/dinushkasam/audio-synth/issues/176)
+  - Karoryfer Black And Blue Basses' "darkblack" (CC0): every semitone from B0 to E4, in four layers (p, mp, mf, f), built like the guitar.
+  - The lock saves each file under the key it sounds at: Karoryfer names its notes an octave high.
+  - A new Library category, Bass.
+  - Done when:
+    - its onsets meet T9.1's;
+    - its zones meet their targets or are held to their ceiling;
+    - the Library stays within its 25 MB budget, and the benchmarks within 50 %;
+    - you approve it by ear, solo and in a mix.
+- [x] **T9.3 Pipe organ** (needs T9.1) — [#177](https://github.com/dinushkasam/audio-synth/issues/177)
+  - VCSL Pipe Organ's loud manual (`Man3Open`, CC0): every 3 semitones from C1 to C6, looping and harmonic.
+  - It plays at one level whatever the velocity: the velocity curve's range is widened to 0, where every note plays at full level, and the Library's level test takes the organ's one level in place of its steps.
+  - Done when:
+    - its zones meet their targets or are held to their ceiling;
+    - the Library stays within its 25 MB budget, and the benchmarks within 50 %;
+    - you approve it by ear, solo and in a mix.
+- [x] **T9.4 Cello** (needs T9.1) — [#178](https://github.com/dinushkasam/audio-synth/issues/178)
+  - The Iowa cello, built like the violin: the older scale runs at pp and mf, and 2012's single notes at ff, every semitone from C2 to A5, each layer on the string of 2012's note; looping, tuned and legato.
+  - Done when:
+    - its zones meet their targets or are held to their ceiling;
+    - the Library stays within its 25 MB budget, and the benchmarks within 50 %;
+    - you approve it by ear, solo and in a mix.
+- [x] **T9.5 Trumpet** (needs T9.1) — [#179](https://github.com/dinushkasam/audio-synth/issues/179)
+  - The Iowa B♭ trumpet without vibrato, at pp, mf and ff: every semitone from E3 to E♭6, looping and legato.
+  - A new Library category, Brass.
+  - Done when:
+    - its zones meet their targets or are held to their ceiling;
+    - the Library stays within its 25 MB budget, and the benchmarks within 50 %;
+    - you approve it by ear, solo and in a mix.
+- [x] **T9.6 Electric piano** (needs T9.1) — [#180](https://github.com/dinushkasam/audio-synth/issues/180)
+  - jRhodes3d's mono set (a 1977 Rhodes Mark I Stage 73, CC BY 4.0), pinned at commit `4508215a0ec6` or later: 15 notes from F1 to C7 in 3–5 layers, ringing, with partials.
+  - Its credit line in `library/SOURCES.md`, and so in About; a copy of its licence in `library/`; decision D13 (CC BY sources) recorded in design.md.
+  - Done when:
+    - its onsets meet T9.1's;
+    - its zones meet their targets or are held to their ceiling;
+    - the Library stays within its 25 MB budget, and the benchmarks within 50 %;
+    - you approve it by ear, solo and in a mix.
+- [x] **T9.7 Demos and templates take the new instruments** (needs T9.2, T9.3) — [#181](https://github.com/dinushkasam/audio-synth/issues/181)
+  - The band demo's bass, and the Bass tracks of the Folk band and Band templates, take the electric bass.
+  - Canon in D's organ and The Lantern Road's drone, both Classic synth's Organ, take the pipe organ. (The plan said "The Lantern Road's organ and drone", but the drone is its only organ part.)
+  - Each demo keeps its loudness within 1 LU of today's.
+  - Done when:
+    - you approve the songs by ear;
+    - the demo test opens and renders each below the clipper.
+
+## M10 — Time and automation
+
+Exit: songs change tempo, time signature, volume and pan as they play; each change undoes and saves, and tempo and signature changes go in and out of MIDI files.
+
+Closed on 2026-12-05: you tried the tempo and time-signature changes, the automation lanes and MIDI export, and closed the milestone. The milestone's code review is on [#222](https://github.com/dinushkasam/audio-synth/pull/222#issuecomment-7419252410). Zooming an automation lane in value, for fine edits, is a follow-up ([#224](https://github.com/dinushkasam/audio-synth/issues/224)).
+
+- [x] **T10.1 Tempo changes** (needs M8) — [#182](https://github.com/dinushkasam/audio-synth/issues/182)
+  - A song's tempo becomes a list of changes, each a step at its tick; a song with one tempo saves as it does now.
+  - One conversion between ticks and samples, in synth-core, for notes, the loop and the song's end, the metronome, count-in and recording, the delay's note values, automation and export.
+  - Arrange's new Time lane: add, drag (with the snap) and delete tempo markers. The transport shows the tempo at the playhead.
+  - MIDI import keeps every tempo change, and export writes them.
+  - Done when:
+    - a song with one tempo renders bit-identically to today (the null test);
+    - a tempo change moves notes to the samples the list gives;
+    - MIDI round trips keep the changes, and each edit undoes.
+- [x] **T10.2 Time-signature changes** (needs T10.1) — [#183](https://github.com/dinushkasam/audio-synth/issues/183)
+  - Signature changes at bar starts, in the Time lane. The bars, rulers, snap grid, metronome's accent and Arrange's bar selection follow them.
+  - MIDI files bring their changes in and take them out.
+  - Done when:
+    - a song in 4/4 that turns to 3/4 shows, snaps and clicks its bars rightly;
+    - MIDI round trips keep the changes, and each edit undoes.
+- [x] **T10.3 Automation in the engine and files** (needs T10.1) — [#184](https://github.com/dinushkasam/audio-synth/issues/184)
+  - Each track's volume and pan curves: points (a tick and a value) joined by straight lines, saved only where a track has them.
+  - The compiled song carries them. The engine reads each at every block's start and end and ramps between, allocating nothing.
+  - Done when:
+    - automation reaches each point's value exactly at its sample;
+    - songs without automation render bit-identically, and exports with it are byte-identical twice;
+    - `process` stays allocation-free.
+- [x] **T10.4 Automation lanes** (needs T10.3) — [#185](https://github.com/dinushkasam/audio-synth/issues/185)
+  - In Arrange, a lane under a track for its volume or pan, opened from the track's lane: click to add a point, drag to move it with the snap, delete it from the keyboard or its menu.
+  - While a parameter is automated, its Mixer control follows the line as the song plays, locked, its tooltip saying why.
+  - Done when:
+    - UI tests add, move and delete points, and undo each;
+    - the Mixer shows the automated values as the song plays.
+
+## M11 — Sharing
+
+Exit: songs export to MP3, FLAC and OGG, and as stems, byte-identically twice.
+
+Closed on 2026-12-05: you checked an export in each format and the stems. The milestone's code review is on [#230](https://github.com/dinushkasam/audio-synth/pull/230#issuecomment-7432103829). Two known limits stay open: the stems' shared tails (#228) and, from M10, zooming an automation lane in value (#224).
+
+- [x] **T11.1 MP3, FLAC and OGG export** (needs M8) — [#186](https://github.com/dinushkasam/audio-synth/issues/186)
+  - Export audio… (Ctrl+E) in place of Export WAV…: the save dialog's file type picks WAV, MP3 (320 kbps), FLAC (24-bit) or OGG Vorbis (quality 6), and the last one chosen comes first.
+  - MP3 through rusty_mp3 once it passes a comparison with LAME on the three demos, by ear and by measure; otherwise LAME as a separate library, with its licence notices.
+    - *Settled:* LAME 3.100 as a separate library, chosen after the comparison (beta design §4.1).
+  - vorbis_rs without its default features, with a fixed stream serial, so exports stay byte-identical.
+  - The Mix and export tour's export step takes any format.
+  - A draft release checks the builds on all three platforms, since vorbis_rs compiles C.
+  - Done when:
+    - each format decodes to the WAV render (FLAC exactly) and exports byte-identically twice;
+    - the draft release builds on all three platforms.
+- [x] **T11.2 Stems** (needs T11.1) — [#187](https://github.com/dinushkasam/audio-synth/issues/187)
+  - Export stems…: a folder with one file per heard track with notes, in the chosen format, named `<song> - <nn> <track>`.
+  - Each stem is its track alone, with its EQ, compressor and sends, before the master's EQ, compressor and limiter; every stem is as long as the longest.
+  - Done when:
+    - the stems add up to the mix before the master, within float error;
+    - muted and empty tracks are skipped, and the names are safe on every system.
+
+## M12 — Getting the app
+
+Exit: the Linux app runs with or without PipeWire, the app finds newer releases, the packages are signed on the platforms you approved, and feedback and crash reports reach you.
+
+Closed on 2026-12-12. Feedback messages and forced crashes' reports reached you from Linux, the Flatpak, Windows and macOS. A v0.2.0-beta.1 install showed v0.2.1-beta's update notice once you promoted it. The packages ship unsigned, as decided (T12.5). The milestone's code review is on [#247](https://github.com/dinushkasam/audio-synth/pull/247#issuecomment-7562924492). What changed in its parts since then was reviewed with M14's, on [#291](https://github.com/dinushkasam/audio-synth/pull/291#issuecomment-7650483441).
+
+- [x] **T12.1 Cloudflare: site, downloads and the Worker** (needs M8) — [#188](https://github.com/dinushkasam/audio-synth/issues/188)
+  - Needs your Cloudflare account; its API token goes in the repository's secrets.
+  - Pages: the site's skeleton and `latest.json`. R2: the packages.
+  - A workflow on each published release copies its packages to R2 and updates `latest.json`.
+  - A Worker takes feedback and crash reports, keeps each in D1 and opens it as an issue in the repository (D19, revised 2026-12-05: no domain, so no mail).
+  - Done when:
+    - publishing a test release as a pre-release puts its versioned downloads up while `latest.json` stays as it was, and promoting it to the latest release updates `latest.json` and the stable links;
+    - a test report opens an issue in the repo.
+  - Done on 2026-12-10. The test pre-release v0.2.0-beta.1's versioned downloads went up while `latest.json` stayed as it was; promoting it updated `latest.json` to 0.2.0-beta.1 and moved the stable links; and a test report opened #248. Promoting it also showed that the download Function's 404 was kept by browsers for up to 4 hours, so a stable link opened before the promotion went on failing after it; every error answer from the site's Functions now says `Cache-Control: no-store` (#188's closing PR).
+- [x] **T12.2 Feedback and crash reports** (needs T12.1) — [#189](https://github.com/dinushkasam/audio-synth/issues/189)
+  - Help → Send feedback…: a message, an optional email address, and the app's version and OS; kept and sent at the next launch if sending fails.
+  - Crash reports, opt-in: a panic writes a report (version, OS, message, backtrace; no song, no user name in paths); the next launch asks to send it; Settings has Send crash reports.
+  - Release builds keep line tables, so backtraces name the code; the added size is measured.
+  - Done when:
+    - a message and a forced crash's report reach you from each platform;
+    - nothing is sent without your yes, and a failed send is kept and retried.
+  - Built, and tested against stand-in servers (#189's PR). Forced crashes from v0.2.0-beta.1's packages, sent on 2026-12-10, opened issues whose backtraces name files and lines: Linux's tar.gz, both builds (#266, #267), the Flatpak (#269) and Windows (#268, through its PDB). Feedback messages sent from the app arrived from Linux (#271), the Flatpak (#272) and Windows (#273). From v0.2.1-beta's packages, on 2026-12-11 and 12, a message and a forced crash's report came from each platform, macOS included (#283–#290). The Mac's backtrace names files and lines through its dSYM (#280). Done on 2026-12-12 ([#189](https://github.com/dinushkasam/audio-synth/issues/189#issuecomment-7646023179)).
+- [x] **T12.3 Update check** (needs T12.1) — [#190](https://github.com/dinushkasam/audio-synth/issues/190)
+  - At launch, at most once a day, the app reads `latest.json`; a newer version shows a quiet notice in the status bar, with a link to its download page.
+  - Settings switches the check off. No automatic updates.
+  - Done when: tests against a stand-in server show the notice for a newer version only, and nothing is fetched while the check is off.
+- [x] **T12.4 Linux: a Flatpak, and running without PipeWire** (needs M8) — [#191](https://github.com/dinushkasam/audio-synth/issues/191)
+  - A Flatpak bundle from the release workflow, with the PipeWire socket, the ALSA devices (for MIDI), the network and RtKit (RtKit dropped: it can't reach a sandboxed thread, beta design §5.4).
+  - The tar.gz starts and plays through ALSA where `libpipewire-0.3` is missing: by loading PipeWire at run time if cpal allows it, or by a second, ALSA-only build in the package.
+  - Done when:
+    - the Flatpak plays on a distribution older than Ubuntu 24.04;
+    - the tar.gz plays on a system without PipeWire's library.
+- [x] **T12.5 Signed packages** (needs M8) — [#192](https://github.com/dinushkasam/audio-synth/issues/192)
+  - Each platform starts with you approving its cost (D20); the others stay unsigned.
+  - macOS: an `.app` bundle, signed with a Developer ID and notarized.
+  - Windows: signed with a code-signing certificate.
+  - Done when: the approved platforms' packages open without a warning on a machine that never ran the app.
+  - *Settled on 2026-12-05:* no platform is approved for the beta, so every package ships unsigned, and the README says how to open them (beta design §5.5).
+
+## M13 — Learning tools
+
+Exit: the theory core, the lessons engine, the drum grid, the chord helper, hints with assist levels and Explain this song work, with tests.
+
+Closed on 2026-12-05: you tried the drum grid, the chord helper, the hints and assist levels, and the demos' explanations, and approved the explanations' texts (#237). The milestone's code review is on [#239](https://github.com/dinushkasam/audio-synth/pull/239#issuecomment-7438158578).
+
+- [x] **T13.1 Theory core** (needs M8) — [#193](https://github.com/dinushkasam/audio-synth/issues/193)
+  - `synth-core::theory`: pitch classes and intervals; the scale helper's ten scales; triads and sevenths with their inversions; chord names from notes (the bass decides between names sharing notes, and the others are offered too); the chords of a key with their Roman numerals; a key guessed from notes.
+  - Done when:
+    - it names every triad and seventh of a reference table, in each inversion;
+    - it guesses the keys of the three demos, and of a melody in each of the scale helper's scales.
+- [x] **T13.2 Lessons engine and Learn tab** (needs T13.1) — [#194](https://github.com/dinushkasam/audio-synth/issues/194)
+  - Lessons as data on the tours' engine: explain steps with Listen examples, do steps checked against the song, questions and recaps. A step not yet done, or a wrong answer, says what to try.
+  - Each lesson starts on its own built-in song, asking first about unsaved changes; progress is kept as the tours' is.
+  - The Learn tab, the start screen and the Help menu list the lessons.
+  - Done when:
+    - a test drives a sample lesson with every kind of step to its end, through a wrong answer;
+    - progress survives a restart.
+- [x] **T13.3 Drum grid** (needs T10.2) — [#195](https://github.com/dinushkasam/audio-synth/issues/195)
+  - A tab for drum tracks: a row per piece, from the kit's keys, and a column per step (sixteenths unless the snap says otherwise), following each bar's time signature.
+  - Click a step to add or remove a hit, Shift-click for an accent. The hits are the track's notes. Clicking a row's name plays its piece.
+  - Done when: UI tests write a beat that the Piano roll shows, in 4/4 and 3/4 bars, and undo each edit.
+- [x] **T13.4 Chord helper** (needs T13.1) — [#196](https://github.com/dinushkasam/audio-synth/issues/196)
+  - In a row under the Piano roll's toolbar: the selected notes' chord, by name and Roman numeral.
+  - A strip of the key's chords (I to vii°): a click plays one, and with one picked, a click in the grid places it at the draw tool's length. Buttons turn the selected chord to its next or previous inversion.
+  - Done when: UI tests name selected chords, place each of a key's chords and invert one, and undo each.
+- [x] **T13.5 Hints and assist levels** (needs T13.1) — [#197](https://github.com/dinushkasam/audio-synth/issues/197)
+  - Hints on notes outside the song's key, and on clear clashes (a semitone from a note another track holds, on a strong beat), each with a tooltip and dismissible for the song. Passing and blue notes aren't marked.
+  - Assist levels in Settings (Beginner, Standard, Pro), asked at the first launch.
+  - Done when:
+    - UI tests show each hint, and none on passing notes;
+    - each level switches the helpers as beta-design §6.6 says.
+- [x] **T13.6 Explain this song** (needs T13.1) — [#198](https://github.com/dinushkasam/audio-synth/issues/198)
+  - For the three demo songs, in Arrange: sections over the ruler, chords bar by bar, each track's role beside its name, and a card per section, written by hand and kept with the demos.
+  - Done when:
+    - a test checks each written chord against the theory core's name for its bar;
+    - you approve the explanations.
+
+## M14 — Lessons
+
+Exit: the beta exit criteria in beta-design §1 hold.
+
+Closed on 2026-12-12. You signed off the beta exit criteria with v0.2.1-beta (#202): its packages started and reported from every platform, beta.1 showed its update notice, and you approved the drums' new levels by ear. The milestone's code review is on [#291](https://github.com/dinushkasam/audio-synth/pull/291#issuecomment-7650483441). It also covered the rename, the release workflow, the drums and the site since M12's review. All 14 of its findings were fixed, and the fixes ship with the next release. The MIDI keyboard gate hasn't been tried with a real keyboard.
+
+- [x] **T14.1 Tier 1 lessons, tried by beginners** (needs T13.2, T13.3) — [#199](https://github.com/dinushkasam/audio-synth/issues/199)
+  - Lessons 1–10 of beta-design §6.8, with their example songs and ear-training questions.
+  - Beginners try them, and what confused them is fixed before tier 2 is written.
+  - Done (2026-12-10): the ten lessons are in the app (`lessons/first_music.rs`) and a test drives each to its end; your two beginners went through tier 1 "with no trouble starting up the basics", and you approved it as "a great product for the beta". UX improvements they suggested go in the next release.
+  - Done when:
+    - a test drives each lesson to its end;
+    - your beginners finish tier 1 without help;
+    - you approve each lesson.
+- [x] **T14.2 Tier 2 lessons** (needs T14.1, T13.4, T13.5, T13.6, T10.4) — [#200](https://github.com/dinushkasam/audio-synth/issues/200)
+  - Lessons 11–22 of beta-design §6.8, with their example songs and ear-training questions.
+  - Done when:
+    - a test drives each lesson to its end;
+    - you approve each lesson.
+  - Done: lessons 11–22, in `lessons/songwriting.rs`, each driven to its end by a test, and approved on 2026-12-11.
+- [x] **T14.3 Learn pages** (needs T12.1, T11.1, T14.2) — [#201](https://github.com/dinushkasam/audio-synth/issues/201)
+  - A page per lesson, a glossary and a start page, in Markdown in `site/`, built with mdBook; audio examples exported by the app, in OGG.
+  - Each page names its lesson, and each lesson links its page. A workflow deploys the site on every change to `site/`.
+  - Done when:
+    - the link check passes;
+    - you approve the pages.
+  - Done: the start page, the glossary, and a page for each of the 22 lessons, with their examples, every lesson's recap linking its page, and the link check passing. First music's pages were approved on 2026-12-10 ("the site and the example recordings all look and sound great"), Songwriting's on 2026-12-11.
+- [x] **T14.4 Beta exit check** (needs every other M9–M14 task) — [#202](https://github.com/dinushkasam/audio-synth/issues/202)
+  - Every exit criterion of beta-design §1 is run: listening, benchmarks, null tests, the determinism check, each platform's package, the feedback round trip, and beginners on tier 1.
+  - Done when: you sign off the beta exit criteria.
+  - Done on 2026-12-12. You signed off the beta exit criteria once v0.2.1-beta's packages had started and reported from each platform, beta.1 had shown its update notice, and the drums' new levels sounded right to you. The evidence is on [#202](https://github.com/dinushkasam/audio-synth/issues/202#issuecomment-7646023649).
+
+## M15 — Production tools
+
+Exit: a lesson can point at every Sound and Mixer control tier 3 uses and check it, play its examples through a mix, and read the song's loudness.
+
+- [ ] **T15.1 Spots and checks for sounds and mixes** (needs M14)
+  - Spots for the Sound tab's keyframes and their kind, the harmonic bars, the Morph and Pitch envelopes, the Noise bands, the Partials, the tone filter, the voice, and the name, Category and Save as…; and for the Mixer's EQ, Compressor, returns, Master strip and Limiter. A spot's own buttons and fields open with it.
+  - Check helpers that read waves, harmonics, envelopes, partials, noise, the filter, the voice, EQ, compressors, sends, returns and the limiter, each with a tolerance and a message that says what to change.
+  - `Seen` learns of a sound saved into My instruments.
+  - Done when:
+    - a lesson in the tests points at each new spot, and its checks pass and fail as they should;
+    - each new control works with the mouse and a screen reader during its step.
+- [ ] **T15.2 Listen through a mix** (needs T15.1)
+  - The preview slot gets a strip of its own (gain, pan, EQ, compressor, sends) and plays through the example's returns and master.
+  - Done when: an example with EQ, a compressor, sends, its returns and its master all set away from their defaults plays as its export renders it, within float error, and `process` still allocates nothing.
+- [ ] **T15.3 Loudness** (needs M14)
+  - ITU-R BS.1770 loudness in `synth_core`, integrated and short-term; the Master strip's Loudness readout; exports say their loudness; `Seen` holds the last full play's loudness and the Limiter's largest reduction during it, and the last export's loudness (v0.3-design §3).
+  - Done when:
+    - EBU Tech 3341's test signals read within 0.1 LU;
+    - the meter allocates nothing on the audio thread.
+
+## M16 — Making sounds
+
+Exit: chapter 3's twelve lessons and their pages are in, and you approve them.
+
+- [ ] **T16.1 Lessons 23–28** (needs T15.1)
+  - What makes a sound, Draw a wave, Harmonics, Loud and soft over time, A sound that changes, and Brightness: the tone filter (v0.3-design §4).
+  - Done when:
+    - a test drives each lesson to its end;
+    - you approve each lesson.
+- [ ] **T16.2 Lessons 29–34** (needs T16.1)
+  - Pitch on the move, Noise: air and hats, Bells and metal, Thick and wide, Keep your sound, and A sound for your song.
+  - Done when:
+    - a test drives each lesson to its end;
+    - you approve each lesson.
+- [ ] **T16.3 Making sounds' Learn pages** (needs T16.1, T16.2)
+  - A page per lesson, the new glossary terms, and the app's examples, as tiers 1 and 2's (v0.3-design §5).
+  - Done when:
+    - the link check passes;
+    - you approve the pages.
+
+## M17 — Mixing
+
+Exit: the 0.3 exit criteria in v0.3-design §1 hold.
+
+- [ ] **T17.1 Lessons 35–41** (needs M15)
+  - Balance, Left and right, EQ: room for each sound, Compression, Space, Loudness, and Finish and share (v0.3-design §4).
+  - Done when:
+    - a test drives each lesson to its end;
+    - you approve each lesson.
+- [ ] **T17.2 Mixing's Learn pages** (needs T17.1)
+  - A page per lesson, the new glossary terms, and the app's examples.
+  - Done when:
+    - the link check passes;
+    - you approve the pages.
+- [ ] **T17.3 0.3 exit check** (needs every other M15–M18 task)
+  - Every exit criterion of v0.3-design §1 is run: the lessons, loudness, both stores, the beta's reports, the benchmarks, the null test and the determinism check.
+  - Done when: you sign off the 0.3 exit criteria.
+
+## M18 — Stores
+
+Exit: TinkerTone installs from the Microsoft Store and from Flathub, or Flathub's refusal is recorded.
+
+- [ ] **T18.1 The icon** (needs nothing)
+  - A few options drawn; you pick one. It goes on the window, the desktop file and the exe, and into both stores' assets.
+  - Done when: you approve it, and it shows on each platform.
+- [ ] **T18.2 Store builds** (needs nothing)
+  - A build made for a store knows it, from how it was built: it skips the update check, and its About says where it came from (v0.3-design §6.4).
+  - Done when: tests show that a store build never checks for updates, and other builds still do.
+- [ ] **T18.3 The Microsoft Store** (needs T18.1, T18.2)
+  - Needs your Partner Center account, the name TinkerTone reserved, and the package identity it gives.
+  - The release run makes the MSIX beside the zip; each tag maps to a Store version; the listing (v0.3-design §6.1).
+  - Done when:
+    - the test-signed MSIX installs and runs on your Windows;
+    - the Store certifies it, and it installs, plays, saves and sends a report from there.
+- [ ] **T18.4 Flathub** (needs T18.1, T18.2)
+  - Needs `moonlitmedow.com` added to the site's Pages project as a custom domain, so it answers over HTTPS (v0.3-design §6.2).
+  - The MetaInfo file; the ID `com.moonlitmedow.TinkerTone` across the Flatpak, the window and the site's verification file; a manifest that builds from the published source; then the submission.
+  - Done when:
+    - `flatpak-builder-lint` and a local build pass;
+    - Flathub lists it, and it installs and runs from there; or Flathub's refusal is recorded.
+
+## After 0.3
+
+Later items are in v0.3-design §10, which keeps beta-design §10's.

@@ -1,0 +1,46 @@
+# The Flatpak (beta design §5.4), built by the release workflow from the Linux package's own
+# files, which it copies to target/flatpak/package first: the PipeWire build and LAME, on the
+# Freedesktop runtime, whose glibc, PipeWire and ALSA libraries it brings along.
+# The app ID keeps the app's old name, Audio Synth: a new one would be a new app to Flatpak,
+# beside the one installed (design §8, Linux packages).
+app-id: io.github.dinushkasam.AudioSynth
+runtime: org.freedesktop.Platform
+runtime-version: '26.08'
+sdk: org.freedesktop.Sdk
+command: tinkertone
+finish-args:
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --share=ipc
+  # PipeWire's socket, for its own host.
+  - --filesystem=xdg-run/pipewire-0
+  # Where PipeWire doesn't run, the runtime's ALSA plays through PulseAudio.
+  - --socket=pulseaudio
+  # ALSA's devices, for MIDI keyboards (/dev/snd/seq); it takes the GPU's too.
+  - --device=all
+  # The update check and feedback.
+  - --share=network
+  # No RtKit: it refuses threads in Flatpak's own PID namespace, so the audio thread plays
+  # at normal priority here (design §8).
+modules:
+  - name: tinkertone
+    buildsystem: simple
+    # The app keeps its line tables, for crash reports' backtraces (beta design §5.2), rather
+    # than flatpak-builder moving them into a debug extension no one installs.
+    build-options:
+      no-debuginfo: true
+    sources:
+      - type: dir
+        path: ../../target/flatpak/package
+      - type: file
+        path: io.github.dinushkasam.AudioSynth.desktop
+    build-commands:
+      # The app loads LAME from its own folder.
+      - install -Dm755 tinkertone-pipewire /app/bin/tinkertone
+      - install -Dm755 libmp3lame.so.0 -t /app/bin
+      - install -Dm644 io.github.dinushkasam.AudioSynth.desktop -t /app/share/applications
+      # The app's licence where Flatpak's tools look for it.
+      - install -Dm644 LICENSE -t /app/share/licenses/io.github.dinushkasam.AudioSynth
+      # The rest of the package: its README, licences, LAME's source and the example songs.
+      - rm tinkertone tinkertone-pipewire tinkertone-alsa libmp3lame.so.0 io.github.dinushkasam.AudioSynth.desktop
+      - mkdir -p /app/share/tinkertone && cp -R . /app/share/tinkertone

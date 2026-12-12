@@ -1,0 +1,27 @@
+{
+  "name": "Violin",
+  "category": "Strings",
+  "sources": [
+    { "files": "iowa/Violin.arco.{layer}.sulG.{key}.stereo.aif", "keys": ["G3", "F4"] },
+    { "files": "iowa/Violin.arco.{layer}.sulG.{range}.aiff", "keys": ["G3", "F4"] },
+    { "files": "iowa/Violin.arco.{layer}.sulD.{key}.stereo.aif", "keys": ["Gb4", "B5"] },
+    { "files": "iowa/Violin.arco.{layer}.sulD.{range}.aiff", "keys": ["Gb4", "B5"] },
+    { "files": "iowa/Violin.arco.{layer}.sulA.{key}.stereo.aif", "keys": ["C6", "Ab6"] },
+    { "files": "iowa/Violin.arco.{layer}.sulA.{range}.aiff", "keys": ["C6", "Ab6"] },
+    { "files": "iowa/Violin.arco.{layer}.sulE.{key}.stereo.aif", "keys": ["A6", "E7"] },
+    { "files": "iowa/Violin.arco.{layer}.sulE.{range}.aiff", "keys": ["A6", "E7"] }
+  ],
+  "layers": [
+    { "name": "pp", "velocities": [0.0, 0.45], "velocity": 0.25 },
+    { "name": "mf", "velocities": [0.3, 0.8], "velocity": 0.55 },
+    { "name": "ff", "velocities": [0.65, 1.0], "velocity": 0.9 }
+  ],
+  "zone_spacing": 3,
+  "keys": ["G3", "E7"],
+  "keyframes": 4,
+  "partials": 0,
+  "hold": "loop",
+  "release": 0.3,
+  "tune": true,
+  "voice": { "legato": true, "glide": 0.05, "attack": 0.05 }
+}

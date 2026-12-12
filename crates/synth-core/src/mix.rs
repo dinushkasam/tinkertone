@@ -1,0 +1,446 @@
+//! The mix's effects in the project (MVP design §3.1, §4.3): each track's EQ, compressor
+//! and sends, the reverb and delay returns, and the master's EQ, compressor and limiter.
+//! Their ranges, checked when a file opens, and the coefficients the engine gets.
+//!
+//! Every effect starts off: a flat EQ, the compressor off, the sends off, and a limiter
+//! that leaves everything below −1 dBFS alone. Files leave out settings still at those
+//! defaults, so a song without effects saves as it did before them.
+
+use std::f32::consts::FRAC_PI_4;
+use std::fmt;
+use std::ops::RangeInclusive;
+
+use serde::{Deserialize, Serialize};
+
+use crate::effects::{
+    CompressorCoefficients, CompressorParams, DelayCoefficients, DelayParams, DelayTime, EqParams,
+    LimiterParams, MAX_DELAY_SECONDS, MAX_PRE_DELAY_MS, ReverbCoefficients, ReverbParams,
+};
+use crate::engine::{ReturnEffect, ReturnParams};
+
+/// The low cut's frequency range, in Hz.
+pub const LOW_CUT_HZ_RANGE: RangeInclusive<f32> = 20.0..=2_000.0;
+/// The shelves' and the peak's frequency range, and the delay's high cut's, in Hz.
+pub const FREQ_HZ_RANGE: RangeInclusive<f32> = 20.0..=20_000.0;
+/// The shelves' and the peak's gain range, in dB.
+pub const EQ_GAIN_DB_RANGE: RangeInclusive<f32> = -24.0..=24.0;
+/// The peak's Q range.
+pub const PEAK_Q_RANGE: RangeInclusive<f32> = 0.1..=18.0;
+/// The compressor's threshold range, in dBFS.
+pub const THRESHOLD_DB_RANGE: RangeInclusive<f32> = -60.0..=0.0;
+/// The compressor's ratio range.
+pub const RATIO_RANGE: RangeInclusive<f32> = 1.0..=20.0;
+/// The compressor's knee range, in dB.
+pub const KNEE_DB_RANGE: RangeInclusive<f32> = 0.0..=24.0;
+/// The compressor's attack range, in ms.
+pub const ATTACK_MS_RANGE: RangeInclusive<f32> = 0.1..=200.0;
+/// The compressor's release range, in ms.
+pub const RELEASE_MS_RANGE: RangeInclusive<f32> = 5.0..=2_000.0;
+/// The compressor's make-up gain range, in dB.
+pub const MAKEUP_DB_RANGE: RangeInclusive<f32> = 0.0..=24.0;
+/// The reverb's decay time range, in seconds.
+pub const DECAY_S_RANGE: RangeInclusive<f32> = 0.1..=10.0;
+/// The reverb's pre-delay range, in ms.
+pub const PRE_DELAY_MS_RANGE: RangeInclusive<f32> = 0.0..=MAX_PRE_DELAY_MS;
+/// The delay's time range in ms.
+pub const DELAY_MS_RANGE: RangeInclusive<f32> = 1.0..=MAX_DELAY_SECONDS * 1_000.0;
+/// The delay's time range as a note value, in whole notes: a 64th note to a whole note.
+/// A note value longer than [`MAX_DELAY_SECONDS`] at the song's tempo plays at that.
+pub const DELAY_NOTE_RANGE: RangeInclusive<f32> = 0.015_625..=1.0;
+/// The delay's feedback range.
+pub const FEEDBACK_RANGE: RangeInclusive<f32> = 0.0..=0.95;
+/// The sends' range, in dB. At the bottom of it a send is off.
+pub const SEND_DB_RANGE: RangeInclusive<f32> = -60.0..=12.0;
+/// A send that is off: the bottom of [`SEND_DB_RANGE`].
+pub const SEND_OFF_DB: f32 = -60.0;
+/// The returns' level range, in dB.
+pub const RETURN_DB_RANGE: RangeInclusive<f32> = -60.0..=12.0;
+/// The limiter's ceiling range, in dBFS.
+pub const CEILING_DB_RANGE: RangeInclusive<f32> = -12.0..=0.0;
+/// The range of the reverb's size, damping and width.
+const UNIT_RANGE: RangeInclusive<f32> = 0.0..=1.0;
+
+/// A track's sends when it has none: both off.
+pub const NO_SENDS: [f32; 2] = [SEND_OFF_DB; 2];
+
+/// A compressor in the project: its settings, and whether it is on. Settings are kept
+/// while it is off.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct CompressorSettings {
+    pub on: bool,
+    pub params: CompressorParams,
+}
+
+impl CompressorSettings {
+    /// The engine's coefficients. Off, the compressor neither compresses nor adds gain,
+    /// and any gain reduction it had releases at its release time.
+    pub fn coefficients(&self, sample_rate: f32) -> CompressorCoefficients {
+        let params = if self.on {
+            self.params
+        } else {
+            CompressorParams {
+                ratio: 1.0,
+                makeup_db: 0.0,
+                ..self.params
+            }
+        };
+        CompressorCoefficients::new(params, sample_rate)
+    }
+
+    fn check(&self, place: &'static str) -> Result<(), MixError> {
+        let p = &self.params;
+        within(
+            place,
+            "compressor threshold",
+            p.threshold_db,
+            THRESHOLD_DB_RANGE,
+            " dB",
+        )?;
+        within(place, "compressor ratio", p.ratio, RATIO_RANGE, "")?;
+        within(place, "compressor knee", p.knee_db, KNEE_DB_RANGE, " dB")?;
+        within(
+            place,
+            "compressor attack",
+            p.attack_ms,
+            ATTACK_MS_RANGE,
+            " ms",
+        )?;
+        within(
+            place,
+            "compressor release",
+            p.release_ms,
+            RELEASE_MS_RANGE,
+            " ms",
+        )?;
+        within(
+            place,
+            "compressor make-up gain",
+            p.makeup_db,
+            MAKEUP_DB_RANGE,
+            " dB",
+        )
+    }
+}
+
+/// A return in the project: its effect's settings, and the level it comes back at.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct ReturnBus<P> {
+    pub params: P,
+    /// In [`RETURN_DB_RANGE`].
+    pub level_db: f32,
+}
+
+/// The two returns (MVP design §4.3): the reverb, fed by each track's send A, and the
+/// delay, fed by send B. Both come back at 0 dB until changed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Returns {
+    pub reverb: ReturnBus<ReverbParams>,
+    pub delay: ReturnBus<DelayParams>,
+}
+
+impl Returns {
+    /// The engine's settings for both returns, the reverb's first, at `sample_rate`; the
+    /// delay's time follows `bpm` when it is a note value.
+    pub fn params(&self, bpm: f64, sample_rate: f32) -> [ReturnParams; 2] {
+        [
+            ReturnParams {
+                gain: db_to_gain(self.reverb.level_db),
+                effect: ReturnEffect::Reverb(ReverbCoefficients::new(
+                    self.reverb.params,
+                    sample_rate,
+                )),
+            },
+            ReturnParams {
+                gain: db_to_gain(self.delay.level_db),
+                effect: ReturnEffect::Delay(DelayCoefficients::new(
+                    self.delay.params,
+                    bpm,
+                    sample_rate,
+                )),
+            },
+        ]
+    }
+
+    pub(crate) fn check(&self) -> Result<(), MixError> {
+        let reverb = &self.reverb.params;
+        within("reverb", "size", reverb.size, UNIT_RANGE, "")?;
+        within("reverb", "decay", reverb.decay_s, DECAY_S_RANGE, " s")?;
+        within("reverb", "damping", reverb.damping, UNIT_RANGE, "")?;
+        within(
+            "reverb",
+            "pre-delay",
+            reverb.pre_delay_ms,
+            PRE_DELAY_MS_RANGE,
+            " ms",
+        )?;
+        within("reverb", "width", reverb.width, UNIT_RANGE, "")?;
+        within(
+            "reverb",
+            "return level",
+            self.reverb.level_db,
+            RETURN_DB_RANGE,
+            " dB",
+        )?;
+        let delay = &self.delay.params;
+        match delay.time {
+            DelayTime::Ms(ms) => within("delay", "time", ms, DELAY_MS_RANGE, " ms")?,
+            DelayTime::Note(value) => {
+                within("delay", "time", value, DELAY_NOTE_RANGE, " of a whole note")?
+            }
+        }
+        within("delay", "feedback", delay.feedback, FEEDBACK_RANGE, "")?;
+        within("delay", "high cut", delay.high_cut_hz, FREQ_HZ_RANGE, " Hz")?;
+        within(
+            "delay",
+            "return level",
+            self.delay.level_db,
+            RETURN_DB_RANGE,
+            " dB",
+        )
+    }
+}
+
+/// The master's effects (MVP design §4.3), which its gain sits between: the EQ and the
+/// compressor before it, the limiter after.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct MasterBus {
+    pub eq: EqParams,
+    pub compressor: CompressorSettings,
+    pub limiter: LimiterParams,
+}
+
+impl MasterBus {
+    pub(crate) fn check(&self) -> Result<(), MixError> {
+        check_eq("master", &self.eq)?;
+        self.compressor.check("master")?;
+        within(
+            "master",
+            "limiter ceiling",
+            self.limiter.ceiling_db,
+            CEILING_DB_RANGE,
+            " dB",
+        )
+    }
+}
+
+/// Checks a track's EQ, compressor and sends.
+pub(crate) fn check_track(
+    eq: &EqParams,
+    compressor: &CompressorSettings,
+    sends_db: [f32; 2],
+) -> Result<(), MixError> {
+    check_eq("track", eq)?;
+    compressor.check("track")?;
+    within("track", "reverb send", sends_db[0], SEND_DB_RANGE, " dB")?;
+    within("track", "delay send", sends_db[1], SEND_DB_RANGE, " dB")
+}
+
+fn check_eq(place: &'static str, eq: &EqParams) -> Result<(), MixError> {
+    within(
+        place,
+        "EQ low cut",
+        eq.low_cut.freq_hz,
+        LOW_CUT_HZ_RANGE,
+        " Hz",
+    )?;
+    let shelf = eq.low_shelf;
+    within(
+        place,
+        "EQ low shelf frequency",
+        shelf.freq_hz,
+        FREQ_HZ_RANGE,
+        " Hz",
+    )?;
+    within(
+        place,
+        "EQ low shelf gain",
+        shelf.gain_db,
+        EQ_GAIN_DB_RANGE,
+        " dB",
+    )?;
+    let peak = eq.peak;
+    within(
+        place,
+        "EQ peak frequency",
+        peak.freq_hz,
+        FREQ_HZ_RANGE,
+        " Hz",
+    )?;
+    within(place, "EQ peak gain", peak.gain_db, EQ_GAIN_DB_RANGE, " dB")?;
+    within(place, "EQ peak Q", peak.q, PEAK_Q_RANGE, "")?;
+    let shelf = eq.high_shelf;
+    within(
+        place,
+        "EQ high shelf frequency",
+        shelf.freq_hz,
+        FREQ_HZ_RANGE,
+        " Hz",
+    )?;
+    within(
+        place,
+        "EQ high shelf gain",
+        shelf.gain_db,
+        EQ_GAIN_DB_RANGE,
+        " dB",
+    )
+}
+
+/// `value`, a setting of `place`, unless it is outside `range` (or NaN).
+fn within(
+    place: &'static str,
+    setting: &'static str,
+    value: f32,
+    range: RangeInclusive<f32>,
+    unit: &'static str,
+) -> Result<(), MixError> {
+    if range.contains(&value) {
+        Ok(())
+    } else {
+        Err(MixError {
+            place,
+            setting,
+            value,
+            range,
+            unit,
+        })
+    }
+}
+
+/// A send in dB as a factor: 0 when off.
+pub fn send_gain(db: f32) -> f32 {
+    if db <= SEND_OFF_DB {
+        0.0
+    } else {
+        db_to_gain(db)
+    }
+}
+
+/// A gain in dB as a factor.
+pub(crate) fn db_to_gain(db: f32) -> f32 {
+    10_f32.powf(db / 20.0)
+}
+
+/// Pan `pan` as left and right gains: a constant-power balance, each side −3 dB at the
+/// centre.
+pub(crate) fn balance(pan: f32) -> (f32, f32) {
+    let angle = (pan.clamp(-1.0, 1.0) + 1.0) * FRAC_PI_4;
+    (angle.cos(), angle.sin())
+}
+
+/// Whether `value` is its type's default, for leaving it out of a file.
+pub(crate) fn is_default<T: Default + PartialEq>(value: &T) -> bool {
+    *value == T::default()
+}
+
+/// Whether both sends are off, for leaving them out of a file.
+pub(crate) fn sends_off(sends_db: &[f32; 2]) -> bool {
+    *sends_db == NO_SENDS
+}
+
+/// Sends for a file that has none.
+pub(crate) fn no_sends() -> [f32; 2] {
+    NO_SENDS
+}
+
+/// An effect setting outside its range.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MixError {
+    /// Where the setting is: a track, the master, the reverb or the delay.
+    pub place: &'static str,
+    pub setting: &'static str,
+    pub value: f32,
+    pub range: RangeInclusive<f32>,
+    pub unit: &'static str,
+}
+
+impl fmt::Display for MixError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Self {
+            place,
+            setting,
+            value,
+            unit,
+            ..
+        } = self;
+        write!(
+            f,
+            "{place} {setting} {value}{unit} is outside {} to {}{unit}",
+            self.range.start(),
+            self.range.end()
+        )
+    }
+}
+
+impl std::error::Error for MixError {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::effects::Compressor;
+
+    #[test]
+    fn a_compressor_switched_off_leaves_the_signal_alone_once_it_has_released() {
+        let rate = 48_000.0;
+        let settings = CompressorSettings {
+            on: true,
+            params: CompressorParams {
+                makeup_db: 6.0,
+                ..CompressorParams::default()
+            },
+        };
+        let mut compressor = Compressor::new(rate, settings.coefficients(rate));
+        let loud = || (vec![0.9_f32; 4_800], vec![-0.9_f32; 4_800]);
+        let (mut l, mut r) = loud();
+        compressor.process(&mut l, &mut r);
+        assert!(compressor.gain_reduction_db() > 6.0);
+        compressor.set(
+            CompressorSettings {
+                on: false,
+                ..settings
+            }
+            .coefficients(rate),
+        );
+        // The reduction releases with a 100 ms time constant; 10 s is far past it.
+        for _ in 0..100 {
+            let (mut l, mut r) = loud();
+            compressor.process(&mut l, &mut r);
+        }
+        let (mut l, mut r) = loud();
+        compressor.process(&mut l, &mut r);
+        assert_eq!((l, r), loud());
+        assert_eq!(compressor.gain_reduction_db(), 0.0);
+    }
+
+    #[test]
+    fn a_send_at_the_bottom_of_its_range_is_off() {
+        assert_eq!(send_gain(SEND_OFF_DB), 0.0);
+        assert!((send_gain(-6.0) - 0.501_187).abs() < 1e-6);
+        assert_eq!(send_gain(0.0), 1.0);
+    }
+
+    #[test]
+    fn settings_out_of_range_say_which_and_where() {
+        let mut eq = EqParams::default();
+        eq.peak.gain_db = 30.0;
+        assert_eq!(
+            check_track(&eq, &CompressorSettings::default(), NO_SENDS)
+                .unwrap_err()
+                .to_string(),
+            "track EQ peak gain 30 dB is outside -24 to 24 dB"
+        );
+        let mut returns = Returns::default();
+        returns.delay.params.time = DelayTime::Ms(f32::NAN);
+        assert_eq!(
+            returns.check().unwrap_err().to_string(),
+            "delay time NaN ms is outside 1 to 2000 ms"
+        );
+        let mut master = MasterBus::default();
+        master.compressor.params.ratio = 50.0;
+        assert_eq!(
+            master.check().unwrap_err().to_string(),
+            "master compressor ratio 50 is outside 1 to 20"
+        );
+        assert_eq!(MasterBus::default().check(), Ok(()));
+        assert_eq!(Returns::default().check(), Ok(()));
+    }
+}

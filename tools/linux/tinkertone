@@ -1,0 +1,9 @@
+#!/bin/sh
+# Starts the app in the Linux package: the build with PipeWire's own host where
+# libpipewire-0.3 is installed, else the ALSA-only build, which runs without it (design §8).
+# Both load LAME from this folder.
+dir=$(dirname "$(readlink -f "$0")")
+if ldd "$dir/tinkertone-pipewire" 2>/dev/null | grep -q 'libpipewire-0\.3\.so\.0 => /'; then
+    exec "$dir/tinkertone-pipewire" "$@"
+fi
+exec "$dir/tinkertone-alsa" "$@"

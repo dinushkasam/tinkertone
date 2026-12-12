@@ -1,0 +1,21 @@
+# Third-party licences
+
+TinkerTone is built with the open-source Rust libraries below, listed under the licence each one is used under. Each library's source code is on crates.io, at its link. Last comes LAME, the MP3 encoder, a C library the app loads from beside itself.
+
+{{#each overview}}
+- {{{name}}}: {{count}} {{#if (eq count 1)}}library{{else}}libraries{{/if}}
+{{/each}}
+{{#each licenses}}
+
+## {{{name}}}
+
+Used by {{#each used_by}}[{{crate.name}} {{crate.version}}](https://crates.io/crates/{{crate.name}}/{{crate.version}}){{#unless @last}}, {{/unless}}{{/each}}.
+
+````text
+{{{text}}}
+````
+{{/each}}
+
+## GNU Library General Public License 2.0 or later
+
+Used by LAME 3.100 (<https://lame.sourceforge.io>), the MP3 encoder. It isn't built into the app: it is the separate library beside it (`libmp3lame`), which you may replace with your own build. Its source, as built, is in `LAME-source/`, beside the app, and `LAME.md` says how to rebuild or replace it; the licence's full text is `LAME-COPYING.txt`.

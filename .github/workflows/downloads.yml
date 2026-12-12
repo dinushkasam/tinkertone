@@ -1,0 +1,111 @@
+# Copies a published release's packages to the site's bucket, where /download/ serves them,
+# and, if it is the repository's latest release, writes latest.json, which the app's update
+# check reads (design §12, Site). A pre-release is never the latest, so its packages can be
+# tried at their own links without telling anyone of a new version (README, Releases).
+#
+# It runs once for each way a release becomes public: a pre-release published (`published`;
+# `prereleased` doesn't fire for one published from a draft), and a release published or a
+# pre-release promoted to a release (`released`). A full release published from a draft fires
+# both, and the job's `if` skips the `published` one, so each path runs once. GitHub:
+# https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#release
+# It also runs from the Release workflow when that publishes a release itself, since a release
+# made with the workflow's own token starts no other workflow. By hand (Actions → Downloads →
+# Run workflow), it copies a release again.
+name: Downloads
+
+on:
+  release:
+    types: [published, released]
+  workflow_call:
+    inputs:
+      tag:
+        type: string
+        required: true
+    secrets:
+      CLOUDFLARE_API_TOKEN:
+        required: true
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: The release's tag, such as v0.2.0
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: downloads
+  cancel-in-progress: false
+
+jobs:
+  copy:
+    name: Copy to the bucket
+    # Skipped, starting no runner, until Cloudflare is set up (README, Releases), and for the
+    # `published` event of a full release, which `released` covers.
+    if: >-
+      vars.CLOUDFLARE_ACCOUNT_ID != '' && (github.event_name != 'release'
+      || (github.event.action == 'published' && github.event.release.prerelease)
+      || github.event.action == 'released')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    # The Cloudflare token can edit the whole account, so only the steps that run wrangler
+    # against it get it, not npm's install scripts or the actions.
+    env:
+      TAG: ${{ inputs.tag || github.event.release.tag_name }}
+    defaults:
+      run:
+        working-directory: site
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: site/package-lock.json
+
+      - name: Install wrangler
+        run: npm ci
+
+      - name: Download the release's packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        # Its packages are named tinkertone-<tag>-…, or audio-synth-<tag>-… from before the
+        # rename; release.mjs picks whichever the release has, and fails if one is missing.
+        run: |
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' |
+            node scripts/release.mjs packages "$TAG" > "$RUNNER_TEMP/packages"
+          mkdir "$RUNNER_TEMP/release"
+          while read -r name; do
+            gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/release" --pattern "$name"
+          done < "$RUNNER_TEMP/packages"
+
+      # The packages go first, so latest.json never names a version whose packages aren't there.
+      - name: Copy them to the bucket
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          while read -r name; do
+            npx wrangler r2 object put "audio-synth-downloads/$name" --file "$RUNNER_TEMP/release/$name" --remote
+          done < "$RUNNER_TEMP/packages"
+
+      - name: Write latest.json, if this is the latest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          # gh fails when only pre-releases are published.
+          latest=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName || echo none)
+          if [ "$latest" != "$TAG" ]; then
+            echo "The latest release is $latest, so latest.json stays as it is."
+            exit 0
+          fi
+          node scripts/release.mjs latest "$TAG" > "$RUNNER_TEMP/latest.json"
+          cat "$RUNNER_TEMP/latest.json"
+          npx wrangler r2 object put audio-synth-downloads/latest.json --file "$RUNNER_TEMP/latest.json" --content-type application/json --remote

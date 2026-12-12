@@ -1,0 +1,17 @@
+{
+  "name": "Electric bass",
+  "category": "Bass",
+  "sources": [{ "files": "karoryfer/darkblack/darkblack_{key}_{layer}.wav" }],
+  "layers": [
+    { "name": "p", "velocities": [0.0, 0.35], "velocity": 0.15 },
+    { "name": "mp", "velocities": [0.25, 0.55], "velocity": 0.4 },
+    { "name": "mf", "velocities": [0.45, 0.75], "velocity": 0.6 },
+    { "name": "f", "velocities": [0.65, 1.0], "velocity": 0.9 }
+  ],
+  "zone_spacing": 3,
+  "keys": ["B0", "E4"],
+  "hold": "ring",
+  "keyframes": 4,
+  "partials": 32,
+  "recorded_dynamics": true
+}
