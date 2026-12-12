@@ -665,7 +665,7 @@ Closed on 2026-12-12. You signed off the beta exit criteria with v0.2.1-beta (#2
 
 Exit: a lesson can point at every Sound and Mixer control tier 3 uses and check it, play its examples through a mix, and read the song's loudness.
 
-- [ ] **T15.1 Spots and checks for sounds and mixes** (needs M14) — [#1](https://github.com/dinushkasam/tinkertone/issues/1)
+- [x] **T15.1 Spots and checks for sounds and mixes** (needs M14) — [#1](https://github.com/dinushkasam/tinkertone/issues/1)
   - Spots for the Sound tab's keyframes and their kind, the harmonic bars, the Morph and Pitch envelopes, the Noise bands, the Partials, the tone filter, the voice, and the name, Category and Save as…; and for the Mixer's EQ, Compressor, returns, Master strip and Limiter. A spot's own buttons and fields open with it.
   - Check helpers that read waves, harmonics, envelopes, partials, noise, the filter, the voice, EQ, compressors, sends, returns and the limiter, each with a tolerance and a message that says what to change.
   - `Seen` learns of a sound saved into My instruments.
@@ -726,7 +726,7 @@ Exit: TinkerTone installs from the Microsoft Store and from Flathub, or Flathub'
 - [ ] **T18.1 The icon** (needs nothing) — [#10](https://github.com/dinushkasam/tinkertone/issues/10)
   - A few options drawn; you pick one. It goes on the window, the desktop file and the exe, and into both stores' assets.
   - Done when: you approve it, and it shows on each platform.
-- [ ] **T18.2 Store builds** (needs nothing) — [#11](https://github.com/dinushkasam/tinkertone/issues/11)
+- [x] **T18.2 Store builds** (needs nothing) — [#11](https://github.com/dinushkasam/tinkertone/issues/11)
   - A build made for a store knows it, from how it was built: it skips the update check, and its About says where it came from (v0.3-design §6.4).
   - Done when: tests show that a store build never checks for updates, and other builds still do.
 - [ ] **T18.3 The Microsoft Store** (needs T18.1, T18.2) — [#12](https://github.com/dinushkasam/tinkertone/issues/12)

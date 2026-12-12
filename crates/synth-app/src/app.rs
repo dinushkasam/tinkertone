@@ -190,6 +190,8 @@ pub struct App {
     /// and lessons see done.
     heard: Heard,
     plays: u64,
+    /// The names of the instruments saved into My instruments so far, oldest first.
+    saved: Vec<String>,
     /// Whether a newer version is out (beta design §5.3).
     update: UpdateCheck,
     /// The store this build is made for, if any: Settings and About say so.
@@ -306,6 +308,7 @@ impl App {
             tours: Tours::new(progress, lesson_progress, lessons::lessons()),
             heard: Heard::default(),
             plays: 0,
+            saved: Vec::new(),
             update: UpdateCheck::default(),
             store: update::STORE,
             reports,
@@ -2150,8 +2153,11 @@ impl App {
         if out.pick {
             self.show_library();
         }
-        if out.saved {
+        if let Some(path) = out.saved {
             self.library.refresh();
+            if let Some(name) = self.library.saved_name(&path) {
+                self.saved.push(name.to_owned());
+            }
         }
     }
 
@@ -2446,6 +2452,7 @@ impl App {
             last_play: self.last_play(),
             unsaved: self.files.unsaved(&self.project),
             keyboards: self.midi.open().count(),
+            saved: Cow::Borrowed(&self.saved),
         };
         let asking = self.files.availability(Action::New, false).is_err();
         let shown = self.tours.show(ctx, &seen, asking, settled);
@@ -10310,6 +10317,423 @@ mod tests {
         h.run();
         assert_eq!(lesson_at(&h), Some((0, 0)), "the lesson goes on");
         assert_eq!(h.state().project.tracks().len(), 2, "on its own song");
+    }
+
+    /// A step pointing at the Loudness readout spotlights its rows, inside the Master
+    /// strip's Limiter but not its Ceiling knob.
+    #[test]
+    fn the_loudness_spot_lights_the_loudness_rows_alone() {
+        let mut app = App::new(no_output, NO_PORTS, None, None);
+        app.settings.assist.get_or_insert_default();
+        finish_bakes(&mut app);
+        let mut lesson = lessons::tests::sounds_and_mixes();
+        lesson.steps.truncate(1);
+        let lessons::Kind::Do { target, tab, .. } = &mut lesson.steps[0].kind else {
+            panic!("a do step");
+        };
+        let loudness = tours::Target::Spot(tours::Spot::Loudness);
+        (*target, *tab) = (Some(loudness), Some(Tab::Mixer));
+        app.tours.lessons = vec![lesson];
+        app.start.close();
+        let mut h = large(app);
+        h.get_by_role_and_label(Role::Button, "Learn").click();
+        h.run();
+        h.get_by_role_and_label(Role::Button, "Sounds and mixes")
+            .click();
+        h.run();
+        h.state_mut().dock = DockState::new(vec![Tab::Mixer]);
+        h.run();
+        assert_eq!(lesson_at(&h), Some((0, 0)));
+        let hole = tours::Tours::shown(&h.ctx).1.expect("a spotlight");
+        let readout = h
+            .get_by_label("Loudness —, largest limiter reduction —")
+            .rect();
+        assert!(hole.contains_rect(readout), "{hole:?} holds {readout:?}");
+        let ceiling = h
+            .get_by_role_and_label(Role::Slider, "Limiter ceiling")
+            .rect();
+        assert!(
+            !hole.contains(ceiling.center()),
+            "the Ceiling isn't spotlit"
+        );
+    }
+
+    #[test]
+    fn each_sound_and_mix_spot_opens_its_own_controls_and_its_check_says_what_to_change() {
+        use egui_kittest::kittest::NodeT;
+        let data = std::env::temp_dir().join(format!("synth-spots-{}", std::process::id()));
+        let mut app = App::new(no_output, NO_PORTS, None, Some(data.clone()));
+        app.settings.assist.get_or_insert_default();
+        finish_bakes(&mut app);
+        app.editor.answer_dialogs_in_tests();
+        app.tours.lessons = vec![lessons::tests::sounds_and_mixes()];
+        app.start.close();
+        let mut h = large(app);
+        h.get_by_role_and_label(Role::Button, "Learn").click();
+        h.run();
+        h.get_by_role_and_label(Role::Button, "Sounds and mixes")
+            .click();
+        h.run();
+        // Sound gets the whole dock, room for every section; the Mixer joins it.
+        h.state_mut().dock = DockState::new(vec![Tab::Sound]);
+        h.run();
+        // A control in each step's spot: the step spotlights it, and every other step
+        // keeps it shut for a screen reader.
+        let spots: [(Role, &str); 17] = [
+            (Role::Canvas, "Harmonics keyframe 1"),
+            (Role::RadioButton, "Keyframe 1"),
+            (Role::Canvas, "Morph envelope"),
+            (Role::Canvas, "Pitch envelope"),
+            (Role::Switch, "Noise"),
+            (Role::Switch, "Partials"),
+            (Role::Switch, "Tone filter"),
+            (Role::Slider, "Detune"),
+            (Role::ComboBox, "Category"),
+            (Role::Button, "Lead EQ settings"),
+            (Role::Button, "Lead compressor settings"),
+            (Role::Slider, "Reverb size"),
+            (Role::Slider, "Delay feedback"),
+            (Role::Slider, "Master gain"),
+            (Role::Slider, "Limiter ceiling"),
+            (Role::Slider, "Lead gain"),
+            (Role::Slider, "Lead pan"),
+        ];
+        let begun = |h: &mut Harness<'_, App>, step: usize, says: &str| {
+            assert_eq!(lesson_at(h), Some((0, step)));
+            h.get_by_label(says);
+            let (role, name) = spots[step];
+            let own = h.get_by_role_and_label(role, name).rect();
+            let hole = tours::Tours::shown(&h.ctx).1.expect("a spotlight");
+            assert!(hole.contains(own.center()), "{name} spotlit");
+            for (i, &(role, other)) in spots.iter().enumerate() {
+                // The Limiter is the Master strip's.
+                if i == step || (step, i) == (13, 14) {
+                    continue;
+                }
+                if let Some(node) = h.query_by_role_and_label(role, other) {
+                    let shut = node.accesskit_node().is_disabled();
+                    assert!(shut, "{other} shut in step {}", step + 1);
+                }
+            }
+        };
+        let done = |h: &mut Harness<'_, App>| {
+            h.get_by_label(tours::DONE);
+            card_button(h, "Next");
+        };
+        let set = |h: &mut Harness<'_, App>, role: Role, name: &str, value: f64| {
+            let node = h.get_by_role_and_label(role, name);
+            assert!(!node.accesskit_node().is_disabled(), "{name} open");
+            node.set_value_accesskit(value);
+            h.run();
+        };
+        let lead = |h: &Harness<'_, App>| h.state().project.tracks()[0].instrument.clone();
+
+        // 1, the harmonic bars: outside them a click does nothing; their zoom works by
+        // the mouse, and a drag raises harmonic 3.
+        begun(&mut h, 0, "Harmonic 3 is off. Drag its bar up.");
+        let refused = |h: &mut Harness<'_, App>, role: Role, name: &str| {
+            let card = tours::Tours::shown(&h.ctx).0.expect("the card shows");
+            let rect = h.get_by_role_and_label(role, name).rect();
+            assert!(!card.intersects(rect), "{name} under the card");
+            h.get_by_role_and_label(role, name).click();
+            h.run();
+            h.get_by_label(tours::REFUSED_LESSON);
+        };
+        refused(&mut h, Role::Switch, "Tone filter");
+        assert!(lead(&h).filter.is_none());
+        let bars = "Harmonics keyframe 1";
+        let at = bar_pos(&h.ctx, bars, 3, -20.0);
+        h.get_by_label("Zoom in on the curve").click();
+        h.run();
+        assert_ne!(bar_pos(&h.ctx, bars, 3, -20.0), at, "zoomed in");
+        h.get_by_label("Fit").click();
+        h.run();
+        let (from, to) = (
+            bar_pos(&h.ctx, bars, 3, -50.0),
+            bar_pos(&h.ctx, bars, 3, -6.0),
+        );
+        drag(&mut h, from, to);
+        // The canvases take only the pointer; a screen reader reads them as working.
+        let open = |h: &Harness<'_, App>, name: &str| {
+            let node = h.get_by_role_and_label(Role::Canvas, name);
+            assert!(!node.accesskit_node().is_disabled(), "{name} open");
+        };
+        open(&h, bars);
+        done(&mut h);
+        // 2, the keyframes: Curve over the wave editor by the mouse, + by a screen reader.
+        let curve = "Keyframe 1 is made of harmonics. Choose Curve over the wave.";
+        begun(&mut h, 1, curve);
+        h.get_by_role_and_label(Role::RadioButton, "Curve").click();
+        h.run();
+        h.get_by_label("Click + to add a second keyframe.");
+        h.get_by_label("Add keyframe").click_accesskit();
+        h.run();
+        assert_eq!(shown_sound(&h).waves().len(), 2);
+        done(&mut h);
+        // 3 and 4, the Morph and Pitch envelopes: a point added by a double-click.
+        for (step, name) in [(2, "Morph"), (3, "Pitch")] {
+            let envelope = format!("{name} envelope");
+            begun(
+                &mut h,
+                step,
+                &format!("Double-click the {envelope} to add a point."),
+            );
+            let centre = h
+                .get_by_role_and_label(Role::Canvas, &envelope)
+                .rect()
+                .center();
+            double_click_at(&mut h, centre);
+            open(&h, &envelope);
+            done(&mut h);
+        }
+        // 5, Noise: on by the mouse; Follows amp off by a screen reader.
+        begun(&mut h, 4, "Noise is off. Switch Noise on.");
+        h.get_by_role_and_label(Role::Switch, "Noise").click();
+        h.run();
+        h.get_by_role_and_label(Role::Switch, "Follows amp")
+            .click_accesskit();
+        h.run();
+        assert!(!shown_sound(&h).noise.as_ref().unwrap().follows_amp);
+        done(&mut h);
+        // 6, Partials: on by a screen reader; a ratio typed in by one too.
+        begun(&mut h, 5, "Partials are off. Switch Partials on.");
+        h.get_by_role_and_label(Role::Switch, "Partials")
+            .click_accesskit();
+        h.run();
+        set(&mut h, Role::SpinButton, "Partial ratio", 2.76);
+        let partials = shown_sound(&h).partials.clone().unwrap();
+        assert_eq!(partials.partials()[0].ratio, 2.76);
+        done(&mut h);
+        // 7, the tone filter: on, and High-pass from its Type's menu, by the mouse; the
+        // Cutoff turned down by a screen reader.
+        begun(&mut h, 6, "The Tone filter is off. Switch it on.");
+        h.get_by_role_and_label(Role::Switch, "Tone filter").click();
+        h.run();
+        h.get_by_label("The Cutoff is at 2 kHz. Turn it down under 1 kHz.");
+        h.get_by_label("Tone filter type").click();
+        h.run();
+        h.get_by_label("High-pass").click();
+        h.run();
+        assert_eq!(lead(&h).filter.as_ref().unwrap().mode, FilterMode::HighPass);
+        set(&mut h, Role::Slider, "Cutoff", 800.0);
+        done(&mut h);
+        // 8, the voice: Unison 3 by the mouse; Detune and Legato by a screen reader.
+        begun(&mut h, 7, "The Unison is at 1. Set it to 3.");
+        h.get_by_label("Unison 3").click();
+        h.run();
+        h.get_by_label("The Detune is at 0 ct. Turn it up over 10 ct.");
+        h.get_by_role_and_label(Role::Switch, "Legato")
+            .click_accesskit();
+        h.run();
+        assert!(lead(&h).voice.legato);
+        set(&mut h, Role::Slider, "Detune", 12.0);
+        done(&mut h);
+        // 9, the name: Category from its menu by the mouse; Save as… by a screen reader,
+        // into My instruments.
+        begun(
+            &mut h,
+            8,
+            "Save your sound into My instruments with Save as….",
+        );
+        h.get_by_role_and_label(Role::ComboBox, "Category").click();
+        h.run();
+        h.get_by_role_and_label(Role::Button, "Keys").click();
+        h.run();
+        assert_eq!(lead(&h).category, Category::Keys);
+        h.get_by_role_and_label(Role::Button, "Save as…")
+            .click_accesskit();
+        h.run();
+        let mine = data.join(library::MY_INSTRUMENTS);
+        crate::file_menu::tests::pick_in_dialog(Some(mine.join("Plain.json")));
+        h.run();
+        assert_eq!(h.state().saved, ["Plain"]);
+        done(&mut h);
+
+        // 10, each strip's EQ: the Mixer comes forward; outside the step a click does
+        // nothing. The Bass's EQ opens by the mouse, and a screen reader sets its Low cut.
+        begun(
+            &mut h,
+            9,
+            "The Bass EQ's Low cut is off. Click its EQ and tick Low cut.",
+        );
+        assert!(shows(&h, Tab::Mixer));
+        refused(&mut h, Role::Button, "Master EQ");
+        assert!(h.state().project.master_bus().eq.on);
+        h.get_by_role_and_label(Role::Button, "Bass EQ settings")
+            .click();
+        h.run();
+        h.get_by_role_and_label(Role::CheckBox, "Low cut")
+            .click_accesskit();
+        h.run();
+        h.get_by_label("The Bass Low cut is at 80 Hz. Turn it up over 150 Hz.");
+        set(&mut h, Role::Slider, "Low cut frequency", 200.0);
+        h.key_press(Key::Escape);
+        h.run();
+        done(&mut h);
+        // 11, the compressor: on by the mouse; its settings by a screen reader.
+        begun(&mut h, 10, "The Lead compressor is off. Switch it on.");
+        h.get_by_role_and_label(Role::Button, "Lead compressor")
+            .click();
+        h.run();
+        h.get_by_label("The Lead's Threshold is at −18 dB. Turn it down under −30 dB.");
+        h.get_by_role_and_label(Role::Button, "Lead compressor settings")
+            .click_accesskit();
+        h.run();
+        set(&mut h, Role::Slider, "Threshold", -36.0);
+        h.key_press(Key::Escape);
+        h.run();
+        done(&mut h);
+        // 12, the Reverb: Decay dragged up by the mouse; Size by a screen reader.
+        begun(
+            &mut h,
+            11,
+            "The Reverb's Size is at 50 %. Turn it up over 80 %.",
+        );
+        let decay = h.get_by_role_and_label(Role::Slider, "Reverb decay").rect();
+        drag(&mut h, decay.center(), decay.center() - vec2(0.0, 30.0));
+        assert!(h.state().project.returns().reverb.params.decay_s > 1.8);
+        set(&mut h, Role::Slider, "Reverb size", 0.9);
+        done(&mut h);
+        // 13, the Delay: a quarter note from its Time's menu by the mouse; Ping-pong by a
+        // screen reader.
+        begun(
+            &mut h,
+            12,
+            "The Delay's Time is a dotted 1/8. Pick 1/4 from its menu.",
+        );
+        h.get_by_role_and_label(Role::Switch, "Ping-pong")
+            .click_accesskit();
+        h.run();
+        assert!(h.state().project.returns().delay.params.ping_pong);
+        h.get_by_role_and_label(Role::ComboBox, "Delay time")
+            .click();
+        h.run();
+        h.get_by_label("1/4").click();
+        h.run();
+        done(&mut h);
+        // 14, the Master strip: its EQ off by the mouse; its gain by a screen reader.
+        begun(
+            &mut h,
+            13,
+            "The Master gain is at 0 dB. Turn it down under −3 dB.",
+        );
+        h.get_by_role_and_label(Role::Button, "Master EQ").click();
+        h.run();
+        assert!(!h.state().project.master_bus().eq.on);
+        set(&mut h, Role::Slider, "Master gain", -6.0);
+        done(&mut h);
+        // 15, the Limiter: its Ceiling dragged up by the mouse, then down by a screen
+        // reader.
+        begun(
+            &mut h,
+            14,
+            "The Limiter's Ceiling is at −1 dB. Turn it down under −3 dB.",
+        );
+        let ceiling = h
+            .get_by_role_and_label(Role::Slider, "Limiter ceiling")
+            .rect();
+        drag(&mut h, ceiling.center(), ceiling.center() - vec2(0.0, 20.0));
+        assert!(h.state().project.master_bus().limiter.ceiling_db > -1.0);
+        set(&mut h, Role::Slider, "Limiter ceiling", -4.0);
+        done(&mut h);
+        // 16 and 17, every strip's fader and pan, not only the first's: the Bass's by the
+        // mouse, the Drums' by a screen reader, while the other strips' pans and faders
+        // stay shut.
+        let drag_down = |h: &mut Harness<'_, App>, name: &str, by: f32| {
+            let control = h.get_by_role_and_label(Role::Slider, name).rect();
+            drag(h, control.center(), control.center() + vec2(0.0, by));
+        };
+        let track = |h: &Harness<'_, App>, i: usize| h.state().project.tracks()[i].clone();
+        begun(
+            &mut h,
+            15,
+            "The Bass gain is at 0 dB. Turn it down under −3 dB.",
+        );
+        for shut in ["Bass pan", "Drums pan"] {
+            let node = h.get_by_role_and_label(Role::Slider, shut);
+            assert!(node.accesskit_node().is_disabled(), "{shut} shut");
+        }
+        drag_down(&mut h, "Bass gain", 60.0);
+        assert!(track(&h, 1).gain_db < 0.0, "the Bass's fader moved");
+        set(&mut h, Role::Slider, "Drums gain", -6.0);
+        set(&mut h, Role::Slider, "Bass gain", -6.0);
+        done(&mut h);
+        begun(&mut h, 16, "The Bass pan is at 0 %. Turn it up over 30 %.");
+        for shut in ["Bass gain", "Drums gain"] {
+            let node = h.get_by_role_and_label(Role::Slider, shut);
+            assert!(node.accesskit_node().is_disabled(), "{shut} shut");
+        }
+        drag_down(&mut h, "Bass pan", -40.0);
+        assert!(track(&h, 1).pan > 0.0, "the Bass's pan moved");
+        set(&mut h, Role::Slider, "Drums pan", 0.5);
+        set(&mut h, Role::Slider, "Bass pan", 0.5);
+        h.get_by_label(tours::DONE);
+        std::fs::remove_dir_all(data).unwrap();
+    }
+
+    #[test]
+    fn in_a_narrow_mixer_a_later_strip_scrolled_to_stays_and_works_in_its_step() {
+        use egui_kittest::kittest::NodeT;
+        let mut app = no_audio();
+        let mut lesson = lessons::tests::sounds_and_mixes();
+        // From the faders' step on.
+        let faders = lesson.steps.iter().position(|s| s.heading == "Faders");
+        lesson.steps.drain(..faders.expect("a faders step"));
+        app.tours.lessons = vec![lesson];
+        app.start.close();
+        let mut h = large(app);
+        h.get_by_role_and_label(Role::Button, "Learn").click();
+        h.run();
+        h.get_by_role_and_label(Role::Button, "Sounds and mixes")
+            .click();
+        h.run();
+        // The Mixer alone, in a window too narrow for every strip.
+        const WIDTH: f32 = 520.0;
+        h.state_mut().dock = DockState::new(vec![Tab::Mixer]);
+        h.set_size(vec2(WIDTH, 900.0));
+        h.run();
+        assert_eq!(lesson_at(&h), Some((0, 0)));
+        // The pane's left edge, just left of the first strip's fader.
+        let lead = h.get_by_role_and_label(Role::Slider, "Lead gain").rect();
+        let pane = lead.left() - 30.0;
+        let in_sight = |h: &Harness<'_, App>, name: &str| {
+            let rect = h.get_by_role_and_label(Role::Slider, name).rect();
+            rect.left() >= pane && rect.right() <= WIDTH
+        };
+        assert!(in_sight(&h, "Lead gain"), "the step shows the first strip");
+        assert!(
+            !in_sight(&h, "Drums gain"),
+            "the Mixer is too narrow for every strip"
+        );
+        // The wheel over the Lead's fader, a control of the step, scrolls the Mixer along
+        // to the Drums strip, which stays there frame after frame.
+        h.hover_at(lead.center());
+        h.run();
+        h.event(egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: vec2(-200.0, 0.0),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Unknown,
+            modifiers: Modifiers::NONE,
+        });
+        h.run();
+        assert!(h.query_by_label(tours::REFUSED_LESSON).is_none());
+        for _ in 0..8 {
+            h.step();
+        }
+        h.run();
+        assert!(in_sight(&h, "Drums gain"), "the Drums strip stays in sight");
+        assert!(!in_sight(&h, "Lead gain"));
+        // Its fader works, by the mouse.
+        let drums = h.get_by_role_and_label(Role::Slider, "Drums gain").rect();
+        drag(&mut h, drums.center(), drums.center() + vec2(0.0, 60.0));
+        assert!(
+            h.state().project.tracks()[2].gain_db < 0.0,
+            "the Drums' fader moved"
+        );
+        assert!(in_sight(&h, "Drums gain"));
+        let node = h.get_by_role_and_label(Role::Slider, "Drums gain");
+        assert!(!node.accesskit_node().is_disabled());
     }
 
     #[test]
