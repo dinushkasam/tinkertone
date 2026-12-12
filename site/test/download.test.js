@@ -205,7 +205,7 @@ describe("a release's Microsoft Store version, for the Release workflow", () => 
   });
 
   it("is refused for a tag that doesn't map", () => {
-    for (const tag of ["0.3.0", "v0.3.0-rc.1", "v0.3.0-beta", "v0.3.0-beta.99", "v0.3.0-beta.1.2", "v0.3.0+1", "v0.3.655", "v0.65536.0", "v65535.0.0"]) {
+    for (const tag of ["0.3.0", "v0.3.0-rc.1", "v0.3.0-beta", "v0.3.0-beta.99", "v0.3.0-beta.1.2", "v0.3.0+1", "v0.3.655", "v0.3.655-beta.1", "v0.65536.0", "v65535.0.0"]) {
       expect(() => msixVersion(tag), tag).toThrow("has no Microsoft Store version");
     }
     expect(msixVersion("v65534.65535.654")).toBe("65535.65535.65499.0");

@@ -22,9 +22,9 @@ When a song is done, export it as WAV, FLAC, OGG or MP3, whole or as a file per 
 
 TinkerTone is free software under the GNU General Public License, version 3 or later. Its source is at https://github.com/dinushkasam/tinkertone.
 
-Nothing leaves your computer without your yes: feedback and crash reports go only when you send them, and the Store keeps the app up to date, so it never checks for updates itself.
+Feedback goes only when you send it. After a crash, the next launch shows the report and asks before sending it; saying Send also switches on Send crash reports in Settings, so later reports go without asking, until you switch it off there. The Store keeps the app up to date, so it never checks for updates itself.
 
-If you have used TinkerTone's zip from the website on this PC, the Store's app starts with its settings, favourites, My instruments and autosaves, and changes to those are shared with the zip; what the Store's app saves new is its own. Songs you saved elsewhere open in both.
+If you have used TinkerTone's zip from the website on this PC, the Store's app starts with the zip's settings, favourites, My instruments and autosaves. On Windows 10 1903 or later, changes to those are shared with the zip, and what the Store's app saves new is its own. On earlier versions of Windows 10, everything the Store's app saves stays its own, changes included, so the zip never sees them. Songs you saved elsewhere open in both.
 
 ## Features
 
@@ -41,7 +41,7 @@ Partner Center takes up to 20, each up to 200 characters.
 - Guided tours of the app, and three help levels from Beginner to Pro
 - Import MIDI files
 - Export to WAV, FLAC, OGG or MP3, whole or a file per track
-- Free software under the GPL; sends nothing without your yes
+- Free software under the GPL; asks before it first sends a crash report
 
 ## Search terms
 

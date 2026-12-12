@@ -32,7 +32,8 @@ export function msixVersion(tag) {
     const [x, y, z] = match.slice(1, 4).map(Number);
     const n = match[4] === undefined ? 99 : Number(match[4]);
     const parts = [x + 1, y, 100 * z + n, 0];
-    if ((match[4] === undefined || n <= 98) && parts.every((p) => p <= 65535)) return parts.join(".");
+    // Z up to 654 for betas too, so a beta never maps where its release can't follow.
+    if ((match[4] === undefined || n <= 98) && z <= 654 && parts.every((p) => p <= 65535)) return parts.join(".");
   }
   throw new Error(`${tag} has no Microsoft Store version: tags are vX.Y.Z or vX.Y.Z-beta.N, N up to 98, Z up to 654.`);
 }
