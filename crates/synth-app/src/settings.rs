@@ -12,6 +12,7 @@ use crate::assist::Assist;
 use crate::audio::{self, Audio, Offers, Output, OutputDevice};
 use crate::midi::{Midi, MidiInput};
 use crate::theme::{self, Accent, Look};
+use crate::update::Store;
 
 /// The settings' key in eframe's storage.
 pub const STORAGE_KEY: &str = "settings";
@@ -121,7 +122,8 @@ impl SettingsWindow {
     /// Shows the window while it is open, changing `settings` as the user does. Returns
     /// whether the audio output changed, so the stream must start again; `audio` is the
     /// one playing now, and `midi` the MIDI devices there are. While `recording`, the
-    /// output waits: a new stream would drop the notes still held.
+    /// output waits: a new stream would drop the notes still held. A build from a `store`
+    /// offers no update check.
     pub fn show(
         &mut self,
         ctx: &Context,
@@ -129,6 +131,7 @@ impl SettingsWindow {
         audio: &Result<Audio, String>,
         midi: &Midi,
         recording: bool,
+        store: Option<Store>,
     ) -> bool {
         let mut open = self.open;
         let mut output_changed = false;
@@ -160,17 +163,24 @@ impl SettingsWindow {
                 look(ui, settings);
                 ui.add_space(theme::GRID * 3.0);
                 heading(ui, "Updates");
-                let label = "Check for updates";
-                let check = ui.checkbox(&mut settings.check_updates, label);
-                let help = format!(
-                    "At launch, once a day, asks {} for the newest version. The request \
-                     carries the app's version ({}), and no cookie, account, machine ID or \
-                     song. The site sees your IP address, as any website does. Off, nothing \
-                     is sent.",
-                    crate::update::SITE,
-                    crate::net::USER_AGENT
-                );
-                actions::describe(check, label, &help, Ok(()));
+                if let Some(store) = store {
+                    ui.label(match store {
+                        Store::MicrosoftStore => "The Microsoft Store keeps the app up to date.",
+                        Store::Flathub => "Flathub keeps the app up to date.",
+                    });
+                } else {
+                    let label = "Check for updates";
+                    let check = ui.checkbox(&mut settings.check_updates, label);
+                    let help = format!(
+                        "At launch, once a day, asks {} for the newest version. The request \
+                         carries the app's version ({}), and no cookie, account, machine ID \
+                         or song. The site sees your IP address, as any website does. Off, \
+                         nothing is sent.",
+                        crate::update::SITE,
+                        crate::net::USER_AGENT
+                    );
+                    actions::describe(check, label, &help, Ok(()));
+                }
                 ui.add_space(theme::GRID * 3.0);
                 heading(ui, "Crash reports");
                 let label = "Send crash reports";
