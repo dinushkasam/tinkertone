@@ -230,7 +230,7 @@ pub struct Audio {
     /// The output's loudness while the song plays, as the engine sends it, and gathered.
     metered: Consumer<Metered>,
     pub loudness: Tracker,
-    /// The engine is to reset the loudness queue once the command queue has room.
+    /// The engine is to reset the loudness queue, with the next song.
     pending_reset: bool,
 }
 
@@ -562,13 +562,13 @@ impl Audio {
         std::iter::from_fn(|| self.played.pop().ok())
     }
 
-    /// Forgets the loudness played so far, for another song. The engine may still send
-    /// the old song's until it takes the commands before this one, so what it sends is
-    /// ignored until its reset, which this asks for (waiting for [`Audio::pump`] if the
-    /// queue is full).
+    /// Forgets the loudness played so far, for another song, which [`Audio::set_song`]
+    /// sends next. What the engine sends is ignored until its reset, which goes in the
+    /// same write as that song, first: the engine takes both before it renders again, so
+    /// nothing it plays after the reset is of the old song.
     pub fn forget_plays(&mut self) {
         self.loudness.forget();
-        self.pending_reset = !self.push(Command::ResetLoudness);
+        self.pending_reset = true;
     }
 
     /// Drops what the engine retired, gathers the loudness it sent, and retries snapshots
@@ -583,9 +583,6 @@ impl Audio {
         while let Ok(metered) = self.metered.pop() {
             self.loudness.take(metered);
         }
-        if self.pending_reset {
-            self.pending_reset = !self.push(Command::ResetLoudness);
-        }
         for slot in 0..SLOTS {
             let Some(inst) = self.pending[slot].take() else {
                 continue;
@@ -596,7 +593,10 @@ impl Audio {
                 self.pending[slot] = Some(inst);
             }
         }
-        let together = usize::from(self.pending_song.is_some())
+        // A reset waiting goes only with a song (`forget_plays`).
+        let reset = self.pending_reset && self.pending_song.is_some();
+        let together = usize::from(reset)
+            + usize::from(self.pending_song.is_some())
             + usize::from(self.pending_loop.is_some())
             + self.pending_strips.iter().flatten().count();
         if together > 0
@@ -609,6 +609,10 @@ impl Audio {
                     Command::SetSong(song)
                 }
             });
+            let reset = reset.then(|| {
+                self.pending_reset = false;
+                Command::ResetLoudness
+            });
             let range = self.pending_loop.take().map(Command::SetLoop);
             let strips =
                 (self.pending_strips.iter_mut().enumerate()).filter_map(|(track, strip)| {
@@ -617,7 +621,7 @@ impl Audio {
                         strip: strip.take()?,
                     })
                 });
-            chunk.fill_from_iter(song.into_iter().chain(range).chain(strips));
+            chunk.fill_from_iter(reset.into_iter().chain(song).chain(range).chain(strips));
         }
         for bus in 0..RETURNS {
             let Some(params) = self.pending_returns[bus].take() else {

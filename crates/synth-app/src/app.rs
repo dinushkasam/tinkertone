@@ -6566,8 +6566,9 @@ mod tests {
         assert_eq!(app.last_play(), None);
         std::fs::remove_dir_all(dir).unwrap();
 
-        // Forgotten as the bar loops, the queue full, so the reset waits: the whole passes
-        // the engine plays meanwhile are ignored.
+        // Another song comes as the bar loops, the queue full, so its Stop and Seek are
+        // dropped; then one place frees at a time, room for the reset but not for the song
+        // it goes with. The old song plays on, its whole passes ignored.
         assert!(app.project.set_loop_range(Some((0, BAR))));
         let range = app.project.loop_samples(48_000.0);
         let audio = app.audio.as_mut().unwrap();
@@ -6575,12 +6576,17 @@ mod tests {
         audio.play();
         render(&mut engine, 32);
         leave_room(&mut app, &mut engine, 0);
-        let audio = app.audio.as_mut().unwrap();
-        audio.forget_plays();
+        app.project = app.project.clone();
+        app.project_replaced();
+        // An instrument waiting may take the first places.
+        for _ in 0..3 {
+            leave_room(&mut app, &mut engine, 1);
+            app.audio.as_mut().unwrap().pump();
+        }
         render(&mut engine, 3 * 96_000);
-        audio.pump();
-        assert_eq!(app.last_play(), None, "passes before the reset");
-        // After it, a whole pass counts.
+        app.audio.as_mut().unwrap().pump();
+        assert_eq!(app.last_play(), None, "the old song's passes");
+        // The reset and the song came together: the new song's whole pass counts.
         render(&mut engine, 2 * 96_000);
         app.audio.as_mut().unwrap().pump();
         assert!(app.last_play().is_some());
