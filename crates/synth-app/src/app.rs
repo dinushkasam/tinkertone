@@ -1199,10 +1199,13 @@ impl App {
         // A recording under way is dropped, and the arm with it.
         self.take = None;
         self.tracks.armed = None;
+        // The old song's loudness, played or exported, isn't this one's.
         if let Ok(audio) = &mut self.audio {
             audio.stop();
             audio.seek(0);
+            audio.forget_plays();
         }
+        self.files.forget_export_loudness();
         self.history.clear(&self.project);
         self.roll.deselect();
         // The chord picked was in the old song's key.
@@ -6472,6 +6475,49 @@ mod tests {
         render(&mut engine, 32);
         audio.pump();
         assert_eq!(app.last_play(), Some(play));
+    }
+
+    /// Another song forgets the old one's loudness, played or exported, even a full play
+    /// the frame hasn't gathered yet.
+    #[test]
+    fn another_song_forgets_the_old_ones_loudness() {
+        let mut app = offline_app(None);
+        let mut engine = last_engine();
+        let track = app.project.track_mut(0).unwrap();
+        track.add_note(Note::new(0, BAR, 48)).unwrap();
+        assert!(app.project.set_length(BAR));
+        app.send_everything();
+        finish_bakes(&mut app);
+        let audio = app.audio.as_mut().unwrap();
+        audio.play();
+        render(&mut engine, 96_032);
+        audio.pump();
+        assert!(app.last_play().is_some());
+        // Exported, too.
+        let dir = std::env::temp_dir().join(format!("synth-forget-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let ctx = egui::Context::default();
+        app.files.answer_dialogs_in_tests();
+        app.files.run(&ctx, Action::ExportAudio, &mut app.project);
+        crate::file_menu::tests::pick_in_dialog(Some(dir.join("song.wav")));
+        for _ in 0..2_000 {
+            app.files.poll(&ctx, &mut app.project);
+            if app.files.export_loudness().is_some() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(app.files.export_loudness().is_some());
+        // Played to its end again, not gathered yet, as another song comes.
+        let audio = app.audio.as_mut().unwrap();
+        audio.play();
+        render(&mut engine, 96_032);
+        app.project = Project::default();
+        app.project_replaced();
+        app.audio.as_mut().unwrap().pump();
+        assert_eq!(app.last_play(), None);
+        assert_eq!(app.files.export_loudness(), None);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

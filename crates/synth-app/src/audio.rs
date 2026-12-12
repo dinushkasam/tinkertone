@@ -558,6 +558,13 @@ impl Audio {
         std::iter::from_fn(|| self.played.pop().ok())
     }
 
+    /// Forgets the last full play, and the play under way with what the engine has sent of
+    /// it, for another song.
+    pub fn forget_plays(&mut self) {
+        while self.metered.pop().is_ok() {}
+        self.loudness.forget();
+    }
+
     /// Drops what the engine retired, gathers the loudness it sent, and retries snapshots
     /// that did not fit in the queue. Call once per frame. The song, the loop and the
     /// strips go in one write, so the engine takes them in the same buffer.

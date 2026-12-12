@@ -934,6 +934,13 @@ impl Engine {
         });
     }
 
+    /// The play under way reaches its end: it takes the limiter's reduction in the step
+    /// under way, which no step will carry, and the next play starts without it.
+    fn end_play(&mut self) {
+        let limiter_db = std::mem::take(&mut self.step_limiter);
+        self.send_metered(Metered::End { limiter_db });
+    }
+
     /// Sends `metered` to the UI, if it reads the loudness. Once something doesn't fit,
     /// the play under way ends broken.
     fn send_metered(&mut self, metered: Metered) {
@@ -941,7 +948,7 @@ impl Engine {
             return;
         };
         let metered = match metered {
-            Metered::End if self.meter_lost => Metered::Broken,
+            Metered::End { .. } if self.meter_lost => Metered::Broken,
             metered => metered,
         };
         self.meter_lost &= matches!(metered, Metered::Step { .. });
@@ -1334,7 +1341,7 @@ impl Engine {
             self.seek_cursors();
             // The pass under way ends and the next begins; the meter's step under way
             // goes with neither.
-            self.send_metered(Metered::End);
+            self.end_play();
             self.meter.cut();
             self.send_metered(Metered::Start);
         }
@@ -1346,7 +1353,7 @@ impl Engine {
         if self.loop_range.is_none() && self.past_song_end() && !self.recording {
             self.playing = false;
             self.release_song_notes();
-            self.send_metered(Metered::End);
+            self.end_play();
         }
     }
 
@@ -3438,12 +3445,16 @@ mod tests {
         // +24 dB: the limiter works.
         let params = MasterParams::new(16.0, rate);
         tx.push(Command::SetMaster { params }).unwrap();
+        // A bar at 125 BPM, 19.2 steps: its end comes 20 ms into a step, the note sounding.
         let mut project = Project::default();
+        assert!(project.set_tempo(0, 125.0));
+        assert!(project.set_length(BAR));
         let track = project.track_mut(0).unwrap();
-        track.add_note(Note::new(0, BAR, 48)).unwrap();
-        track.add_note(Note::new(BAR, BAR / 2, 55)).unwrap();
+        track.add_note(Note::new(0, BAR / 2, 48)).unwrap();
+        track.add_note(Note::new(BAR / 2, BAR / 2, 55)).unwrap();
         let song = Arc::new(project.compile(rate));
         let end = song.end() as usize;
+        assert_eq!(end % 4_800, 960);
         tx.push(Command::SetSong(song)).unwrap();
         tx.push(Command::Play).unwrap();
         let mut out = vec![0.0; 2 * end];
@@ -3453,7 +3464,11 @@ mod tests {
 
         let events: Vec<Metered> = std::iter::from_fn(|| metered.pop().ok()).collect();
         assert_eq!(events.first(), Some(&Metered::Start));
-        assert_eq!(events.last(), Some(&Metered::End));
+        // The reduction in the last 20 ms, which no step carries, comes with the end.
+        let Some(&Metered::End { limiter_db: last }) = events.last() else {
+            panic!("ends with {:?}", events.last());
+        };
+        assert!(last > 3.0, "{last} dB");
         let (mut energies, mut limiter) = (Vec::new(), 0.0_f32);
         for event in &events[1..events.len() - 1] {
             let Metered::Step { energy, limiter_db } = *event else {
@@ -3467,6 +3482,53 @@ mod tests {
         let (read, heard) = (loudness::integrated(&energies), loudness::of(frames, rate));
         assert!((read - heard).abs() < 0.01, "{read} against {heard}");
         assert!(limiter > 3.0, "{limiter} dB");
+    }
+
+    /// Each pass of a loop that ends partway through a step ends with the limiter's
+    /// reduction in that part, and the next pass's first step starts without it.
+    #[test]
+    fn a_loop_pass_ends_with_its_own_limiter_reduction() {
+        use crate::loudness::Metered;
+        let rate = 48_000.0;
+        let (mut engine, mut tx, _rx) = Engine::with_queues(rate, Arc::default());
+        let mut metered = engine.loudness_queue();
+        tx.push(Command::SetInstrument {
+            slot: 0,
+            inst: saw(),
+        })
+        .unwrap();
+        tx.push(Command::SetMaster {
+            params: MasterParams::new(16.0, rate),
+        })
+        .unwrap();
+        // A loop of 300 ticks, 7500 samples: a step, then 56 ms, in which alone a note
+        // plays, from tick 200 (sample 5000).
+        let mut project = Project::default();
+        let track = project.track_mut(0).unwrap();
+        track.add_note(Note::new(200, 100, 48)).unwrap();
+        assert!(project.set_loop_range(Some((0, 300))));
+        tx.push(Command::SetSong(Arc::new(project.compile(rate))))
+            .unwrap();
+        tx.push(Command::SetLoop(project.loop_samples(rate)))
+            .unwrap();
+        tx.push(Command::Play).unwrap();
+        engine.process(&mut vec![0.0; 2 * 3 * 7_500 + 64]);
+
+        let events: Vec<Metered> = std::iter::from_fn(|| metered.pop().ok()).collect();
+        let ends: Vec<(usize, f32)> = (events.iter().enumerate())
+            .filter_map(|(i, e)| match *e {
+                Metered::End { limiter_db } => Some((i, limiter_db)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(ends.len(), 3, "{events:?}");
+        for (i, end) in ends {
+            assert!(end > 3.0, "{end} dB at the loop's end");
+            assert_eq!(events[i + 1], Metered::Start);
+            if let Some(&Metered::Step { limiter_db, .. }) = events.get(i + 2) {
+                assert!(limiter_db < end, "{limiter_db} dB after {end} dB");
+            }
+        }
     }
 
     /// 0.1 s of a saw audition note through the master set to `params`.

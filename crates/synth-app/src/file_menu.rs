@@ -192,6 +192,11 @@ impl FileMenu {
         self.export_loudness
     }
 
+    /// Forgets the last exported mix's loudness, the old song's, for another song.
+    pub fn forget_export_loudness(&mut self) {
+        self.export_loudness = None;
+    }
+
     /// The export format chosen last.
     pub fn format(&self) -> Format {
         self.format

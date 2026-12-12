@@ -450,7 +450,9 @@ fn the_loudness_meter_does_not_allocate() {
     });
 
     let events: Vec<Metered> = std::iter::from_fn(|| metered.pop().ok()).collect();
-    let ends = events.iter().filter(|m| **m == Metered::End).count();
+    let ends = (events.iter())
+        .filter(|m| matches!(m, Metered::End { .. }))
+        .count();
     assert!(ends >= 4, "loop passes and the song's end: {ends}");
     assert!(events.contains(&Metered::Broken), "the seek broke a pass");
     let steps = events.iter().filter(|m| matches!(m, Metered::Step { .. }));

@@ -162,8 +162,9 @@ pub enum Metered {
     Step { energy: f64, limiter_db: f32 },
     /// A full play begins: the song from its start, or the loop from its start.
     Start,
-    /// The song's end, or the loop's end, is reached.
-    End,
+    /// The song's end, or the loop's end, is reached: with the limiter's deepest gain
+    /// reduction since the last step, dB.
+    End { limiter_db: f32 },
     /// Playing stopped or jumped, or steps were lost: the play under way isn't full.
     Broken,
 }
@@ -207,7 +208,8 @@ impl Tracker {
                 self.play = Some(Vec::new());
                 self.largest = 0.0;
             }
-            Metered::End => {
+            Metered::End { limiter_db } => {
+                self.largest = self.largest.max(limiter_db);
                 if let Some(play) = self.play.take() {
                     self.last = Some(FullPlay {
                         lufs: integrated(&play),
@@ -220,6 +222,12 @@ impl Tracker {
                 self.largest = 0.0;
             }
         }
+    }
+
+    /// Forgets the last full play and the play under way, for another song: whatever of
+    /// the old one is still to come ends no play.
+    pub fn forget(&mut self) {
+        (self.play, self.largest, self.last) = (None, 0.0, None);
     }
 
     /// Forgets the last 3 s, once the song has stopped, so the next play's short-term
@@ -338,8 +346,10 @@ mod tests {
         ));
     }
 
-    /// A full play's loudness and largest reduction come at its end; a play broken off
-    /// gives none, and a play begun after its start doesn't count.
+    /// A full play's loudness and largest reduction come at its end, the reduction after
+    /// its last step included; a play broken off gives none, and a play begun after its
+    /// start doesn't count. Forgotten, the last full play is gone, and what of the old
+    /// play is still to come ends none.
     #[test]
     fn the_tracker_measures_only_full_plays() {
         let step = |db: f64, limiter_db: f32| Metered::Step {
@@ -350,22 +360,29 @@ mod tests {
         // Begun after the start: its end doesn't count.
         t.take(Metered::Broken);
         (0..10).for_each(|_| t.take(step(-10.0, 5.0)));
-        t.take(Metered::End);
+        t.take(Metered::End { limiter_db: 0.0 });
         assert_eq!(t.last(), None);
         t.stopped();
         t.take(Metered::Start);
         (0..10).for_each(|_| t.take(step(-20.0, 1.5)));
         t.take(step(-20.0, 2.0));
         assert!((t.short_term() + 20.0).abs() < 1e-9);
-        t.take(Metered::End);
+        t.take(Metered::End { limiter_db: 3.0 });
         let last = t.last().unwrap();
         assert!((last.lufs + 20.0).abs() < 1e-9, "{last:?}");
-        assert_eq!(last.limiter_db, 2.0);
+        assert_eq!(last.limiter_db, 3.0);
         // Broken off: the last full play stays.
         t.take(Metered::Start);
         t.take(step(-5.0, 9.0));
         t.take(Metered::Broken);
-        t.take(Metered::End);
+        t.take(Metered::End { limiter_db: 0.0 });
         assert_eq!(t.last(), Some(last));
+        // Another song: the old one's play still to come ends none.
+        t.take(Metered::Start);
+        t.take(step(-5.0, 9.0));
+        t.forget();
+        assert_eq!(t.last(), None);
+        t.take(Metered::End { limiter_db: 0.0 });
+        assert_eq!(t.last(), None);
     }
 }
