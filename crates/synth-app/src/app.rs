@@ -10514,6 +10514,71 @@ mod tests {
     }
 
     #[test]
+    fn in_a_narrow_mixer_a_later_strip_scrolled_to_stays_and_works_in_its_step() {
+        use egui_kittest::kittest::NodeT;
+        let mut app = no_audio();
+        let mut lesson = lessons::tests::sounds_and_mixes();
+        // From the faders' step on.
+        let faders = lesson.steps.iter().position(|s| s.heading == "Faders");
+        lesson.steps.drain(..faders.expect("a faders step"));
+        app.tours.lessons = vec![lesson];
+        app.start.close();
+        let mut h = large(app);
+        h.get_by_role_and_label(Role::Button, "Learn").click();
+        h.run();
+        h.get_by_role_and_label(Role::Button, "Sounds and mixes")
+            .click();
+        h.run();
+        // The Mixer alone, in a window too narrow for every strip.
+        const WIDTH: f32 = 520.0;
+        h.state_mut().dock = DockState::new(vec![Tab::Mixer]);
+        h.set_size(vec2(WIDTH, 900.0));
+        h.run();
+        assert_eq!(lesson_at(&h), Some((0, 0)));
+        // The pane's left edge, just left of the first strip's fader.
+        let lead = h.get_by_role_and_label(Role::Slider, "Lead gain").rect();
+        let pane = lead.left() - 30.0;
+        let in_sight = |h: &Harness<'_, App>, name: &str| {
+            let rect = h.get_by_role_and_label(Role::Slider, name).rect();
+            rect.left() >= pane && rect.right() <= WIDTH
+        };
+        assert!(in_sight(&h, "Lead gain"), "the step shows the first strip");
+        assert!(
+            !in_sight(&h, "Drums gain"),
+            "the Mixer is too narrow for every strip"
+        );
+        // The wheel over the Lead's fader, a control of the step, scrolls the Mixer along
+        // to the Drums strip, which stays there frame after frame.
+        h.hover_at(lead.center());
+        h.run();
+        h.event(egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: vec2(-200.0, 0.0),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Unknown,
+            modifiers: Modifiers::NONE,
+        });
+        h.run();
+        assert!(h.query_by_label(tours::REFUSED_LESSON).is_none());
+        for _ in 0..8 {
+            h.step();
+        }
+        h.run();
+        assert!(in_sight(&h, "Drums gain"), "the Drums strip stays in sight");
+        assert!(!in_sight(&h, "Lead gain"));
+        // Its fader works, by the mouse.
+        let drums = h.get_by_role_and_label(Role::Slider, "Drums gain").rect();
+        drag(&mut h, drums.center(), drums.center() + vec2(0.0, 60.0));
+        assert!(
+            h.state().project.tracks()[2].gain_db < 0.0,
+            "the Drums' fader moved"
+        );
+        assert!(in_sight(&h, "Drums gain"));
+        let node = h.get_by_role_and_label(Role::Slider, "Drums gain");
+        assert!(!node.accesskit_node().is_disabled());
+    }
+
+    #[test]
     fn the_computer_keyboard_plays_only_for_a_step_that_plays_notes() {
         let mut h = window(with_lesson(no_audio()));
         start_lesson(&mut h);

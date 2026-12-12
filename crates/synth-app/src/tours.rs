@@ -101,15 +101,15 @@ pub enum Spot {
     Voice,
     /// Sound's instrument name and Category; Save as… works with them.
     SoundName,
-    /// Each track's fader in the Mixer, the first strip's spotlit.
+    /// Each track's fader in the Mixer, the first in sight spotlit.
     Fader,
-    /// Each track's Pan knob, with its M and S, in the Mixer, the first strip's spotlit.
+    /// Each track's Pan knob, with its M and S, in the Mixer, the first in sight spotlit.
     Pan,
-    /// Each track's Reverb and Delay sends in the Mixer, the first strip's spotlit.
+    /// Each track's Reverb and Delay sends in the Mixer, the first in sight spotlit.
     Sends,
-    /// Each track's EQ in the Mixer, the first strip's spotlit.
+    /// Each track's EQ in the Mixer, the first in sight spotlit.
     Eq,
-    /// Each track's compressor in the Mixer, the first strip's spotlit.
+    /// Each track's compressor in the Mixer, the first in sight spotlit.
     Compressor,
     /// The Mixer's Reverb return.
     Reverb,
@@ -243,16 +243,25 @@ pub fn spot(ui: &Ui, spot: Spot, rect: Rect) {
     }
 }
 
-/// [`report`] for one more place of `spot` at `rect`, which works during its steps as the
-/// first does but is never scrolled into view, and is spotlit only while the first is out
-/// of sight: each track strip's controls but the first strip's.
-pub fn spot_also(ui: &Ui, spot: Spot, rect: Rect) {
-    report(
-        ui.ctx(),
-        Target::Spot(spot),
-        rect,
-        rect.intersect(ui.clip_rect()),
-    );
+/// [`report`] for a spot of `ui` with a place in each of `rects`, as each track strip's
+/// fader is: every one works during its steps, the first in sight is spotlit, and the
+/// first is scrolled into view only while none is in sight, so one scrolled to stays.
+pub fn spots(ui: &Ui, spot: Spot, rects: impl IntoIterator<Item = Rect>) {
+    let mut first = None;
+    let mut none_shown = true;
+    for rect in rects {
+        first.get_or_insert(rect);
+        let hidden = report(
+            ui.ctx(),
+            Target::Spot(spot),
+            rect,
+            rect.intersect(ui.clip_rect()),
+        );
+        none_shown &= hidden;
+    }
+    if let Some(first) = first.filter(|_| none_shown) {
+        ui.scroll_to_rect(first, Some(Align::Center));
+    }
 }
 
 /// The most notes [`Heard`] keeps.
