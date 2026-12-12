@@ -665,17 +665,17 @@ Closed on 2026-12-12. You signed off the beta exit criteria with v0.2.1-beta (#2
 
 Exit: a lesson can point at every Sound and Mixer control tier 3 uses and check it, play its examples through a mix, and read the song's loudness.
 
-- [ ] **T15.1 Spots and checks for sounds and mixes** (needs M14)
+- [ ] **T15.1 Spots and checks for sounds and mixes** (needs M14) — [#1](https://github.com/dinushkasam/tinkertone/issues/1)
   - Spots for the Sound tab's keyframes and their kind, the harmonic bars, the Morph and Pitch envelopes, the Noise bands, the Partials, the tone filter, the voice, and the name, Category and Save as…; and for the Mixer's EQ, Compressor, returns, Master strip and Limiter. A spot's own buttons and fields open with it.
   - Check helpers that read waves, harmonics, envelopes, partials, noise, the filter, the voice, EQ, compressors, sends, returns and the limiter, each with a tolerance and a message that says what to change.
   - `Seen` learns of a sound saved into My instruments.
   - Done when:
     - a lesson in the tests points at each new spot, and its checks pass and fail as they should;
     - each new control works with the mouse and a screen reader during its step.
-- [ ] **T15.2 Listen through a mix** (needs T15.1)
+- [ ] **T15.2 Listen through a mix** (needs T15.1) — [#2](https://github.com/dinushkasam/tinkertone/issues/2)
   - The preview slot gets a strip of its own (gain, pan, EQ, compressor, sends) and plays through the example's returns and master.
   - Done when: an example with EQ, a compressor, sends, its returns and its master all set away from their defaults plays as its export renders it, within float error, and `process` still allocates nothing.
-- [ ] **T15.3 Loudness** (needs M14)
+- [ ] **T15.3 Loudness** (needs M14) — [#3](https://github.com/dinushkasam/tinkertone/issues/3)
   - ITU-R BS.1770 loudness in `synth_core`, integrated and short-term; the Master strip's Loudness readout; exports say their loudness; `Seen` holds the last full play's loudness and the Limiter's largest reduction during it, and the last export's loudness (v0.3-design §3).
   - Done when:
     - EBU Tech 3341's test signals read within 0.1 LU;
@@ -685,17 +685,17 @@ Exit: a lesson can point at every Sound and Mixer control tier 3 uses and check 
 
 Exit: chapter 3's twelve lessons and their pages are in, and you approve them.
 
-- [ ] **T16.1 Lessons 23–28** (needs T15.1)
+- [ ] **T16.1 Lessons 23–28** (needs T15.1) — [#4](https://github.com/dinushkasam/tinkertone/issues/4)
   - What makes a sound, Draw a wave, Harmonics, Loud and soft over time, A sound that changes, and Brightness: the tone filter (v0.3-design §4).
   - Done when:
     - a test drives each lesson to its end;
     - you approve each lesson.
-- [ ] **T16.2 Lessons 29–34** (needs T16.1)
+- [ ] **T16.2 Lessons 29–34** (needs T16.1) — [#5](https://github.com/dinushkasam/tinkertone/issues/5)
   - Pitch on the move, Noise: air and hats, Bells and metal, Thick and wide, Keep your sound, and A sound for your song.
   - Done when:
     - a test drives each lesson to its end;
     - you approve each lesson.
-- [ ] **T16.3 Making sounds' Learn pages** (needs T16.1, T16.2)
+- [ ] **T16.3 Making sounds' Learn pages** (needs T16.1, T16.2) — [#6](https://github.com/dinushkasam/tinkertone/issues/6)
   - A page per lesson, the new glossary terms, and the app's examples, as tiers 1 and 2's (v0.3-design §5).
   - Done when:
     - the link check passes;
@@ -705,17 +705,17 @@ Exit: chapter 3's twelve lessons and their pages are in, and you approve them.
 
 Exit: the 0.3 exit criteria in v0.3-design §1 hold.
 
-- [ ] **T17.1 Lessons 35–41** (needs M15)
+- [ ] **T17.1 Lessons 35–41** (needs M15) — [#7](https://github.com/dinushkasam/tinkertone/issues/7)
   - Balance, Left and right, EQ: room for each sound, Compression, Space, Loudness, and Finish and share (v0.3-design §4).
   - Done when:
     - a test drives each lesson to its end;
     - you approve each lesson.
-- [ ] **T17.2 Mixing's Learn pages** (needs T17.1)
+- [ ] **T17.2 Mixing's Learn pages** (needs T17.1) — [#8](https://github.com/dinushkasam/tinkertone/issues/8)
   - A page per lesson, the new glossary terms, and the app's examples.
   - Done when:
     - the link check passes;
     - you approve the pages.
-- [ ] **T17.3 0.3 exit check** (needs every other M15–M18 task)
+- [ ] **T17.3 0.3 exit check** (needs every other M15–M18 task) — [#9](https://github.com/dinushkasam/tinkertone/issues/9)
   - Every exit criterion of v0.3-design §1 is run: the lessons, loudness, both stores, the beta's reports, the benchmarks, the null test and the determinism check.
   - Done when: you sign off the 0.3 exit criteria.
 
@@ -723,19 +723,19 @@ Exit: the 0.3 exit criteria in v0.3-design §1 hold.
 
 Exit: TinkerTone installs from the Microsoft Store and from Flathub, or Flathub's refusal is recorded.
 
-- [ ] **T18.1 The icon** (needs nothing)
+- [ ] **T18.1 The icon** (needs nothing) — [#10](https://github.com/dinushkasam/tinkertone/issues/10)
   - A few options drawn; you pick one. It goes on the window, the desktop file and the exe, and into both stores' assets.
   - Done when: you approve it, and it shows on each platform.
-- [ ] **T18.2 Store builds** (needs nothing)
+- [ ] **T18.2 Store builds** (needs nothing) — [#11](https://github.com/dinushkasam/tinkertone/issues/11)
   - A build made for a store knows it, from how it was built: it skips the update check, and its About says where it came from (v0.3-design §6.4).
   - Done when: tests show that a store build never checks for updates, and other builds still do.
-- [ ] **T18.3 The Microsoft Store** (needs T18.1, T18.2)
+- [ ] **T18.3 The Microsoft Store** (needs T18.1, T18.2) — [#12](https://github.com/dinushkasam/tinkertone/issues/12)
   - Needs your Partner Center account, the name TinkerTone reserved, and the package identity it gives.
   - The release run makes the MSIX beside the zip; each tag maps to a Store version; the listing (v0.3-design §6.1).
   - Done when:
     - the test-signed MSIX installs and runs on your Windows;
     - the Store certifies it, and it installs, plays, saves and sends a report from there.
-- [ ] **T18.4 Flathub** (needs T18.1, T18.2)
+- [ ] **T18.4 Flathub** (needs T18.1, T18.2) — [#13](https://github.com/dinushkasam/tinkertone/issues/13)
   - Needs `moonlitmedow.com` added to the site's Pages project as a custom domain, so it answers over HTTPS (v0.3-design §6.2).
   - The MetaInfo file; the ID `com.moonlitmedow.TinkerTone` across the Flatpak, the window and the site's verification file; a manifest that builds from the published source; then the submission.
   - Done when:
