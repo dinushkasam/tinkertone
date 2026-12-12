@@ -10449,6 +10449,9 @@ mod tests {
     /// Tier 2's lessons, each driven to its end (beta design §6.8).
     mod songwriting;
 
+    /// The stores' screenshots, rendered into `docs/screenshots/` by hand.
+    mod screenshots;
+
     // -----------------------------------------------------------------------------------
     // The keyboard, accessible names and motion (MVP design §2.2, §2.3)
 
