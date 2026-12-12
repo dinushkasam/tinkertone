@@ -59,6 +59,14 @@ const DATA_FOLDER_ID: &str = "Audio Synth POC";
 /// The window's app ID on Linux (Wayland's app ID, X11's class): the Flatpak's, so the
 /// desktop matches the window to its entry (design §8, Linux packages).
 const WINDOW_APP_ID: &str = "io.github.dinushkasam.AudioSynth";
+/// The app's icon at 256 px (`assets/icon/`, design §10): the window's, and on macOS the
+/// Dock's. `tools/render-icon.py` renders it from `tinkertone.svg`.
+const ICON_PNG: &[u8] = include_bytes!("../assets/icon/tinkertone-256.png");
+
+/// [`ICON_PNG`], decoded.
+fn icon() -> egui::IconData {
+    eframe::icon_data::from_png_bytes(ICON_PNG).expect("the icon is a PNG")
+}
 
 /// Opens the output the settings chose, and says what plays in the terminal.
 fn start_audio(output: &audio::Output) -> Result<audio::Audio, String> {
@@ -104,13 +112,14 @@ fn data_folder() -> Option<PathBuf> {
     eframe::storage_dir(DATA_FOLDER_ID)
 }
 
-/// The window's options: titled [`APP_NAME`], and keeping eframe's storage in `data`, the
-/// data folder, rather than in a folder eframe would name for the title.
+/// The window's options: titled [`APP_NAME`], with the app's icon, and keeping eframe's
+/// storage in `data`, the data folder, rather than in a folder eframe would name for the title.
 fn native_options(data: Option<&Path>) -> eframe::NativeOptions {
     eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title(APP_NAME)
             .with_app_id(WINDOW_APP_ID)
+            .with_icon(icon())
             .with_inner_size(app::DEFAULT_WINDOW),
         persistence_path: data.map(|data| data.join("app.ron")),
         // Ctrl+X, Ctrl+C and Ctrl+V come in as key presses, for the window's Cut, Copy and
@@ -141,5 +150,21 @@ mod tests {
         assert_eq!(options.viewport.title.as_deref(), Some("TinkerTone"));
         assert_eq!(options.viewport.app_id.as_deref(), Some(WINDOW_APP_ID));
         assert_eq!(options.persistence_path, None);
+    }
+
+    #[test]
+    fn the_window_has_the_apps_icon() {
+        let options = native_options(None);
+        assert_eq!(options.viewport.icon.as_deref(), Some(&icon()));
+    }
+
+    #[test]
+    fn the_icon_decodes_at_256_px() {
+        let icon = icon();
+        assert_eq!((icon.width, icon.height), (256, 256));
+        assert_eq!(icon.rgba.len(), 256 * 256 * 4);
+        // Drawn, not blank: the background's blue at the centre's left.
+        let at = |x: usize, y: usize| &icon.rgba[(y * 256 + x) * 4..][..4];
+        assert_eq!(at(20, 128), [0x2F, 0x6F, 0xEB, 0xFF]);
     }
 }

@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <!-- TinkerTone's icon: a "T" whose bar is a sound wave and whose stem ends in a note head.
+       tools/render-icon.py makes the PNGs, the .ico and the site's favicons from it. -->
+  <rect x="24" y="24" width="464" height="464" rx="104" fill="#2F6FEB"/>
+  <path d="M 96 144 C 120 88, 152 88, 176 144 S 232 200, 256 144 S 312 88, 336 144 S 392 200, 416 144"
+        fill="none" stroke="#FFFFFF" stroke-width="48" stroke-linecap="round"/>
+  <path d="M 256 144 V 372" stroke="#FFFFFF" stroke-width="48" stroke-linecap="round"/>
+  <ellipse cx="206" cy="384" rx="74" ry="54" transform="rotate(-22 206 384)" fill="#F5B94A"/>
+</svg>
