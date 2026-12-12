@@ -35,15 +35,12 @@ jobs:
       - uses: actions/checkout@v4
 
       # The build takes this checkout in place of the release's commit, leaving out the
-      # build's own folders, which the builder keeps here. The MetaInfo's screenshots are
-      # taken from this commit too, as main may not have them yet.
+      # build's own folders, which the builder keeps here. The MetaInfo's screenshots stay
+      # where it names them, at a pushed commit or tag.
       - name: Point the build at this checkout
-        env:
-          SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           sed '/^      - type: git$/,/^        commit: /c\      - type: dir\n        path: ../..\n        skip: [.git, .flatpak-builder, flatpak_app, repo]' "$MANIFEST" > tools/flathub/checkout.yml
           grep -q '^      - type: dir$' tools/flathub/checkout.yml
-          sed -i "s|/dinushkasam/tinkertone/main/|/$GITHUB_REPOSITORY/$SHA/|" "$METAINFO"
 
       # The manifest as Flathub gets it, naming the release's tag and commit.
       - name: Lint the manifest and the MetaInfo

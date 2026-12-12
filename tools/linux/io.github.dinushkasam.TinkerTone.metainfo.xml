@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- TinkerTone's AppStream MetaInfo, for Flathub (v0.3 design §6.2). The screenshots are on
-     main, rendered by crates/synth-app/src/app/tests/screenshots.rs: their names stay. -->
+<!-- TinkerTone's AppStream MetaInfo, for Flathub (v0.3 design §6.2). The screenshots,
+     rendered by crates/synth-app/src/app/tests/screenshots.rs, are named at a commit, as
+     Flathub asks of images in a git repository: each release points them at its tag. -->
 <component type="desktop-application">
   <id>io.github.dinushkasam.TinkerTone</id>
   <name>TinkerTone</name>
@@ -45,19 +46,19 @@
 
   <screenshots>
     <screenshot type="default">
-      <image>https://raw.githubusercontent.com/dinushkasam/tinkertone/main/docs/screenshots/compose-dark.png</image>
+      <image>https://raw.githubusercontent.com/dinushkasam/tinkertone/e04ceba57c834398d693c63f6ff73bc89d6cf001/docs/screenshots/compose-dark.png</image>
       <caption>A demo song, explained as it plays</caption>
     </screenshot>
     <screenshot>
-      <image>https://raw.githubusercontent.com/dinushkasam/tinkertone/main/docs/screenshots/sound-dark.png</image>
+      <image>https://raw.githubusercontent.com/dinushkasam/tinkertone/e04ceba57c834398d693c63f6ff73bc89d6cf001/docs/screenshots/sound-dark.png</image>
       <caption>Shaping an instrument</caption>
     </screenshot>
     <screenshot>
-      <image>https://raw.githubusercontent.com/dinushkasam/tinkertone/main/docs/screenshots/mixer-dark.png</image>
+      <image>https://raw.githubusercontent.com/dinushkasam/tinkertone/e04ceba57c834398d693c63f6ff73bc89d6cf001/docs/screenshots/mixer-dark.png</image>
       <caption>The mixer</caption>
     </screenshot>
     <screenshot>
-      <image>https://raw.githubusercontent.com/dinushkasam/tinkertone/main/docs/screenshots/lesson-dark.png</image>
+      <image>https://raw.githubusercontent.com/dinushkasam/tinkertone/e04ceba57c834398d693c63f6ff73bc89d6cf001/docs/screenshots/lesson-dark.png</image>
       <caption>A lesson under way</caption>
     </screenshot>
   </screenshots>
@@ -67,10 +68,10 @@
     <color type="primary" scheme_preference="dark">#163672</color>
   </branding>
 
-  <!-- Feedback and crash reports go to the developer only when the user sends them: a crash
-       report names no one, and feedback carries an email address only if the user adds one. -->
+  <!-- Feedback and crash reports go to the developer only when the user sends them, and
+       feedback carries an email address if the user adds one, which identifies them. -->
   <content_rating type="oars-1.1">
-    <content_attribute id="social-info">moderate</content_attribute>
+    <content_attribute id="social-info">intense</content_attribute>
   </content_rating>
 
   <supports>

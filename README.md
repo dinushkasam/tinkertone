@@ -125,13 +125,13 @@ TinkerTone is then in the Start menu. It is the Store's build, so it doesn't che
 
 ### Flathub
 
-Flathub builds the app from this repository's source, offline, with `tools/flathub/io.github.dinushkasam.TinkerTone.yml` and the crates' list beside it, `cargo-sources.json`; the desktop entry and the MetaInfo (`tools/linux/`) come from the source. The MetaInfo's screenshots are `docs/screenshots/` on main, rendered by `cargo test -p synth-app screenshots -- --ignored`: re-render them as the app changes, keeping their names, and add a new name rather than rename one, since the MetaInfo of each release points there.
+Flathub builds the app from this repository's source, offline, with `tools/flathub/io.github.dinushkasam.TinkerTone.yml` and the crates' list beside it, `cargo-sources.json`; the desktop entry and the MetaInfo (`tools/linux/`) come from the source. The MetaInfo's screenshots are `docs/screenshots/`, rendered by `cargo test -p synth-app screenshots -- --ignored`, which it names at a commit or tag rather than a branch, as Flathub asks: re-render them as the app changes, and each release points the MetaInfo at its own.
 
 **Flathub** (`.github/workflows/flathub.yml`) builds the manifest from the checkout and runs `flatpak-builder-lint` on the manifest, the MetaInfo and the built repository, on pull requests and pushes that change `tools/flathub/`, `tools/linux/` or the workflow, and from **Actions → Flathub → Run workflow**.
 
 **Each release,** beside the release's own steps below:
 
-1. Before tagging, add the release to the MetaInfo's `<releases>`, newest first: `<release version="0.3.0" date="2027-01-15">` with a line or two on what changed. Then regenerate the crates' list, with Python's `aiohttp` and `tomlkit`:
+1. Before tagging, add the release to the MetaInfo's `<releases>`, newest first: `<release version="0.3.0" date="2027-01-15">` with a line or two on what changed, and point its four screenshots at the tag: `https://raw.githubusercontent.com/dinushkasam/tinkertone/v0.3.0/docs/screenshots/<name>.png`. Then regenerate the crates' list, with Python's `aiohttp` and `tomlkit`:
 
    ```sh
    curl -fsSLO https://raw.githubusercontent.com/flatpak/flatpak-builder-tools/41c20aa10819cdb2a4f3ca171758a96d1955c018/cargo/flatpak-cargo-generator.py
