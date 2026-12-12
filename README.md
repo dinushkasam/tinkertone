@@ -39,7 +39,7 @@ Debug builds abort if the audio callback allocates memory; release builds (`--re
 
 At launch, at most once a day, the app reads `https://tinkertone.moonlitmedow.com/latest.json` to learn the newest version. If it is newer, the status bar says so ("Version 0.2.0 is out") with a **Download** link to the download page. Nothing updates by itself.
 
-The check is a plain GET. It carries a User-Agent of `tinkertone/<version>`, and no cookie, account, machine ID or song data. It follows no redirect, so it goes to that address alone. Like any web request, it shows your IP address to the site's host, Cloudflare. If the check fails (offline, say), the app shows nothing and tries again the next day. **File → Settings… → Check for updates** switches it off; off, the app sends nothing.
+The check is a plain GET. It carries a User-Agent of `tinkertone/<version>`, and no cookie, account, machine ID or song data. It follows no redirect, so it goes to that address alone. Like any web request, it shows your IP address to the site's host, Cloudflare. If the check fails (offline, say), the app shows nothing and tries again the next day. **File → Settings… → Check for updates** switches it off; off, the app sends nothing. A build from the Microsoft Store or Flathub never checks: its store updates it.
 
 ## Feedback and crash reports
 
@@ -97,6 +97,10 @@ Release builds keep line tables for the app's own code (`debug = "line-tables-on
 The packages aren't signed. On macOS, clear the download's quarantine before the first run: `xattr -dr com.apple.quarantine tinkertone-<tag>-macos-arm64`. On Windows, SmartScreen may ask first: **More info → Run anyway**.
 
 On Linux the release also has a Flatpak, `tinkertone-<tag>-linux-x86_64.flatpak`, made from the tar.gz's files, which runs on older systems too: `flatpak install --user tinkertone-<tag>-linux-x86_64.flatpak` (it fetches the Freedesktop runtime from Flathub), then `flatpak run io.github.dinushkasam.AudioSynth` or the app's menu entry. It plays without real-time priority; where PipeWire runs, the status bar says so. The tar.gz needs glibc 2.39 or newer (Ubuntu 24.04, Debian 13, Fedora 40 and later), ALSA and D-Bus (`libasound2`, `libdbus-1-3`). Its `tinkertone` starts `tinkertone-pipewire`, which plays through PipeWire, where `libpipewire-0.3` is installed, and otherwise `tinkertone-alsa`, built without PipeWire (`cargo build -p synth-app --no-default-features`), which plays through ALSA.
+
+### Store builds
+
+A build for the Microsoft Store or Flathub is made with `TINKERTONE_STORE` set to `microsoft-store` or `flathub`, such as `TINKERTONE_STORE=flathub cargo build --release -p synth-app`; any other value fails the build. Such a build never checks for updates, since its store updates it: Settings says so in place of **Check for updates**, and **Help → About** says where it came from. The release's own packages, the Flatpak among them, are built without it. The workflows that make the store builds come in T18.3 (the Microsoft Store) and T18.4 (Flathub).
 
 ### The site and the downloads
 

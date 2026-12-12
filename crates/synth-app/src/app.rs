@@ -43,7 +43,7 @@ use crate::theme::{self, Look};
 use crate::tours::{self, Course, Heard, Seen, Spot, TOURS, Tours};
 use crate::tracks::{TrackList, name_stand_in};
 use crate::transport::{Playback, Snap, Transport, position_text};
-use crate::update::{self, UpdateCheck};
+use crate::update::{self, Store, UpdateCheck};
 use crate::widgets::arrange::{Arrange, ArrangeView, RangeClip};
 use crate::widgets::automation::FocusedPoint;
 use crate::widgets::drum_grid::{self, DrumGrid};
@@ -192,6 +192,8 @@ pub struct App {
     plays: u64,
     /// Whether a newer version is out (beta design §5.3).
     update: UpdateCheck,
+    /// The store this build is made for, if any: Settings and About say so.
+    store: Option<Store>,
     /// Where feedback and crash reports go (beta design §5.2), Help → Send feedback…, and
     /// the launch's question about the crash reports written since the last.
     reports: Reports,
@@ -305,6 +307,7 @@ impl App {
             heard: Heard::default(),
             plays: 0,
             update: UpdateCheck::default(),
+            store: update::STORE,
             reports,
             feedback: FeedbackSheet::default(),
             crash_sheet: CrashSheet::new(crashes),
@@ -2362,7 +2365,7 @@ impl App {
             .resizable(false)
             .pivot(egui::Align2::CENTER_CENTER)
             .default_pos(ui.ctx().content_rect().center())
-            .show(ui.ctx(), about);
+            .show(ui.ctx(), |ui| about(ui, self.store));
         widgets::name_title_bar(ui.ctx(), window, "About");
         let octave = self.piano.octave();
         shortcuts::show(ui.ctx(), &mut self.shortcuts, octave);
@@ -2376,6 +2379,7 @@ impl App {
             &self.audio,
             &self.midi,
             recording,
+            self.store,
         ) {
             self.restart_audio();
         }
@@ -2657,12 +2661,15 @@ fn pressed_in(ui: &egui::Ui) -> bool {
 /// licences (MVP design §5.5).
 const SOURCES: &str = include_str!("../../../library/SOURCES.md");
 
-/// The About window's contents: the app, its version, its licence and source, and its
-/// credits, the recordings' among them.
-fn about(ui: &mut egui::Ui) {
+/// The About window's contents: the app, its version, the store it came from, its licence
+/// and source, and its credits, the recordings' among them.
+fn about(ui: &mut egui::Ui, store: Option<Store>) {
     ui.set_max_width(560.0);
     ui.label(RichText::new(crate::APP_NAME).font(theme::heading_font()));
     ui.label(format!("Version {}", env!("CARGO_PKG_VERSION")));
+    if let Some(store) = store {
+        ui.label(format!("From {}", store.name()));
+    }
     ui.add_space(8.0);
     ui.label(
         "TinkerTone is free software under the GNU GPL, version 3 or later. It comes with no \
@@ -3288,6 +3295,42 @@ mod tests {
         eframe::App::save(h.state_mut(), &mut storage);
         let app = App::new(no_output, NO_PORTS, Some(&storage), None);
         assert!(!app.settings.check_updates);
+    }
+
+    #[test]
+    fn a_store_build_says_its_store_updates_it_and_where_it_came_from() {
+        for (store, updates, from) in [
+            (
+                Store::MicrosoftStore,
+                "The Microsoft Store keeps the app up to date.",
+                "From the Microsoft Store",
+            ),
+            (
+                Store::Flathub,
+                "Flathub keeps the app up to date.",
+                "From Flathub",
+            ),
+        ] {
+            let mut app = no_audio();
+            app.store = Some(store);
+            let mut h = window(app);
+            open_settings(&mut h);
+            h.get_by_label(updates);
+            assert!(h.query_by_label("Check for updates").is_none());
+            h.get_by_label("Help").click();
+            h.run();
+            h.get_by_label("About").click();
+            h.run();
+            h.get_by_label(from);
+        }
+
+        // An ordinary build names no store.
+        let mut h = window(no_audio());
+        h.get_by_label("Help").click();
+        h.run();
+        h.get_by_label("About").click();
+        h.run();
+        assert!(h.query_by_label_contains("From ").is_none());
     }
 
     /// An app as [`no_audio`], keeping its data in `data` and sending reports to `site`,
