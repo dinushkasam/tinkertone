@@ -55,6 +55,8 @@ pub struct FileMenu {
     exports: u64,
     /// The last exported mix's integrated loudness, LUFS.
     export_loudness: Option<f64>,
+    /// The export under way is of a song since replaced: it counts for nothing when it ends.
+    export_stale: bool,
     /// The outcome of the last file operation.
     message: Option<Result<String, String>>,
     /// The window title as last set.
@@ -170,6 +172,7 @@ impl FileMenu {
             mp3: crate::export::lame().map(drop).map_err(str::to_owned),
             exports: 0,
             export_loudness: None,
+            export_stale: false,
             message: None,
             title: String::new(),
             asking: None,
@@ -192,9 +195,12 @@ impl FileMenu {
         self.export_loudness
     }
 
-    /// Forgets the last exported mix's loudness, the old song's, for another song.
-    pub fn forget_export_loudness(&mut self) {
+    /// Another song came: the last exported mix's loudness was the old song's, and so is
+    /// the export under way, which ends with its message but counts neither as an export
+    /// nor for its loudness.
+    pub fn song_replaced(&mut self) {
         self.export_loudness = None;
+        self.export_stale = self.export.is_some();
     }
 
     /// The export format chosen last.
@@ -803,7 +809,8 @@ impl FileMenu {
             return;
         };
         let shown = export.path().display();
-        self.exports += u64::from(result.is_ok());
+        let counts = !std::mem::take(&mut self.export_stale);
+        self.exports += u64::from(counts && result.is_ok());
         let (done, failed) = match export.stems() {
             None => (format!("{shown}"), format!("{shown}")),
             Some(stems) => (
@@ -813,7 +820,9 @@ impl FileMenu {
         };
         self.message = Some(match result {
             Ok(Exported { loudness, notice }) => {
-                self.export_loudness = loudness.or(self.export_loudness);
+                if counts {
+                    self.export_loudness = loudness.or(self.export_loudness);
+                }
                 let lufs = loudness.map(crate::mixer::lufs_text);
                 let mut text = format!("Exported {done}");
                 for told in lufs.into_iter().chain(notice) {
@@ -1321,6 +1330,28 @@ pub mod tests {
             std::thread::sleep(Duration::from_millis(5));
         }
         panic!("the export did not end");
+    }
+
+    /// An export under way as another song comes ends with its message, but counts
+    /// neither as an export nor for its loudness: they were the old song's.
+    #[test]
+    fn an_export_of_a_song_since_replaced_counts_for_nothing() {
+        let dir = temp_dir("stale");
+        let mut h = harness();
+        add_note(&mut h, 0);
+        choose(&mut h, Dialog::ExportAudio, Some(dir.join("old")));
+        assert!(h.state().menu.export.is_some());
+        h.state_mut().menu.song_replaced();
+        wait_for_export(&mut h);
+        h.get_by_label_contains(&format!("Exported {}. ", dir.join("old.wav").display()));
+        assert_eq!(h.state().menu.exports(), 0);
+        assert_eq!(h.state().menu.export_loudness(), None);
+        // The next one counts.
+        choose(&mut h, Dialog::ExportAudio, Some(dir.join("new")));
+        wait_for_export(&mut h);
+        assert_eq!(h.state().menu.exports(), 1);
+        assert!(h.state().menu.export_loudness().is_some());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

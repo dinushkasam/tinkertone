@@ -230,6 +230,8 @@ pub struct Audio {
     /// The output's loudness while the song plays, as the engine sends it, and gathered.
     metered: Consumer<Metered>,
     pub loudness: Tracker,
+    /// The engine is to reset the loudness queue once the command queue has room.
+    pending_reset: bool,
 }
 
 impl Audio {
@@ -312,6 +314,7 @@ impl Audio {
             metronome: None,
             metered: connection.metered,
             loudness: Tracker::default(),
+            pending_reset: false,
             pending: std::array::from_fn(|_| None),
             pending_strips: [None; MAX_TRACKS],
             pending_song: None,
@@ -361,6 +364,7 @@ impl Audio {
             metronome: None,
             metered,
             loudness: Tracker::default(),
+            pending_reset: false,
             pending: std::array::from_fn(|_| None),
             pending_strips: [None; MAX_TRACKS],
             pending_song: None,
@@ -558,11 +562,13 @@ impl Audio {
         std::iter::from_fn(|| self.played.pop().ok())
     }
 
-    /// Forgets the last full play, and the play under way with what the engine has sent of
-    /// it, for another song.
+    /// Forgets the loudness played so far, for another song. The engine may still send
+    /// the old song's until it takes the commands before this one, so what it sends is
+    /// ignored until its reset, which this asks for (waiting for [`Audio::pump`] if the
+    /// queue is full).
     pub fn forget_plays(&mut self) {
-        while self.metered.pop().is_ok() {}
         self.loudness.forget();
+        self.pending_reset = !self.push(Command::ResetLoudness);
     }
 
     /// Drops what the engine retired, gathers the loudness it sent, and retries snapshots
@@ -576,6 +582,9 @@ impl Audio {
         }
         while let Ok(metered) = self.metered.pop() {
             self.loudness.take(metered);
+        }
+        if self.pending_reset {
+            self.pending_reset = !self.push(Command::ResetLoudness);
         }
         for slot in 0..SLOTS {
             let Some(inst) = self.pending[slot].take() else {

@@ -162,6 +162,9 @@ pub enum Command {
     /// first, its notes released; `None` just stops it. The phrase it replaces comes back
     /// as [`Retired`].
     Preview(Option<Arc<[Event]>>),
+    /// Another song: the loudness queue gets [`Metered::Reset`], after everything the
+    /// engine sent of the old one.
+    ResetLoudness,
 }
 
 /// A track's mixer strip (MVP design §4.3): the coefficients of its EQ and compressor,
@@ -549,6 +552,8 @@ pub struct Engine {
     step_limiter: f32,
     /// Something didn't fit in the queue since the play under way began.
     meter_lost: bool,
+    /// A [`Metered::Reset`] is due, which didn't fit in the queue yet.
+    reset_owed: bool,
     /// Scratch for one block: a group of voices' stereo bus, then the mix.
     bus_l: [f32; BLOCK_LEN],
     bus_r: [f32; BLOCK_LEN],
@@ -616,6 +621,7 @@ impl Engine {
             metered: None,
             step_limiter: 0.0,
             meter_lost: false,
+            reset_owed: false,
             bus_l: [0.0; BLOCK_LEN],
             bus_r: [0.0; BLOCK_LEN],
             left: [0.0; BLOCK_LEN],
@@ -941,9 +947,25 @@ impl Engine {
         self.send_metered(Metered::End { limiter_db });
     }
 
+    /// Sends the [`Metered::Reset`] due, if one is and the queue has room; returns whether
+    /// none is still due.
+    fn send_reset(&mut self) -> bool {
+        if let (true, Some(queue)) = (self.reset_owed, &mut self.metered) {
+            if queue.push(Metered::Reset).is_err() {
+                return false;
+            }
+            (self.reset_owed, self.meter_lost) = (false, false);
+        }
+        true
+    }
+
     /// Sends `metered` to the UI, if it reads the loudness. Once something doesn't fit,
     /// the play under way ends broken.
     fn send_metered(&mut self, metered: Metered) {
+        // Nothing goes ahead of a reset due: until it fits, what comes is dropped.
+        if !self.send_reset() {
+            return;
+        }
         let Some(queue) = &mut self.metered else {
             return;
         };
@@ -1058,6 +1080,10 @@ impl Engine {
                     }
                 }
                 Command::Preview(phrase) => self.preview(phrase),
+                Command::ResetLoudness => {
+                    self.reset_owed = true;
+                    self.send_reset();
+                }
             }
         }
     }
@@ -3482,6 +3508,30 @@ mod tests {
         let (read, heard) = (loudness::integrated(&energies), loudness::of(frames, rate));
         assert!((read - heard).abs() < 0.01, "{read} against {heard}");
         assert!(limiter > 3.0, "{limiter} dB");
+    }
+
+    /// The loudness reset comes after what the engine sent of the play it stopped.
+    #[test]
+    fn the_loudness_reset_follows_the_old_songs_play() {
+        use crate::loudness::Metered;
+        let (mut engine, mut tx, _rx) = Engine::with_queues(48_000.0, Arc::default());
+        let mut metered = engine.loudness_queue();
+        let mut project = Project::default();
+        let track = project.track_mut(0).unwrap();
+        track.add_note(Note::new(0, BAR, 48)).unwrap();
+        tx.push(Command::SetSong(Arc::new(project.compile(48_000.0))))
+            .unwrap();
+        tx.push(Command::Play).unwrap();
+        engine.process(&mut [0.0; 2 * 9_600]);
+        tx.push(Command::Stop).unwrap();
+        tx.push(Command::ResetLoudness).unwrap();
+        engine.process(&mut [0.0; 64]);
+        let events: Vec<Metered> = std::iter::from_fn(|| metered.pop().ok()).collect();
+        assert_eq!(events.first(), Some(&Metered::Start));
+        assert_eq!(
+            events[events.len() - 2..],
+            [Metered::Broken, Metered::Reset]
+        );
     }
 
     /// Each pass of a loop that ends partway through a step ends with the limiter's

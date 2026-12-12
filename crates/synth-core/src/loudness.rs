@@ -167,6 +167,8 @@ pub enum Metered {
     End { limiter_db: f32 },
     /// Playing stopped or jumped, or steps were lost: the play under way isn't full.
     Broken,
+    /// Another song: what came before was the old one's ([`Tracker::forget`]).
+    Reset,
 }
 
 /// A full play's measure: the song from its start to its end, or one whole pass of the
@@ -189,10 +191,16 @@ pub struct Tracker {
     /// The limiter's largest gain reduction since the play under way began, dB.
     largest: f32,
     last: Option<FullPlay>,
+    /// Forgotten for another song, until [`Metered::Reset`] comes: what comes before it
+    /// is the old song's, and is ignored.
+    forgotten: bool,
 }
 
 impl Tracker {
     pub fn take(&mut self, metered: Metered) {
+        if self.forgotten && metered != Metered::Reset {
+            return;
+        }
         match metered {
             Metered::Step { energy, limiter_db } => {
                 if self.recent.len() == SHORT_TERM_STEPS {
@@ -221,13 +229,18 @@ impl Tracker {
                 self.play = None;
                 self.largest = 0.0;
             }
+            Metered::Reset => *self = Self::default(),
         }
     }
 
-    /// Forgets the last full play and the play under way, for another song: whatever of
-    /// the old one is still to come ends no play.
+    /// Forgets everything, for another song, and ignores what the engine sends until its
+    /// [`Metered::Reset`] ([`crate::engine::Command::ResetLoudness`]): the old song's
+    /// steps and plays it may still send before it.
     pub fn forget(&mut self) {
-        (self.play, self.largest, self.last) = (None, 0.0, None);
+        *self = Self {
+            forgotten: true,
+            ..Self::default()
+        };
     }
 
     /// Forgets the last 3 s, once the song has stopped, so the next play's short-term
@@ -377,12 +390,26 @@ mod tests {
         t.take(Metered::Broken);
         t.take(Metered::End { limiter_db: 0.0 });
         assert_eq!(t.last(), Some(last));
-        // Another song: the old one's play still to come ends none.
+        // Another song: until the engine's reset, what comes is the old song's, a whole
+        // pass of its loop included.
         t.take(Metered::Start);
         t.take(step(-5.0, 9.0));
         t.forget();
-        assert_eq!(t.last(), None);
+        assert_eq!((t.last(), t.largest()), (None, 0.0));
+        assert!(t.short_term().is_infinite(), "{}", t.short_term());
         t.take(Metered::End { limiter_db: 0.0 });
+        t.take(Metered::Start);
+        (0..10).for_each(|_| t.take(step(-8.0, 4.0)));
+        t.take(Metered::End { limiter_db: 4.0 });
         assert_eq!(t.last(), None);
+        assert!(t.short_term().is_infinite());
+        // After it, the new song's plays count.
+        t.take(Metered::Reset);
+        t.take(Metered::Start);
+        (0..10).for_each(|_| t.take(step(-14.0, 0.5)));
+        t.take(Metered::End { limiter_db: 0.0 });
+        let new = t.last().unwrap();
+        assert!((new.lufs + 14.0).abs() < 1e-9, "{new:?}");
+        assert_eq!(new.limiter_db, 0.5);
     }
 }

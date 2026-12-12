@@ -1208,7 +1208,7 @@ impl App {
             audio.seek(0);
             audio.forget_plays();
         }
-        self.files.forget_export_loudness();
+        self.files.song_replaced();
         self.history.clear(&self.project);
         self.roll.deselect();
         // The chord picked was in the old song's key.
@@ -6520,8 +6520,9 @@ mod tests {
         assert_eq!(app.last_play(), Some(play));
     }
 
-    /// Another song forgets the old one's loudness, played or exported, even a full play
-    /// the frame hasn't gathered yet.
+    /// Another song forgets the old one's loudness, played or exported: a full play the
+    /// frame hasn't gathered yet, and one the engine ends after the forgetting but before
+    /// it takes the reset, are ignored; the new song's plays then count.
     #[test]
     fn another_song_forgets_the_old_ones_loudness() {
         let mut app = offline_app(None);
@@ -6555,12 +6556,34 @@ mod tests {
         let audio = app.audio.as_mut().unwrap();
         audio.play();
         render(&mut engine, 96_032);
-        app.project = Project::default();
+        app.project = app.project.clone();
         app.project_replaced();
         app.audio.as_mut().unwrap().pump();
         assert_eq!(app.last_play(), None);
         assert_eq!(app.files.export_loudness(), None);
+        render(&mut engine, 32);
+        app.audio.as_mut().unwrap().pump();
+        assert_eq!(app.last_play(), None);
         std::fs::remove_dir_all(dir).unwrap();
+
+        // Forgotten as the bar loops, the queue full, so the reset waits: the whole passes
+        // the engine plays meanwhile are ignored.
+        assert!(app.project.set_loop_range(Some((0, BAR))));
+        let range = app.project.loop_samples(48_000.0);
+        let audio = app.audio.as_mut().unwrap();
+        audio.set_loop(range);
+        audio.play();
+        render(&mut engine, 32);
+        leave_room(&mut app, &mut engine, 0);
+        let audio = app.audio.as_mut().unwrap();
+        audio.forget_plays();
+        render(&mut engine, 3 * 96_000);
+        audio.pump();
+        assert_eq!(app.last_play(), None, "passes before the reset");
+        // After it, a whole pass counts.
+        render(&mut engine, 2 * 96_000);
+        app.audio.as_mut().unwrap().pump();
+        assert!(app.last_play().is_some());
     }
 
     #[test]

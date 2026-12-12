@@ -445,6 +445,7 @@ fn the_loudness_meter_does_not_allocate() {
         tx.push(Command::SetLoop(None)).unwrap();
         tx.push(Command::Stop).unwrap();
         tx.push(Command::Seek(0)).unwrap();
+        tx.push(Command::ResetLoudness).unwrap();
         tx.push(Command::Play).unwrap();
         render(&mut engine, end + 2000);
     });
@@ -455,6 +456,7 @@ fn the_loudness_meter_does_not_allocate() {
         .count();
     assert!(ends >= 4, "loop passes and the song's end: {ends}");
     assert!(events.contains(&Metered::Broken), "the seek broke a pass");
+    assert!(events.contains(&Metered::Reset));
     let steps = events.iter().filter(|m| matches!(m, Metered::Step { .. }));
     assert!(steps.count() > 20);
 }
