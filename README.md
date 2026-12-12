@@ -100,7 +100,28 @@ On Linux the release also has a Flatpak, `tinkertone-<tag>-linux-x86_64.flatpak`
 
 ### Store builds
 
-A build for the Microsoft Store or Flathub is made with `TINKERTONE_STORE` set to `microsoft-store` or `flathub`, such as `TINKERTONE_STORE=flathub cargo build --release -p synth-app`; any other value fails the build. Such a build never checks for updates, since its store updates it: Settings says so in place of **Check for updates**, and **Help → About** says where it came from. The release's own packages, the Flatpak among them, are built without it. The workflows that make the store builds come in T18.3 (the Microsoft Store) and T18.4 (Flathub).
+A build for the Microsoft Store or Flathub is made with `TINKERTONE_STORE` set to `microsoft-store` or `flathub`, such as `TINKERTONE_STORE=flathub cargo build --release -p synth-app`; any other value fails the build. Such a build never checks for updates, since its store updates it: Settings says so in place of **Check for updates**, and **Help → About** says where it came from. The release's own packages, the Flatpak among them, are built without it. The release run makes the Microsoft Store's (below); Flathub's comes in T18.4.
+
+### The Microsoft Store
+
+Each release run's Windows job also makes the Microsoft Store's package, an MSIX, from a store build of the same commit: `TinkerTone.exe` with its `tinkertone.pdb`, LAME's DLL, and the zip's licences and notices. It isn't in the release, since the Store's users install it from the Store. It is in the run's artifact `microsoft-store-<tag>` (the run's page → **Artifacts**, kept 30 days), a zip of three files:
+
+- `tinkertone-<tag>-microsoft-store.msix`, unsigned, for Partner Center: upload it to the submission's **Packages**. The Store signs it.
+- `tinkertone-<tag>-test.msix`, the same package signed with a test certificate the run made, whose subject is the Store's publisher;
+- `tinkertone-<tag>-test.cer`, that certificate.
+
+The package's version is the tag's as four numbers, since an MSIX takes four and the Store keeps the last at 0: `vX.Y.Z-beta.N` is `(X+1).Y.(100·Z+N).0` and `vX.Y.Z` is `(X+1).Y.(100·Z+99).0`, so v0.3.0-beta.1 is 1.3.1.0, v0.3.0 is 1.3.99.0 and v0.3.1-beta.2 is 1.3.102.0, each higher than the one before. X+1, as the Store refuses a version starting with 0. Other tags, such as `v0.3.0-rc.1` or a beta numbered 99 or more, have no such version, and the run fails at once.
+
+**To try the test copy** on Windows 10 1809 or later, unzip the artifact and, in PowerShell as administrator, trust the certificate for packages (Trusted People), then install:
+
+```powershell
+Import-Certificate -FilePath tinkertone-<tag>-test.cer -CertStoreLocation Cert:\LocalMachine\TrustedPeople
+Add-AppxPackage tinkertone-<tag>-test.msix
+```
+
+TinkerTone is then in the Start menu. It is the Store's build, so it doesn't check for updates. If `Add-AppxPackage` says `Microsoft.VCLibs.140.00.UWPDesktop` is missing, the C runtime the app needs, which the Store installs by itself, run `Add-AppxPackage https://aka.ms/Microsoft.VCLibs.x64.14.00.Desktop.appx` first. Each run makes its own certificate, so trust each run's. To remove the test copy, before installing from the Store: `Get-AppxPackage DinushkaSamaranayake.TinkerTone | Remove-AppxPackage`; and its certificates: `Get-ChildItem Cert:\LocalMachine\TrustedPeople | Where-Object Subject -eq 'CN=3B83B131-9188-4C1D-AD92-631DB5413F91' | Remove-Item`.
+
+**Its data:** Windows keeps an MSIX app's AppData partly apart. The Store's app uses the zip's data folder, but on Windows 10 1903 and later, what it saves new (a new autosave, a new instrument in My instruments, a settings file the zip never wrote) goes to a folder of the package's own, which the zip doesn't see and which is removed with the app. Files the zip already saved there it sees, and changes in place. So on a PC that ran the zip, the Store's app starts with the zip's settings, favourites, My instruments and autosaves, and changes to those are shared; on one that didn't, it starts empty and keeps everything apart. Songs saved elsewhere, such as in Documents, open in both as before.
 
 ### The site and the downloads
 
@@ -142,9 +163,9 @@ Each step says how to check it. Steps 1 to 8 are once only; 9 to 13 are each rel
 
    *Check:* the first answers 201 and opens an issue labelled `feedback`; the second answers 415. Don't go on until both do.
 9. **Set the version** on main, as above, for example `0.2.0-beta.1`, in `Cargo.toml` and `Cargo.lock`. *Check:* `cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "synth-app") | .version'` prints it.
-10. **Actions → Release → Run workflow,** with the tag (`v0.2.0-beta.1`) and **draft** ticked. *Check:* the run is green and the draft has four packages: the Linux tar.gz and Flatpak, the macOS tar.gz and the Windows zip.
+10. **Actions → Release → Run workflow,** with the tag (`v0.2.0-beta.1`) and **draft** ticked. *Check:* the run is green and the draft has four packages: the Linux tar.gz and Flatpak, the macOS tar.gz and the Windows zip; the run's artifacts have `microsoft-store-<tag>`, with the Store's MSIX, its test copy and the certificate (The Microsoft Store, above).
 11. **Publish it as a pre-release:** on the draft's page, tick **Set as a pre-release** and publish. *Check:* a Downloads run starts by itself and is green; `curl -I https://tinkertone.moonlitmedow.com/download/tinkertone-v<version>-linux-x86_64.tar.gz` answers 200; `latest.json` hasn't changed.
-12. **Before promoting, check every package's crash report:** run each with `--crash-test`, then start it again: the tar.gz's `./tinkertone` (and `./tinkertone-pipewire` and `./tinkertone-alsa` each), the Flatpak (`flatpak run io.github.dinushkasam.AudioSynth --crash-test`), macOS's `./tinkertone` and Windows' `TinkerTone.exe`. *Check:* each next launch's sheet shows a report whose backtrace names `crates/synth-app/src/….rs` files and lines (PR #246, "What the next release run must show").
+12. **Before promoting, check every package's crash report:** run each with `--crash-test`, then start it again: the tar.gz's `./tinkertone` (and `./tinkertone-pipewire` and `./tinkertone-alsa` each), the Flatpak (`flatpak run io.github.dinushkasam.AudioSynth --crash-test`), macOS's `./tinkertone`, Windows' `TinkerTone.exe`, and the Store's test copy, installed as above, inside its package: `$p = Get-AppxPackage DinushkaSamaranayake.TinkerTone; Invoke-CommandInDesktopPackage -PackageFamilyName $p.PackageFamilyName -AppId TinkerTone -Command "$($p.InstallLocation)\TinkerTone.exe" -Args --crash-test`, then start it from the Start menu. *Check:* each next launch's sheet shows a report whose backtrace names `crates/synth-app/src/….rs` files and lines (PR #246, "What the next release run must show").
 13. **Promote it:** untick **Set as a pre-release**, tick **Set as the latest release** and save. *Check:* a Downloads run starts by itself and is green; `latest.json` names the new version; `curl -I https://tinkertone.moonlitmedow.com/download/tinkertone-linux-x86_64.tar.gz` redirects to the new version's package; and an older app with the update check (a build of main from before step 9, whose version is lower, its last check over a day old) shows "Version <version> is out"; v0.2.0-beta.1 itself, which checks `audio-synth.pages.dev`, should too. v0.1.0 has no update check.
 
 #### The free plan's limits

@@ -1,0 +1,94 @@
+# TinkerTone in the Microsoft Store: the listing
+
+A draft to paste into Partner Center (T18.3, v0.3-design §6.1). Each heading is a field of the submission. It describes the app as it is at 0.2; once 0.3's lessons on making sounds and mixing, and the loudness meter, are released, add them to the description and the features.
+
+## Product name
+
+TinkerTone
+
+## Short description
+
+Make music from sounds you shape yourself: draw a wave, build an instrument from it, write notes on a piano roll and mix tracks into songs. Lessons teach the music as you go.
+
+## Description
+
+TinkerTone is a desktop app for making music, and for learning how music is made.
+
+Draw a sound wave from points and curves, shape how each note starts, holds and fades, and turn it into an instrument. Or start from recorded instruments: grand piano, electric piano, violin, cello, flute, trumpet, pipe organ, acoustic guitar, electric bass and a drum kit. Write notes on the piano roll or the drum grid, play them in from your computer's keyboard or a MIDI keyboard, and mix the tracks with volume, pan, EQ, a compressor, reverb, delay and a limiter on the master.
+
+New to music? The Learn tab has lessons that take you from your first note to a whole song: beat and tempo, bars, drum beats, scales and melodies in First music, then keys, chords, progressions, bass lines and song sections in Songwriting. Each lesson is a few minutes long and checks your work as you go. Guided tours show the app itself, and three help levels, from Beginner to Pro, decide how much the app helps: Beginner keeps new notes in the song's key and rings ones that may sound wrong.
+
+When a song is done, export it as WAV, FLAC, OGG or MP3, whole or as a file per track.
+
+TinkerTone is free software under the GNU General Public License, version 3 or later. Its source is at https://github.com/dinushkasam/tinkertone.
+
+Nothing leaves your computer without your yes: feedback and crash reports go only when you send them, and the Store keeps the app up to date, so it never checks for updates itself.
+
+If you have used TinkerTone's zip from the website on this PC, the Store's app starts with its settings, favourites, My instruments and autosaves, and changes to those are shared with the zip; what the Store's app saves new is its own. Songs you saved elsewhere open in both.
+
+## Features
+
+Partner Center takes up to 20, each up to 200 characters.
+
+- Draw waveforms and envelopes from points, with straight, curved or held segments
+- Build instruments from your own waves, or start from ten recorded ones
+- Write notes on a piano roll, and beats on a drum grid
+- Play from your computer's keyboard or a MIDI keyboard
+- Mix with volume, pan, EQ, compressor, reverb and delay, and a limiter on the master
+- Automate each track's volume and pan over the song
+- Tempo changes, time signatures and scales, with a chord helper
+- Lessons from a first beat to a whole song, in First music and Songwriting
+- Guided tours of the app, and three help levels from Beginner to Pro
+- Import MIDI files
+- Export to WAV, FLAC, OGG or MP3, whole or a file per track
+- Free software under the GPL; sends nothing without your yes
+
+## Search terms
+
+Partner Center takes up to 7.
+
+- music maker
+- synthesizer
+- piano roll
+- learn music
+- songwriting
+- MIDI
+- music production
+
+## Category
+
+Music. No subcategory.
+
+## Privacy policy URL
+
+https://tinkertone.moonlitmedow.com/privacy
+
+## Website
+
+https://tinkertone.moonlitmedow.com
+
+## Support contact
+
+An email address or a web page, your choice; for example https://github.com/dinushkasam/tinkertone/issues. The app's Help → Send feedback… reaches you too.
+
+## Copyright and trademark info
+
+© Dinushka Samaranayake. TinkerTone is free software under the GNU GPL, version 3 or later; the name and the icon aren't covered by it.
+
+## Additional license terms
+
+The GNU General Public License, version 3 or later: https://www.gnu.org/licenses/gpl-3.0.html
+
+## Restricted capability: runFullTrust
+
+Partner Center asks why the package needs it:
+
+> TinkerTone is a desktop app (Win32), packaged as an MSIX. It runs as a full-trust desktop application, which needs runFullTrust.
+
+## Age ratings
+
+Your part, in the questionnaire: the app has no user-generated content others see, no chat, no purchases and no ads. Feedback you write goes to the developer alone.
+
+## Screenshots
+
+Don't take them by hand: T18.4 adds an ignored test that renders the app's screenshots for both stores (Flathub's MetaInfo needs them too). Upload its PNGs for the Desktop device family, at least one and up to ten, 1366 × 768 or larger. A good set: a song in the piano roll with the mixer, the instrument editor drawing a wave, a lesson under way in the Learn tab, and the start screen. Partner Center's own caption for each is optional.

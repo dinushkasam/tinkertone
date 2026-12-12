@@ -21,6 +21,22 @@ export function latestJson(tag) {
   return JSON.stringify({ version });
 }
 
+// The Microsoft Store's MSIX version for a release `tag` (v0.3 design §6.1): four numbers of
+// 0 to 65535, the first not 0 and the last 0, which the Store keeps for itself. vX.Y.Z-beta.N
+// is (X+1).Y.(100·Z+N).0 and vX.Y.Z is (X+1).Y.(100·Z+99).0, so each beta of X.Y.Z comes
+// before it and it before X.Y.(Z+1)'s. X+1, since the Store refuses a first number of 0.
+// Throws for a tag that doesn't map: another pre-release, beta.99 or more, or a number too big.
+export function msixVersion(tag) {
+  const match = /^v(\d+)\.(\d+)\.(\d+)(?:-beta\.(\d+))?$/.exec(tag);
+  if (match) {
+    const [x, y, z] = match.slice(1, 4).map(Number);
+    const n = match[4] === undefined ? 99 : Number(match[4]);
+    const parts = [x + 1, y, 100 * z + n, 0];
+    if ((match[4] === undefined || n <= 98) && parts.every((p) => p <= 65535)) return parts.join(".");
+  }
+  throw new Error(`${tag} has no Microsoft Store version: tags are vX.Y.Z or vX.Y.Z-beta.N, N up to 98, Z up to 654.`);
+}
+
 // A version's package `name`, <prefix>-<tag>-<package>, as { prefix, tag, pkg }, or null.
 export function parsePackage(name) {
   const prefix = PREFIXES.find((p) => name.startsWith(`${p}-`));
