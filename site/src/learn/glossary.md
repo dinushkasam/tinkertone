@@ -31,6 +31,10 @@ The steady pulse you could tap your foot to. It goes on evenly all through a son
 
 Beats per minute, how tempo is counted. At 60 BPM a beat comes every second. [Beat and tempo](beat-and-tempo/index.md#tempo)
 
+## Cent
+
+A hundredth of a semitone. Detune is set in cents. [Thick and wide](thick-and-wide/index.md#detune)
+
 ## Chord
 
 Three or more notes played together, named after its root: C is C major, Am is A minor. [Major and minor chords](major-and-minor-chords/index.md#chords)
@@ -55,6 +59,18 @@ The high point of a song, the part everyone sings. It comes back the same each t
 
 A big cymbal that often marks the first beat of a new section. [Drums that fit](drums-that-fit/index.md#fills)
 
+## Cutoff
+
+The frequency where a filter starts taking a sound away. Through a Low-pass filter, a lower Cutoff sounds darker. [Brightness: the tone filter](brightness-the-tone-filter/index.md#low-pass-and-cutoff)
+
+## Cycle
+
+A wave's shape once, from start to end. A note plays it over and over: 262 times a second for C4. [Draw a wave](draw-a-wave/index.md#one-cycle)
+
+## Detune
+
+Tuning unison's copies a little apart, in cents, so they drift against each other and the note sounds thick. [Thick and wide](thick-and-wide/index.md#detune)
+
 ## Drum kit
 
 A set of drums played together by one drummer, such as the kick, the snare and the hi-hat. [A first drum beat](a-first-drum-beat/index.md#the-drum-kit)
@@ -62,6 +78,10 @@ A set of drums played together by one drummer, such as the kick, the snare and t
 ## Eighth note
 
 Half a beat. A bar of four beats holds eight, counted 1 and 2 and 3 and 4 and. [Hi-hats and groove](hi-hats-and-groove/index.md#eighth-notes)
+
+## Envelope
+
+How a sound changes over each note, drawn from the moment you press its key. The Amp envelope is a note's loudness over time. [Loud and soft over time](loud-and-soft-over-time/index.md#the-amp-envelope)
 
 ## Fifth
 
@@ -71,9 +91,17 @@ The note 7 semitones above a root, or 5 below it: G for C. It's the root's stron
 
 A burst of drums at the end of a section, often the snare and the toms in its last beats. It tells everyone something new is coming. [Drums that fit](drums-that-fit/index.md#fills)
 
+## Filter
+
+Something that takes part of a sound away, such as its highs. [Brightness: the tone filter](brightness-the-tone-filter/index.md#filters)
+
 ## Flat
 
 The sign b after a note's name, meaning a semitone lower: Db is the black key just below D. [High and low](high-and-low/index.md#sharps-and-flats)
+
+## Glide
+
+A slide in pitch from one note to the next, over as long as you set, with Legato on. [Pitch on the move](pitch-on-the-move/index.md#glide)
 
 ## Groove
 
@@ -83,6 +111,10 @@ The lean and movement of a beat: the feel its accents give it. [Hi-hats and groo
 
 One semitone, as from E to F. [Steps and the major scale](steps-and-the-major-scale/index.md#steps)
 
+## Harmonic
+
+One of the sines a wave is built from, at a whole number of times the note's speed. Harmonic 1 is the note itself; harmonic 2 is an octave higher. [Harmonics](harmonics/index.md#waves-made-of-sines)
+
 ## Harmony
 
 The chords of a song, several notes together, as one track's role. [Who plays what](who-plays-what/index.md#roles)
@@ -91,6 +123,10 @@ The chords of a song, several notes together, as one track's role. [Who plays wh
 
 A pair of small cymbals that ticks: tss. It often keeps time on every half beat. [Hi-hats and groove](hi-hats-and-groove/index.md#the-hi-hat)
 
+## High-pass
+
+A filter, such as a noise band, that keeps only what's above its frequency. [Noise: air and hats](noise-air-and-hats/index.md#bands)
+
 ## Home chord
 
 I, the chord on a key's home note, such as C in C major. A row of chords that ends on it comes home. [The chords of a key](the-chords-of-a-key/index.md#the-home-chord)
@@ -98,6 +134,10 @@ I, the chord on a key's home note, such as C in C major. A row of chords that en
 ## Home note
 
 A scale's first note, such as C in C major. A melody that ends on it sounds finished. [A melody from the scale](a-melody-from-the-scale/index.md#coming-home)
+
+## Hz
+
+Hertz, times a second: how a wave's speed, its frequency, is counted. C4's wave repeats 262 times a second, 262 Hz. A kHz is 1,000 Hz. [Draw a wave](draw-a-wave/index.md#one-cycle)
 
 ## Idea
 
@@ -111,13 +151,29 @@ A chord stacked with a note other than its root at the bottom, such as E G C, wr
 
 A scale and its home note together, such as C major or A minor. [Minor keys and mood](minor-keys-and-mood/index.md#keys)
 
+## Keyframe
+
+One of the waves a sound holds. The Morph envelope moves from one to the next over each note. [A sound that changes](a-sound-that-changes/index.md#keyframes)
+
 ## Kick
 
 The big, low drum of a kit, played with a foot pedal: boom. [A first drum beat](a-first-drum-beat/index.md#the-kick)
 
+## Lead
+
+A sound that plays a song's tune, out in front. [A sound for your song](a-sound-for-your-song/index.md#a-lead-a-pad-or-a-bass)
+
+## Legato
+
+Playing one note at a time: a new note carries the last one on instead of starting afresh. [Pitch on the move](pitch-on-the-move/index.md#legato)
+
 ## Loop
 
 A few bars of music that play over and over. Lots of songs are built on one. [Your first loop](your-first-loop/index.md#loops)
+
+## Low-pass
+
+A filter that keeps the lows and takes off the highs above its Cutoff. [Brightness: the tone filter](brightness-the-tone-filter/index.md#low-pass-and-cutoff)
 
 ## Major scale
 
@@ -131,6 +187,18 @@ A tune: notes one after another that you could sing or whistle. [A melody from t
 
 A key whose scale climbs whole, half, whole, whole, half, whole, whole. From A it gives the white keys, A minor. It often sounds darker than major. [Minor keys and mood](minor-keys-and-mood/index.md#the-minor-scale)
 
+## Morph
+
+The envelope that moves a sound from its first keyframe toward its last over each note. [A sound that changes](a-sound-that-changes/index.md#the-morph-envelope)
+
+## My instruments
+
+The sounds you've saved, which the Library lists for any track of any song. [Keep your sound](keep-your-sound/index.md#my-instruments)
+
+## Noise
+
+A hiss of every pitch at once, at random, with no note, like air rushing. [Noise: air and hats](noise-air-and-hats/index.md#noise)
+
 ## Note length
 
 How long a note lasts, counted in beats. [Long and short](long-and-short/index.md#note-lengths)
@@ -139,13 +207,33 @@ How long a note lasts, counted in beats. [Long and short](long-and-short/index.m
 
 Twelve semitones. A note an octave higher has the same name and sounds like the same note, only higher: C4, then C5. [High and low](high-and-low/index.md#octaves)
 
+## Overtone
+
+A sine above a note that gives it its tone. A string's overtones are its harmonics; a bell's sit between them. [Bells and metal](bells-and-metal/index.md#overtones)
+
+## Pad
+
+A sound that swells in slowly and holds, for long chords under a song. [Loud and soft over time](loud-and-soft-over-time/index.md#pads-and-plucks)
+
 ## Parallel keys
 
 Keys with the same home note but not all the same notes, such as A major and A minor. [Minor keys and mood](minor-keys-and-mood/index.md#parallel-keys)
 
+## Partial
+
+An overtone at any ratio to the note, dying away over its own Decay. Off the whole numbers, partials clang like a bell. [Bells and metal](bells-and-metal/index.md#partials)
+
 ## Passing note
 
 A note that moves by a step toward the next note that matters, such as a bass line's next root. [Bass lines](bass-lines/index.md#passing-notes)
+
+## Pitch
+
+How high or low a sound plays. [What makes a sound](what-makes-a-sound/index.md#pitch)
+
+## Pluck
+
+A sound that starts loud and dies away, like a plucked string. [Loud and soft over time](loud-and-soft-over-time/index.md#pads-and-plucks)
 
 ## Progression
 
@@ -154,6 +242,10 @@ A row of chords that a song goes round, such as I–V–vi–IV. [Progressions](
 ## Relative keys
 
 Keys with all the same notes but different home notes, such as C major and A minor. [Minor keys and mood](minor-keys-and-mood/index.md#relative-keys)
+
+## Resonance
+
+What makes a filter ring at its Cutoff, lifting the sound there. [Brightness: the tone filter](brightness-the-tone-filter/index.md#resonance)
 
 ## Rest
 
@@ -175,6 +267,10 @@ A chord counted from its key's home note: I is 1, IV is 4, V is 5, vi is 6. Uppe
 
 The note a chord is named after, such as C in C major. The bass often plays it, as the note a bar rests on. [Major and minor chords](major-and-minor-chords/index.md#chords)
 
+## Saw
+
+A wave of one long slope and a jump back. It sounds bright. [Draw a wave](draw-a-wave/index.md#four-waves)
+
 ## Scale
 
 A set of notes in order, low to high, that sound right together. Most tunes are made from one scale's notes. [Steps and the major scale](steps-and-the-major-scale/index.md#scales)
@@ -191,9 +287,21 @@ From any key to the very next one, black keys included: the smallest step on a p
 
 The sign # after a note's name, meaning a semitone higher: C# is the black key just above C. [High and low](high-and-low/index.md#sharps-and-flats)
 
+## Sine
+
+The roundest wave, with only harmonic 1. It sounds soft and pure. [Draw a wave](draw-a-wave/index.md#four-waves)
+
 ## Snare
 
 The drum with the sharp crack: tak. [A first drum beat](a-first-drum-beat/index.md#the-snare)
+
+## Spread
+
+Setting unison's copies apart, left and right, so the note sounds wide. [Thick and wide](thick-and-wide/index.md#spread)
+
+## Square
+
+A wave at the top for half its cycle and at the bottom for the other half. It sounds bright and buzzy. [Draw a wave](draw-a-wave/index.md#four-waves)
 
 ## Step
 
@@ -202,6 +310,10 @@ The distance from one note to the next: a half step or a whole step. [Steps and 
 ## Strong beat
 
 A beat the music leans on: beats 1 and 3 in 4/4, beat 1 in 3/4. [Melody over chords](melody-over-chords/index.md#strong-beats)
+
+## Sustain point
+
+The point of an envelope where a note holds while its key is down. The rest plays once you let go. [Loud and soft over time](loud-and-soft-over-time/index.md#the-sustain-point)
 
 ## Tempo
 
@@ -223,6 +335,14 @@ One part of a song, with its own instrument and notes, such as the drums or the 
 
 A chord of three notes: a root, a third above it and a fifth above it. [Major and minor chords](major-and-minor-chords/index.md#chords)
 
+## Triangle
+
+A wave of straight slopes up and down. It's a little brighter than the sine. [Draw a wave](draw-a-wave/index.md#four-waves)
+
+## Unison
+
+Playing each note as several copies of its wave at once. [Thick and wide](thick-and-wide/index.md#unison)
+
 ## Velocity
 
 How hard a note is played. Notes played harder sound louder. [Building energy](building-energy/index.md#velocity)
@@ -238,6 +358,10 @@ One note of a chord, followed from chord to chord like a singer in a choir. [Smo
 ## Voice leading
 
 How a chord's voices move from one chord to the next. When each moves a semitone or two, the chords flow. [Smooth chords](smooth-chords/index.md#voices)
+
+## Wave
+
+The shape a sound repeats while a note plays. Round waves sound soft; waves with corners, bright. [What makes a sound](what-makes-a-sound/index.md#the-wave)
 
 ## Whole step
 
