@@ -2583,6 +2583,7 @@ impl App {
             self.roll.zoom = before.zoom;
             self.roll.note_len = before.note_len;
             self.transport.snap = before.snap;
+            // `save` keeps the same dock while the lesson runs.
             if let Some((dock, arranged)) = before.dock
                 && dock::arrangement(&self.dock) == arranged
             {
@@ -2905,10 +2906,18 @@ impl eframe::App for App {
 
     /// Keeps the settings, the dock's layout, the recent songs, the export format chosen
     /// last, the Library's favourites and the tours' and lessons' progress; eframe keeps
-    /// egui's memory (panel sizes, theme and zoom).
+    /// egui's memory (panel sizes, theme and zoom). The lesson under way doesn't survive a
+    /// restart, so the dock kept is the one it would put back (`App::lesson_ended`).
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         eframe::set_value(storage, settings::STORAGE_KEY, &self.settings);
-        eframe::set_value(storage, dock::STORAGE_KEY, &self.dock);
+        let dock = match &self.before_lesson {
+            Some(BeforeLesson {
+                dock: Some((dock, arranged)),
+                ..
+            }) if dock::arrangement(&self.dock) == *arranged => dock,
+            _ => &self.dock,
+        };
+        eframe::set_value(storage, dock::STORAGE_KEY, dock);
         eframe::set_value(storage, file_menu::STORAGE_KEY, &self.files.recent());
         eframe::set_value(storage, file_menu::FORMAT_KEY, &self.files.format());
         eframe::set_value(storage, library::STORAGE_KEY, self.library.favourites());

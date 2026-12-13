@@ -738,6 +738,28 @@ fn making_sounds_lessons_arrange_sound_design_and_put_the_dock_back() {
 }
 
 #[test]
+fn quitting_mid_lesson_keeps_the_dock_it_would_put_back() {
+    let mut app = offline_app(None);
+    let _engine = last_engine();
+    app.dock = Layout::Mix.dock();
+    let mut h = lesson_in(app, Assist::Standard, "A sound for your song");
+    next(&mut h, 0);
+    let restarted = |h: &mut Harness<'_, App>| {
+        let mut storage = Memory::default();
+        eframe::App::save(h.state_mut(), &mut storage);
+        panes(&App::new(no_output, NO_PORTS, Some(&storage), None))
+    };
+    // In Sound design, as the lesson arranged it: Mix, the dock from before it.
+    assert_eq!(panes(h.state()), panes_of(Layout::SoundDesign));
+    assert_eq!(restarted(&mut h), panes_of(Layout::Mix));
+    // Rearranged by closing the Mixer: yours.
+    view_menu(&mut h, Role::CheckBox, "Mixer");
+    let rearranged = panes(h.state());
+    assert_ne!(rearranged, panes_of(Layout::SoundDesign));
+    assert_eq!(restarted(&mut h), rearranged);
+}
+
+#[test]
 fn sound_dragged_beside_the_other_pane_during_a_lesson_stays_there_after_it() {
     // In lesson 34's checklist, Sound's tab dragged from its pane above the others to
     // their left edge: the same two panes, side by side now.
