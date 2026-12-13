@@ -100,7 +100,7 @@ static SHORTCUTS: LazyLock<Vec<Action>> = LazyLock::new(|| {
 });
 
 /// Where Help → Tutorial goes.
-const TUTORIAL_URL: &str = "https://github.com/dinushkasam/audio-synth/blob/main/docs/tutorial.md";
+const TUTORIAL_URL: &str = "https://github.com/dinushkasam/tinkertone/blob/main/docs/tutorial.md";
 
 /// Opens an audio output: [`Audio::start`], or in tests, none or an offline one.
 pub type StartAudio = fn(&Output) -> Result<Audio, String>;
@@ -3343,6 +3343,19 @@ mod tests {
         h.get_by_label("About").click();
         h.run();
         assert!(h.query_by_label_contains("From ").is_none());
+    }
+
+    #[test]
+    fn the_tutorial_opens_from_the_public_repository() {
+        let mut h = window(no_audio());
+        h.get_by_label("Help").click();
+        h.run();
+        h.get_by_label("Tutorial").click();
+        h.step();
+        let opened = (h.output().platform_output.commands.iter()).any(|c| {
+            matches!(c, egui::OutputCommand::OpenUrl(o) if o.url == "https://github.com/dinushkasam/tinkertone/blob/main/docs/tutorial.md")
+        });
+        assert!(opened, "the tutorial opens from the public repository");
     }
 
     /// An app as [`no_audio`], keeping its data in `data` and sending reports to `site`,
