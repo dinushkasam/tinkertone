@@ -606,8 +606,21 @@ fn keep_your_sound_saves_it_into_my_instruments_for_the_chords_track() {
     // Typed without .json, which Save as… adds, so My instruments lists it.
     crate::file_menu::tests::pick_in_dialog(Some(mine.join("Glow pad")));
     h.run();
-    let saved: Vec<&str> = (h.state().saved.iter()).map(|i| i.name.as_str()).collect();
-    assert_eq!(saved, ["Glow pad"]);
+    assert_eq!(h.state().saves, 1);
+    assert_eq!(h.state().saved.as_ref().unwrap().name, "Glow pad");
+    // Saved again, over it: the count goes up, and only the last save is kept.
+    let first = Arc::clone(h.state().saved.as_ref().unwrap());
+    h.get_by_role_and_label(Role::Button, "Save as…").click();
+    h.run();
+    crate::file_menu::tests::pick_in_dialog(Some(mine.join("Glow pad.json")));
+    h.run();
+    assert_eq!(h.state().saves, 2);
+    let last = h.state().saved.as_ref().unwrap();
+    assert!(
+        !Arc::ptr_eq(last, &first),
+        "the Library's copy read back again"
+    );
+    assert_eq!(Arc::strong_count(&first), 1, "the first save isn't kept");
     done(&mut h, 3);
     // 5: the Chords track selected in Arrange.
     clear_of_the_spotlight(&h);

@@ -1333,7 +1333,8 @@ mod tests {
             last_play: None,
             unsaved: false,
             keyboards: 0,
-            saved: Cow::Owned(Vec::new()),
+            saves: 0,
+            saved: None,
         }
     }
 

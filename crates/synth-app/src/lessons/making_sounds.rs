@@ -1497,13 +1497,18 @@ fn categorised(now: &Seen) -> Said {
     .into())
 }
 
-/// The Chords track plays the sound saved last into My instruments, which the Save step
-/// saved, as the Library reads it back.
+/// The Chords track plays the sound saved last into My instruments, as the Library reads
+/// it back, and that is the Synth track's sound as it is now: not one saved before.
 fn uses_kept(now: &Seen) -> Said {
     let chords = &*checks::track(now, "Chords")?.instrument;
     let name = &chords.name;
-    match now.saved.last() {
-        Some(saved) if **saved == *chords => Ok(()),
+    match now.saved.as_deref() {
+        Some(saved) if *saved == *chords && *chords == *kept(now)? => Ok(()),
+        Some(saved) if *saved == *chords => Err(format!(
+            "The Chords track plays the {name} you saved before, not your sound as it is now. \
+             Save it again with Save as…, then click it under My instruments and click Use."
+        )
+        .into()),
         Some(saved) if saved.name == *name => Err(format!(
             "The Chords track plays another {name}, not the one you saved. Click the {name} \
              saved last under My instruments, then click Use."
@@ -2090,7 +2095,8 @@ mod tests {
             last_play: None,
             unsaved: false,
             keyboards: 0,
-            saved: saved.iter().cloned().map(Arc::new).collect(),
+            saves: saved.len() as u64,
+            saved: saved.last().cloned().map(Arc::new),
         }
     }
 
@@ -2702,8 +2708,10 @@ mod tests {
             inst
         };
         let older = Instrument::new("Glow pad", plain());
+        // The Synth track playing the pad as saved, and the Chords track `inst`.
         let on_chords = |inst: &Instrument, saved: &[Instrument]| {
             let mut song = kept_song();
+            song.track_mut(0).unwrap().instrument = Arc::new(glow.clone());
             song.track_mut(1).unwrap().instrument = Arc::new(inst.clone());
             uses_kept(&seen_song(song, saved))
         };
@@ -2726,6 +2734,14 @@ mod tests {
         assert_eq!(
             on_chords(&older, std::slice::from_ref(&glow)).unwrap_err(),
             another
+        );
+        // A Glow pad saved in an earlier run of the lesson, the one saved last, isn't the
+        // Synth's sound as it is now.
+        assert_eq!(
+            on_chords(&older, std::slice::from_ref(&older)).unwrap_err(),
+            "The Chords track plays the Glow pad you saved before, not your sound as it is \
+             now. Save it again with Save as…, then click it under My instruments and click \
+             Use."
         );
 
         // 34: two of the wave, the Amp, the filter and the voice changed; a nudge isn't a

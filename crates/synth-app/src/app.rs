@@ -235,9 +235,10 @@ pub struct App {
     /// The song's revisions, what it sounds like numbered, so a full play counts for the
     /// lessons only if it played all of the song as it is now.
     revisions: Revisions,
-    /// The instruments saved into My instruments so far, as the Library reads them back,
-    /// oldest first.
-    saved: Vec<Arc<Instrument>>,
+    /// Instruments saved into My instruments so far, and the one saved last, as the
+    /// Library reads it back: all the lessons' checks read.
+    saves: u64,
+    saved: Option<Arc<Instrument>>,
     /// Whether a newer version is out (beta design §5.3).
     update: UpdateCheck,
     /// The store this build is made for, if any: Settings and About say so.
@@ -356,7 +357,8 @@ impl App {
             heard: Heard::default(),
             plays: 0,
             revisions: Revisions::default(),
-            saved: Vec::new(),
+            saves: 0,
+            saved: None,
             update: UpdateCheck::default(),
             store: update::STORE,
             reports,
@@ -2241,7 +2243,8 @@ impl App {
         if let Some(path) = out.saved {
             self.library.refresh();
             if let Some(saved) = self.library.saved(&path) {
-                self.saved.push(Arc::clone(saved));
+                self.saves += 1;
+                self.saved = Some(Arc::clone(saved));
             }
         }
     }
@@ -2539,7 +2542,8 @@ impl App {
             last_play,
             unsaved: self.files.unsaved(&self.project),
             keyboards: self.midi.open().count(),
-            saved: Cow::Borrowed(&self.saved),
+            saves: self.saves,
+            saved: self.saved.clone(),
         };
         let asking = self.files.availability(Action::New, false).is_err();
         let shown = self.tours.show(ctx, &seen, asking, settled);
@@ -10982,7 +10986,7 @@ mod tests {
         let mine = data.join(library::MY_INSTRUMENTS);
         crate::file_menu::tests::pick_in_dialog(Some(mine.join("Plain.json")));
         h.run();
-        assert_eq!(h.state().saved[0].name, "Plain");
+        assert_eq!(h.state().saved.as_ref().unwrap().name, "Plain");
         done(&mut h);
 
         // 10, each strip's EQ: the Mixer comes forward; outside the step a click does

@@ -418,9 +418,10 @@ pub struct Seen<'a> {
     pub unsaved: bool,
     /// MIDI keyboards playing.
     pub keyboards: usize,
-    /// The instruments saved into My instruments so far, as the Library reads them back,
-    /// oldest first.
-    pub saved: Cow<'a, [Arc<Instrument>]>,
+    /// Instruments saved into My instruments so far.
+    pub saves: u64,
+    /// The one saved last, as the Library reads it back.
+    pub saved: Option<Arc<Instrument>>,
 }
 
 impl Seen<'_> {
@@ -437,7 +438,8 @@ impl Seen<'_> {
             last_play: self.last_play,
             unsaved: self.unsaved,
             keyboards: self.keyboards,
-            saved: Cow::Owned(self.saved.clone().into_owned()),
+            saves: self.saves,
+            saved: self.saved.clone(),
         }
     }
 

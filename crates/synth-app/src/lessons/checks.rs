@@ -14,7 +14,6 @@
 )]
 
 use std::borrow::Cow;
-use std::sync::Arc;
 
 use synth_core::bake::Baker;
 use synth_core::curve::{Curve, InterpKind, Point};
@@ -652,16 +651,17 @@ pub fn delay_note(seen: &Seen, value: f32, tolerance: f32) -> Said {
     }
 }
 
-/// The last instrument saved into My instruments since `base`.
+/// The last instrument saved into My instruments, if saved since `base`.
 pub fn saved<'s>(now: &'s Seen, base: &Seen) -> Result<&'s Instrument, Cow<'static, str>> {
-    (now.saved.get(base.saved.len()..))
-        .and_then(<[Arc<Instrument>]>::last)
-        .map(|saved| &**saved)
+    (now.saved.as_deref())
+        .filter(|_| now.saves > base.saves)
         .ok_or_else(|| "Save your sound into My instruments with Save as….".into())
 }
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use synth_core::curve::{Handle, Interp, Point};
     use synth_core::envelope::Sustain;
     use synth_core::instrument::NoiseFilter;
@@ -686,9 +686,8 @@ mod tests {
             last_play: None,
             unsaved: false,
             keyboards: 0,
-            saved: (saved.iter())
-                .map(|&name| Arc::new(Instrument::new(name, Sound::init())))
-                .collect(),
+            saves: saved.len() as u64,
+            saved: (saved.last()).map(|&name| Arc::new(Instrument::new(name, Sound::init()))),
         }
     }
 
