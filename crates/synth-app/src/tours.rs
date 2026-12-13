@@ -231,26 +231,26 @@ pub fn report(ctx: &Context, target: Target, rect: Rect, shown: Rect) -> bool {
 }
 
 /// [`report`] for a spot of `ui` at `rect`, scrolled into view while a step points at it
-/// and it isn't in sight ([`in_sight`]): centred, or its top at the view's top if it is
-/// taller than the view, so its header and switch show.
+/// and it isn't in sight ([`in_sight`]): centred, or its start at the view's start if it
+/// is bigger than the view, so its header and switch show.
 pub fn spot(ui: &Ui, spot: Spot, rect: Rect) {
     let (target, clip) = (Target::Spot(spot), ui.clip_rect());
     report(ui.ctx(), target, rect, sighted(rect, clip));
     if rect.is_positive() && !in_sight(rect, clip) && wanted(ui.ctx(), target) {
-        let tall = rect.height() > clip.height();
-        ui.scroll_to_rect(rect, Some(if tall { Align::Min } else { Align::Center }));
+        let big = rect.width() > clip.width() || rect.height() > clip.height();
+        ui.scroll_to_rect(rect, Some(if big { Align::Min } else { Align::Center }));
     }
 }
 
-/// Whether `rect` is in sight in a view showing `clip`: whole, if it fits the view, so a
-/// control cut off at the view's edge is scrolled to; any of it, if it doesn't.
+/// Whether `rect` is in sight in a view showing `clip`, on each axis: whole if it fits
+/// the view, so a control cut off at the view's edge is scrolled to, or from its start
+/// (its top, or left) if it doesn't, so its header and switch show.
 fn in_sight(rect: Rect, clip: Rect) -> bool {
-    let shown = rect.intersect(clip);
-    if rect.width() <= clip.width() && rect.height() <= clip.height() {
-        shown == rect
-    } else {
-        shown.is_positive()
-    }
+    rect.intersect(clip).is_positive()
+        && (0..2).all(|d| {
+            rect.min[d] >= clip.min[d]
+                && (rect.max[d] <= clip.max[d] || rect.size()[d] > clip.size()[d])
+        })
 }
 
 /// What of `rect` a spot reports as shown in a view showing `clip`: what is in sight of
@@ -2258,5 +2258,23 @@ mod tests {
         assert_eq!(heard.count(), 105);
         assert_eq!(heard.together(0).count(), 64);
         assert_eq!(heard.held().count(), 0, "the oldest are let go of");
+    }
+
+    #[test]
+    fn a_spot_bigger_than_its_view_is_in_sight_from_its_start_and_whole_across() {
+        let clip = Rect::from_min_max(pos2(0.0, 0.0), pos2(100.0, 100.0));
+        let at = |x: f32, y: f32, w: f32, h: f32| Rect::from_min_size(pos2(x, y), vec2(w, h));
+        // Taller than the view: its top in it, not only its bottom.
+        assert!(in_sight(at(10.0, 20.0, 50.0, 150.0), clip));
+        assert!(!in_sight(at(10.0, -60.0, 50.0, 150.0), clip));
+        // Taller, and cut off sideways: not in sight, though it fits across.
+        assert!(!in_sight(at(80.0, 20.0, 50.0, 150.0), clip));
+        // Wider than the view: its left edge in it.
+        assert!(in_sight(at(10.0, 20.0, 150.0, 50.0), clip));
+        assert!(!in_sight(at(-10.0, 20.0, 150.0, 50.0), clip));
+        // Fitting: whole, or not at all.
+        assert!(in_sight(at(10.0, 20.0, 50.0, 50.0), clip));
+        assert!(!in_sight(at(10.0, 60.0, 50.0, 50.0), clip));
+        assert!(!in_sight(at(200.0, 20.0, 50.0, 50.0), clip));
     }
 }
