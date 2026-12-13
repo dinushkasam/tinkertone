@@ -705,12 +705,12 @@ Exit: chapter 3's twelve lessons and their pages are in, and you approve them.
 
 Exit: the 0.3 exit criteria in v0.3-design §1 hold.
 
-- [ ] **T17.1 Lessons 35–41** (needs M15) — [#7](https://github.com/dinushkasam/tinkertone/issues/7)
+- [x] **T17.1 Lessons 35–41** (needs M15) — [#7](https://github.com/dinushkasam/tinkertone/issues/7)
   - Balance, Left and right, EQ: room for each sound, Compression, Space, Loudness, and Finish and share (v0.3-design §4).
   - Done when:
     - a test drives each lesson to its end;
     - you approve each lesson.
-- [ ] **T17.2 Mixing's Learn pages** (needs T17.1) — [#8](https://github.com/dinushkasam/tinkertone/issues/8)
+- [x] **T17.2 Mixing's Learn pages** (needs T17.1) — [#8](https://github.com/dinushkasam/tinkertone/issues/8)
   - A page per lesson, the new glossary terms, and the app's examples.
   - Done when:
     - the link check passes;
