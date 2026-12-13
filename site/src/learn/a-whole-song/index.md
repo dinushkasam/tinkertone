@@ -14,7 +14,7 @@ The lesson takes them one at a time, and says what's still to do.
 
 ## Copy, then change
 
-A tip: write a few bars, then copy them. In Arrange, drag across the bars on every track and press Ctrl+D, then change the copy. A chorus from a copy of the verse can climb [higher](../verse-and-chorus/index.md#a-chorus-that-lifts), get [louder](../building-energy/index.md), or take new [chords](../progressions/index.md).
+A tip: write a few bars, then copy them. In Arrange, drag across the bars on every track and press Ctrl+D (⌘D on a Mac), then change the copy. A chorus from a copy of the verse can climb [higher](../verse-and-chorus/index.md#a-chorus-that-lifts), get [louder](../building-energy/index.md), or take new [chords](../progressions/index.md).
 
 ## Where to go from here
 
