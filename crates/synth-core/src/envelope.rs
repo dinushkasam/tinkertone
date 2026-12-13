@@ -213,12 +213,26 @@ impl BakedSustain {
     }
 }
 
+/// Where a held note stops or wraps (a sustain point, or a loop's end) on a jump in the
+/// curve: the last sample before it, its value, the stop's time, and the curve's value
+/// arriving there from the left. The sample at the stop holds the value after the jump,
+/// so reading toward it would ramp into a value a held note never reaches.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct LeadIn {
+    from: f32,
+    value: f32,
+    stop: f32,
+    arriving: f32,
+}
+
 /// An envelope sampled at [`ENVELOPE_RATE`], read with linear interpolation.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BakedEnvelope {
     values: Box<[f32]>,
     end: f32,
     sustain: Option<BakedSustain>,
+    /// Into a stop on a jump, which a held note reads instead of the samples.
+    lead_in: Option<LeadIn>,
     /// Seconds to where a held note settles, and to where the curve first comes within
     /// 3 dB of the level there: see [`BakedEnvelope::settle`] and [`BakedEnvelope::onset`].
     settle: f32,
@@ -239,6 +253,30 @@ impl BakedEnvelope {
                 value: points[i].y,
             },
             Sustain::Loop(a, b) => BakedSustain::Loop(points[a].x, points[b].x),
+        });
+        let lead_in = match sustain {
+            Some(BakedSustain::Point { time, .. }) => Some(time),
+            // A loop of no length holds at its point, reading what is there.
+            Some(BakedSustain::Loop(a, b)) if b > a => Some(b),
+            _ => None,
+        }
+        .and_then(|stop| {
+            let curve = &envelope.curve;
+            let arriving = curve.arriving(stop);
+            if stop <= 0.0 || arriving == curve.eval(stop) {
+                return None;
+            }
+            // The last sample strictly before the stop.
+            let mut i = ((stop * ENVELOPE_RATE).ceil() as usize).min(samples) - 1;
+            while i > 0 && i as f32 / ENVELOPE_RATE >= stop {
+                i -= 1;
+            }
+            Some(LeadIn {
+                from: i as f32 / ENVELOPE_RATE,
+                value: values[i],
+                stop,
+                arriving,
+            })
         });
         let index = |t: f32| ((t * ENVELOPE_RATE).round() as usize).min(samples - 1);
         // A held note's level: the sustain point's, the loop's mean, or the peak's.
@@ -269,6 +307,7 @@ impl BakedEnvelope {
             values,
             end,
             sustain,
+            lead_in,
             settle,
             onset,
         }
@@ -296,13 +335,17 @@ impl BakedEnvelope {
     }
 
     /// The lowest value a clock can read before a level release scales it: the lowest
-    /// sample, or a held sustain point's own value if that is lower.
+    /// sample, or a held sustain point's own value or the value arriving at a held
+    /// note's stop if that is lower.
     pub fn lowest(&self) -> f32 {
         let held = match self.sustain {
             Some(BakedSustain::Point { value, .. }) => value,
             _ => f32::INFINITY,
         };
-        self.values.iter().fold(held, |m, &v| m.min(v))
+        let arriving = self.lead_in.map_or(f32::INFINITY, |l| l.arriving);
+        self.values
+            .iter()
+            .fold(held.min(arriving), |m, &v| m.min(v))
     }
 
     /// The curve at `t` seconds (clamped to the envelope's span).
@@ -356,6 +399,10 @@ impl EnvelopeClock {
 
     pub fn value(&self, envelope: &BakedEnvelope) -> f32 {
         let t = self.t as f32;
+        let held = self.release == Release::Held;
+        // Into a stop on a jump: toward the value arriving there, not past the jump.
+        let lead_in =
+            (envelope.lead_in).filter(|l| held && t >= l.from && self.t < f64::from(l.stop));
         let curve = match (self.release, envelope.sustain) {
             // Stopped on the sustain point: exactly that point's value.
             (Release::Held, Some(BakedSustain::Point { time, value }))
@@ -363,7 +410,10 @@ impl EnvelopeClock {
             {
                 value
             }
-            _ => envelope.value_at(t),
+            _ => match lead_in {
+                Some(l) => l.value + (t - l.from) / (l.stop - l.from) * (l.arriving - l.value),
+                None => envelope.value_at(t),
+            },
         };
         match self.release {
             Release::Held | Release::Following => curve,
@@ -500,6 +550,78 @@ mod tests {
                 value: 0.5
             })
         );
+    }
+
+    /// The highest value `env` reads held for `seconds`, a 48 kHz sample at a time, and
+    /// the clock where it is then.
+    fn held_at_48k(env: &BakedEnvelope, seconds: f32) -> (f32, EnvelopeClock) {
+        let mut clock = EnvelopeClock::START;
+        let mut highest = f32::MIN;
+        for _ in 0..(seconds * 48_000.0) as usize {
+            highest = highest.max(clock.value(env));
+            clock.advance(env, 1.0 / 48_000.0);
+        }
+        (highest, clock)
+    }
+
+    #[test]
+    fn a_held_note_eases_into_a_sustain_point_on_a_jump_and_its_release_jumps() {
+        // A sustain point at 1 s, 0.4, with a release point at the same time, at 1: the
+        // bake's sample at 1 s is 1.
+        let env = BakedEnvelope::bake(&envelope(
+            &[(0.0, 0.0), (0.005, 0.4), (1.0, 0.4), (1.0, 1.0), (1.1, 0.0)],
+            Some(Sustain::Point(2)),
+        ));
+        let (highest, held) = held_at_48k(&env, 1.5);
+        assert_eq!(highest, 0.4, "never toward the 1 past the jump");
+        assert_eq!(held.value(&env), 0.4);
+        // Let go, a pitch or morph envelope jumps to 1 as drawn and falls from there.
+        let mut following = held;
+        following.release(&env, false);
+        assert_eq!(following.value(&env), 1.0);
+        following.advance(&env, 0.05);
+        assert!(close(following.value(&env), 0.5));
+        // A level releases from the 0.4 it reached, scaled by the curve as ever.
+        let mut level = held;
+        level.release(&env, true);
+        assert_eq!(level.value(&env), 0.4);
+    }
+
+    #[test]
+    fn a_held_note_eases_into_a_loops_end_on_a_jump_and_its_release_jumps() {
+        // A loop from 0.5 s to 1 s holding 0.2, up to 1 only at its end.
+        let points = [(0.0, 0.0), (0.5, 0.2), (1.0, 1.0), (1.2, 0.0)];
+        let curve = Curve::new(
+            points.iter().map(|&(x, y)| Point::new(x, y)).collect(),
+            vec![Interp::Linear, Interp::Hold, Interp::Linear],
+        )
+        .unwrap();
+        let env = BakedEnvelope::bake(&Envelope::new(curve, Some(Sustain::Loop(1, 2))).unwrap());
+        let (highest, mut held) = held_at_48k(&env, 3.2);
+        assert_eq!(
+            highest, 0.2,
+            "never toward the 1 past the jump, pass after pass"
+        );
+        held.release(&env, false);
+        assert_eq!(held.value(&env), 1.0);
+        assert_eq!(env.lowest(), 0.0);
+    }
+
+    #[test]
+    fn a_held_note_reads_a_stop_without_a_jump_as_the_bake_samples_it() {
+        // Stops off the millisecond grid, where the curve doesn't jump.
+        let points = [(0.0, 0.0), (0.012_3, 1.0), (0.456_7, 0.5), (0.8, 0.0)];
+        for sustain in [Sustain::Point(2), Sustain::Loop(1, 2)] {
+            let env = BakedEnvelope::bake(&envelope(&points, Some(sustain)));
+            let mut clock = EnvelopeClock::START;
+            for _ in 0..48_000 {
+                let t = clock.time();
+                if t < 0.456_7 {
+                    assert_eq!(clock.value(&env), env.value_at(t), "{sustain:?} at {t}");
+                }
+                clock.advance(&env, 1.0 / 48_000.0);
+            }
+        }
     }
 
     #[test]

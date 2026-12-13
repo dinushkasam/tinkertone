@@ -185,6 +185,26 @@ impl Curve {
         eval_segment(pts[i], pts[i + 1], self.segs[i], x)
     }
 
+    /// The value arriving at `x` from the left: where the curve jumps at `x` (equal-x
+    /// points, or a hold segment's step), the value before the jump; elsewhere the curve's
+    /// own value there.
+    pub fn arriving(&self, x: f32) -> f32 {
+        let pts = &self.points;
+        // Number of points left of x: the segment ending at the first of the rest
+        // arrives at x.
+        let k = pts.partition_point(|p| p.x < x);
+        if k == 0 || k == pts.len() {
+            return self.eval(x);
+        }
+        let (p0, p1) = (pts[k - 1], pts[k]);
+        match self.segs[k - 1] {
+            Interp::Hold => p0.y,
+            // Exactly its end point's value, as `eval` gives a point.
+            _ if p1.x == x => p1.y,
+            interp => eval_segment(p0, p1, interp, x),
+        }
+    }
+
     /// `n` evenly spaced values over one period of the curve: x from the first point's x
     /// (inclusive) to the last point's x (exclusive). For a wave that is phases k/n.
     pub fn sample(&self, n: usize) -> Vec<f32> {
