@@ -1696,7 +1696,9 @@ fn meter_node(ui: &Ui, rect: Rect, id: Id, name: &str, db: f32) {
 
 /// `value` with `decimals` decimals, the typographic minus below 0 and, if `plus`, a plus
 /// above it; never "−0".
-pub fn signed(value: f32, decimals: usize, plus: bool) -> String {
+pub fn signed(value: impl Into<f64>, decimals: usize, plus: bool) -> String {
+    // An f32 widens exactly, so it shows as it did.
+    let value: f64 = value.into();
     let text = format!("{:.decimals$}", value.abs());
     let zero = text.chars().all(|c| matches!(c, '0' | '.'));
     if zero {
@@ -1718,7 +1720,7 @@ pub fn db_text(db: f32) -> String {
 /// A loudness, with a decimal: "−14.2 LUFS", or "−∞ LUFS" for silence.
 pub fn lufs_text(lufs: f64) -> String {
     if lufs.is_finite() {
-        format!("{} LUFS", signed(lufs as f32, 1, false))
+        format!("{} LUFS", signed(lufs, 1, false))
     } else {
         "−∞ LUFS".to_owned()
     }
@@ -1820,5 +1822,15 @@ mod tests {
         assert_eq!(db_text(3.5), "+3.5 dB");
         assert_eq!(send_text(SEND_OFF_DB), "−∞ dB");
         assert_eq!(send_text(-9.2), "−9 dB");
+    }
+
+    #[test]
+    fn loudness_shows_a_decimal_rounded_from_the_measure_itself() {
+        assert_eq!(lufs_text(-13.8), "−13.8 LUFS");
+        assert_eq!(lufs_text(-0.04), "0.0 LUFS");
+        assert_eq!(lufs_text(f64::NEG_INFINITY), "−∞ LUFS");
+        // Just under a tenth's midpoint, which as an f32 would round up to −13.9.
+        assert_eq!(lufs_text(-13.849_999_9), "−13.8 LUFS");
+        assert_eq!(lufs_text(-13.85), "−13.8 LUFS");
     }
 }
