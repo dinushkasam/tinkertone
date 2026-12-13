@@ -675,7 +675,7 @@ Exit: a lesson can point at every Sound and Mixer control tier 3 uses and check 
 - [ ] **T15.2 Listen through a mix** (needs T15.1) — [#2](https://github.com/dinushkasam/tinkertone/issues/2)
   - The preview slot gets a strip of its own (gain, pan, EQ, compressor, sends) and plays through the example's returns and master.
   - Done when: an example with EQ, a compressor, sends, its returns and its master all set away from their defaults plays as its export renders it, within float error, and `process` still allocates nothing.
-- [ ] **T15.3 Loudness** (needs M14) — [#3](https://github.com/dinushkasam/tinkertone/issues/3)
+- [x] **T15.3 Loudness** (needs M14) — [#3](https://github.com/dinushkasam/tinkertone/issues/3)
   - ITU-R BS.1770 loudness in `synth_core`, integrated and short-term; the Master strip's Loudness readout; exports say their loudness; `Seen` holds the last full play's loudness and the Limiter's largest reduction during it, and the last export's loudness (v0.3-design §3).
   - Done when:
     - EBU Tech 3341's test signals read within 0.1 LU;

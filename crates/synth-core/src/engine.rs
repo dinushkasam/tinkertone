@@ -15,6 +15,7 @@ use crate::effects::{
     Limiter, LimiterCoefficients, LimiterParams, Reverb, ReverbCoefficients,
 };
 use crate::instrument::{BakedInstrument, ZoneChoice};
+use crate::loudness::{Meter, Metered};
 use crate::mix::{CompressorSettings, Returns};
 use crate::song::{CompiledSong, DEFAULT_BPM, Event, Note, moved_place};
 use crate::tempo::TempoMap;
@@ -50,6 +51,9 @@ pub const RETIRED_CAPACITY: usize = 2 * COMMAND_CAPACITY;
 pub const MIDI_CAPACITY: usize = 256;
 /// Capacity of the queue of notes played while recording; the UI empties it every frame.
 pub const PLAYED_CAPACITY: usize = 1024;
+/// Capacity of the loudness queue: 100 ms steps for nearly 7 minutes, far more than the
+/// UI, emptying it every frame, lets build up.
+pub const LOUDNESS_CAPACITY: usize = 4096;
 /// The metronome's click: a sine dying away, higher on a bar's first beat.
 const CLICK_SECONDS: f32 = 0.03;
 const CLICK_DECAY_SECONDS: f32 = 0.006;
@@ -158,6 +162,9 @@ pub enum Command {
     /// first, its notes released; `None` just stops it. The phrase it replaces comes back
     /// as [`Retired`].
     Preview(Option<Arc<[Event]>>),
+    /// Another song: the loudness queue gets [`Metered::Reset`], after everything the
+    /// engine sent of the old one.
+    ResetLoudness,
 }
 
 /// A track's mixer strip (MVP design §4.3): the coefficients of its EQ and compressor,
@@ -537,6 +544,16 @@ pub struct Engine {
     phrase: Option<Arc<[Event]>>,
     phrase_cursor: usize,
     phrase_at: u64,
+    /// The output's loudness while the song plays, and where it goes; none until
+    /// [`Engine::loudness_queue`] gives it a queue.
+    meter: Meter,
+    metered: Option<Producer<Metered>>,
+    /// The limiter's deepest gain reduction in the meter's step under way, dB.
+    step_limiter: f32,
+    /// Something didn't fit in the queue since the play under way began.
+    meter_lost: bool,
+    /// A [`Metered::Reset`] is due, which didn't fit in the queue yet.
+    reset_owed: bool,
     /// Scratch for one block: a group of voices' stereo bus, then the mix.
     bus_l: [f32; BLOCK_LEN],
     bus_r: [f32; BLOCK_LEN],
@@ -600,6 +617,11 @@ impl Engine {
             phrase: None,
             phrase_cursor: 0,
             phrase_at: 0,
+            meter: Meter::new(sample_rate),
+            metered: None,
+            step_limiter: 0.0,
+            meter_lost: false,
+            reset_owed: false,
             bus_l: [0.0; BLOCK_LEN],
             bus_r: [0.0; BLOCK_LEN],
             left: [0.0; BLOCK_LEN],
@@ -666,6 +688,14 @@ impl Engine {
         rx
     }
 
+    /// A queue of the output's loudness while the song plays ([`Metered`]), for the UI to
+    /// gate. Call it before the engine renders: it replaces any queue given before.
+    pub fn loudness_queue(&mut self) -> Consumer<Metered> {
+        let (tx, rx) = RingBuffer::new(LOUDNESS_CAPACITY);
+        self.metered = Some(tx);
+        rx
+    }
+
     /// Applies queued commands, then renders interleaved stereo frames into `out` (a
     /// trailing half frame is left alone).
     ///
@@ -714,6 +744,14 @@ impl Engine {
                 } else {
                     [l, r]
                 };
+            }
+            if self.playing && self.metered.is_some() {
+                for &frame in &frames[done..done + len] {
+                    if let Some(energy) = self.meter.push(frame) {
+                        let limiter_db = std::mem::take(&mut self.step_limiter);
+                        self.send_metered(Metered::Step { energy, limiter_db });
+                    }
+                }
             }
             if self.playing {
                 self.advance(len as u64);
@@ -885,6 +923,58 @@ impl Engine {
         self.master_reduction = self.master_reduction.max(compressor);
         let limiter = master.limiter.gain_reduction_db();
         self.limiter_reduction = self.limiter_reduction.max(limiter);
+        self.step_limiter = self.step_limiter.max(limiter);
+    }
+
+    /// The song starts playing from the playhead: the meter starts afresh, on a full play
+    /// if it is at the song's start, or the loop's.
+    fn meter_from_playhead(&mut self) {
+        self.meter.restart();
+        self.step_limiter = 0.0;
+        let start = self.loop_range.map_or(0, |(start, _)| start);
+        let full = self.playhead == start;
+        self.send_metered(if full {
+            Metered::Start
+        } else {
+            Metered::Broken
+        });
+    }
+
+    /// The play under way reaches its end: it takes the limiter's reduction in the step
+    /// under way, which no step will carry, and the next play starts without it.
+    fn end_play(&mut self) {
+        let limiter_db = std::mem::take(&mut self.step_limiter);
+        self.send_metered(Metered::End { limiter_db });
+    }
+
+    /// Sends the [`Metered::Reset`] due, if one is and the queue has room; returns whether
+    /// none is still due.
+    fn send_reset(&mut self) -> bool {
+        if let (true, Some(queue)) = (self.reset_owed, &mut self.metered) {
+            if queue.push(Metered::Reset).is_err() {
+                return false;
+            }
+            (self.reset_owed, self.meter_lost) = (false, false);
+        }
+        true
+    }
+
+    /// Sends `metered` to the UI, if it reads the loudness. Once something doesn't fit,
+    /// the play under way ends broken.
+    fn send_metered(&mut self, metered: Metered) {
+        // Nothing goes ahead of a reset due: until it fits, what comes is dropped.
+        if !self.send_reset() {
+            return;
+        }
+        let Some(queue) = &mut self.metered else {
+            return;
+        };
+        let metered = match metered {
+            Metered::End { .. } if self.meter_lost => Metered::Broken,
+            metered => metered,
+        };
+        self.meter_lost &= matches!(metered, Metered::Step { .. });
+        self.meter_lost |= queue.push(metered).is_err();
     }
 
     fn apply_commands(&mut self) {
@@ -919,7 +1009,12 @@ impl Engine {
                     self.set_song(song);
                 }
                 Command::SetLoop(range) => {
-                    self.loop_range = range.filter(|(start, end)| start < end);
+                    let range = range.filter(|(start, end)| start < end);
+                    // Another loop: the pass under way isn't one of it.
+                    if self.playing && range != self.loop_range {
+                        self.send_metered(Metered::Broken);
+                    }
+                    self.loop_range = range;
                 }
                 Command::SetStrip { track, strip } => {
                     if let Some(channel) = self.channels.get_mut(track) {
@@ -938,17 +1033,28 @@ impl Engine {
                     if self.loop_range.is_none() && self.past_song_end() {
                         self.playhead = 0;
                     }
+                    if !self.playing {
+                        self.meter_from_playhead();
+                    }
                     self.playing = true;
                     self.seek_cursors();
                 }
                 Command::Stop => {
+                    if self.playing {
+                        self.send_metered(Metered::Broken);
+                    }
                     self.playing = false;
                     self.release_song_notes();
                     self.end_takes(self.playhead);
                     self.recording = false;
                     self.count_in = None;
                 }
-                Command::Seek(at) => self.seek(at),
+                Command::Seek(at) => {
+                    self.seek(at);
+                    if self.playing {
+                        self.meter_from_playhead();
+                    }
+                }
                 Command::NoteOn { slot, key, vel } => self.audition_on(slot, key, vel, false),
                 Command::NoteOff { key } => self.audition_off(key, false),
                 Command::MidiTarget(track) => self.midi_target = track.min(MAX_TRACKS - 1),
@@ -974,6 +1080,10 @@ impl Engine {
                     }
                 }
                 Command::Preview(phrase) => self.preview(phrase),
+                Command::ResetLoudness => {
+                    self.reset_owed = true;
+                    self.send_reset();
+                }
             }
         }
     }
@@ -1255,6 +1365,11 @@ impl Engine {
             self.release_song_notes();
             self.playhead = start;
             self.seek_cursors();
+            // The pass under way ends and the next begins; the meter's step under way
+            // goes with neither.
+            self.end_play();
+            self.meter.cut();
+            self.send_metered(Metered::Start);
         }
     }
 
@@ -1264,12 +1379,16 @@ impl Engine {
         if self.loop_range.is_none() && self.past_song_end() && !self.recording {
             self.playing = false;
             self.release_song_notes();
+            self.end_play();
         }
     }
 
     /// Plays the song from the playhead, recording.
     fn start_recording(&mut self) {
         self.recording = true;
+        if !self.playing {
+            self.meter_from_playhead();
+        }
         self.playing = true;
         self.seek_cursors();
     }
@@ -3333,6 +3452,132 @@ mod tests {
         for x in [10.0, 1e6, f32::MAX, f32::INFINITY] {
             assert_eq!(soft_clip(x), 1.0);
             assert_eq!(soft_clip(-x), -1.0);
+        }
+    }
+
+    /// Played from its start to its end, the song's 100 ms steps read as loud as its
+    /// output, and carry the limiter's reduction; they come between a start and an end.
+    #[test]
+    fn a_full_play_is_metered_off_the_output_it_plays() {
+        use crate::loudness::{self, Metered};
+        let rate = 48_000.0;
+        let (mut engine, mut tx, _rx) = Engine::with_queues(rate, Arc::default());
+        let mut metered = engine.loudness_queue();
+        tx.push(Command::SetInstrument {
+            slot: 0,
+            inst: saw(),
+        })
+        .unwrap();
+        // +24 dB: the limiter works.
+        let params = MasterParams::new(16.0, rate);
+        tx.push(Command::SetMaster { params }).unwrap();
+        // A bar at 125 BPM, 19.2 steps: its end comes 20 ms into a step, the note sounding.
+        let mut project = Project::default();
+        assert!(project.set_tempo(0, 125.0));
+        assert!(project.set_length(BAR));
+        let track = project.track_mut(0).unwrap();
+        track.add_note(Note::new(0, BAR / 2, 48)).unwrap();
+        track.add_note(Note::new(BAR / 2, BAR / 2, 55)).unwrap();
+        let song = Arc::new(project.compile(rate));
+        let end = song.end() as usize;
+        assert_eq!(end % 4_800, 960);
+        tx.push(Command::SetSong(song)).unwrap();
+        tx.push(Command::Play).unwrap();
+        let mut out = vec![0.0; 2 * end];
+        engine.process(&mut out);
+        engine.process(&mut [0.0; 64]);
+        assert!(!engine.shared.is_playing());
+
+        let events: Vec<Metered> = std::iter::from_fn(|| metered.pop().ok()).collect();
+        assert_eq!(events.first(), Some(&Metered::Start));
+        // The reduction in the last 20 ms, which no step carries, comes with the end.
+        let Some(&Metered::End { limiter_db: last }) = events.last() else {
+            panic!("ends with {:?}", events.last());
+        };
+        assert!(last > 3.0, "{last} dB");
+        let (mut energies, mut limiter) = (Vec::new(), 0.0_f32);
+        for event in &events[1..events.len() - 1] {
+            let Metered::Step { energy, limiter_db } = *event else {
+                panic!("{event:?} within the play");
+            };
+            energies.push(energy);
+            limiter = limiter.max(limiter_db);
+        }
+        assert_eq!(energies.len(), end / 4_800);
+        let frames = out.as_chunks::<2>().0;
+        let (read, heard) = (loudness::integrated(&energies), loudness::of(frames, rate));
+        assert!((read - heard).abs() < 0.01, "{read} against {heard}");
+        assert!(limiter > 3.0, "{limiter} dB");
+    }
+
+    /// The loudness reset comes after what the engine sent of the play it stopped.
+    #[test]
+    fn the_loudness_reset_follows_the_old_songs_play() {
+        use crate::loudness::Metered;
+        let (mut engine, mut tx, _rx) = Engine::with_queues(48_000.0, Arc::default());
+        let mut metered = engine.loudness_queue();
+        let mut project = Project::default();
+        let track = project.track_mut(0).unwrap();
+        track.add_note(Note::new(0, BAR, 48)).unwrap();
+        tx.push(Command::SetSong(Arc::new(project.compile(48_000.0))))
+            .unwrap();
+        tx.push(Command::Play).unwrap();
+        engine.process(&mut [0.0; 2 * 9_600]);
+        tx.push(Command::Stop).unwrap();
+        tx.push(Command::ResetLoudness).unwrap();
+        engine.process(&mut [0.0; 64]);
+        let events: Vec<Metered> = std::iter::from_fn(|| metered.pop().ok()).collect();
+        assert_eq!(events.first(), Some(&Metered::Start));
+        assert_eq!(
+            events[events.len() - 2..],
+            [Metered::Broken, Metered::Reset]
+        );
+    }
+
+    /// Each pass of a loop that ends partway through a step ends with the limiter's
+    /// reduction in that part, and the next pass's first step starts without it.
+    #[test]
+    fn a_loop_pass_ends_with_its_own_limiter_reduction() {
+        use crate::loudness::Metered;
+        let rate = 48_000.0;
+        let (mut engine, mut tx, _rx) = Engine::with_queues(rate, Arc::default());
+        let mut metered = engine.loudness_queue();
+        tx.push(Command::SetInstrument {
+            slot: 0,
+            inst: saw(),
+        })
+        .unwrap();
+        tx.push(Command::SetMaster {
+            params: MasterParams::new(16.0, rate),
+        })
+        .unwrap();
+        // A loop of 300 ticks, 7500 samples: a step, then 56 ms, in which alone a note
+        // plays, from tick 200 (sample 5000).
+        let mut project = Project::default();
+        let track = project.track_mut(0).unwrap();
+        track.add_note(Note::new(200, 100, 48)).unwrap();
+        assert!(project.set_loop_range(Some((0, 300))));
+        tx.push(Command::SetSong(Arc::new(project.compile(rate))))
+            .unwrap();
+        tx.push(Command::SetLoop(project.loop_samples(rate)))
+            .unwrap();
+        tx.push(Command::Play).unwrap();
+        engine.process(&mut vec![0.0; 2 * 3 * 7_500 + 64]);
+
+        let events: Vec<Metered> = std::iter::from_fn(|| metered.pop().ok()).collect();
+        let ends: Vec<(usize, f32)> = (events.iter().enumerate())
+            .filter_map(|(i, e)| match *e {
+                Metered::End { limiter_db } => Some((i, limiter_db)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(ends.len(), 3, "{events:?}");
+        for (i, end) in ends {
+            assert!(end > 3.0, "{end} dB at the loop's end");
+            assert_eq!(events[i + 1], Metered::Start);
+            if let Some(&Metered::Step { limiter_db, .. }) = events.get(i + 2) {
+                assert!(limiter_db < end, "{limiter_db} dB after {end} dB");
+            }
         }
     }
 
