@@ -10661,7 +10661,7 @@ mod tests {
         begun(&mut h, 6, "The Tone filter is off. Switch it on.");
         h.get_by_role_and_label(Role::Switch, "Tone filter").click();
         h.run();
-        h.get_by_label("The Cutoff is at 2 kHz. Turn it down under 1 kHz.");
+        h.get_by_label("The Cutoff is at 2.0 kHz. Turn it down under 1.0 kHz.");
         h.get_by_label("Tone filter type").click();
         h.run();
         h.get_by_label("High-pass").click();
@@ -10727,7 +10727,7 @@ mod tests {
         h.get_by_role_and_label(Role::Button, "Lead compressor")
             .click();
         h.run();
-        h.get_by_label("The Lead's Threshold is at −18 dB. Turn it down under −30 dB.");
+        h.get_by_label("The Lead's Threshold is at −18.0 dB. Turn it down under −30.0 dB.");
         h.get_by_role_and_label(Role::Button, "Lead compressor settings")
             .click_accesskit();
         h.run();
@@ -10767,7 +10767,7 @@ mod tests {
         begun(
             &mut h,
             13,
-            "The Master gain is at 0 dB. Turn it down under −3 dB.",
+            "The Master gain is at 0.0 dB. Turn it down under −3.0 dB.",
         );
         h.get_by_role_and_label(Role::Button, "Master EQ").click();
         h.run();
@@ -10779,7 +10779,7 @@ mod tests {
         begun(
             &mut h,
             14,
-            "The Limiter's Ceiling is at −1 dB. Turn it down under −3 dB.",
+            "The Limiter's Ceiling is at −1.0 dB. Turn it down under −3.0 dB.",
         );
         let ceiling = h
             .get_by_role_and_label(Role::Slider, "Limiter ceiling")
@@ -10799,7 +10799,7 @@ mod tests {
         begun(
             &mut h,
             15,
-            "The Bass gain is at 0 dB. Turn it down under −3 dB.",
+            "The Bass gain is at 0.0 dB. Turn it down under −3.0 dB.",
         );
         for shut in ["Bass pan", "Drums pan"] {
             let node = h.get_by_role_and_label(Role::Slider, shut);
@@ -11128,13 +11128,15 @@ mod tests {
         let names: Vec<&str> = h.state().tours.lessons.iter().map(|l| l.name).collect();
         assert_eq!(
             names.len(),
-            22,
-            "First music's ten, then Songwriting's twelve"
+            28,
+            "First music's ten, Songwriting's twelve, then Making sounds' first six"
         );
+        assert_eq!(names.last(), Some(&LAST_LESSON));
         for name in names {
             h.get_by_role_and_label(Role::Button, name);
         }
         h.get_by_label("Songwriting");
+        h.get_by_label("Making sounds");
         assert_eq!(h.state().tours.lesson_done(0), 1, "how far it got");
     }
 
@@ -11143,6 +11145,12 @@ mod tests {
 
     /// Tier 2's lessons, each driven to its end (beta design §6.8).
     mod songwriting;
+
+    /// Tier 3's Making sounds lessons, each driven to its end (v0.3 design §4).
+    mod making_sounds;
+
+    /// The last lesson the Learn tab, the start screen and Help list.
+    const LAST_LESSON: &str = "Brightness: the tone filter";
 
     /// The stores' screenshots, rendered into `docs/screenshots/` by hand.
     mod screenshots;
@@ -11342,7 +11350,7 @@ mod tests {
     }
 
     /// The controls with no tooltip of their own, by role and name, each with its reason.
-    const NO_TOOLTIP: [(&str, &str); 11] = [
+    const NO_TOOLTIP: [(&str, &str); 12] = [
         // egui lets you select a label's text, so a label takes clicks.
         ("Label \"\"", "text, not a control"),
         (
@@ -11382,6 +11390,10 @@ mod tests {
         ),
         (
             "Button \"Songwriting\"",
+            "Help's submenu of lessons: as Layout",
+        ),
+        (
+            "Button \"Making sounds\"",
             "Help's submenu of lessons: as Layout",
         ),
     ];
@@ -11879,7 +11891,7 @@ mod tests {
         assert_eq!(at(&h), before, "only the tours and lessons moved");
         assert!(start_rect(&h, TOURS[0].name).top() < first.top() - 400.0);
         // The last lesson sits whole at the list's end, over the sheet's bottom.
-        let last = start_rect(&h, "A whole song");
+        let last = start_rect(&h, LAST_LESSON);
         assert!(
             last.top() >= start_rect(&h, "Canon in D").top() && last.bottom() <= sheet_bottom(&h),
             "{last:?}"
@@ -11894,20 +11906,19 @@ mod tests {
         let last = lessons::lessons().len() - 1;
         let mut h = sized(offline_app(None), DEFAULT_WINDOW);
         scroll_courses(&mut h);
-        h.get_by_role_and_label(Role::Button, "A whole song")
-            .click();
+        h.get_by_role_and_label(Role::Button, LAST_LESSON).click();
         h.run();
         assert_eq!(lesson_at(&h), Some((last, 0)));
 
         // Tab walks into the list, which scrolls each row it reaches into sight.
         let mut h = sized(offline_app(None), DEFAULT_WINDOW);
-        let hidden = start_rect(&h, "A whole song");
+        let hidden = start_rect(&h, LAST_LESSON);
         assert!(
             hidden.top() > sheet_bottom(&h),
             "{hidden:?} starts out of sight"
         );
         for _ in 0..80 {
-            if h.get_by_role_and_label(Role::Button, "A whole song")
+            if h.get_by_role_and_label(Role::Button, LAST_LESSON)
                 .is_focused()
             {
                 break;
@@ -11915,7 +11926,7 @@ mod tests {
             h.key_press(Key::Tab);
             h.run_steps(30);
         }
-        let row = h.get_by_role_and_label(Role::Button, "A whole song");
+        let row = h.get_by_role_and_label(Role::Button, LAST_LESSON);
         assert!(row.is_focused(), "Tab reaches the last lesson");
         let shown = row.rect();
         assert!(
@@ -11930,7 +11941,7 @@ mod tests {
         use egui_kittest::kittest::NodeT;
         h.state_mut().start.open();
         h.run();
-        for name in [TOURS[0].name, "Beat and tempo", "A whole song"] {
+        for name in [TOURS[0].name, "Beat and tempo", LAST_LESSON] {
             let row = h.get_by_role_and_label(Role::Button, name);
             assert!(row.accesskit_node().is_disabled(), "{name}");
         }
@@ -11986,14 +11997,11 @@ mod tests {
         for discard in h.get_all_by_label("Discard") {
             assert!(in_sight(discard.rect()), "the copies show first");
         }
-        assert!(!in_sight(start_rect(&h, "A whole song")));
+        assert!(!in_sight(start_rect(&h, LAST_LESSON)));
         let body = start_rect(&h, "Create").center();
         wheel_at(&mut h, body, 4000.0);
         assert_eq!(at_rest(&h, "Close"), close);
-        assert!(
-            in_sight(start_rect(&h, "A whole song")),
-            "the end is reached"
-        );
+        assert!(in_sight(start_rect(&h, LAST_LESSON)), "the end is reached");
         // Every section is reached on the way back up.
         let mut seen: Vec<&str> = Vec::new();
         let sections = [

@@ -7,11 +7,13 @@
 //! - *recap:* what the lesson covered, with a link to its Learn page once it has one.
 //!
 //! The Learn tab lists the lessons by chapter, each with how far you got in it. The
-//! lessons themselves are in a module per chapter: [`first_music`] (tier 1, §6.8) and
-//! [`songwriting`] (tier 2); [`checks`] has helpers for checks that read sounds and mixes.
+//! lessons themselves are in a module per chapter: [`first_music`] (tier 1, §6.8),
+//! [`songwriting`] (tier 2) and [`making_sounds`] (tier 3, v0.3 design §4); [`checks`]
+//! has helpers for checks that read sounds and mixes.
 
 pub mod checks;
 mod first_music;
+mod making_sounds;
 mod songwriting;
 
 use std::borrow::Cow;
@@ -143,13 +145,15 @@ pub struct Answer {
     pub why: &'static str,
 }
 
-/// The lessons the Learn tab lists, in order, each linking its Learn page.
+/// The lessons the Learn tab lists, in order, each First music and Songwriting lesson
+/// linking its Learn page. Making sounds' link none until their pages are written (T16.3).
 pub fn lessons() -> Vec<Lesson> {
     let mut lessons = first_music::lessons();
     lessons.extend(songwriting::lessons());
     for lesson in &mut lessons {
         lesson.page = Some(address(lesson.slug));
     }
+    lessons.extend(making_sounds::lessons());
     lessons
 }
 
@@ -569,7 +573,7 @@ pub mod tests {
                     mixer,
                     |now, _| {
                         let lead = checks::compressor(checks::track(now, "Lead")?)?;
-                        checks::under("Lead's Threshold", lead.threshold_db, -30.0, 0.1, DB)
+                        checks::under("Lead's Threshold", lead.threshold_db, -30.0, 0.05, DB)
                     },
                 ),
                 step(
@@ -592,7 +596,7 @@ pub mod tests {
                     mixer,
                     |now, _| {
                         let gain = now.project.master_gain_db();
-                        checks::under("Master gain", gain, -3.0, 0.1, DB)
+                        checks::under("Master gain", gain, -3.0, 0.05, DB)
                     },
                 ),
                 step(
@@ -602,7 +606,7 @@ pub mod tests {
                     mixer,
                     |now, _| {
                         let ceiling = now.project.master_bus().limiter.ceiling_db;
-                        checks::under("Limiter's Ceiling", ceiling, -3.0, 0.1, DB)
+                        checks::under("Limiter's Ceiling", ceiling, -3.0, 0.05, DB)
                     },
                 ),
                 step(
@@ -613,7 +617,7 @@ pub mod tests {
                     |now, _| {
                         for name in ["Bass", "Drums"] {
                             let gain = checks::track(now, name)?.gain_db;
-                            checks::under(&format!("{name} gain"), gain, -3.0, 0.1, DB)?;
+                            checks::under(&format!("{name} gain"), gain, -3.0, 0.05, DB)?;
                         }
                         Ok(())
                     },
@@ -711,7 +715,7 @@ pub mod tests {
     }
 
     #[test]
-    fn every_lesson_has_its_learn_page_under_its_own_slug_and_links_it() {
+    fn every_lesson_links_its_learn_page_once_written_and_tiers_1_and_2s_all_are() {
         let lessons = lessons();
         let mut slugs: Vec<&str> = lessons.iter().map(|l| l.slug).collect();
         slugs.sort_unstable();
@@ -720,6 +724,11 @@ pub mod tests {
         for lesson in &lessons {
             let slug = lesson.slug;
             let page = learn_pages().join(slug).join("index.md");
+            // A page not written yet (Making sounds', until T16.3 writes them) isn't linked.
+            if !page.exists() && lesson.chapter == making_sounds::CHAPTER {
+                assert_eq!(lesson.page, None, "{}: no page to link yet", lesson.name);
+                continue;
+            }
             let text = std::fs::read_to_string(&page)
                 .unwrap_or_else(|e| panic!("{}: no page at {}: {e}", lesson.name, page.display()));
             assert!(
