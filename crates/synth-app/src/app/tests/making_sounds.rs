@@ -751,6 +751,114 @@ fn making_sounds_lessons_arrange_sound_design_and_put_the_dock_back() {
 }
 
 #[test]
+fn quitting_mid_lesson_keeps_the_dock_it_would_put_back() {
+    let mut app = offline_app(None);
+    let _engine = last_engine();
+    app.dock = Layout::Mix.dock();
+    let mut h = lesson_in(app, Assist::Standard, "A sound for your song");
+    next(&mut h, 0);
+    let restarted = |h: &mut Harness<'_, App>| {
+        let mut storage = Memory::default();
+        eframe::App::save(h.state_mut(), &mut storage);
+        panes(&App::new(no_output, NO_PORTS, Some(&storage), None))
+    };
+    // In Sound design, as the lesson arranged it: Mix, the dock from before it.
+    assert_eq!(panes(h.state()), panes_of(Layout::SoundDesign));
+    assert_eq!(restarted(&mut h), panes_of(Layout::Mix));
+    // Rearranged by closing the Mixer: yours.
+    view_menu(&mut h, Role::CheckBox, "Mixer");
+    let rearranged = panes(h.state());
+    assert_ne!(rearranged, panes_of(Layout::SoundDesign));
+    assert_eq!(restarted(&mut h), rearranged);
+}
+
+#[test]
+fn sounds_name_cut_off_in_a_narrow_window_still_works_in_keep_your_sound() {
+    use egui_kittest::kittest::NodeT;
+    let (mut h, _engine) = lesson(Assist::Standard, "Keep your sound");
+    next(&mut h, 0);
+    // 444 points wide, the name and Category fit Sound's width, but their inset puts
+    // Category's right edge past it, where Sound can't scroll.
+    h.set_size(vec2(444.0, DEFAULT_WINDOW.y));
+    h.run();
+    let sound = (h.state().dock.iter_leaves())
+        .find(|(_, leaf)| leaf.tabs.contains(&Tab::Sound))
+        .unwrap()
+        .1
+        .viewport;
+    let name = h.get_by_label("Instrument name").rect();
+    let category = h.get_by_role_and_label(Role::ComboBox, "Category").rect();
+    assert!(
+        category.right() > sound.right() && category.right() - name.left() < sound.width(),
+        "{name:?} and {category:?} fit {sound:?} but are cut off"
+    );
+    // What shows of them is spotlit and works.
+    let hole = Tours::shown(&h.ctx).1.expect("a spotlight");
+    assert!(hole.contains(category.left_center()), "{hole:?}");
+    for (role, label) in [
+        (Role::TextInput, "Instrument name"),
+        (Role::ComboBox, "Category"),
+    ] {
+        let node = h.get_by_role_and_label(role, label);
+        assert!(!node.accesskit_node().is_disabled(), "{label} works");
+    }
+    // Sound's buttons cover the name this narrow, so Tab reaches it.
+    let focused = |h: &Harness<'_, App>| h.get_by_label("Instrument name").is_focused();
+    for _ in 0..40 {
+        if focused(&h) {
+            break;
+        }
+        h.key_press(Key::Tab);
+        h.run();
+    }
+    assert!(focused(&h), "Tab reaches the name");
+    h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    h.run();
+    h.get_by_label("Instrument name").type_text("Glow pad");
+    h.key_press(Key::Enter);
+    h.run();
+    done(&mut h, 1);
+}
+
+#[test]
+fn a_sound_card_taller_than_sound_shows_from_its_top_as_its_step_begins() {
+    let (mut h, _engine) = lesson(Assist::Standard, "Bells and metal");
+    next(&mut h, 0);
+    h.get_by_role_and_label(Role::Switch, "Partials").click();
+    h.run();
+    done(&mut h, 1);
+    // 3, done in the fields under the plot, scrolled down to past the card's switch.
+    let ratio = |text| type_into(Role::SpinButton, "Partial ratio", text);
+    ratio("2.76")(&mut h);
+    plot_in_sight(&mut h);
+    let at = on_partials(&h, 5.4, 0.3);
+    double_click_at(&mut h, at);
+    ratio("5.4")(&mut h);
+    let sound = (h.state().dock.iter_leaves())
+        .find(|(_, leaf)| leaf.tabs.contains(&Tab::Sound))
+        .unwrap()
+        .1
+        .viewport;
+    let switch = |h: &Harness<'_, App>| h.get_by_role_and_label(Role::Switch, "Partials").rect();
+    assert!(
+        switch(&h).top() < sound.top(),
+        "{:?} scrolled past",
+        switch(&h)
+    );
+    // 4, on the same card, begins with it scrolled back to its top, its switch in sight;
+    // the Decay field under it is scrolled to, and stays.
+    done(&mut h, 2);
+    assert!(sound.contains_rect(switch(&h)), "{:?} in sight", switch(&h));
+    let decay = h.get_by_role_and_label(Role::SpinButton, "Partial decay");
+    decay.scroll_to_me();
+    h.run();
+    let decay = h
+        .get_by_role_and_label(Role::SpinButton, "Partial decay")
+        .rect();
+    assert!(sound.contains_rect(decay), "{decay:?} stays");
+}
+
+#[test]
 fn sound_dragged_beside_the_other_pane_during_a_lesson_stays_there_after_it() {
     // In lesson 34's checklist, Sound's tab dragged from its pane above the others to
     // their left edge: the same two panes, side by side now.

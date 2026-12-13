@@ -2587,6 +2587,7 @@ impl App {
             self.roll.zoom = before.zoom;
             self.roll.note_len = before.note_len;
             self.transport.snap = before.snap;
+            // `save` keeps the same dock while the lesson runs.
             if let Some((dock, arranged)) = before.dock
                 && dock::arrangement(&self.dock) == arranged
             {
@@ -2909,10 +2910,18 @@ impl eframe::App for App {
 
     /// Keeps the settings, the dock's layout, the recent songs, the export format chosen
     /// last, the Library's favourites and the tours' and lessons' progress; eframe keeps
-    /// egui's memory (panel sizes, theme and zoom).
+    /// egui's memory (panel sizes, theme and zoom). The lesson under way doesn't survive a
+    /// restart, so the dock kept is the one it would put back (`App::lesson_ended`).
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         eframe::set_value(storage, settings::STORAGE_KEY, &self.settings);
-        eframe::set_value(storage, dock::STORAGE_KEY, &self.dock);
+        let dock = match &self.before_lesson {
+            Some(BeforeLesson {
+                dock: Some((dock, arranged)),
+                ..
+            }) if dock::arrangement(&self.dock) == *arranged => dock,
+            _ => &self.dock,
+        };
+        eframe::set_value(storage, dock::STORAGE_KEY, dock);
         eframe::set_value(storage, file_menu::STORAGE_KEY, &self.files.recent());
         eframe::set_value(storage, file_menu::FORMAT_KEY, &self.files.format());
         eframe::set_value(storage, library::STORAGE_KEY, self.library.favourites());
@@ -9760,6 +9769,39 @@ mod tests {
         assert_eq!(tour_at(&h), None);
         assert!(dir.join("canon.ogg").exists());
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_card_resized_by_a_step_passing_unprompted_asks_for_a_frame_to_place_it_again() {
+        plug(&[]);
+        let mut app = App::new(offline_output, TEST_PORTS, None, None);
+        let _engine = last_engine();
+        finish_bakes(&mut app);
+        let mut h = window(app);
+        start_tour(&mut h, "Play in from a MIDI keyboard");
+        let card = tours::Tours::shown(&h.ctx).0.expect("the card shows");
+        // A keyboard plugged in is found in a frame painted for the load readout alone,
+        // with nothing else to repaint for: the step passes, and the card, resized, is
+        // drawn where its old size put it.
+        plug(&["Keys:Keys MIDI 1"]);
+        let ctx = h.ctx.clone();
+        let later = Instant::now() + Duration::from_secs(2);
+        h.state_mut().midi.refresh(&MidiInput::All, &ctx, later);
+        h.step();
+        assert_eq!(h.state().tours.step_done(), Some(tours::DONE));
+        let resized = tours::Tours::shown(&h.ctx).0.unwrap();
+        assert_ne!(resized.size(), card.size());
+        // It asks for another frame at once, which places it by its new size, clear of
+        // the spotlight, where it stays.
+        let repaint = h.output().viewport_output[&egui::ViewportId::ROOT].repaint_delay;
+        assert_eq!(repaint, Duration::ZERO, "it asks for a frame");
+        h.step();
+        let (placed, hole) = tours::Tours::shown(&h.ctx);
+        let (placed, hole) = (placed.unwrap(), hole.expect("a spotlight"));
+        assert_eq!(placed.size(), resized.size());
+        assert!(!placed.intersects(hole), "{placed:?} clear of {hole:?}");
+        h.run();
+        assert_eq!(tours::Tours::shown(&h.ctx).0, Some(placed));
     }
 
     #[test]
