@@ -24,7 +24,7 @@ use eframe::egui::{Id, RichText, Ui};
 use egui_material_icons::icons::ICON_SCHOOL;
 use synth_core::song::Project;
 
-use crate::dock::Tab;
+use crate::dock::{Layout, Tab};
 use crate::explain::Explanation;
 use crate::start;
 use crate::theme;
@@ -205,6 +205,17 @@ pub fn example_file(label: &str) -> String {
 impl Lesson {
     pub fn steps(&self) -> usize {
         self.steps.len()
+    }
+
+    /// The layout the dock takes while it runs, if its chapter wants one: Making sounds
+    /// works in the Sound tab, which Sound design gives the most room, and Mixing in the
+    /// Mixer, which Mix does.
+    pub fn layout(&self) -> Option<Layout> {
+        match self.chapter {
+            making_sounds::CHAPTER => Some(Layout::SoundDesign),
+            mixing::CHAPTER => Some(Layout::Mix),
+            _ => None,
+        }
     }
 }
 

@@ -373,10 +373,9 @@ fn balance() -> Lesson {
             ),
             mixer_step(
                 "Set the faders",
-                "Drag the Drums and the Bass faders down and the Lead's up, scrolling the \
-                 Mixer sideways if they're out of sight, until you hear all three and the \
-                 Limiter takes off under 1 dB. Keep the song playing: each time it goes \
-                 round, this card says how much it took off.",
+                "Drag the Drums and the Bass faders down and the Lead's up, until you hear \
+                 all three and the Limiter takes off under 1 dB. Keep the song playing: each \
+                 time it goes round, this card says how much it took off.",
                 Spot::Fader,
                 |now, _| with_room(now),
             ),

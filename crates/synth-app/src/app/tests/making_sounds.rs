@@ -79,6 +79,13 @@ fn shape_tile(h: &mut Harness<'_, App>, k: usize, shape: &str) {
     right_click_pick(h, tile, shape);
 }
 
+/// Scrolls Sound to the Partials plot, whole in sight under Sound's tab bar.
+fn plot_in_sight(h: &mut Harness<'_, App>) {
+    h.get_by_role_and_label(Role::Canvas, "Partials")
+        .scroll_to_me();
+    h.run();
+}
+
 /// The Synth track's voice.
 fn voice(h: &Harness<'_, App>) -> synth_core::instrument::VoiceSettings {
     h.state().project.tracks()[0].instrument.voice
@@ -190,7 +197,19 @@ fn harmonics_keeps_the_odd_harmonics_up_and_the_even_ones_down() {
     // 3: a drag across bars 2 and 3 raises both; 5 and 7 up; 2 back down.
     clear_of_the_spotlight(&h);
     says(&h, 2, "Harmonic 3 is off. Drag its bar up.");
-    // Ctrl+wheel over harmonic 1 zooms in on the first eight.
+    // The card names the key egui zooms with on this platform: Ctrl, or Cmd on a Mac.
+    let zoom = if cfg!(target_os = "macos") {
+        "Cmd"
+    } else {
+        "Ctrl"
+    };
+    h.get_by_label(&format!(
+        "Drag the bars of harmonics 3, 5 and 7 up, leaving 2, 4 and 6 at the bottom. Each \
+         bar's number is under it. To make the bars wider, hold {zoom} and turn the mouse \
+         wheel up over the first bar. Play a few keys as you go: the sound turns hollow, \
+         like a clarinet."
+    ));
+    // That key and the wheel over harmonic 1 zoom in on the first eight.
     let bars = "Harmonics keyframe 1";
     h.hover_at(bar_pos(&h.ctx, bars, 1, -30.0));
     h.run();
@@ -200,7 +219,7 @@ fn harmonics_keeps_the_odd_harmonics_up_and_the_even_ones_down() {
             delta: vec2(0.0, 200.0),
             phase: egui::TouchPhase::Move,
             source: egui::MouseWheelSource::Unknown,
-            modifiers: Modifiers::CTRL,
+            modifiers: Modifiers::COMMAND,
         });
     }
     h.run_steps(30);
@@ -464,7 +483,9 @@ fn bells_and_metal_rings_partials_off_the_whole_numbers_the_high_one_shorter() {
         "Only one partial is off the whole numbers. Double-click the plot between 5 and 6 to \
          add another, then type 5.4 as its Ratio.",
     );
-    let at = on_partials(&h, 5.4, 0.05);
+    // The plot, scrolled back into view after the field below it.
+    plot_in_sight(&mut h);
+    let at = on_partials(&h, 5.4, 0.3);
     double_click_at(&mut h, at);
     ratio("5.4")(&mut h);
     done(&mut h, 2);
@@ -485,8 +506,8 @@ fn bells_and_metal_rings_partials_off_the_whole_numbers_the_high_one_shorter() {
          its bar and type a shorter Decay.",
     );
     decay("1")(&mut h);
-    // Low on its bar: the plot's top is under Sound's tab bar at this size.
-    let low = on_partials(&h, 2.76, 0.05);
+    plot_in_sight(&mut h);
+    let low = partial_top(&h, 0);
     click_at(&mut h, low);
     decay("3")(&mut h);
     let partials = shown_sound(&h).partials.clone().unwrap();
@@ -684,4 +705,129 @@ fn a_sound_for_your_song_ticks_a_sound_of_your_own_four_bars_drums_and_the_loop(
     done(&mut h, 4);
     play(&mut h, 5);
     finish(&mut h, 6);
+}
+
+#[test]
+fn making_sounds_lessons_arrange_sound_design_and_put_the_dock_back() {
+    // From Compose, the layout a new window has, a lesson arranges Sound design.
+    let (mut h, _engine) = lesson(Assist::Standard, "Thick and wide");
+    assert_eq!(panes(h.state()), panes_of(Layout::SoundDesign));
+    // Exiting puts the dock back as it was.
+    card_button(&mut h, "Exit");
+    assert_eq!(lesson_at(&h), None);
+    assert_eq!(panes(h.state()), panes_of(dock::DEFAULT));
+    // From Mix, rearranged by closing the Mixer during the lesson, in lesson 34's
+    // checklist, where every control works: yours stays.
+    let mut h = lesson_in(
+        {
+            let mut app = offline_app(None);
+            let _engine = last_engine();
+            app.dock = Layout::Mix.dock();
+            app
+        },
+        Assist::Standard,
+        "A sound for your song",
+    );
+    assert_eq!(panes(h.state()), panes_of(Layout::SoundDesign));
+    next(&mut h, 0);
+    view_menu(&mut h, Role::CheckBox, "Mixer");
+    let rearranged = panes(h.state());
+    assert!(!rearranged.iter().flatten().any(|&tab| tab == Tab::Mixer));
+    card_button(&mut h, "Exit");
+    assert_eq!(panes(h.state()), rearranged);
+}
+
+#[test]
+fn sound_dragged_beside_the_other_pane_during_a_lesson_stays_there_after_it() {
+    // In lesson 34's checklist, Sound's tab dragged from its pane above the others to
+    // their left edge: the same two panes, side by side now.
+    let mut app = offline_app(None);
+    let _engine = last_engine();
+    app.dock = Layout::Mix.dock();
+    let mut h = lesson_in(app, Assist::Standard, "A sound for your song");
+    next(&mut h, 0);
+    let tab = (h.get_all_by_label("Sound"))
+        .map(|n| n.rect())
+        .min_by(|a, b| a.height().total_cmp(&b.height()))
+        .unwrap();
+    let below = h.get_by_role_and_label(Role::Canvas, "Piano roll").rect();
+    drag(
+        &mut h,
+        tab.center(),
+        pos2(below.left() + 8.0, below.center().y),
+    );
+    assert_eq!(
+        panes(h.state()),
+        panes_of(Layout::SoundDesign),
+        "the same panes"
+    );
+    let moved = dock::arrangement(&h.state().dock);
+    assert_ne!(
+        moved,
+        dock::arrangement(&Layout::SoundDesign.dock()),
+        "split another way"
+    );
+    card_button(&mut h, "Exit");
+    assert_eq!(lesson_at(&h), None);
+    assert_eq!(dock::arrangement(&h.state().dock), moved);
+}
+
+#[test]
+fn a_finished_making_sounds_lesson_puts_the_dock_back_and_other_chapters_leave_it() {
+    let mut app = offline_app(None);
+    let _engine = last_engine();
+    app.dock = Layout::Mix.dock();
+    let mut h = lesson_in(app, Assist::Standard, "Pitch on the move");
+    for step in 0..5 {
+        let forward = if h.query_by_role_and_label(Role::Button, "Skip").is_some() {
+            "Skip"
+        } else {
+            "Next"
+        };
+        card_button(&mut h, forward);
+        assert_eq!(lesson_at(&h).map(|(_, s)| s), Some(step + 1));
+    }
+    finish(&mut h, 5);
+    assert_eq!(panes(h.state()), panes_of(Layout::Mix));
+    // A tier 1 lesson, and a tier 2 one, keep the dock as it is.
+    for name in ["Beat and tempo", "A whole song"] {
+        h.get_by_role_and_label(Role::Button, "Learn").click();
+        h.run();
+        h.get_by_role_and_label(Role::Button, name).scroll_to_me();
+        h.run();
+        h.get_by_role_and_label(Role::Button, name).click();
+        h.run();
+        assert!(lesson_at(&h).is_some(), "{name} runs");
+        assert_eq!(panes(h.state()), panes_of(Layout::Mix), "{name}");
+        card_button(&mut h, "Exit");
+        assert_eq!(panes(h.state()), panes_of(Layout::Mix), "{name}");
+    }
+}
+
+#[test]
+fn sound_design_gives_the_harmonic_bars_and_the_partials_room_at_the_default_window() {
+    // Harmonics' bars, in lesson 25's third step.
+    let (mut h, _engine) = lesson(Assist::Standard, "Harmonics");
+    next(&mut h, 0);
+    h.get_by_role_and_label(Role::RadioButton, "Harmonics")
+        .click();
+    h.run();
+    done(&mut h, 1);
+    // Compose gave them about 76 points; Sound design 142.
+    let bars = h
+        .get_by_role_and_label(Role::Canvas, "Harmonics keyframe 1")
+        .rect();
+    assert!(bars.height() > 120.0, "{bars:?}");
+    // The Partials plot, in lesson 31's second step, below Sound's tab bar.
+    let (mut h, _engine) = lesson(Assist::Standard, "Bells and metal");
+    next(&mut h, 0);
+    h.get_by_role_and_label(Role::Switch, "Partials").click();
+    h.run();
+    let plot = h.get_by_role_and_label(Role::Canvas, "Partials").rect();
+    let tab = (h.get_all_by_label("Sound"))
+        .map(|n| n.rect())
+        .min_by(|a, b| a.height().total_cmp(&b.height()))
+        .unwrap();
+    // Its top was 26 points under the tab bar in Compose.
+    assert!(plot.top() >= tab.bottom(), "{plot:?} under {tab:?}");
 }

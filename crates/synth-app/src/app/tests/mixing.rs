@@ -131,7 +131,13 @@ fn balance_turns_the_drums_and_bass_down_and_the_lead_up_until_the_limiter_rests
     assert!(last_play(&h).limiter_db > 1.0, "too loud");
     done(&mut h, 1);
     // 3: the Lead up 12 dB by the keyboard comes through, but the Limiter still works.
+    // Every strip is in sight in Mix, so the card says nothing of scrolling to them.
     clear_of_the_spotlight(&h);
+    h.get_by_label(
+        "Drag the Drums and the Bass faders down and the Lead's up, until you hear all three \
+         and the Limiter takes off under 1 dB. Keep the song playing: each time it goes round, \
+         this card says how much it took off.",
+    );
     says(
         &h,
         2,
@@ -152,23 +158,7 @@ fn balance_turns_the_drums_and_bass_down_and_the_lead_up_until_the_limiter_rests
             crate::mixer::signed(took, 1, false)
         ),
     );
-    // The Drums and the Bass down by the mouse: room to spare. The last step showed the
-    // Master strip, at the Mixer's right: the wheel over the
-    // Lead's fader brings the Drums' and the Bass's back into sight.
-    let lead = h.get_by_role_and_label(Role::Slider, "Lead gain").rect();
-    h.hover_at(lead.center());
-    h.run();
-    h.event(egui::Event::MouseWheel {
-        unit: egui::MouseWheelUnit::Point,
-        delta: vec2(200.0, 0.0),
-        phase: egui::TouchPhase::Move,
-        source: egui::MouseWheelSource::Unknown,
-        modifiers: Modifiers::NONE,
-    });
-    for _ in 0..8 {
-        h.step();
-    }
-    h.run();
+    // The Drums and the Bass down by the mouse: room to spare.
     drag_fader(&mut h, "Drums gain", 30.0);
     drag_fader(&mut h, "Bass gain", 30.0);
     assert!(track(&h, "Drums").gain_db < 0.0 && track(&h, "Bass").gain_db < 0.0);
@@ -579,4 +569,86 @@ fn finish_and_share_mixes_the_band_then_exports_it_at_about_minus_14_lufs() {
     done(&mut h, 5);
     finish(&mut h, 6);
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn mixing_lessons_arrange_the_mix_layout_and_put_the_dock_back() {
+    // From Compose, the layout a new window has, a Mixing lesson arranges Mix: the Mixer
+    // across the top, every track's strip side by side in it, none scrolled off sideways.
+    let (mut h, _engine) = lesson(Assist::Standard, "Left and right");
+    assert_eq!(panes(h.state()), panes_of(Layout::Mix));
+    let mixer = (h.state().dock.iter_leaves())
+        .find(|(_, leaf)| leaf.tabs.contains(&Tab::Mixer))
+        .unwrap()
+        .1
+        .viewport;
+    for name in ["Drums", "Bass", "Keys", "Lead"] {
+        let fader = h
+            .get_by_role_and_label(Role::Slider, &format!("{name} gain"))
+            .rect();
+        let across = mixer.x_range();
+        assert!(
+            across.contains(fader.left()) && across.contains(fader.right()),
+            "{name}'s strip in sight"
+        );
+    }
+    // Exiting puts the dock back as it was.
+    card_button(&mut h, "Exit");
+    assert_eq!(lesson_at(&h), None);
+    assert_eq!(panes(h.state()), panes_of(dock::DEFAULT));
+}
+
+#[test]
+fn a_strips_control_cut_off_at_the_mixers_edge_is_passed_over_for_a_whole_one() {
+    use egui_kittest::kittest::NodeT;
+    let (mut h, _engine) = lesson(Assist::Standard, "Left and right");
+    next(&mut h, 0);
+    answer(
+        &mut h,
+        1,
+        "In the middle",
+        "Listen again: one ear hears it louder than the other. Which one?",
+        "On the left",
+    );
+    // 3, the pans: the Mixer scrolled right a little by the wheel cuts off the Drums' pan
+    // at its left edge and leaves the Bass's whole.
+    let mixer = (h.state().dock.iter_leaves())
+        .find(|(_, leaf)| leaf.tabs.contains(&Tab::Mixer))
+        .unwrap()
+        .1
+        .viewport;
+    let keys = h.get_by_role_and_label(Role::Slider, "Keys pan").rect();
+    h.hover_at(keys.center());
+    h.run();
+    h.event(egui::Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: vec2(-60.0, 0.0),
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Unknown,
+        modifiers: Modifiers::NONE,
+    });
+    h.run_steps(12);
+    h.run();
+    let pan = |h: &Harness<'_, App>, name: &str| {
+        h.get_by_role_and_label(Role::Slider, &format!("{name} pan"))
+            .rect()
+    };
+    let (drums, bass) = (pan(&h, "Drums"), pan(&h, "Bass"));
+    assert!(
+        drums.left() < mixer.left() && drums.right() > mixer.left(),
+        "{drums:?} cut off"
+    );
+    assert!(mixer.contains_rect(bass), "{bass:?} whole");
+    // The spotlight is on the Bass's strip, and the Drums' cut-off pan doesn't work.
+    let hole = Tours::shown(&h.ctx).1.expect("a spotlight");
+    assert!(
+        hole.contains(bass.center()) && !hole.contains(drums.center()),
+        "{hole:?}"
+    );
+    let shut = |h: &Harness<'_, App>, name: &str| {
+        (h.get_by_role_and_label(Role::Slider, &format!("{name} pan")))
+            .accesskit_node()
+            .is_disabled()
+    };
+    assert!(shut(&h, "Drums") && !shut(&h, "Bass"));
 }

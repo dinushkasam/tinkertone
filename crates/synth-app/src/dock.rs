@@ -5,7 +5,7 @@
 use std::collections::HashSet;
 
 use eframe::egui::{self, Color32, CornerRadius, Margin, Stroke};
-use egui_dock::{DockState, NodeIndex, OverlayType, TabIndex, TabInteractionStyle};
+use egui_dock::{DockState, Node, NodeIndex, OverlayType, TabIndex, TabInteractionStyle};
 use egui_material_icons::MaterialIcon;
 use egui_material_icons::icons::{
     ICON_GRAPHIC_EQ, ICON_GRID_ON, ICON_LIBRARY_MUSIC, ICON_PIANO, ICON_SCHOOL, ICON_TUNE,
@@ -221,6 +221,37 @@ pub fn deduplicated(mut dock: DockState<Tab>) -> DockState<Tab> {
     dock
 }
 
+/// A place in the dock's split tree, as [`arrangement`] lists it.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Part {
+    /// A pane, with its tabs in order.
+    Pane(Vec<Tab>),
+    /// A split side by side (egui_dock's horizontal) or one above the other (vertical).
+    SideBySide,
+    Stacked,
+}
+
+/// How the dock is arranged: each place in each surface's split tree (the surface's and
+/// the node's index), with what is there.
+pub type Arrangement = Vec<(usize, usize, Part)>;
+
+/// How `dock` is arranged: every split with its direction and every pane with its tabs,
+/// by place in the tree; not which tab each pane shows, nor where the splits are dragged
+/// to.
+pub fn arrangement(dock: &DockState<Tab>) -> Arrangement {
+    (dock.iter_all_nodes())
+        .filter_map(|(path, node)| {
+            let part = match node {
+                Node::Empty => return None,
+                Node::Leaf(leaf) => Part::Pane(leaf.tabs.clone()),
+                Node::Horizontal(_) => Part::SideBySide,
+                Node::Vertical(_) => Part::Stacked,
+            };
+            Some((path.surface.0, path.node.0, part))
+        })
+        .collect()
+}
+
 /// Whether `tab` is in sight: its pane's active tab.
 pub fn in_sight(dock: &DockState<Tab>, tab: Tab) -> bool {
     dock.iter_leaves()
@@ -421,6 +452,34 @@ mod tests {
         open(&mut dock, Tab::Sound);
         open(&mut dock, Tab::Sound);
         assert_eq!(count(&dock, Tab::Sound), 1);
+    }
+
+    #[test]
+    fn the_arrangement_tells_splits_apart_but_not_the_tab_shown_or_the_split_dragged() {
+        let design = Layout::SoundDesign.dock();
+        // Sound moved from above the others to their left: the same panes, split
+        // another way.
+        let mut beside = DockState::new(
+            Layout::SoundDesign.dock().main_surface()[NodeIndex(2)]
+                .tabs()
+                .unwrap()
+                .to_vec(),
+        );
+        beside
+            .main_surface_mut()
+            .split_left(NodeIndex::root(), 0.3, vec![Tab::Sound]);
+        assert_eq!(panes(&beside), panes(&design));
+        assert_ne!(arrangement(&beside), arrangement(&design));
+        let mut stacked = beside.clone();
+        stacked.main_surface_mut()[NodeIndex::root()] = Node::Vertical(Default::default());
+        assert_ne!(arrangement(&stacked), arrangement(&beside));
+        // Another tab shown, or the split dragged, is the same arrangement.
+        let mut shown = Layout::SoundDesign.dock();
+        open(&mut shown, Tab::Mixer);
+        if let Node::Vertical(split) = &mut shown.main_surface_mut()[NodeIndex::root()] {
+            split.fraction = 0.7;
+        }
+        assert_eq!(arrangement(&shown), arrangement(&design));
     }
 
     #[test]
