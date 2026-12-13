@@ -13,6 +13,7 @@ use egui_dock::{DockArea, DockState, TabViewer};
 use synth_core::automation::Param;
 use synth_core::engine::{MidiEvent, PREVIEW_SLOT, Played};
 use synth_core::instrument::{BakedInstrument, DEFAULT_MAX_RATE, Instrument, InstrumentBaker};
+use synth_core::loudness::FullPlay;
 use synth_core::meter::SignatureChange;
 use synth_core::song::{Event, GAIN_DB_RANGE, NEW_NOTE_VEL, Note, Project, Track, moved_place};
 use synth_core::tempo::TempoChange;
@@ -336,6 +337,11 @@ impl App {
     /// Whether the engine was playing after its last buffer.
     fn playing(&self) -> bool {
         self.audio.as_ref().is_ok_and(|a| a.shared.is_playing())
+    }
+
+    /// The last full play's loudness and the limiter's largest reduction during it.
+    fn last_play(&self) -> Option<FullPlay> {
+        self.audio.as_ref().ok().and_then(|a| a.loudness.last())
     }
 
     /// The fastest sample rate bakes serve: the output's, and at least 96 kHz, so a slower
@@ -1199,10 +1205,13 @@ impl App {
         // A recording under way is dropped, and the arm with it.
         self.take = None;
         self.tracks.armed = None;
+        // The old song's loudness, played or exported, isn't this one's.
         if let Ok(audio) = &mut self.audio {
             audio.stop();
             audio.seek(0);
+            audio.forget_plays();
         }
+        self.files.song_replaced();
         self.history.clear(&self.project);
         self.roll.deselect();
         // The chord picked was in the old song's key.
@@ -2234,8 +2243,10 @@ impl App {
     /// while an instrument file dialog waits for the selected one.
     fn mixer(&mut self, ui: &mut egui::Ui) {
         let dt = ui.input(|i| i.unstable_dt);
-        let levels =
-            (self.audio.as_ref()).map_or_else(|_| Levels::default(), |a| Levels::read(&a.shared));
+        let levels = (self.audio.as_ref()).map_or_else(
+            |_| Levels::default(),
+            |a| Levels::read(&a.shared, &a.loudness),
+        );
         let locked = self.editor.dialog_open();
         let bpm = self.tempo_at_playhead().bpm;
         let playhead = self.playhead_tick().unwrap_or(0.0);
@@ -2437,6 +2448,8 @@ impl App {
             playing: self.playing(),
             range: self.arrange.range,
             exports: self.files.exports(),
+            export_loudness: self.files.export_loudness(),
+            last_play: self.last_play(),
             unsaved: self.files.unsaved(&self.project),
             keyboards: self.midi.open().count(),
             saved: Cow::Borrowed(&self.saved),
@@ -6480,6 +6493,112 @@ mod tests {
         }
     }
 
+    /// A full play's loudness, and the limiter's largest reduction during it, reach what
+    /// the lessons see once the frame gathers them; a play stopped halfway leaves them.
+    #[test]
+    fn a_full_plays_loudness_and_limiter_reduction_reach_the_lessons() {
+        let mut app = offline_app(None);
+        let mut engine = last_engine();
+        let track = app.project.track_mut(0).unwrap();
+        track.add_note(Note::new(0, 2 * BAR, 48)).unwrap();
+        assert!(app.project.set_length(2 * BAR));
+        // +12 dB: the limiter works.
+        app.project.set_master_gain_db(12.0);
+        app.send_everything();
+        finish_bakes(&mut app);
+        app.audio.as_mut().unwrap().play();
+        // Two bars at 120 BPM, then the buffer it stops in.
+        let out = render(&mut engine, 192_000);
+        render(&mut engine, 32);
+        assert!(!app.playing());
+        assert_eq!(app.last_play(), None, "not gathered yet");
+        app.audio.as_mut().unwrap().pump();
+        let play = app.last_play().expect("a full play");
+        let heard = synth_core::loudness::of(out.as_chunks::<2>().0, 48_000.0);
+        assert!((play.lufs - heard).abs() < 0.01, "{play:?}, {heard} LUFS");
+        assert!(play.limiter_db > 1.0, "{play:?}");
+
+        let audio = app.audio.as_mut().unwrap();
+        audio.play();
+        render(&mut engine, 48_000);
+        audio.stop();
+        render(&mut engine, 32);
+        audio.pump();
+        assert_eq!(app.last_play(), Some(play));
+    }
+
+    /// Another song forgets the old one's loudness, played or exported: a full play the
+    /// frame hasn't gathered yet, and one the engine ends after the forgetting but before
+    /// it takes the reset, are ignored; the new song's plays then count.
+    #[test]
+    fn another_song_forgets_the_old_ones_loudness() {
+        let mut app = offline_app(None);
+        let mut engine = last_engine();
+        let track = app.project.track_mut(0).unwrap();
+        track.add_note(Note::new(0, BAR, 48)).unwrap();
+        assert!(app.project.set_length(BAR));
+        app.send_everything();
+        finish_bakes(&mut app);
+        let audio = app.audio.as_mut().unwrap();
+        audio.play();
+        render(&mut engine, 96_032);
+        audio.pump();
+        assert!(app.last_play().is_some());
+        // Exported, too.
+        let dir = std::env::temp_dir().join(format!("synth-forget-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let ctx = egui::Context::default();
+        app.files.answer_dialogs_in_tests();
+        app.files.run(&ctx, Action::ExportAudio, &mut app.project);
+        crate::file_menu::tests::pick_in_dialog(Some(dir.join("song.wav")));
+        for _ in 0..2_000 {
+            app.files.poll(&ctx, &mut app.project);
+            if app.files.export_loudness().is_some() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(app.files.export_loudness().is_some());
+        // Played to its end again, not gathered yet, as another song comes.
+        let audio = app.audio.as_mut().unwrap();
+        audio.play();
+        render(&mut engine, 96_032);
+        app.project = app.project.clone();
+        app.project_replaced();
+        app.audio.as_mut().unwrap().pump();
+        assert_eq!(app.last_play(), None);
+        assert_eq!(app.files.export_loudness(), None);
+        render(&mut engine, 32);
+        app.audio.as_mut().unwrap().pump();
+        assert_eq!(app.last_play(), None);
+        std::fs::remove_dir_all(dir).unwrap();
+
+        // Another song comes as the bar loops, the queue full, so its Stop and Seek are
+        // dropped; then one place frees at a time, room for the reset but not for the song
+        // it goes with. The old song plays on, its whole passes ignored.
+        assert!(app.project.set_loop_range(Some((0, BAR))));
+        let range = app.project.loop_samples(48_000.0);
+        let audio = app.audio.as_mut().unwrap();
+        audio.set_loop(range);
+        audio.play();
+        render(&mut engine, 32);
+        leave_room(&mut app, &mut engine, 0);
+        app.project = app.project.clone();
+        app.project_replaced();
+        // An instrument waiting may take the first places.
+        for _ in 0..3 {
+            leave_room(&mut app, &mut engine, 1);
+            app.audio.as_mut().unwrap().pump();
+        }
+        render(&mut engine, 3 * 96_000);
+        app.audio.as_mut().unwrap().pump();
+        assert_eq!(app.last_play(), None, "the old song's passes");
+        // The reset and the song came together: the new song's whole pass counts.
+        render(&mut engine, 2 * 96_000);
+        app.audio.as_mut().unwrap().pump();
+        assert!(app.last_play().is_some());
+    }
+
     #[test]
     fn a_tempo_edit_reaches_the_engine_whole_or_not_at_all() {
         let mut app = offline_app(None);
@@ -10198,6 +10317,45 @@ mod tests {
         h.run();
         assert_eq!(lesson_at(&h), Some((0, 0)), "the lesson goes on");
         assert_eq!(h.state().project.tracks().len(), 2, "on its own song");
+    }
+
+    /// A step pointing at the Loudness readout spotlights its rows, inside the Master
+    /// strip's Limiter but not its Ceiling knob.
+    #[test]
+    fn the_loudness_spot_lights_the_loudness_rows_alone() {
+        let mut app = App::new(no_output, NO_PORTS, None, None);
+        app.settings.assist.get_or_insert_default();
+        finish_bakes(&mut app);
+        let mut lesson = lessons::tests::sounds_and_mixes();
+        lesson.steps.truncate(1);
+        let lessons::Kind::Do { target, tab, .. } = &mut lesson.steps[0].kind else {
+            panic!("a do step");
+        };
+        let loudness = tours::Target::Spot(tours::Spot::Loudness);
+        (*target, *tab) = (Some(loudness), Some(Tab::Mixer));
+        app.tours.lessons = vec![lesson];
+        app.start.close();
+        let mut h = large(app);
+        h.get_by_role_and_label(Role::Button, "Learn").click();
+        h.run();
+        h.get_by_role_and_label(Role::Button, "Sounds and mixes")
+            .click();
+        h.run();
+        h.state_mut().dock = DockState::new(vec![Tab::Mixer]);
+        h.run();
+        assert_eq!(lesson_at(&h), Some((0, 0)));
+        let hole = tours::Tours::shown(&h.ctx).1.expect("a spotlight");
+        let readout = h
+            .get_by_label("Loudness —, largest limiter reduction —")
+            .rect();
+        assert!(hole.contains_rect(readout), "{hole:?} holds {readout:?}");
+        let ceiling = h
+            .get_by_role_and_label(Role::Slider, "Limiter ceiling")
+            .rect();
+        assert!(
+            !hole.contains(ceiling.center()),
+            "the Ceiling isn't spotlit"
+        );
     }
 
     #[test]

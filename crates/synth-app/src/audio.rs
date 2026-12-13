@@ -18,6 +18,7 @@ use synth_core::engine::{
     SLOTS, Shared, Strip,
 };
 use synth_core::instrument::BakedInstrument;
+use synth_core::loudness::{Metered, Tracker};
 use synth_core::song::{CompiledSong, Event};
 
 /// The engine renders the device's buffers in chunks of at most this many frames.
@@ -226,6 +227,11 @@ pub struct Audio {
     played: Consumer<Played>,
     /// Whether the metronome clicks, as the engine last heard.
     metronome: Option<bool>,
+    /// The output's loudness while the song plays, as the engine sends it, and gathered.
+    metered: Consumer<Metered>,
+    pub loudness: Tracker,
+    /// The engine is to reset the loudness queue, with the next song.
+    pending_reset: bool,
 }
 
 impl Audio {
@@ -306,6 +312,9 @@ impl Audio {
             midi_target: None,
             played: connection.played,
             metronome: None,
+            metered: connection.metered,
+            loudness: Tracker::default(),
+            pending_reset: false,
             pending: std::array::from_fn(|_| None),
             pending_strips: [None; MAX_TRACKS],
             pending_song: None,
@@ -344,6 +353,7 @@ impl Audio {
             Engine::with_queues(sample_rate as f32, Arc::clone(&shared));
         let midi_queue = Some(engine.midi_queue());
         let played = engine.played_queue();
+        let metered = engine.loudness_queue();
         let audio = Self {
             _stream: None,
             commands,
@@ -352,6 +362,9 @@ impl Audio {
             midi_target: None,
             played,
             metronome: None,
+            metered,
+            loudness: Tracker::default(),
+            pending_reset: false,
             pending: std::array::from_fn(|_| None),
             pending_strips: [None; MAX_TRACKS],
             pending_song: None,
@@ -549,11 +562,27 @@ impl Audio {
         std::iter::from_fn(|| self.played.pop().ok())
     }
 
-    /// Drops what the engine retired and retries snapshots that did not fit in the
-    /// queue. Call once per frame. The song, the loop and the strips go in one write, so
-    /// the engine takes them in the same buffer.
+    /// Forgets the loudness played so far, for another song, which [`Audio::set_song`]
+    /// sends next. What the engine sends is ignored until its reset, which goes in the
+    /// same write as that song, first: the engine takes both before it renders again, so
+    /// nothing it plays after the reset is of the old song.
+    pub fn forget_plays(&mut self) {
+        self.loudness.forget();
+        self.pending_reset = true;
+    }
+
+    /// Drops what the engine retired, gathers the loudness it sent, and retries snapshots
+    /// that did not fit in the queue. Call once per frame. The song, the loop and the
+    /// strips go in one write, so the engine takes them in the same buffer.
     pub fn pump(&mut self) {
         while self.retired.pop().is_ok() {}
+        // Read first: steps that come after it belong to a play that has begun.
+        if !self.shared.is_playing() {
+            self.loudness.stopped();
+        }
+        while let Ok(metered) = self.metered.pop() {
+            self.loudness.take(metered);
+        }
         for slot in 0..SLOTS {
             let Some(inst) = self.pending[slot].take() else {
                 continue;
@@ -564,7 +593,10 @@ impl Audio {
                 self.pending[slot] = Some(inst);
             }
         }
-        let together = usize::from(self.pending_song.is_some())
+        // A reset waiting goes only with a song (`forget_plays`).
+        let reset = self.pending_reset && self.pending_song.is_some();
+        let together = usize::from(reset)
+            + usize::from(self.pending_song.is_some())
             + usize::from(self.pending_loop.is_some())
             + self.pending_strips.iter().flatten().count();
         if together > 0
@@ -577,6 +609,10 @@ impl Audio {
                     Command::SetSong(song)
                 }
             });
+            let reset = reset.then(|| {
+                self.pending_reset = false;
+                Command::ResetLoudness
+            });
             let range = self.pending_loop.take().map(Command::SetLoop);
             let strips =
                 (self.pending_strips.iter_mut().enumerate()).filter_map(|(track, strip)| {
@@ -585,7 +621,7 @@ impl Audio {
                         strip: strip.take()?,
                     })
                 });
-            chunk.fill_from_iter(song.into_iter().chain(range).chain(strips));
+            chunk.fill_from_iter(reset.into_iter().chain(song).chain(range).chain(strips));
         }
         for bus in 0..RETURNS {
             let Some(params) = self.pending_returns[bus].take() else {
@@ -667,6 +703,7 @@ struct Connection {
     retired: Consumer<Retired>,
     midi: Producer<MidiEvent>,
     played: Consumer<Played>,
+    metered: Consumer<Metered>,
     shared: Arc<Shared>,
     health: Arc<StreamHealth>,
 }
@@ -683,6 +720,7 @@ fn connect(
         Engine::with_queues(config.sample_rate as f32, Arc::clone(&shared));
     let midi = engine.midi_queue();
     let played = engine.played_queue();
+    let metered = engine.loudness_queue();
     let parts = (engine, Arc::clone(&shared), Arc::clone(&health));
     let stream = match format {
         SampleFormat::F32 => build::<f32>(device, config, parts),
@@ -708,6 +746,7 @@ fn connect(
         retired,
         midi,
         played,
+        metered,
         shared,
         health,
     })
