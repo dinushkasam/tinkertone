@@ -808,6 +808,44 @@ fn sounds_name_cut_off_in_a_narrow_window_still_works_in_keep_your_sound() {
 }
 
 #[test]
+fn a_sound_card_taller_than_sound_shows_from_its_top_as_its_step_begins() {
+    let (mut h, _engine) = lesson(Assist::Standard, "Bells and metal");
+    next(&mut h, 0);
+    h.get_by_role_and_label(Role::Switch, "Partials").click();
+    h.run();
+    done(&mut h, 1);
+    // 3, done in the fields under the plot, scrolled down to past the card's switch.
+    let ratio = |text| type_into(Role::SpinButton, "Partial ratio", text);
+    ratio("2.76")(&mut h);
+    plot_in_sight(&mut h);
+    let at = on_partials(&h, 5.4, 0.3);
+    double_click_at(&mut h, at);
+    ratio("5.4")(&mut h);
+    let sound = (h.state().dock.iter_leaves())
+        .find(|(_, leaf)| leaf.tabs.contains(&Tab::Sound))
+        .unwrap()
+        .1
+        .viewport;
+    let switch = |h: &Harness<'_, App>| h.get_by_role_and_label(Role::Switch, "Partials").rect();
+    assert!(
+        switch(&h).top() < sound.top(),
+        "{:?} scrolled past",
+        switch(&h)
+    );
+    // 4, on the same card, begins with it scrolled back to its top, its switch in sight;
+    // the Decay field under it is scrolled to, and stays.
+    done(&mut h, 2);
+    assert!(sound.contains_rect(switch(&h)), "{:?} in sight", switch(&h));
+    let decay = h.get_by_role_and_label(Role::SpinButton, "Partial decay");
+    decay.scroll_to_me();
+    h.run();
+    let decay = h
+        .get_by_role_and_label(Role::SpinButton, "Partial decay")
+        .rect();
+    assert!(sound.contains_rect(decay), "{decay:?} stays");
+}
+
+#[test]
 fn sound_dragged_beside_the_other_pane_during_a_lesson_stays_there_after_it() {
     // In lesson 34's checklist, Sound's tab dragged from its pane above the others to
     // their left edge: the same two panes, side by side now.
