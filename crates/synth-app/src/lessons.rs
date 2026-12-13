@@ -564,7 +564,7 @@ pub mod tests {
                     mixer,
                     |now, _| {
                         let lead = checks::compressor(checks::track(now, "Lead")?)?;
-                        checks::under("Lead's Threshold", lead.threshold_db, -30.0, 0.1, DB)
+                        checks::under("Lead's Threshold", lead.threshold_db, -30.0, 0.05, DB)
                     },
                 ),
                 step(
@@ -587,7 +587,7 @@ pub mod tests {
                     mixer,
                     |now, _| {
                         let gain = now.project.master_gain_db();
-                        checks::under("Master gain", gain, -3.0, 0.1, DB)
+                        checks::under("Master gain", gain, -3.0, 0.05, DB)
                     },
                 ),
                 step(
@@ -597,7 +597,7 @@ pub mod tests {
                     mixer,
                     |now, _| {
                         let ceiling = now.project.master_bus().limiter.ceiling_db;
-                        checks::under("Limiter's Ceiling", ceiling, -3.0, 0.1, DB)
+                        checks::under("Limiter's Ceiling", ceiling, -3.0, 0.05, DB)
                     },
                 ),
                 step(
@@ -608,7 +608,7 @@ pub mod tests {
                     |now, _| {
                         for name in ["Bass", "Drums"] {
                             let gain = checks::track(now, name)?.gain_db;
-                            checks::under(&format!("{name} gain"), gain, -3.0, 0.1, DB)?;
+                            checks::under(&format!("{name} gain"), gain, -3.0, 0.05, DB)?;
                         }
                         Ok(())
                     },

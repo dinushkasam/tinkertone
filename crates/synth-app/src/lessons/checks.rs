@@ -23,7 +23,7 @@ use synth_core::partials::Partial;
 use synth_core::song::Track;
 use synth_core::wave::{Harmonics, MAX_HARMONICS, Wave};
 
-use crate::mixer::{hz_text, nearest_note, signed};
+use crate::mixer::{db_text, hz_text, nearest_note, signed};
 use crate::sound::{mode_name, octaves, two_decimals};
 use crate::tours::Seen;
 
@@ -54,8 +54,10 @@ const fn unit(show: fn(f32) -> String, [up, down, set]: [&'static str; 3]) -> Un
 
 /// Hz, as the Cutoff knob and the EQ show them: "800 Hz", "2.0 kHz".
 pub const HZ: Unit = unit(hz_text, TURN);
-/// dB, as "−15 dB" or "+2.5 dB".
-pub const DB: Unit = unit(|db| format!("{} dB", trim(signed(db, 1, true))), TURN);
+/// dB, as the Mixer's faders, Master gain and Ceiling show them: "−15.0 dB", "+2.5 dB",
+/// "0.0 dB". Their tolerance is half a tenth, 0.05 dB, so a value shown as the one asked
+/// for passes.
+pub const DB: Unit = unit(db_text, TURN);
 /// A share from 0 to 1, as "40 %".
 pub const PERCENT: Unit = unit(|v| format!("{:.0} %", v * 100.0), TURN);
 /// A level envelope's value, from 0 to 1, as "40 %".
@@ -570,9 +572,9 @@ mod tests {
             (HZ, 800.0, "800 Hz"),
             (HZ, 1_000.0, "1.0 kHz"),
             (HZ, 3_240.0, "3.2 kHz"),
-            (DB, -15.0, "−15 dB"),
+            (DB, -15.0, "−15.0 dB"),
             (DB, 2.5, "+2.5 dB"),
-            (DB, -0.01, "0 dB"),
+            (DB, -0.01, "0.0 dB"),
             (PERCENT, 0.4, "40 %"),
             (LEVEL, 1.0, "100 %"),
             (CENTS, 10.0, "10 ct"),
@@ -608,7 +610,13 @@ mod tests {
         assert_eq!(near("Ceiling", -1.04, -1.0, 0.05, DB), Ok(()));
         assert_eq!(
             said(near("Ceiling", 0.0, -1.0, 0.05, DB)),
-            "The Ceiling is at 0 dB. Set it to −1 dB."
+            "The Ceiling is at 0.0 dB. Set it to −1.0 dB."
+        );
+        // At dB's tolerance, a fader shown at −3.0 dB passes, one shown at −2.9 doesn't.
+        assert_eq!(under("Bass gain", -2.95, -3.0, 0.05, DB), Ok(()));
+        assert_eq!(
+            said(under("Bass gain", -2.94, -3.0, 0.05, DB)),
+            "The Bass gain is at −2.9 dB. Turn it down under −3.0 dB."
         );
         assert_eq!(
             said(over("Amp's peak", 0.05, 0.3, 0.0, SECONDS)),

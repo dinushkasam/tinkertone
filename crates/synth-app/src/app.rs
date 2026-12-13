@@ -10417,7 +10417,7 @@ mod tests {
         h.get_by_role_and_label(Role::Button, "Lead compressor")
             .click();
         h.run();
-        h.get_by_label("The Lead's Threshold is at −18 dB. Turn it down under −30 dB.");
+        h.get_by_label("The Lead's Threshold is at −18.0 dB. Turn it down under −30.0 dB.");
         h.get_by_role_and_label(Role::Button, "Lead compressor settings")
             .click_accesskit();
         h.run();
@@ -10457,7 +10457,7 @@ mod tests {
         begun(
             &mut h,
             13,
-            "The Master gain is at 0 dB. Turn it down under −3 dB.",
+            "The Master gain is at 0.0 dB. Turn it down under −3.0 dB.",
         );
         h.get_by_role_and_label(Role::Button, "Master EQ").click();
         h.run();
@@ -10469,7 +10469,7 @@ mod tests {
         begun(
             &mut h,
             14,
-            "The Limiter's Ceiling is at −1 dB. Turn it down under −3 dB.",
+            "The Limiter's Ceiling is at −1.0 dB. Turn it down under −3.0 dB.",
         );
         let ceiling = h
             .get_by_role_and_label(Role::Slider, "Limiter ceiling")
@@ -10489,7 +10489,7 @@ mod tests {
         begun(
             &mut h,
             15,
-            "The Bass gain is at 0 dB. Turn it down under −3 dB.",
+            "The Bass gain is at 0.0 dB. Turn it down under −3.0 dB.",
         );
         for shut in ["Bass pan", "Drums pan"] {
             let node = h.get_by_role_and_label(Role::Slider, shut);
