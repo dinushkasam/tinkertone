@@ -10,16 +10,17 @@
 //! "The Cutoff is at 3.2 kHz. Turn it down under 1.0 kHz."
 #![cfg_attr(
     not(test),
-    expect(dead_code, reason = "tier 3's later lessons (T16.2, T17) use the rest")
+    expect(dead_code, reason = "tier 3's Mixing lessons (T17) use the rest")
 )]
 
 use std::borrow::Cow;
+use std::sync::Arc;
 
 use synth_core::bake::Baker;
 use synth_core::curve::{Curve, InterpKind, Point};
 use synth_core::effects::{CompressorParams, DelayTime, EqParams};
 use synth_core::envelope::{BakedEnvelope, BakedSustain, ENVELOPE_RATE, Envelope, EnvelopeClock};
-use synth_core::instrument::{FilterMode, NoiseBand, NoiseLayer, Sound, ToneFilter};
+use synth_core::instrument::{FilterMode, Instrument, NoiseBand, NoiseLayer, Sound, ToneFilter};
 use synth_core::loudness::FullPlay;
 use synth_core::partials::Partial;
 use synth_core::song::{Project, Track};
@@ -29,6 +30,8 @@ use crate::mixer::{db_text, hz_text, lufs_text, nearest_note, send_text, signed}
 use crate::sound::{mode_name, octaves, two_decimals};
 use crate::tours::Seen;
 use crate::tracks::pan_label;
+use crate::widgets::noise_bands::FLOOR_DB as NOISE_FLOOR_DB;
+use crate::widgets::partials_editor::field_text;
 
 /// What a check says: done, or what to change.
 pub type Said = Result<(), Cow<'static, str>>;
@@ -41,6 +44,13 @@ pub struct Unit {
     up: &'static str,
     down: &'static str,
     set: &'static str,
+}
+
+impl Unit {
+    /// `value` as its control shows it.
+    pub fn text(self, value: f32) -> String {
+        (self.show)(value)
+    }
 }
 
 const TURN: [&str; 3] = ["Turn it up over", "Turn it down under", "Set it to"];
@@ -57,6 +67,11 @@ const fn unit(show: fn(f32) -> String, [up, down, set]: [&'static str; 3]) -> Un
 
 /// Hz, as the Cutoff knob and the EQ show them: "800 Hz", "2.0 kHz".
 pub const HZ: Unit = unit(hz_text, TURN);
+/// Hz along the Noise plot, as its readout shows a band's: "6.0 kHz".
+pub const BAND_HZ: Unit = unit(
+    hz_text,
+    ["Drag it right past", "Drag it left under", "Drag it to"],
+);
 /// dB, as the Mixer's faders, Master gain and Ceiling show them: "−15.0 dB", "+2.5 dB",
 /// "0.0 dB". Their tolerance is half a tenth, 0.05 dB, so a value shown as the one asked
 /// for passes.
@@ -91,8 +106,14 @@ pub const PAN: Unit = unit(
 /// A send's level in dB, as its knob shows it: whole dB, "−∞ dB" when off. Its tolerance
 /// is half a dB, so a send shown as the one asked for passes.
 pub const SEND: Unit = unit(send_text, TURN);
-/// A plain number, as a partial's ratio or Unison shows it: "2.76", "3".
+/// A plain number, to at most two places: "2.76", "3".
 pub const PLAIN: Unit = unit(|v| number(v, 2), TURN);
+/// A partial's Ratio, as its field shows it: "2.756", "2.00".
+pub const PARTIAL_RATIO: Unit = unit(|r| field_text(f64::from(r)), TURN);
+/// A partial's Decay, as its field shows it: "1.00 s".
+pub const PARTIAL_SECONDS: Unit = unit(|s| format!("{} s", field_text(f64::from(s))), TURN);
+/// A whole count, as Unison's buttons show it: "3".
+pub const COUNT: Unit = unit(|n| (n.round() as u32).to_string(), TURN);
 
 /// `value` to at most `decimals` places, with no trailing zeros, the minus sign and no
 /// minus zero.
@@ -390,6 +411,16 @@ pub fn highest_from(envelope: &Envelope, t: f32) -> f32 {
     (held(envelope, t).into_iter()).fold(f32::NEG_INFINITY, |m, p| m.max(p.y))
 }
 
+/// The lowest value `envelope` takes in its first `t` seconds, its key held down, as
+/// playback reads it (see [`held`]).
+pub fn lowest_until(envelope: &Envelope, t: f32) -> f32 {
+    // Between the places `held` lists the clock's line runs one way, so they and `t`
+    // hold its lowest.
+    (held(envelope, 0.0).into_iter())
+        .filter(|p| p.x <= t)
+        .fold(value_at(envelope, t), |m, p| m.min(p.y))
+}
+
 /// Each place where what a key held down reads of `envelope`, from `t` seconds on, can top
 /// out or bottom out, as playback reads it (an `EnvelopeClock` reading its bake), in time
 /// order: its time and value. The clock runs along the bake, straight lines between its
@@ -497,14 +528,40 @@ pub fn noise<'s>(seen: &'s Seen) -> Result<&'s NoiseLayer, Cow<'static, str>> {
     (sound(seen).noise.as_ref()).ok_or_else(|| "Noise is off. Switch Noise on.".into())
 }
 
-/// Of the noise's bands of `mode`, the one highest in frequency.
+/// Whether `band` of `noise` sounds while a key is held, as the engine scales it: its gain
+/// times the noise's level and its own level, if it has one, each read as [`value_at`]
+/// reads it, rises over the Noise plot's floor at some millisecond.
+pub fn band_sounds(noise: &NoiseLayer, band: &NoiseBand) -> bool {
+    let floor = 10.0_f32.powf(NOISE_FLOOR_DB / 20.0);
+    let end = |envelope: &Envelope| envelope.curve().points().last().map_or(0.0, |p| p.x);
+    let own = band.level.as_ref();
+    // Twice the longer level's length: past both curves' ends, and round each loop at
+    // least once, so a held level or loop is read at every value it takes.
+    let span = 2.0 * own.map_or(0.0, end).max(end(&noise.level));
+    (0..=(span * 1_000.0).ceil() as usize).any(|ms| {
+        let t = ms as f32 / 1_000.0;
+        let own = own.map_or(1.0, |level| value_at(level, t));
+        band.gain * value_at(&noise.level, t) * own > floor
+    })
+}
+
+/// Of the noise's bands of `mode` sounding ([`band_sounds`]), the one highest in
+/// frequency.
 pub fn band<'s>(seen: &'s Seen, mode: FilterMode) -> Result<&'s NoiseBand, Cow<'static, str>> {
-    (noise(seen)?.bands().iter())
-        .filter(|band| band.filter.mode == mode)
+    let noise = noise(seen)?;
+    let of_mode = || (noise.bands().iter()).filter(|band| band.filter.mode == mode);
+    let name = mode_name(mode);
+    if of_mode().next().is_none() {
+        return Err(format!("No noise band is {name}. Right-click a band and pick {name}.").into());
+    }
+    (of_mode().filter(|band| band_sounds(noise, band)))
         .max_by(|a, b| a.filter.cutoff_hz.total_cmp(&b.filter.cutoff_hz))
         .ok_or_else(|| {
-            let mode = mode_name(mode);
-            format!("No noise band is {mode}. Right-click a band and pick {mode}.").into()
+            format!(
+                "The {name} band is silent. Drag it up off the floor, and the levels under \
+                 the bands up."
+            )
+            .into()
         })
 }
 
@@ -595,21 +652,19 @@ pub fn delay_note(seen: &Seen, value: f32, tolerance: f32) -> Said {
     }
 }
 
-/// The name of the last instrument saved into My instruments since `base`.
-pub fn saved<'s>(now: &'s Seen, base: &Seen) -> Result<&'s str, Cow<'static, str>> {
+/// The last instrument saved into My instruments since `base`.
+pub fn saved<'s>(now: &'s Seen, base: &Seen) -> Result<&'s Instrument, Cow<'static, str>> {
     (now.saved.get(base.saved.len()..))
-        .and_then(<[String]>::last)
-        .map(String::as_str)
+        .and_then(<[Arc<Instrument>]>::last)
+        .map(|saved| &**saved)
         .ok_or_else(|| "Save your sound into My instruments with Save as….".into())
 }
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
-
     use synth_core::curve::{Handle, Interp, Point};
     use synth_core::envelope::Sustain;
-    use synth_core::instrument::{Instrument, NoiseFilter};
+    use synth_core::instrument::NoiseFilter;
     use synth_core::mix::SEND_OFF_DB;
     use synth_core::partials::Partials;
     use synth_core::song::Project;
@@ -631,7 +686,9 @@ mod tests {
             last_play: None,
             unsaved: false,
             keyboards: 0,
-            saved: saved.iter().map(|&name| name.to_owned()).collect(),
+            saved: (saved.iter())
+                .map(|&name| Arc::new(Instrument::new(name, Sound::init())))
+                .collect(),
         }
     }
 
@@ -658,8 +715,9 @@ mod tests {
 
     #[test]
     fn each_unit_writes_a_value_as_its_control_shows_it() {
-        let cases: [(Unit, f32, &str); 26] = [
+        let cases: [(Unit, f32, &str); 33] = [
             (HZ, 800.0, "800 Hz"),
+            (BAND_HZ, 6_000.0, "6.0 kHz"),
             (HZ, 1_000.0, "1.0 kHz"),
             (HZ, 3_240.0, "3.2 kHz"),
             (DB, -15.0, "−15.0 dB"),
@@ -685,9 +743,15 @@ mod tests {
             (SEND, 3.0, "+3 dB"),
             (PLAIN, 2.756, "2.76"),
             (PLAIN, 3.0, "3"),
+            (PARTIAL_RATIO, 2.756, "2.756"),
+            (PARTIAL_RATIO, 2.76, "2.76"),
+            (PARTIAL_RATIO, 2.0, "2.00"),
+            (PARTIAL_SECONDS, 1.0, "1.00 s"),
+            (PARTIAL_SECONDS, 0.125, "0.125 s"),
+            (COUNT, 3.0, "3"),
         ];
         for (unit, value, text) in cases {
-            assert_eq!((unit.show)(value), text);
+            assert_eq!(unit.text(value), text);
         }
     }
 
@@ -1072,10 +1136,10 @@ mod tests {
 
     /// What the helpers say of `envelope` held down, from 0 s and from `t`, is what
     /// playback's clock reads, sample by sample: the highest it reaches from `t` on, where
-    /// it first reaches its top, and its value at any time. Playback reads in 48 kHz
-    /// steps, so it can fall short of a top it only nears (a loop's end, a sustain point)
-    /// by as much as the clock's line moves in a step: a 48th of the bake's steepest step,
-    /// or more on its way into a stop on a jump.
+    /// it first reaches its top, the lowest it reaches by `t`, and its value at any time.
+    /// Playback reads in 48 kHz steps, so it can fall short of a top or a bottom it only
+    /// nears (a loop's end, a sustain point) by as much as the clock's line moves in a
+    /// step: a 48th of the bake's steepest step, or more on its way into a stop on a jump.
     fn read_as_played(
         envelope: &Envelope,
         t: f32,
@@ -1127,6 +1191,16 @@ mod tests {
         let top = highest_from(envelope, 0.0);
         let early = (read.iter()).find(|&&(at, v)| at < x - 0.001 - near && v > top - TIE + 1e-6);
         prop_assert!(early.is_none(), "{early:?} heard before {said:?}");
+        // The lowest by `t`: what is heard up to it, give or take a step's move, as at a
+        // top.
+        let bottom = (read.iter())
+            .filter(|&&(at, _)| at <= f64::from(t))
+            .fold(f32::INFINITY, |m, &(_, v)| m.min(v));
+        let said = lowest_until(envelope, t);
+        prop_assert!(
+            said <= bottom + 1e-4 && said >= bottom - short,
+            "{said} said lowest by {t}, {bottom} heard"
+        );
 
         // One step to a time lands where many small ones do, but within a float's
         // last place of a stop or a wrap, where either side may be read.
@@ -1245,6 +1319,29 @@ mod tests {
         let points = vec![Point::new(0.0, 0.0), Point::new(1.0, 0.0)];
         let swell = Envelope::new(Curve::new(points, vec![bend]).unwrap(), None).unwrap();
         assert!((highest_from(&swell, 0.1) - 4.0 / 9.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn the_lowest_a_held_key_reads_counts_dips_on_the_way_but_nothing_after() {
+        let at = |points: &[(f32, f32)], sustain| drawn(points, &[], sustain);
+        // A dip to −12 at 0.1 s, back to 0 by 0.2 s: the lowest by 0.2 s, though it's at 0
+        // there; by 0.05 s it is halfway down.
+        let dip = at(&[(0.0, 0.0), (0.1, -12.0), (0.2, 0.0), (1.0, 0.0)], None);
+        assert_eq!(value_at(&dip, 0.2), 0.0);
+        assert_eq!(lowest_until(&dip, 0.2), -12.0);
+        assert!((lowest_until(&dip, 0.05) + 6.0).abs() < 1e-5);
+        // A fall past a sustain point plays only once the key is let go.
+        let held = at(
+            &[(0.0, 0.0), (0.1, -2.0), (0.15, -24.0)],
+            Some(Sustain::Point(1)),
+        );
+        assert_eq!(lowest_until(&held, 0.2), -2.0);
+        // Round a loop, each pass counts, its end only as arrived at.
+        let looped = at(
+            &[(0.0, 0.0), (0.05, -3.0), (0.1, -1.0), (0.15, -24.0)],
+            Some(Sustain::Loop(1, 2)),
+        );
+        assert_eq!(lowest_until(&looped, 0.2), -3.0);
     }
 
     #[test]
@@ -1394,10 +1491,13 @@ mod tests {
                 1.0,
             )
         };
+        let silent = |band: NoiseBand| NoiseBand { gain: 0.0, ..band };
         let bands = vec![
             noise_band(FilterMode::HighPass, 4_000.0),
             noise_band(FilterMode::HighPass, 7_000.0),
+            silent(noise_band(FilterMode::HighPass, 12_000.0)),
             noise_band(FilterMode::LowPass, 9_000.0),
+            silent(noise_band(FilterMode::BandPass, 2_000.0)),
         ];
         sound.noise = Some(NoiseLayer::new(sound.amp.clone(), bands).unwrap());
         inst.filter = Some(ToneFilter {
@@ -1415,13 +1515,23 @@ mod tests {
             .collect();
         assert_eq!(ratios, [true, false]);
         assert!(!off_whole(2.03, 0.05), "within the tolerance");
-        // The highest High-pass band.
+        // The highest High-pass band sounding: one silent at the floor doesn't count.
         assert_eq!(
             band(&now, FilterMode::HighPass).map(|b| b.filter.cutoff_hz),
             Ok(7_000.0)
         );
         assert_eq!(
             said(band(&now, FilterMode::BandPass).map(|_| ())),
+            "The Band-pass band is silent. Drag it up off the floor, and the levels under the \
+             bands up."
+        );
+        let mut low = Sound::init();
+        let level = low.amp.clone();
+        low.noise =
+            Some(NoiseLayer::new(level, vec![noise_band(FilterMode::LowPass, 500.0)]).unwrap());
+        let low = seen(playing(Instrument::new("Low", low)), &[]);
+        assert_eq!(
+            said(band(&low, FilterMode::BandPass).map(|_| ())),
             "No noise band is Band-pass. Right-click a band and pick Band-pass."
         );
         let f = filter(&now).unwrap();
@@ -1499,6 +1609,6 @@ mod tests {
             "Save your sound into My instruments with Save as…."
         );
         let now = seen(Project::default(), &["Old", "Bright", "Brighter"]);
-        assert_eq!(saved(&now, &base), Ok("Brighter"));
+        assert_eq!(saved(&now, &base).map(|i| i.name.as_str()), Ok("Brighter"));
     }
 }

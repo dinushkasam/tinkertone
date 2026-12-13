@@ -549,9 +549,9 @@ impl Library {
         }
     }
 
-    /// The name of the instrument My instruments lists from the file at `path`, if it lists
-    /// one from there.
-    pub fn saved_name(&self, path: &Path) -> Option<&str> {
+    /// The instrument My instruments lists from the file at `path`, as Use gives it, if it
+    /// lists one from there.
+    pub fn saved(&self, path: &Path) -> Option<&Arc<Instrument>> {
         let file = path.file_name()?.to_string_lossy();
         if path.parent() != self.folder.as_deref() {
             return None;
@@ -559,7 +559,10 @@ impl Library {
         let key = format!("{}/{file}", Category::Mine.name());
         (self.entries.iter())
             .find(|entry| entry.key == key)
-            .map(|entry| entry.name.as_str())
+            .and_then(|entry| match &entry.source {
+                Source::Saved(instrument) => Some(instrument),
+                Source::Embedded(_) => None,
+            })
     }
 
     /// The search field takes the keyboard on the next frame, as Pick from Library asks.

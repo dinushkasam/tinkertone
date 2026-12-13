@@ -76,7 +76,7 @@ fn place(h: &mut Harness<'_, App>, chord: &str, tick: u32, key: u8) {
 
 /// Selects the track named `name` from the track list, left of the lesson's card, then
 /// presses the Piano roll's key strip, so the Edit commands go to its notes.
-fn pick_track(h: &mut Harness<'_, App>, name: &str) {
+pub(super) fn pick_track(h: &mut Harness<'_, App>, name: &str) {
     let left = (h.query_all_by_role_and_label(Role::Button, name))
         .map(|n| n.rect())
         .min_by(|a, b| a.left().total_cmp(&b.left()))
