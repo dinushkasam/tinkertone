@@ -9763,6 +9763,39 @@ mod tests {
     }
 
     #[test]
+    fn the_card_resized_by_a_step_passing_unprompted_asks_for_a_frame_to_place_it_again() {
+        plug(&[]);
+        let mut app = App::new(offline_output, TEST_PORTS, None, None);
+        let _engine = last_engine();
+        finish_bakes(&mut app);
+        let mut h = window(app);
+        start_tour(&mut h, "Play in from a MIDI keyboard");
+        let card = tours::Tours::shown(&h.ctx).0.expect("the card shows");
+        // A keyboard plugged in is found in a frame painted for the load readout alone,
+        // with nothing else to repaint for: the step passes, and the card, resized, is
+        // drawn where its old size put it.
+        plug(&["Keys:Keys MIDI 1"]);
+        let ctx = h.ctx.clone();
+        let later = Instant::now() + Duration::from_secs(2);
+        h.state_mut().midi.refresh(&MidiInput::All, &ctx, later);
+        h.step();
+        assert_eq!(h.state().tours.step_done(), Some(tours::DONE));
+        let resized = tours::Tours::shown(&h.ctx).0.unwrap();
+        assert_ne!(resized.size(), card.size());
+        // It asks for another frame at once, which places it by its new size, clear of
+        // the spotlight, where it stays.
+        let repaint = h.output().viewport_output[&egui::ViewportId::ROOT].repaint_delay;
+        assert_eq!(repaint, Duration::ZERO, "it asks for a frame");
+        h.step();
+        let (placed, hole) = tours::Tours::shown(&h.ctx);
+        let (placed, hole) = (placed.unwrap(), hole.expect("a spotlight"));
+        assert_eq!(placed.size(), resized.size());
+        assert!(!placed.intersects(hole), "{placed:?} clear of {hole:?}");
+        h.run();
+        assert_eq!(tours::Tours::shown(&h.ctx).0, Some(placed));
+    }
+
+    #[test]
     fn play_in_from_a_midi_keyboard_moves_on_as_each_step_is_done_and_not_before() {
         plug(&[]);
         let mut app = App::new(offline_output, TEST_PORTS, None, None);
