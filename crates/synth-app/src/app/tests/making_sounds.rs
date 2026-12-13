@@ -46,6 +46,26 @@ fn drag_bar(h: &mut Harness<'_, App>, n: usize, from: f32, to: f32) {
     drag(h, a, b);
 }
 
+/// Right-clicks keyframe `k`'s tile (from 1) and picks `shape` from its menu.
+fn shape_tile(h: &mut Harness<'_, App>, k: usize, shape: &str) {
+    let tile = (h.get_by_role_and_label(Role::RadioButton, &format!("Keyframe {k}")))
+        .rect()
+        .center();
+    h.hover_at(tile);
+    h.run();
+    for pressed in [true, false] {
+        h.input_mut().events.push(egui::Event::PointerButton {
+            pos: tile,
+            button: egui::PointerButton::Secondary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        });
+    }
+    h.run();
+    h.get_by_label(shape).click();
+    h.run();
+}
+
 /// Drags the knob or slider labelled `name` up by `by` points.
 fn turn(h: &mut Harness<'_, App>, name: &str, by: f32) {
     let at = h.get_by_role_and_label(Role::Slider, name).rect().center();
@@ -204,7 +224,11 @@ fn loud_and_soft_over_time_draws_a_pad_then_a_pluck() {
         "The Amp's peak is at 0.5 s. Move it earlier than 0.05 s.",
     );
     drag_point(&mut h, amp, (0.5, 1.0), (0.01, 1.0));
-    says(&h, 2, "The Amp at 1 s is at 100 %. Draw it down under 1 %.");
+    says(
+        &h,
+        2,
+        "The Amp after 1 s is at 100 %. Draw it down under 1 %.",
+    );
     drag_point(&mut h, amp, (1.0, 1.0), (1.0, 0.0));
     done(&mut h, 2);
     hear(&mut h, 3);
@@ -225,30 +249,21 @@ fn a_sound_that_changes_morphs_from_the_sine_to_a_saw() {
     h.get_by_label("Add keyframe").click();
     h.run();
     done(&mut h, 1);
-    // 3: its tile's menu makes it a saw.
+    // 3: keyframe 1 made the saw by its tile's menu runs bright to dark; back to the sine,
+    // and keyframe 2 the saw, it runs dark to bright.
     clear_of_the_spotlight(&h);
+    let same = "Keyframe 2 is the same as keyframe 1. Right-click its tile and pick Saw.";
+    says(&h, 2, same);
+    shape_tile(&mut h, 1, "Saw");
     says(
         &h,
         2,
-        "Keyframe 2 is the same as keyframe 1. Right-click its tile and pick Saw.",
+        "Keyframe 2 isn't brighter than keyframe 1. Right-click keyframe 1's tile and pick \
+         Sine, then keyframe 2's and pick Saw.",
     );
-    let tile = h
-        .get_by_role_and_label(Role::RadioButton, "Keyframe 2")
-        .rect()
-        .center();
-    h.hover_at(tile);
-    h.run();
-    for pressed in [true, false] {
-        h.input_mut().events.push(egui::Event::PointerButton {
-            pos: tile,
-            button: egui::PointerButton::Secondary,
-            pressed,
-            modifiers: Modifiers::NONE,
-        });
-    }
-    h.run();
-    h.get_by_label("Saw").click();
-    h.run();
+    shape_tile(&mut h, 1, "Sine");
+    says(&h, 2, same);
+    shape_tile(&mut h, 2, "Saw");
     assert_eq!(shown_sound(&h).waves()[1], Wave::Curve(Curve::saw()));
     done(&mut h, 2);
     // 4: the Morph's last point up to keyframe 2.
@@ -274,7 +289,11 @@ fn brightness_the_tone_filter_darkens_a_saw_then_makes_it_pluck() {
     says(&h, 1, "The Tone filter is off. Switch it on.");
     h.get_by_role_and_label(Role::Switch, "Tone filter").click();
     h.run();
-    says(&h, 1, "The Cutoff is at 2 kHz. Turn it down under 1 kHz.");
+    says(
+        &h,
+        1,
+        "The Cutoff is at 2.0 kHz. Turn it down under 1.0 kHz.",
+    );
     choose(&mut h, "Tone filter type", "High-pass");
     says(
         &h,
@@ -286,7 +305,7 @@ fn brightness_the_tone_filter_darkens_a_saw_then_makes_it_pluck() {
     done(&mut h, 1);
     // 3: Resonance up.
     clear_of_the_spotlight(&h);
-    says(&h, 2, "The Resonance is at 0.2. Turn it up over 0.5.");
+    says(&h, 2, "The Resonance is at 0.20. Turn it up over 0.50.");
     turn(&mut h, "Resonance", 120.0);
     done(&mut h, 2);
     // 4: the filter's Envelope on.

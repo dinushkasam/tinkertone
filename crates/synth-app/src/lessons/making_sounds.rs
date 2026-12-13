@@ -12,7 +12,7 @@ use synth_core::instrument::{Category, FilterMode, Instrument, Sound, ToneFilter
 use synth_core::song::{BAR, Project};
 use synth_core::wave::{Harmonics, Wave};
 
-use super::checks::{self, HZ, LEVEL, OCTAVES, PLAIN, SECONDS};
+use super::checks::{self, HUNDREDTHS, HZ, LEVEL, OCTAVES, SECONDS};
 use super::first_music::{BPM, Q, Said, W, tune};
 use super::{Answer, Example, Kind, Lesson, Step, View};
 use crate::actions::Action;
@@ -539,18 +539,18 @@ fn amp_peak(now: &Seen) -> (f32, f32) {
     (checks::value_at(amp, at), at)
 }
 
-/// The Amp peaks after 0.3 s.
+/// The Amp, its key held, peaks after 0.3 s.
 fn swells(now: &Seen) -> Said {
     checks::over("Amp's peak", amp_peak(now).1, 0.3, 0.0, SECONDS)
 }
 
-/// The Amp peaks loud, within 0.05 s, and is silent by 1 s with the key held.
+/// The Amp peaks loud, within 0.05 s, and stays silent from 1 s on with the key held.
 fn plucks(now: &Seen) -> Said {
     let (level, at) = amp_peak(now);
     checks::over("Amp's peak", level, 0.8, 0.0, LEVEL)?;
     checks::under("Amp's peak", at, 0.05, 0.0, SECONDS)?;
-    let amp = &checks::sound(now).amp;
-    checks::under("Amp at 1 s", checks::value_at(amp, 1.0), 0.01, 0.0, LEVEL)
+    let after = checks::highest_from(&checks::sound(now).amp, 1.0);
+    checks::under("Amp after 1 s", after, 0.01, 0.0, LEVEL)
 }
 
 fn loud_and_soft_over_time() -> Lesson {
@@ -627,14 +627,24 @@ fn loud_and_soft_over_time() -> Lesson {
 // ---------------------------------------------------------------------------------------
 // 27, A sound that changes
 
-/// Keyframes 1 and 2 differ in shape.
+/// Keyframe 2 is brighter than keyframe 1, by a quarter or more of its
+/// [`checks::brightness`].
 fn two_keyframes(now: &Seen) -> Said {
-    let sound = checks::sound(now);
+    let first = &checks::sound(now).waves()[0];
     let second = checks::keyframe(now, 1)?;
-    if checks::differ(&sound.waves()[0], second, 0.1) {
-        return Ok(());
+    if !checks::differ(first, second, 0.1) {
+        return Err(
+            "Keyframe 2 is the same as keyframe 1. Right-click its tile and pick Saw.".into(),
+        );
     }
-    Err("Keyframe 2 is the same as keyframe 1. Right-click its tile and pick Saw.".into())
+    if checks::brightness(second) < 1.25 * checks::brightness(first) {
+        return Err(
+            "Keyframe 2 isn't brighter than keyframe 1. Right-click keyframe 1's \
+                    tile and pick Sine, then keyframe 2's and pick Saw."
+                .into(),
+        );
+    }
+    Ok(())
 }
 
 /// Two keyframes that differ, and the Morph envelope reaching the second.
@@ -723,30 +733,30 @@ fn a_sound_that_changes() -> Lesson {
 // ---------------------------------------------------------------------------------------
 // 28, Brightness: the tone filter
 
-/// The Tone filter on, Low-pass, its Cutoff under 1 kHz.
+// Each tolerance is half the last place its knob shows, so a value it shows as the one
+// asked for passes: the Cutoff above 1 kHz in tenths of a kHz, Resonance in hundredths,
+// Env depth in tenths of an octave.
+
+/// The Tone filter on, Low-pass, its Cutoff at 1.0 kHz or under.
 fn low_pass(now: &Seen) -> Said {
     let filter = checks::filter(now)?;
     checks::filter_mode(filter, FilterMode::LowPass)?;
-    checks::under("Cutoff", filter.cutoff_hz, 1_000.0, 10.0, HZ)
+    checks::under("Cutoff", filter.cutoff_hz, 1_000.0, 50.0, HZ)
 }
 
-/// [`low_pass`], with Resonance at half or more.
+/// [`low_pass`], with Resonance at 0.50 or more.
 fn resonant(now: &Seen) -> Said {
     low_pass(now)?;
-    checks::over(
-        "Resonance",
-        checks::filter(now)?.resonance,
-        0.5,
-        0.005,
-        PLAIN,
-    )
+    let resonance = checks::filter(now)?.resonance;
+    checks::over("Resonance", resonance, 0.5, 0.005, HUNDREDTHS)
 }
 
-/// [`resonant`], with the filter's Envelope on, an octave deep or more.
+/// [`resonant`], with the filter's Envelope on, 2.0 octaves deep or more, as the card
+/// says it opens.
 fn opens(now: &Seen) -> Said {
     resonant(now)?;
     let (_, depth) = checks::filter_envelope(checks::filter(now)?)?;
-    checks::over("Env depth", depth, 1.0, 0.05, OCTAVES)
+    checks::over("Env depth", depth, 2.0, 0.05, OCTAVES)
 }
 
 /// A saw at the plain sound's Amp, bright and buzzy.
@@ -787,23 +797,24 @@ fn brightness_the_tone_filter() -> Lesson {
             sound_step(
                 "Darker",
                 "This sound is a saw, bright and buzzy. Switch on Tone filter, under \
-                 Instrument: its Type is Low-pass. Then drag the Cutoff knob down, under \
-                 1 kHz, as you play a few keys."
+                 Instrument: its Type is Low-pass. Then drag the Cutoff knob down, to \
+                 1.0 kHz or under, as you play a few keys."
                     .to_owned(),
                 Spot::ToneFilter,
                 |now, _| low_pass(now),
             ),
             sound_step(
                 "Resonance",
-                "Drag the Resonance knob up, over 0.5: the sound rings at the Cutoff.".to_owned(),
+                "Drag the Resonance knob up, to 0.50 or over: the sound rings at the Cutoff."
+                    .to_owned(),
                 Spot::ToneFilter,
                 |now, _| resonant(now),
             ),
             sound_step(
                 "Open and close",
-                "Switch on the filter's Envelope. Now each note opens the Cutoff 2 octaves \
-                 (Env depth) as it starts, then closes it over half a second: bright, then \
-                 dark, like a plucked string."
+                "Switch on the filter's Envelope. With Env depth at 2.0 oct, each note \
+                 opens the Cutoff 2 octaves as it starts, then closes it over half a second: \
+                 bright, then dark, like a plucked string. Keep Env depth at 2.0 oct or more."
                     .to_owned(),
                 Spot::ToneFilter,
                 |now, _| opens(now),
@@ -980,16 +991,40 @@ mod tests {
         );
         assert!(first > 1.5 * after, "{first} then {after}");
         assert!((after - held_brightness(&filtered(500.0, 0.6, None))).abs() < 0.1 * after);
+        // Resonance rings at the Cutoff: near 500 Hz, at C4's harmonic 2, it is louder
+        // against the note than without.
+        let ring = |label| {
+            let out = note(&explained(filter, label), 0.5, 0.5);
+            let held = span(&out, 0.2, 0.4);
+            level_at(held, 2.0 * key_freq(C4) as f32) / level_at(held, key_freq(C4) as f32)
+        };
+        let (plain, resonant) = (ring("Cutoff at 500 Hz"), ring("with Resonance"));
+        assert!(resonant > 2.0 * plain, "{resonant} against {plain}");
     }
 
-    #[test]
-    fn each_lessons_song_starts_with_its_checks_unmet_and_the_lessons_goals_meet_them() {
+    /// The level of `samples` at `hz`, through a Hann window.
+    fn level_at(samples: &[f32], hz: f32) -> f32 {
+        use std::f64::consts::TAU;
+        let n = samples.len() as f64;
+        let step = TAU * f64::from(hz) / f64::from(RATE);
+        let (mut re, mut im) = (0.0, 0.0);
+        for (i, &s) in samples.iter().enumerate() {
+            let i = i as f64;
+            let windowed = f64::from(s) * (0.5 - 0.5 * (TAU * i / n).cos());
+            re += windowed * (step * i).cos();
+            im += windowed * (step * i).sin();
+        }
+        (f64::hypot(re, im) / n) as f32
+    }
+
+    /// What a check sees of a lesson's song playing `inst`.
+    fn seen(inst: Instrument) -> Seen<'static> {
         use std::borrow::Cow;
 
         use crate::tours::Heard;
 
-        let seen = |project: Project| Seen {
-            project: Cow::Owned(project),
+        Seen {
+            project: Cow::Owned(synth(inst, &[])),
             selected: 0,
             heard: Cow::Owned(Heard::default()),
             plays: 0,
@@ -999,8 +1034,151 @@ mod tests {
             unsaved: false,
             keyboards: 0,
             saved: Cow::Owned(Vec::new()),
+        }
+    }
+
+    /// What a check sees of a lesson's song playing `sound`.
+    fn with(sound: Sound) -> Seen<'static> {
+        seen(Instrument::new("Sine", sound))
+    }
+
+    #[test]
+    fn a_pad_and_a_pluck_are_read_along_the_path_a_held_key_takes() {
+        let amp = |points: &[(f32, f32)], sustain| with(shaped(plain(), envelope(points, sustain)));
+        // A higher point after the sustain point plays only once the key is let go: the
+        // held note peaks at once.
+        let released = amp(
+            &[
+                (0.0, 0.0),
+                (0.005, 0.9),
+                (1.0, 0.9),
+                (1.05, 1.0),
+                (1.15, 0.0),
+            ],
+            Some(Sustain::Point(2)),
+        );
+        assert_eq!(
+            swells(&released).unwrap_err(),
+            "The Amp's peak is at 0 s. Move it later than 0.3 s."
+        );
+        // Round a loop the peak counts; past the loop's end it doesn't.
+        let looped = |points| amp(points, Some(Sustain::Loop(1, 2)));
+        let swell = looped(&[(0.0, 0.0), (0.5, 1.0), (0.8, 0.6), (1.0, 0.0)]);
+        assert_eq!(swells(&swell), Ok(()));
+        let after_loop = looped(&[(0.0, 0.0), (0.1, 0.7), (0.6, 0.5), (0.8, 1.0), (1.0, 0.0)]);
+        assert_eq!(
+            swells(&after_loop).unwrap_err(),
+            "The Amp's peak is at 0.1 s. Move it later than 0.3 s."
+        );
+
+        // A loop back at nothing exactly at 1 s, rising again on every pass, is no pluck.
+        let rising = envelope(
+            &[
+                (0.0, 0.0),
+                (0.005, 1.0),
+                (0.5, 0.0),
+                (0.75, 0.8),
+                (1.0, 0.0),
+                (1.1, 0.0),
+            ],
+            Some(Sustain::Loop(2, 4)),
+        );
+        assert!(
+            checks::value_at(&rising, 1.0) < 0.01,
+            "silent at 1 s itself"
+        );
+        assert_eq!(
+            plucks(&with(shaped(plain(), rising))).unwrap_err(),
+            "The Amp after 1 s is at 80 %. Draw it down under 1 %."
+        );
+        // Nor is a sustain point past 1 s, rising on the way to it.
+        let late = amp(
+            &[(0.0, 0.0), (0.005, 1.0), (0.9, 0.0), (1.2, 0.4), (1.5, 0.0)],
+            Some(Sustain::Point(4)),
+        );
+        assert_eq!(
+            plucks(&late).unwrap_err(),
+            "The Amp after 1 s is at 40 %. Draw it down under 1 %."
+        );
+        // A silent loop is, and so is a pluck with a point after its sustain point.
+        let quiet = amp(
+            &[(0.0, 0.0), (0.005, 1.0), (0.8, 0.0), (0.9, 0.0), (1.1, 0.0)],
+            Some(Sustain::Loop(2, 3)),
+        );
+        assert_eq!(plucks(&quiet), Ok(()));
+        let tail = amp(
+            &[
+                (0.0, 0.0),
+                (0.005, 1.0),
+                (1.0, 0.0),
+                (1.05, 0.5),
+                (1.1, 0.0),
+            ],
+            Some(Sustain::Point(2)),
+        );
+        assert_eq!(plucks(&tail), Ok(()));
+    }
+
+    #[test]
+    fn keyframe_2_must_be_brighter_than_keyframe_1() {
+        assert_eq!(
+            two_keyframes(&with(morphing(Curve::saw(), Curve::sine()))).unwrap_err(),
+            "Keyframe 2 isn't brighter than keyframe 1. Right-click keyframe 1's tile and \
+             pick Sine, then keyframe 2's and pick Saw."
+        );
+        assert_eq!(
+            morphs(&with(morphing(Curve::square(), Curve::sine()))).unwrap_err(),
+            "Keyframe 2 isn't brighter than keyframe 1. Right-click keyframe 1's tile and \
+             pick Sine, then keyframe 2's and pick Saw."
+        );
+        assert_eq!(
+            two_keyframes(&with(morphing(Curve::saw(), Curve::saw()))).unwrap_err(),
+            "Keyframe 2 is the same as keyframe 1. Right-click its tile and pick Saw."
+        );
+        assert_eq!(
+            two_keyframes(&with(morphing(Curve::sine(), Curve::saw()))),
+            Ok(())
+        );
+        assert_eq!(
+            two_keyframes(&with(morphing(Curve::sine(), Curve::square()))),
+            Ok(())
+        );
+    }
+
+    #[test]
+    fn the_tone_filter_checks_ask_for_what_the_cards_say_as_the_knobs_show_it() {
+        let check = |check: fn(&Seen) -> Said, cutoff, resonance, depth| {
+            check(&seen(filtered(cutoff, resonance, depth)))
         };
-        let with = |sound: Sound| seen(start("Sine", sound));
+        assert_eq!(
+            check(low_pass, 2_000.0, 0.2, None).unwrap_err(),
+            "The Cutoff is at 2.0 kHz. Turn it down under 1.0 kHz."
+        );
+        // 1.05 kHz shows as 1.0 kHz; a little more as 1.1.
+        assert_eq!(check(low_pass, 1_050.0, 0.2, None), Ok(()));
+        assert_eq!(
+            check(low_pass, 1_060.0, 0.2, None).unwrap_err(),
+            "The Cutoff is at 1.1 kHz. Turn it down under 1.0 kHz."
+        );
+        assert_eq!(
+            check(resonant, 800.0, 0.2, None).unwrap_err(),
+            "The Resonance is at 0.20. Turn it up over 0.50."
+        );
+        assert_eq!(check(resonant, 800.0, 0.495, None), Ok(()));
+        // The card says the Envelope opens the Cutoff 2 octaves: 1 isn't enough.
+        assert_eq!(
+            check(opens, 800.0, 0.6, Some(1.0)).unwrap_err(),
+            "The Env depth is at 1.0 oct. Turn it up over 2.0 oct."
+        );
+        assert_eq!(
+            check(opens, 800.0, 0.6, Some(1.9)).unwrap_err(),
+            "The Env depth is at 1.9 oct. Turn it up over 2.0 oct."
+        );
+        assert_eq!(check(opens, 800.0, 0.6, Some(1.95)), Ok(()));
+    }
+
+    #[test]
+    fn each_lessons_song_starts_with_its_checks_unmet_and_the_lessons_goals_meet_them() {
         let plain_seen = with(plain());
         for check in [
             added_a_point,
@@ -1012,7 +1190,7 @@ mod tests {
         ] {
             assert!(check(&plain_seen).is_err());
         }
-        assert!(low_pass(&seen(synth(saw(), &[]))).is_err());
+        assert!(low_pass(&seen(saw())).is_err());
         // The sounds the lessons ask for pass.
         let mut odd = plain();
         *odd.wave_mut(0).unwrap() = Wave::Harmonics(
@@ -1039,9 +1217,6 @@ mod tests {
             plucks(&with(shaped(plain(), silent))).unwrap_err(),
             "The Amp's peak is at 0 %. Draw it up over 80 %."
         );
-        assert_eq!(
-            opens(&seen(synth(filtered(500.0, 0.6, Some(2.0)), &[]))),
-            Ok(())
-        );
+        assert_eq!(opens(&seen(filtered(500.0, 0.6, Some(2.0)))), Ok(()));
     }
 }

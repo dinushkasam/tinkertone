@@ -2372,11 +2372,13 @@ fn millis(value: f32) -> String {
     format!("{:.0} ms", value * 1000.0)
 }
 
-fn octaves(value: f32) -> String {
+/// Octaves, as Env depth and Velocity show them: "2.0 oct".
+pub(crate) fn octaves(value: f32) -> String {
     format!("{} oct", signed(value, 1, false))
 }
 
-fn two_decimals(value: f32) -> String {
+/// A value to hundredths, as Resonance shows it: "0.20".
+pub(crate) fn two_decimals(value: f32) -> String {
     format!("{value:.2}")
 }
 

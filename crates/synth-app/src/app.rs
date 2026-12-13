@@ -10351,7 +10351,7 @@ mod tests {
         begun(&mut h, 6, "The Tone filter is off. Switch it on.");
         h.get_by_role_and_label(Role::Switch, "Tone filter").click();
         h.run();
-        h.get_by_label("The Cutoff is at 2 kHz. Turn it down under 1 kHz.");
+        h.get_by_label("The Cutoff is at 2.0 kHz. Turn it down under 1.0 kHz.");
         h.get_by_label("Tone filter type").click();
         h.run();
         h.get_by_label("High-pass").click();

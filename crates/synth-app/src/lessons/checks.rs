@@ -6,7 +6,7 @@
 //! kind, a track renamed) and read what takes working out (an envelope at a time, a
 //! harmonic's level, a wave's shape). Each that compares numbers takes a tolerance, and
 //! each `Err` says what to change, in the lessons' words: "The Cutoff is at 3.2 kHz. Turn
-//! it down under 1 kHz."
+//! it down under 1.0 kHz."
 #![cfg_attr(
     not(test),
     expect(dead_code, reason = "tier 3's later lessons (T16.2, T17) use the rest")
@@ -14,6 +14,7 @@
 
 use std::borrow::Cow;
 
+use synth_core::bake::Baker;
 use synth_core::curve::{Curve, InterpKind, Point};
 use synth_core::effects::{CompressorParams, DelayTime, EqParams};
 use synth_core::envelope::{Envelope, Sustain};
@@ -22,8 +23,8 @@ use synth_core::partials::Partial;
 use synth_core::song::Track;
 use synth_core::wave::{Harmonics, MAX_HARMONICS, Wave};
 
-use crate::mixer::{nearest_note, signed};
-use crate::sound::mode_name;
+use crate::mixer::{hz_text, nearest_note, signed};
+use crate::sound::{mode_name, octaves, two_decimals};
 use crate::tours::Seen;
 
 /// What a check says: done, or what to change.
@@ -51,17 +52,8 @@ const fn unit(show: fn(f32) -> String, [up, down, set]: [&'static str; 3]) -> Un
     }
 }
 
-/// Hz, as "800 Hz" or "3.2 kHz".
-pub const HZ: Unit = unit(
-    |hz| {
-        if hz < 1_000.0 {
-            format!("{hz:.0} Hz")
-        } else {
-            format!("{} kHz", number(hz / 1_000.0, 1))
-        }
-    },
-    TURN,
-);
+/// Hz, as the Cutoff knob and the EQ show them: "800 Hz", "2.0 kHz".
+pub const HZ: Unit = unit(hz_text, TURN);
 /// dB, as "−15 dB" or "+2.5 dB".
 pub const DB: Unit = unit(|db| format!("{} dB", trim(signed(db, 1, true))), TURN);
 /// A share from 0 to 1, as "40 %".
@@ -79,8 +71,10 @@ pub const SECONDS: Unit = unit(
 );
 /// Semitones along the Pitch envelope, as "−12 st".
 pub const SEMITONES: Unit = unit(|st| format!("{} st", trim(signed(st, 1, true))), DRAW);
-/// Octaves, as Env depth shows them: "+2 oct".
-pub const OCTAVES: Unit = unit(|oct| format!("{} oct", trim(signed(oct, 1, true))), TURN);
+/// Octaves, as Env depth shows them: "2.0 oct", "−1.5 oct".
+pub const OCTAVES: Unit = unit(octaves, TURN);
+/// Hundredths, as Resonance shows them: "0.20".
+pub const HUNDREDTHS: Unit = unit(two_decimals, TURN);
 /// A compressor's ratio, as "4:1".
 pub const RATIO: Unit = unit(|r| format!("{}:1", number(r, 1)), TURN);
 /// A plain number, as a partial's ratio or Unison shows it: "2.76", "3".
@@ -240,6 +234,27 @@ fn shape(wave: &Wave) -> Vec<f32> {
     values.into_iter().map(|v| v * scale).collect()
 }
 
+/// How bright `wave` is: where its energy centres among its harmonics, as a harmonic
+/// number. A sine's is 1, and the more energy its higher harmonics hold, the higher it is:
+/// a square's is near 3, a saw's near 4. A curve is read as Harmonics over the wave would
+/// make it; a silent wave's is 0.
+pub fn brightness(wave: &Wave) -> f32 {
+    let converted;
+    let amps = match wave {
+        Wave::Harmonics(harmonics) => harmonics.amps(),
+        Wave::Curve(curve) => {
+            converted = Baker::new().curve_to_harmonics(curve);
+            converted.amps()
+        }
+    };
+    let (mut weighted, mut energy) = (0.0, 0.0);
+    for (n, a) in (1..).zip(amps) {
+        weighted += n as f32 * a * a;
+        energy += a * a;
+    }
+    if energy > 0.0 { weighted / energy } else { 0.0 }
+}
+
 /// Harmonic `n`'s level (1 first) in dB against the strongest, as its bar shows it:
 /// minus infinity for a silent one.
 pub fn harmonic_db(harmonics: &Harmonics, n: usize) -> f32 {
@@ -281,12 +296,54 @@ pub fn value_at(envelope: &Envelope, t: f32) -> f32 {
     curve.eval(t)
 }
 
-/// When `envelope` first reaches its highest value, in seconds: at a point, or at the top
-/// or bottom of a Bézier segment's bend.
+/// How far along `envelope` a note held down goes, in seconds: to its sustain point, to
+/// its loop's end, or else to its end. What lies past that plays only once the key is let
+/// go.
+fn held_end(envelope: &Envelope) -> f32 {
+    let points = envelope.curve().points();
+    let i = match envelope.sustain() {
+        Some(Sustain::Point(i) | Sustain::Loop(_, i)) => i,
+        None => points.len() - 1,
+    };
+    points[i].x
+}
+
+/// When `envelope`, its key held down, first reaches the highest value it reaches then, in
+/// seconds: at a point, or at the top or bottom of a Bézier segment's bend. Points past
+/// its sustain point or its loop, which only a key let go reaches, don't count.
 pub fn peak_time(envelope: &Envelope) -> f32 {
+    let end = held_end(envelope);
+    let places: Vec<Point> = (places(envelope.curve()).into_iter())
+        .filter(|p| p.x <= end)
+        .collect();
+    let top = (places.iter()).fold(f32::NEG_INFINITY, |m, p| m.max(p.y));
+    places.iter().find(|p| p.y == top).map_or(0.0, |p| p.x)
+}
+
+/// The highest value `envelope` takes from `t` seconds on, its key held down: up to its
+/// sustain point and there on, round its loop again and again, or to its end and there
+/// on.
+pub fn highest_from(envelope: &Envelope, t: f32) -> f32 {
     let curve = envelope.curve();
+    let x = |i: usize| curve.points()[i].x;
+    // The stretch of the curve played from t on: after a loop's end, the whole loop.
+    let (from, to) = match envelope.sustain() {
+        Some(Sustain::Point(i)) => (t.min(x(i)), x(i)),
+        Some(Sustain::Loop(a, b)) => (t.min(x(a)), x(b)),
+        None => {
+            let end = x(curve.points().len() - 1);
+            (t.min(end), end)
+        }
+    };
+    (places(curve).into_iter())
+        .filter(|p| from < p.x && p.x < to)
+        .fold(curve.eval(from).max(curve.eval(to)), |m, p| m.max(p.y))
+}
+
+/// Every place along `curve` its highest or lowest value can be, in time order: each
+/// point, and the top or bottom of each Bézier segment's bend.
+fn places(curve: &Curve) -> Vec<Point> {
     let points = curve.points();
-    // Every place the highest value can be, in time order.
     let mut places = vec![points[0]];
     for (seg, end) in points[1..].iter().enumerate() {
         if let Some([h1, h2]) = curve.handle_points(seg) {
@@ -303,8 +360,7 @@ pub fn peak_time(envelope: &Envelope) -> f32 {
         }
         places.push(*end);
     }
-    let top = (places.iter()).fold(f32::NEG_INFINITY, |m, p| m.max(p.y));
-    places.iter().find(|p| p.y == top).map_or(0.0, |p| p.x)
+    places
 }
 
 /// A cubic Bézier through `p0` to `p3`, with handles `p1` and `p2`, at `s` from 0 to 1.
@@ -510,9 +566,9 @@ mod tests {
 
     #[test]
     fn each_unit_writes_a_value_as_its_control_shows_it() {
-        let cases: [(Unit, f32, &str); 18] = [
+        let cases: [(Unit, f32, &str); 20] = [
             (HZ, 800.0, "800 Hz"),
-            (HZ, 1_000.0, "1 kHz"),
+            (HZ, 1_000.0, "1.0 kHz"),
             (HZ, 3_240.0, "3.2 kHz"),
             (DB, -15.0, "−15 dB"),
             (DB, 2.5, "+2.5 dB"),
@@ -524,7 +580,9 @@ mod tests {
             (SECONDS, 0.25, "0.25 s"),
             (SECONDS, 1.0, "1 s"),
             (SEMITONES, -12.0, "−12 st"),
-            (OCTAVES, 2.0, "+2 oct"),
+            (OCTAVES, 2.0, "2.0 oct"),
+            (OCTAVES, -1.5, "−1.5 oct"),
+            (HUNDREDTHS, 0.2, "0.20"),
             (RATIO, 4.0, "4:1"),
             (RATIO, 2.5, "2.5:1"),
             (PLAIN, 2.756, "2.76"),
@@ -545,7 +603,7 @@ mod tests {
         assert_eq!(under("Cutoff", 1_004.0, 1_000.0, 5.0, HZ), Ok(()));
         assert_eq!(
             said(under("Cutoff", 3_200.0, 1_000.0, 5.0, HZ)),
-            "The Cutoff is at 3.2 kHz. Turn it down under 1 kHz."
+            "The Cutoff is at 3.2 kHz. Turn it down under 1.0 kHz."
         );
         assert_eq!(near("Ceiling", -1.04, -1.0, 0.05, DB), Ok(()));
         assert_eq!(
@@ -683,6 +741,74 @@ mod tests {
         assert!((peak - 17.0 / 54.0).abs() < 1e-5, "peaks at {peak}");
         assert!((value_at(&swell, peak) - 4.0 / 9.0).abs() < 1e-4);
         assert_eq!(over("Amp's peak", peak, 0.3, 0.0, SECONDS), Ok(()));
+    }
+
+    #[test]
+    fn a_held_key_peaks_and_stays_only_along_the_envelope_it_plays() {
+        let at = |points: &[(f32, f32)], sustain| {
+            let segs = vec![Interp::Linear; points.len() - 1];
+            let points = points.iter().map(|&(x, y)| Point::new(x, y)).collect();
+            Envelope::new(Curve::new(points, segs).unwrap(), sustain).unwrap()
+        };
+        // The top after the sustain point plays only once the key is let go.
+        let points = [(0.0, 0.0), (0.1, 0.8), (0.5, 0.8), (0.6, 1.0), (0.8, 0.0)];
+        assert_eq!(peak_time(&at(&points, None)), 0.6);
+        assert_eq!(peak_time(&at(&points, Some(Sustain::Point(2)))), 0.1);
+        // So does a top past a loop's end; one inside it counts.
+        assert_eq!(peak_time(&at(&points, Some(Sustain::Loop(1, 2)))), 0.1);
+        assert_eq!(peak_time(&at(&points, Some(Sustain::Loop(1, 3)))), 0.6);
+
+        // From 0.3 s on: held at 0.8 at its sustain point, or round the loop's top at 1.
+        let held = at(&points, Some(Sustain::Point(2)));
+        assert_eq!(highest_from(&held, 0.3), 0.8);
+        assert_eq!(
+            highest_from(&at(&points, Some(Sustain::Loop(1, 3))), 0.7),
+            1.0
+        );
+        // A loop back at its silent start at 1 s rises again on each pass.
+        let rising = [(0.0, 0.0), (0.5, 0.0), (0.75, 0.6), (1.0, 0.0), (1.1, 0.0)];
+        let rising = at(&rising, Some(Sustain::Loop(1, 3)));
+        assert_eq!(value_at(&rising, 1.0), 0.0);
+        assert_eq!(highest_from(&rising, 1.0), 0.6);
+        // With no sustain, from where it is on to its end.
+        let free = at(&[(0.0, 0.0), (0.5, 1.0), (2.0, 0.0)], None);
+        assert!((highest_from(&free, 1.0) - 2.0 / 3.0).abs() < 1e-6);
+        assert_eq!(highest_from(&free, 3.0), 0.0);
+        // A Bézier's bend within the stretch counts: the swell above tops at 4/9.
+        let handle = |t, dy| synth_core::curve::Handle { t, dy };
+        let bend = Interp::Bezier {
+            c1: handle(0.25, 1.0),
+            c2: handle(0.25, 0.0),
+        };
+        let points = vec![Point::new(0.0, 0.0), Point::new(1.0, 0.0)];
+        let swell = Envelope::new(Curve::new(points, vec![bend]).unwrap(), None).unwrap();
+        assert!((highest_from(&swell, 0.1) - 4.0 / 9.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn brightness_rises_with_the_energy_in_higher_harmonics() {
+        let curve = |curve: Curve| brightness(&Wave::Curve(curve));
+        let harmonics = |amps: &[f32]| {
+            brightness(&Wave::Harmonics(
+                Harmonics::new(amps.to_vec(), vec![0.0; amps.len()]).unwrap(),
+            ))
+        };
+        let sine = curve(Curve::sine());
+        assert!((sine - 1.0).abs() < 0.01, "{sine}");
+        assert_eq!(harmonics(&[0.5]), 1.0);
+        // Harmonics 1 and 3 at equal energy centre on 2.
+        assert_eq!(harmonics(&[1.0, 0.0, 1.0]), 2.0);
+        assert_eq!(harmonics(&[0.0]), 0.0, "silent");
+        let (triangle, square, saw) = (
+            curve(Curve::triangle()),
+            curve(Curve::square()),
+            curve(Curve::saw()),
+        );
+        assert!(sine < triangle && triangle < square && square < saw);
+        assert!(
+            (2.5..3.5).contains(&square) && (3.5..4.5).contains(&saw),
+            "{square}, {saw}"
+        );
     }
 
     #[test]
