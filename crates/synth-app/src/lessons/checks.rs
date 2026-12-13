@@ -391,11 +391,12 @@ fn held(envelope: &Envelope, t: f32) -> Vec<Point> {
             reads.push(read_at(shift + a, a));
             run(&mut reads, (a, b), stop(b), shift);
         }
-        // A loop of no length: the clock comes to it as to the end, and holds there.
+        // A loop of no length: the clock comes to it as to the end, and holds there,
+        // reading the bake at its point: at the curve's end, the later point's own value.
         Some(BakedSustain::Loop(a, _)) => {
             if a > t {
                 run(&mut reads, (t, a), baked.value_at(a.next_down()), 0.0);
-                reads.push(read_at(a, a));
+                reads.push(Point::new(a, baked.value_at(a)));
             }
         }
         None => {
@@ -930,16 +931,26 @@ mod tests {
                     move |a| (a + 1..n).prop_map(move |b| { Some(Sustain::Loop(a, b)) })
                 ),
             ];
+            // Or a loop of no length: a second point at a point's own time, of another
+            // value (most often off the grid, often at the end), the loop from one to the
+            // other.
+            let tie = prop::option::weighted(0.25, (1..n, 0.0_f32..=1.0, seg.clone()));
             (
                 0.0_f32..=1.0,
                 prop::collection::vec((gap.clone(), 0.0_f32..=1.0), n - 1),
                 prop::collection::vec(seg.clone(), n - 1),
                 sustain,
+                tie,
             )
-                .prop_map(|(first, rest, segs, sustain)| {
+                .prop_map(|(first, rest, mut segs, mut sustain, tie)| {
                     let mut points = vec![Point::new(0.0, first)];
                     for (gap, y) in rest {
                         points.push(Point::new(points[points.len() - 1].x + gap, y));
+                    }
+                    if let Some((k, y, seg)) = tie {
+                        points.insert(k + 1, Point::new(points[k].x, y));
+                        segs.insert(k, seg);
+                        sustain = Some(Sustain::Loop(k, k + 1));
                     }
                     Envelope::new(Curve::new(points, segs).unwrap(), sustain).unwrap()
                 })
