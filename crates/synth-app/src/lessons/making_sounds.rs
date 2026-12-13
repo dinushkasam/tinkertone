@@ -964,6 +964,7 @@ fn pitch_on_the_move() -> Lesson {
                 vec![Example {
                     label: "a note falling an octave",
                     song: || held("Falling sine", falling()),
+                    mixed: false,
                 }],
             ),
             sound_step(
@@ -984,10 +985,12 @@ fn pitch_on_the_move() -> Lesson {
                     Example {
                         label: "legato, no Glide",
                         song: || synth(legato(0.0), &PHRASE),
+                        mixed: false,
                     },
                     Example {
                         label: "Glide at 200 ms",
                         song: || synth(legato(0.2), &PHRASE),
+                        mixed: false,
                     },
                 ],
             ),
@@ -1112,6 +1115,7 @@ fn noise_air_and_hats() -> Lesson {
                             let band = noise_band(FilterMode::BandPass, 500.0);
                             held("Low noise", noise(band, flat()))
                         },
+                        mixed: false,
                     },
                     Example {
                         label: "high noise, over 8 kHz",
@@ -1119,6 +1123,7 @@ fn noise_air_and_hats() -> Lesson {
                             let band = noise_band(FilterMode::HighPass, 8_000.0);
                             held("High noise", noise(band, flat()))
                         },
+                        mixed: false,
                     },
                     Example {
                         label: "a hi-hat",
@@ -1129,6 +1134,7 @@ fn noise_air_and_hats() -> Lesson {
                                 &[(C4, E); 8],
                             )
                         },
+                        mixed: false,
                     },
                 ],
             ),
@@ -1276,10 +1282,12 @@ fn bells_and_metal() -> Lesson {
                     Example {
                         label: "at 2 and 3",
                         song: || phrase("Whole ratios", ringing(&[(2.0, 1.5), (3.0, 1.5)])),
+                        mixed: false,
                     },
                     Example {
                         label: "a bell, at 2.76 and 5.4",
                         song: || phrase("Bell", ringing(&[(2.76, 2.5), (5.4, 1.0)])),
+                        mixed: false,
                     },
                 ],
             ),
@@ -1380,14 +1388,17 @@ fn thick_and_wide() -> Lesson {
                     Example {
                         label: "one copy",
                         song: || synth(pad(1, 0.0, 0.0), &[(C4, W)]),
+                        mixed: false,
                     },
                     Example {
                         label: "three, detuned",
                         song: || synth(pad(3, 15.0, 0.0), &[(C4, W)]),
+                        mixed: false,
                     },
                     Example {
                         label: "three, detuned and spread",
                         song: || synth(pad(3, 15.0, 1.0), &[(C4, W)]),
+                        mixed: false,
                     },
                 ],
             ),
