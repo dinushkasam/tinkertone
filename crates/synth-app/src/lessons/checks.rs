@@ -77,8 +77,8 @@ pub const SEMITONES: Unit = unit(|st| format!("{} st", trim(signed(st, 1, true))
 pub const OCTAVES: Unit = unit(octaves, TURN);
 /// Hundredths, as Resonance shows them: "0.20".
 pub const HUNDREDTHS: Unit = unit(two_decimals, TURN);
-/// A compressor's ratio, as "4:1".
-pub const RATIO: Unit = unit(|r| format!("{}:1", number(r, 1)), TURN);
+/// A compressor's ratio, as its Ratio slider shows it: "4.0:1".
+pub const RATIO: Unit = unit(|r| format!("{r:.1}:1"), TURN);
 /// A plain number, as a partial's ratio or Unison shows it: "2.76", "3".
 pub const PLAIN: Unit = unit(|v| number(v, 2), TURN);
 
@@ -535,7 +535,7 @@ mod tests {
             (OCTAVES, 2.0, "2.0 oct"),
             (OCTAVES, -1.5, "−1.5 oct"),
             (HUNDREDTHS, 0.2, "0.20"),
-            (RATIO, 4.0, "4:1"),
+            (RATIO, 4.0, "4.0:1"),
             (RATIO, 2.5, "2.5:1"),
             (PLAIN, 2.756, "2.76"),
             (PLAIN, 3.0, "3"),
@@ -578,6 +578,10 @@ mod tests {
         );
         assert_eq!(on("Legato", true), Ok(()));
         assert_eq!(said(on("Legato", false)), "Legato is off. Switch it on.");
+        assert_eq!(
+            said(over("Ratio", 2.0, 4.0, 0.05, RATIO)),
+            "The Ratio is at 2.0:1. Turn it up over 4.0:1."
+        );
     }
 
     #[test]
