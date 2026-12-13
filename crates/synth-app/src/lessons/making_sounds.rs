@@ -25,7 +25,7 @@ use super::{Answer, Example, Kind, Lesson, Step, View};
 use crate::actions::Action;
 use crate::dock::Tab;
 use crate::start;
-use crate::tours::{Seen, Spot, Target, keys};
+use crate::tours::{Seen, Spot, Target, keys, zoom_key};
 use crate::widgets::harmonic_bars::FLOOR_DB;
 use crate::widgets::partials_editor::{self, default_partials};
 
@@ -583,11 +583,13 @@ fn harmonics() -> Lesson {
             },
             sound_step(
                 "Odd harmonics only",
-                "Drag the bars of harmonics 3, 5 and 7 up, leaving 2, 4 and 6 at the \
-                 bottom. Each bar's number is under it. To make the bars wider, hold Ctrl \
-                 and turn the mouse wheel up over the first bar. Play a few keys as you go: \
-                 the sound turns hollow, like a clarinet."
-                    .to_owned(),
+                format!(
+                    "Drag the bars of harmonics 3, 5 and 7 up, leaving 2, 4 and 6 at the \
+                     bottom. Each bar's number is under it. To make the bars wider, hold {} \
+                     and turn the mouse wheel up over the first bar. Play a few keys as you \
+                     go: the sound turns hollow, like a clarinet.",
+                    zoom_key()
+                ),
                 Spot::Harmonics,
                 |now, _| odd_harmonics(now),
             ),

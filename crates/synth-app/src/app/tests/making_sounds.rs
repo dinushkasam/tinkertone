@@ -190,7 +190,19 @@ fn harmonics_keeps_the_odd_harmonics_up_and_the_even_ones_down() {
     // 3: a drag across bars 2 and 3 raises both; 5 and 7 up; 2 back down.
     clear_of_the_spotlight(&h);
     says(&h, 2, "Harmonic 3 is off. Drag its bar up.");
-    // Ctrl+wheel over harmonic 1 zooms in on the first eight.
+    // The card names the key egui zooms with on this platform: Ctrl, or Cmd on a Mac.
+    let zoom = if cfg!(target_os = "macos") {
+        "Cmd"
+    } else {
+        "Ctrl"
+    };
+    h.get_by_label(&format!(
+        "Drag the bars of harmonics 3, 5 and 7 up, leaving 2, 4 and 6 at the bottom. Each \
+         bar's number is under it. To make the bars wider, hold {zoom} and turn the mouse \
+         wheel up over the first bar. Play a few keys as you go: the sound turns hollow, \
+         like a clarinet."
+    ));
+    // That key and the wheel over harmonic 1 zoom in on the first eight.
     let bars = "Harmonics keyframe 1";
     h.hover_at(bar_pos(&h.ctx, bars, 1, -30.0));
     h.run();
@@ -200,7 +212,7 @@ fn harmonics_keeps_the_odd_harmonics_up_and_the_even_ones_down() {
             delta: vec2(0.0, 200.0),
             phase: egui::TouchPhase::Move,
             source: egui::MouseWheelSource::Unknown,
-            modifiers: Modifiers::CTRL,
+            modifiers: Modifiers::COMMAND,
         });
     }
     h.run_steps(30);

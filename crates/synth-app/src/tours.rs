@@ -504,6 +504,12 @@ pub fn keys(action: Action) -> String {
     keys.format(&ModifierNames::NAMES, cfg!(target_os = "macos"))
 }
 
+/// The key egui zooms with as the wheel turns (its default `zoom_modifier`, Command), as
+/// [`keys`] writes it: Ctrl, or Cmd on a Mac.
+pub fn zoom_key() -> String {
+    ModifierNames::NAMES.format(&eframe::egui::Modifiers::COMMAND, cfg!(target_os = "macos"))
+}
+
 /// The tours, in the order the start screen and the Help menu list them.
 pub static TOURS: LazyLock<[Tour; 5]> = LazyLock::new(|| {
     use Action as A;
