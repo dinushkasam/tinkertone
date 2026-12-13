@@ -580,3 +580,30 @@ fn finish_and_share_mixes_the_band_then_exports_it_at_about_minus_14_lufs() {
     finish(&mut h, 6);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn mixing_lessons_arrange_the_mix_layout_and_put_the_dock_back() {
+    // From Compose, the layout a new window has, a Mixing lesson arranges Mix: the Mixer
+    // across the top, every track's strip side by side in it, none scrolled off sideways.
+    let (mut h, _engine) = lesson(Assist::Standard, "Left and right");
+    assert_eq!(panes(h.state()), panes_of(Layout::Mix));
+    let mixer = (h.state().dock.iter_leaves())
+        .find(|(_, leaf)| leaf.tabs.contains(&Tab::Mixer))
+        .unwrap()
+        .1
+        .viewport;
+    for name in ["Drums", "Bass", "Keys", "Lead"] {
+        let fader = h
+            .get_by_role_and_label(Role::Slider, &format!("{name} gain"))
+            .rect();
+        let across = mixer.x_range();
+        assert!(
+            across.contains(fader.left()) && across.contains(fader.right()),
+            "{name}'s strip in sight"
+        );
+    }
+    // Exiting puts the dock back as it was.
+    card_button(&mut h, "Exit");
+    assert_eq!(lesson_at(&h), None);
+    assert_eq!(panes(h.state()), panes_of(dock::DEFAULT));
+}

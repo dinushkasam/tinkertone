@@ -219,12 +219,8 @@ fn reported_id() -> Id {
 /// beginning knows at once where its controls are. Returns whether the step points at it
 /// while it is wholly out of sight (scrolled away), for the caller to scroll it into view.
 pub fn report(ctx: &Context, target: Target, rect: Rect, shown: Rect) -> bool {
-    let (wanted, collecting) = ctx.data(|d| {
-        (
-            d.get_temp::<Target>(wanted_id()) == Some(target),
-            d.get_temp::<bool>(collect_id()).unwrap_or(false),
-        )
-    });
+    let wanted = wanted(ctx, target);
+    let collecting = ctx.data(|d| d.get_temp::<bool>(collect_id()).unwrap_or(false));
     if collecting && shown.is_positive() {
         ctx.data_mut(|d| {
             d.get_temp_mut_or_default::<Vec<(Target, Rect)>>(reported_id())
@@ -234,38 +230,51 @@ pub fn report(ctx: &Context, target: Target, rect: Rect, shown: Rect) -> bool {
     wanted && !shown.is_positive() && rect.is_positive()
 }
 
-/// [`report`] for a spot of `ui` at `rect`, scrolled into view if a step points at it:
-/// centred, or its top at the view's top if it is taller than the view, so its header and
-/// switch show.
+/// [`report`] for a spot of `ui` at `rect`, scrolled into view while a step points at it
+/// and it isn't in sight ([`in_sight`]): centred, or its top at the view's top if it is
+/// taller than the view, so its header and switch show.
 pub fn spot(ui: &Ui, spot: Spot, rect: Rect) {
-    if report(
-        ui.ctx(),
-        Target::Spot(spot),
-        rect,
-        rect.intersect(ui.clip_rect()),
-    ) {
-        let tall = rect.height() > ui.clip_rect().height();
+    let (target, clip) = (Target::Spot(spot), ui.clip_rect());
+    let shown = rect.intersect(clip);
+    report(ui.ctx(), target, rect, shown);
+    if rect.is_positive() && !in_sight(rect, clip) && wanted(ui.ctx(), target) {
+        let tall = rect.height() > clip.height();
         ui.scroll_to_rect(rect, Some(if tall { Align::Min } else { Align::Center }));
     }
 }
 
+/// Whether `rect` is in sight in a view showing `clip`: whole, if it fits the view, so a
+/// control cut off at the view's edge is scrolled to; any of it, if it doesn't.
+fn in_sight(rect: Rect, clip: Rect) -> bool {
+    let shown = rect.intersect(clip);
+    if rect.width() <= clip.width() && rect.height() <= clip.height() {
+        shown == rect
+    } else {
+        shown.is_positive()
+    }
+}
+
+/// Whether the step under way points at `target`.
+fn wanted(ctx: &Context, target: Target) -> bool {
+    ctx.data(|d| d.get_temp::<Target>(wanted_id()) == Some(target))
+}
+
 /// [`report`] for a spot of `ui` with a place in each of `rects`, as each track strip's
 /// fader is: every one works during its steps, the first in sight is spotlit, and the
-/// first is scrolled into view only while none is in sight, so one scrolled to stays.
+/// first is scrolled into view only while none is in sight ([`in_sight`]), so one
+/// scrolled to stays.
 pub fn spots(ui: &Ui, spot: Spot, rects: impl IntoIterator<Item = Rect>) {
+    let (target, clip) = (Target::Spot(spot), ui.clip_rect());
     let mut first = None;
-    let mut none_shown = true;
+    let mut any = false;
     for rect in rects {
         first.get_or_insert(rect);
-        let hidden = report(
-            ui.ctx(),
-            Target::Spot(spot),
-            rect,
-            rect.intersect(ui.clip_rect()),
-        );
-        none_shown &= hidden;
+        report(ui.ctx(), target, rect, rect.intersect(clip));
+        any |= in_sight(rect, clip);
     }
-    if let Some(first) = first.filter(|_| none_shown) {
+    if let Some(first) = first.filter(|rect| rect.is_positive() && !any)
+        && wanted(ui.ctx(), target)
+    {
         ui.scroll_to_rect(first, Some(Align::Center));
     }
 }
@@ -1731,7 +1740,7 @@ impl Tours {
         };
         let step = (running, now);
         let mut press = None;
-        Area::new(id)
+        let shown = Area::new(id)
             .order(Order::Foreground)
             .fixed_pos(at)
             .show(ctx, |ui| {
@@ -1749,6 +1758,11 @@ impl Tours {
                     paint_caret(ui.painter(), &p, card.response.rect, tip, base);
                 }
             });
+        // It was placed by its last size: grown or shrunk (a line saying it's done), it is
+        // placed again by its new one, which may be on another side of the spotlight.
+        if shown.response.rect.size() != size {
+            ctx.request_repaint();
+        }
         press
     }
 

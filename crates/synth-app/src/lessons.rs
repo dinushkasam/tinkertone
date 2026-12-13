@@ -209,9 +209,14 @@ impl Lesson {
     }
 
     /// The layout the dock takes while it runs, if its chapter wants one: Making sounds
-    /// works in the Sound tab, which Sound design gives the most room.
+    /// works in the Sound tab, which Sound design gives the most room, and Mixing in the
+    /// Mixer, which Mix does.
     pub fn layout(&self) -> Option<Layout> {
-        (self.chapter == making_sounds::CHAPTER).then_some(Layout::SoundDesign)
+        match self.chapter {
+            making_sounds::CHAPTER => Some(Layout::SoundDesign),
+            mixing::CHAPTER => Some(Layout::Mix),
+            _ => None,
+        }
     }
 }
 
