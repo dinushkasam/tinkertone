@@ -8932,6 +8932,11 @@ mod tests {
         presets::save(&folder.join("warm.json"), &warm).unwrap();
         std::fs::write(folder.join("broken.json"), "{}").unwrap();
         let app = App::new(no_output, NO_PORTS, None, Some(data.clone()));
+        // A file that doesn't open gives no instrument; one that does gives its own.
+        let library = &app.library;
+        assert!(library.saved(&folder.join("broken.json")).is_none());
+        let warm_read = library.saved(&folder.join("warm.json"));
+        assert_eq!(warm_read.map(|i| &**i), Some(&warm));
         let mut h = window(app);
         h.get_by_role_and_label(Role::Button, "My instruments");
         let entry = entry_at(&mut h, "Warm bass");
