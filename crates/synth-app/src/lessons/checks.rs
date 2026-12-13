@@ -9,7 +9,7 @@
 //! it down under 1.0 kHz."
 #![cfg_attr(
     not(test),
-    expect(dead_code, reason = "tier 3's later lessons (T16.2, T17) use the rest")
+    expect(dead_code, reason = "tier 3's Mixing lessons (T17) use the rest")
 )]
 
 use std::borrow::Cow;
@@ -26,6 +26,7 @@ use synth_core::wave::{Harmonics, MAX_HARMONICS, Wave};
 use crate::mixer::{db_text, hz_text, nearest_note, signed};
 use crate::sound::{mode_name, octaves, two_decimals};
 use crate::tours::Seen;
+use crate::widgets::partials_editor::field_text;
 
 /// What a check says: done, or what to change.
 pub type Said = Result<(), Cow<'static, str>>;
@@ -38,6 +39,13 @@ pub struct Unit {
     up: &'static str,
     down: &'static str,
     set: &'static str,
+}
+
+impl Unit {
+    /// `value` as its control shows it.
+    pub fn text(self, value: f32) -> String {
+        (self.show)(value)
+    }
 }
 
 const TURN: [&str; 3] = ["Turn it up over", "Turn it down under", "Set it to"];
@@ -54,6 +62,11 @@ const fn unit(show: fn(f32) -> String, [up, down, set]: [&'static str; 3]) -> Un
 
 /// Hz, as the Cutoff knob and the EQ show them: "800 Hz", "2.0 kHz".
 pub const HZ: Unit = unit(hz_text, TURN);
+/// Hz along the Noise plot, as its readout shows a band's: "6.0 kHz".
+pub const BAND_HZ: Unit = unit(
+    hz_text,
+    ["Drag it right past", "Drag it left under", "Drag it to"],
+);
 /// dB, as the Mixer's faders, Master gain and Ceiling show them: "−15.0 dB", "+2.5 dB",
 /// "0.0 dB". Their tolerance is half a tenth, 0.05 dB, so a value shown as the one asked
 /// for passes.
@@ -79,8 +92,14 @@ pub const OCTAVES: Unit = unit(octaves, TURN);
 pub const HUNDREDTHS: Unit = unit(two_decimals, TURN);
 /// A compressor's ratio, as "4:1".
 pub const RATIO: Unit = unit(|r| format!("{}:1", number(r, 1)), TURN);
-/// A plain number, as a partial's ratio or Unison shows it: "2.76", "3".
+/// A plain number, to at most two places: "2.76", "3".
 pub const PLAIN: Unit = unit(|v| number(v, 2), TURN);
+/// A partial's Ratio, as its field shows it: "2.756", "2.00".
+pub const PARTIAL_RATIO: Unit = unit(|r| field_text(f64::from(r)), TURN);
+/// A partial's Decay, as its field shows it: "1.00 s".
+pub const PARTIAL_SECONDS: Unit = unit(|s| format!("{} s", field_text(f64::from(s))), TURN);
+/// A whole count, as Unison's buttons show it: "3".
+pub const COUNT: Unit = unit(|n| (n.round() as u32).to_string(), TURN);
 
 /// `value` to at most `decimals` places, with no trailing zeros, the minus sign and no
 /// minus zero.
@@ -315,6 +334,15 @@ pub fn peak(envelope: &Envelope) -> Point {
 /// [`held`]).
 pub fn highest_from(envelope: &Envelope, t: f32) -> f32 {
     (held(envelope, t).into_iter()).fold(f32::NEG_INFINITY, |m, p| m.max(p.y))
+}
+
+/// The lowest value `envelope` takes in its first `t` seconds, its key held down (see
+/// [`held`]).
+pub fn lowest_until(envelope: &Envelope, t: f32) -> f32 {
+    // Between the places `held` lists the curve runs one way, so they and `t` hold it.
+    (held(envelope, 0.0).into_iter())
+        .filter(|p| p.x <= t)
+        .fold(value_at(envelope, t), |m, p| m.min(p.y))
 }
 
 /// Each place where what a key held down reads of `envelope`, from `t` seconds on, can top
@@ -615,8 +643,9 @@ mod tests {
 
     #[test]
     fn each_unit_writes_a_value_as_its_control_shows_it() {
-        let cases: [(Unit, f32, &str); 20] = [
+        let cases: [(Unit, f32, &str); 27] = [
             (HZ, 800.0, "800 Hz"),
+            (BAND_HZ, 6_000.0, "6.0 kHz"),
             (HZ, 1_000.0, "1.0 kHz"),
             (HZ, 3_240.0, "3.2 kHz"),
             (DB, -15.0, "−15.0 dB"),
@@ -636,9 +665,15 @@ mod tests {
             (RATIO, 2.5, "2.5:1"),
             (PLAIN, 2.756, "2.76"),
             (PLAIN, 3.0, "3"),
+            (PARTIAL_RATIO, 2.756, "2.756"),
+            (PARTIAL_RATIO, 2.76, "2.76"),
+            (PARTIAL_RATIO, 2.0, "2.00"),
+            (PARTIAL_SECONDS, 1.0, "1.00 s"),
+            (PARTIAL_SECONDS, 0.125, "0.125 s"),
+            (COUNT, 3.0, "3"),
         ];
         for (unit, value, text) in cases {
-            assert_eq!((unit.show)(value), text);
+            assert_eq!(unit.text(value), text);
         }
     }
 
@@ -863,6 +898,29 @@ mod tests {
         let points = vec![Point::new(0.0, 0.0), Point::new(1.0, 0.0)];
         let swell = Envelope::new(Curve::new(points, vec![bend]).unwrap(), None).unwrap();
         assert!((highest_from(&swell, 0.1) - 4.0 / 9.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn the_lowest_a_held_key_reads_counts_dips_on_the_way_but_nothing_after() {
+        let at = |points: &[(f32, f32)], sustain| drawn(points, &[], sustain);
+        // A dip to −12 at 0.1 s, back to 0 by 0.2 s: the lowest by 0.2 s, though it's at 0
+        // there; by 0.05 s it is halfway down.
+        let dip = at(&[(0.0, 0.0), (0.1, -12.0), (0.2, 0.0), (1.0, 0.0)], None);
+        assert_eq!(value_at(&dip, 0.2), 0.0);
+        assert_eq!(lowest_until(&dip, 0.2), -12.0);
+        assert!((lowest_until(&dip, 0.05) + 6.0).abs() < 1e-5);
+        // A fall past a sustain point plays only once the key is let go.
+        let held = at(
+            &[(0.0, 0.0), (0.1, -2.0), (0.15, -24.0)],
+            Some(Sustain::Point(1)),
+        );
+        assert_eq!(lowest_until(&held, 0.2), -2.0);
+        // Round a loop, each pass counts, its end only as arrived at.
+        let looped = at(
+            &[(0.0, 0.0), (0.05, -3.0), (0.1, -1.0), (0.15, -24.0)],
+            Some(Sustain::Loop(1, 2)),
+        );
+        assert_eq!(lowest_until(&looped, 0.2), -3.0);
     }
 
     #[test]

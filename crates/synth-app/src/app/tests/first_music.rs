@@ -19,10 +19,16 @@ pub(super) fn lesson_after(
 ) -> (Harness<'static, App>, Engine) {
     let mut app = offline_app(None);
     let engine = last_engine();
+    before(&mut app);
+    (lesson_in(app, level, name), engine)
+}
+
+/// The window at the size it opens at, for `app` at assist level `level`, with lesson
+/// `name` started from the Learn tab on its own song.
+pub(super) fn lesson_in(mut app: App, level: Assist, name: &str) -> Harness<'static, App> {
     app.settings.assist = Some(level);
     app.apply_assist();
     app.start.close();
-    before(&mut app);
     let mut h = sized(app, DEFAULT_WINDOW);
     h.get_by_role_and_label(Role::Button, "Learn").click();
     h.run();
@@ -32,7 +38,7 @@ pub(super) fn lesson_after(
     h.get_by_role_and_label(Role::Button, name).click();
     h.run();
     assert_eq!(step(&h), 0, "{name} starts");
-    (h, engine)
+    h
 }
 
 /// The step under way.

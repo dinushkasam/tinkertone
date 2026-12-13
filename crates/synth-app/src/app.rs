@@ -10976,8 +10976,8 @@ mod tests {
         let names: Vec<&str> = h.state().tours.lessons.iter().map(|l| l.name).collect();
         assert_eq!(
             names.len(),
-            28,
-            "First music's ten, Songwriting's twelve, then Making sounds' first six"
+            34,
+            "First music's ten, Songwriting's twelve, then Making sounds' twelve"
         );
         assert_eq!(names.last(), Some(&LAST_LESSON));
         for name in names {
@@ -10998,7 +10998,7 @@ mod tests {
     mod making_sounds;
 
     /// The last lesson the Learn tab, the start screen and Help list.
-    const LAST_LESSON: &str = "Brightness: the tone filter";
+    const LAST_LESSON: &str = "A sound for your song";
 
     /// The stores' screenshots, rendered into `docs/screenshots/` by hand.
     mod screenshots;
