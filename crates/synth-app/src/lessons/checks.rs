@@ -377,10 +377,12 @@ fn held_stretches(envelope: &Envelope) -> Vec<(f32, f32)> {
         Some(Sustain::Loop(a, _)) => (vec![(0.0, x(a))], curve.eval(x(a))),
         None => (vec![(0.0, end)], curve.eval(end)),
     };
-    let jumps: Vec<f32> = (curve.points().iter())
+    // Each time once, though points at one time each find its jump.
+    let mut jumps: Vec<f32> = (curve.points().iter())
         .map(|p| p.x)
         .filter(|&t| curve.arriving(t) != curve.eval(t))
         .collect();
+    jumps.dedup();
     let mut stretches = vec![(landing, landing)];
     for (from, to) in spans {
         let cuts = jumps.iter().copied().filter(|&t| t > from && t < to);

@@ -3051,6 +3051,9 @@ mod tests {
             three(Envelope::new(jump, None).unwrap()).unwrap_err(),
             unplayed
         );
+        // So does one jumping between two points at one time.
+        let jump = envelope(&[(0.0, 0.0), (0.5, 0.0), (0.5, 1.0), (1.0, 1.0)], None);
+        assert_eq!(three(jump).unwrap_err(), unplayed);
         assert_eq!(three(envelope(&[(0.0, 0.0), (1.0, 1.0)], None)), Ok(()));
         // Harmonics play at full level however small, as the bake scales them.
         let quiet = |s: &mut Sound| {
