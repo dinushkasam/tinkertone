@@ -760,6 +760,54 @@ fn quitting_mid_lesson_keeps_the_dock_it_would_put_back() {
 }
 
 #[test]
+fn sounds_name_cut_off_in_a_narrow_window_still_works_in_keep_your_sound() {
+    use egui_kittest::kittest::NodeT;
+    let (mut h, _engine) = lesson(Assist::Standard, "Keep your sound");
+    next(&mut h, 0);
+    // 444 points wide, the name and Category fit Sound's width, but their inset puts
+    // Category's right edge past it, where Sound can't scroll.
+    h.set_size(vec2(444.0, DEFAULT_WINDOW.y));
+    h.run();
+    let sound = (h.state().dock.iter_leaves())
+        .find(|(_, leaf)| leaf.tabs.contains(&Tab::Sound))
+        .unwrap()
+        .1
+        .viewport;
+    let name = h.get_by_label("Instrument name").rect();
+    let category = h.get_by_role_and_label(Role::ComboBox, "Category").rect();
+    assert!(
+        category.right() > sound.right() && category.right() - name.left() < sound.width(),
+        "{name:?} and {category:?} fit {sound:?} but are cut off"
+    );
+    // What shows of them is spotlit and works.
+    let hole = Tours::shown(&h.ctx).1.expect("a spotlight");
+    assert!(hole.contains(category.left_center()), "{hole:?}");
+    for (role, label) in [
+        (Role::TextInput, "Instrument name"),
+        (Role::ComboBox, "Category"),
+    ] {
+        let node = h.get_by_role_and_label(role, label);
+        assert!(!node.accesskit_node().is_disabled(), "{label} works");
+    }
+    // Sound's buttons cover the name this narrow, so Tab reaches it.
+    let focused = |h: &Harness<'_, App>| h.get_by_label("Instrument name").is_focused();
+    for _ in 0..40 {
+        if focused(&h) {
+            break;
+        }
+        h.key_press(Key::Tab);
+        h.run();
+    }
+    assert!(focused(&h), "Tab reaches the name");
+    h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    h.run();
+    h.get_by_label("Instrument name").type_text("Glow pad");
+    h.key_press(Key::Enter);
+    h.run();
+    done(&mut h, 1);
+}
+
+#[test]
 fn sound_dragged_beside_the_other_pane_during_a_lesson_stays_there_after_it() {
     // In lesson 34's checklist, Sound's tab dragged from its pane above the others to
     // their left edge: the same two panes, side by side now.

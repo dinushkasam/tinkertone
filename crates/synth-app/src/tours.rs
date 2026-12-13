@@ -27,7 +27,7 @@ use eframe::egui::accesskit::{self, NodeId};
 use eframe::egui::{
     Align, Area, Button, Color32, Context, Event, FontId, Frame, FullOutput, Hyperlink, Id, Key,
     Label, Layout, Mesh, ModifierNames, Order, Painter, PointerButton, Pos2, RawInput, Rect,
-    RichText, Sense, Shape, Stroke, StrokeKind, Ui, Vec2, pos2, vec2,
+    RichText, Sense, Shape, Stroke, StrokeKind, Ui, Vec2, Vec2b, pos2, vec2,
 };
 use egui_material_icons::MaterialIcon;
 use egui_material_icons::icons::{
@@ -180,6 +180,36 @@ impl Spot {
             _ => &[],
         }
     }
+
+    /// The axes, x and y, along which the view holding the spot scrolls: Sound's cards up
+    /// and down, the Mixer's tab either way (`Views::scroll_bars`); the rest stay put.
+    fn scrolls(self) -> Vec2b {
+        use Spot as S;
+        match self {
+            S::Wave
+            | S::AmpEnvelope
+            | S::ToneFilter
+            | S::Keyframes
+            | S::Harmonics
+            | S::Morph
+            | S::PitchEnvelope
+            | S::Noise
+            | S::Partials
+            | S::Voice
+            | S::SoundName => Vec2b::new(false, true),
+            S::Fader
+            | S::Pan
+            | S::Sends
+            | S::Eq
+            | S::Compressor
+            | S::Reverb
+            | S::Delay
+            | S::Master
+            | S::Limiter
+            | S::Loudness => Vec2b::TRUE,
+            _ => Vec2b::FALSE,
+        }
+    }
 }
 
 /// What works during every step besides its own controls: the transport's Play / Stop
@@ -234,30 +264,33 @@ pub fn report(ctx: &Context, target: Target, rect: Rect, shown: Rect) -> bool {
 /// and it isn't in sight ([`in_sight`]): centred, or its start at the view's start if it
 /// is bigger than the view, so its header and switch show.
 pub fn spot(ui: &Ui, spot: Spot, rect: Rect) {
-    let (target, clip) = (Target::Spot(spot), ui.clip_rect());
-    report(ui.ctx(), target, rect, sighted(rect, clip));
-    if rect.is_positive() && !in_sight(rect, clip) && wanted(ui.ctx(), target) {
-        let big = rect.width() > clip.width() || rect.height() > clip.height();
+    let (target, clip, scrolls) = (Target::Spot(spot), ui.clip_rect(), spot.scrolls());
+    report(ui.ctx(), target, rect, sighted(rect, clip, scrolls));
+    if rect.is_positive() && !in_sight(rect, clip, scrolls) && wanted(ui.ctx(), target) {
+        let big = (0..2).any(|d| scrolls[d] && rect.size()[d] > clip.size()[d]);
         ui.scroll_to_rect(rect, Some(if big { Align::Min } else { Align::Center }));
     }
 }
 
-/// Whether `rect` is in sight in a view showing `clip`, on each axis: whole if it fits
-/// the view, so a control cut off at the view's edge is scrolled to, or from its start
-/// (its top, or left) if it doesn't, so its header and switch show.
-fn in_sight(rect: Rect, clip: Rect) -> bool {
+/// Whether `rect` is in sight in a view showing `clip` that scrolls along `scrolls`: on
+/// each axis the view scrolls, whole if it fits the view, so a control cut off at the
+/// view's edge is scrolled to, or from its start (its top, or left) if it doesn't, so its
+/// header and switch show; on an axis that can't scroll, any of it.
+fn in_sight(rect: Rect, clip: Rect, scrolls: Vec2b) -> bool {
     rect.intersect(clip).is_positive()
         && (0..2).all(|d| {
-            rect.min[d] >= clip.min[d]
-                && (rect.max[d] <= clip.max[d] || rect.size()[d] > clip.size()[d])
+            !scrolls[d]
+                || (rect.min[d] >= clip.min[d]
+                    && (rect.max[d] <= clip.max[d] || rect.size()[d] > clip.size()[d]))
         })
 }
 
-/// What of `rect` a spot reports as shown in a view showing `clip`: what is in sight of
-/// it, or nothing if it isn't [`in_sight`], so neither the spotlight nor the gate goes to
-/// a control cut off at the view's edge.
-fn sighted(rect: Rect, clip: Rect) -> Rect {
-    if in_sight(rect, clip) {
+/// What of `rect` a spot reports as shown in a view showing `clip` that scrolls along
+/// `scrolls`: what is in sight of it, or nothing if it isn't [`in_sight`], so neither the
+/// spotlight nor the gate goes to a control cut off at the edge of a view that can
+/// scroll it whole into sight.
+fn sighted(rect: Rect, clip: Rect, scrolls: Vec2b) -> Rect {
+    if in_sight(rect, clip, scrolls) {
         rect.intersect(clip)
     } else {
         Rect::NOTHING
@@ -274,13 +307,13 @@ fn wanted(ctx: &Context, target: Target) -> bool {
 /// first is scrolled into view only while none is in sight ([`in_sight`]), so one
 /// scrolled to stays.
 pub fn spots(ui: &Ui, spot: Spot, rects: impl IntoIterator<Item = Rect>) {
-    let (target, clip) = (Target::Spot(spot), ui.clip_rect());
+    let (target, clip, scrolls) = (Target::Spot(spot), ui.clip_rect(), spot.scrolls());
     let mut first = None;
     let mut any = false;
     for rect in rects {
         first.get_or_insert(rect);
-        report(ui.ctx(), target, rect, sighted(rect, clip));
-        any |= in_sight(rect, clip);
+        report(ui.ctx(), target, rect, sighted(rect, clip, scrolls));
+        any |= in_sight(rect, clip, scrolls);
     }
     if let Some(first) = first.filter(|rect| rect.is_positive() && !any)
         && wanted(ui.ctx(), target)
@@ -2264,17 +2297,40 @@ mod tests {
     fn a_spot_bigger_than_its_view_is_in_sight_from_its_start_and_whole_across() {
         let clip = Rect::from_min_max(pos2(0.0, 0.0), pos2(100.0, 100.0));
         let at = |x: f32, y: f32, w: f32, h: f32| Rect::from_min_size(pos2(x, y), vec2(w, h));
+        let both = Vec2b::TRUE;
         // Taller than the view: its top in it, not only its bottom.
-        assert!(in_sight(at(10.0, 20.0, 50.0, 150.0), clip));
-        assert!(!in_sight(at(10.0, -60.0, 50.0, 150.0), clip));
+        assert!(in_sight(at(10.0, 20.0, 50.0, 150.0), clip, both));
+        assert!(!in_sight(at(10.0, -60.0, 50.0, 150.0), clip, both));
         // Taller, and cut off sideways: not in sight, though it fits across.
-        assert!(!in_sight(at(80.0, 20.0, 50.0, 150.0), clip));
+        assert!(!in_sight(at(80.0, 20.0, 50.0, 150.0), clip, both));
         // Wider than the view: its left edge in it.
-        assert!(in_sight(at(10.0, 20.0, 150.0, 50.0), clip));
-        assert!(!in_sight(at(-10.0, 20.0, 150.0, 50.0), clip));
+        assert!(in_sight(at(10.0, 20.0, 150.0, 50.0), clip, both));
+        assert!(!in_sight(at(-10.0, 20.0, 150.0, 50.0), clip, both));
         // Fitting: whole, or not at all.
-        assert!(in_sight(at(10.0, 20.0, 50.0, 50.0), clip));
-        assert!(!in_sight(at(10.0, 60.0, 50.0, 50.0), clip));
-        assert!(!in_sight(at(200.0, 20.0, 50.0, 50.0), clip));
+        assert!(in_sight(at(10.0, 20.0, 50.0, 50.0), clip, both));
+        assert!(!in_sight(at(10.0, 60.0, 50.0, 50.0), clip, both));
+        assert!(!in_sight(at(200.0, 20.0, 50.0, 50.0), clip, both));
+    }
+
+    #[test]
+    fn a_spot_cut_off_along_an_axis_its_view_cannot_scroll_shows_what_is_in_sight() {
+        let clip = Rect::from_min_max(pos2(0.0, 0.0), pos2(100.0, 100.0));
+        // Sound's name, fitting the view's width but inset past its right edge.
+        let name = Rect::from_min_size(pos2(60.0, 20.0), vec2(50.0, 24.0));
+        let vertical = Vec2b::new(false, true);
+        assert!(in_sight(name, clip, vertical));
+        assert_eq!(
+            sighted(name, clip, vertical),
+            Rect::from_min_max(pos2(60.0, 20.0), pos2(100.0, 44.0))
+        );
+        // Cut off at the top, which scrolling up shows whole.
+        let above = name.translate(vec2(-50.0, -30.0));
+        assert!(!in_sight(above, clip, vertical));
+        // A strip's control in the Mixer, which scrolls sideways: whole or nothing.
+        assert!(!in_sight(name, clip, Vec2b::TRUE));
+        assert_eq!(sighted(name, clip, Vec2b::TRUE), Rect::NOTHING);
+        // Nothing of it in sight on a fixed axis.
+        let past = name.translate(vec2(100.0, 0.0));
+        assert!(!in_sight(past, clip, Vec2b::FALSE));
     }
 }
