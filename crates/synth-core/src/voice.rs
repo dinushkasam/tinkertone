@@ -226,17 +226,20 @@ impl Voice {
 
     /// Starts a note on `key` playing `inst`'s zones in `choice`. Its unison copies, stereo
     /// place and variation are fixed here, from the instrument's voice settings and the
-    /// note's number `started`. With an attack set, each zone plays its onset in the
-    /// note's attack time if that is quicker (design §4).
+    /// note's number `started`, which orders voices by age. Its variation and noise are
+    /// seeded from `seed`, a slot and a note's number: its own, unless it plays as another
+    /// engine would (a mixed preview, as its export). With an attack set, each zone plays
+    /// its onset in the note's attack time if that is quicker (design §4).
     pub(crate) fn start(
         &mut self,
         (slot, key, vel): (usize, u8, f32),
         started: u64,
+        (seed_slot, seed_note): (usize, u64),
         inst: &BakedInstrument,
         choice: ZoneChoice,
     ) {
         let placement = Placement::new(&inst.voice, key);
-        let variation = Variation::draw(slot, started, inst.voice.variation);
+        let variation = Variation::draw(seed_slot, seed_note, inst.voice.variation);
         let copies = placement.copies;
         let attack = inst.voice.attack * (1.0 + 4.0 * (1.0 - vel));
         let mut parts = [Part::OFF; 2];
@@ -278,7 +281,7 @@ impl Voice {
                 band_levels: band_starts(zone),
                 // Crossfading zones share the note's noise, so the crossfade blends one
                 // noise rather than mixing two.
-                rng: std::array::from_fn(|band| Xorshift32::for_band(slot, started, band)),
+                rng: std::array::from_fn(|band| Xorshift32::for_band(seed_slot, seed_note, band)),
                 ..Part::OFF
             };
             part_count += 1;
@@ -1171,7 +1174,13 @@ mod tests {
     /// A voice playing `key` on `inst` at full velocity.
     fn started(key: u8, inst: &BakedInstrument) -> Voice {
         let mut v = Voice::OFF;
-        v.start((0, key, 1.0), 1, inst, inst.choose(key, 1.0).unwrap());
+        v.start(
+            (0, key, 1.0),
+            1,
+            (0, 1),
+            inst,
+            inst.choose(key, 1.0).unwrap(),
+        );
         v
     }
 

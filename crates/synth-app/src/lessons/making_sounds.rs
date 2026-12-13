@@ -254,14 +254,17 @@ fn what_makes_a_sound() -> Lesson {
                  once, or swell in slowly. And its pitch is how high or low it plays.",
                 vec![
                     Example {
+                        mixed: false,
                         label: "a round wave",
                         song: sine,
                     },
                     Example {
+                        mixed: false,
                         label: "a wave with corners",
                         song: square,
                     },
                     Example {
+                        mixed: false,
                         label: "a quick fade",
                         song: || {
                             let fade = envelope(&[(0.0, 0.0), (0.005, 1.0), (0.3, 0.0)], None);
@@ -269,6 +272,7 @@ fn what_makes_a_sound() -> Lesson {
                         },
                     },
                     Example {
+                        mixed: false,
                         label: "a slow swell",
                         song: || {
                             let swell = envelope(
@@ -286,10 +290,12 @@ fn what_makes_a_sound() -> Lesson {
                 kind: Kind::Question {
                     examples: vec![
                         Example {
+                            mixed: false,
                             label: "first",
                             song: square,
                         },
                         Example {
+                            mixed: false,
                             label: "second",
                             song: sine,
                         },
@@ -391,18 +397,22 @@ fn draw_a_wave() -> Lesson {
                  brighter.",
                 vec![
                     Example {
+                        mixed: false,
                         label: "sine",
                         song: || phrase("Sine", plain()),
                     },
                     Example {
+                        mixed: false,
                         label: "triangle",
                         song: || phrase("Triangle", sound(Curve::triangle())),
                     },
                     Example {
+                        mixed: false,
                         label: "saw",
                         song: || phrase("Saw", sound(Curve::saw())),
                     },
                     Example {
+                        mixed: false,
                         label: "square",
                         song: || phrase("Square", sound(Curve::square())),
                     },
@@ -471,10 +481,12 @@ fn harmonics() -> Lesson {
                  the brighter it is.",
                 vec![
                     Example {
+                        mixed: false,
                         label: "harmonic 1 alone",
                         song: || phrase("Harmonic 1", of_harmonics(&[1.0])),
                     },
                     Example {
+                        mixed: false,
                         label: "harmonics 1 to 8",
                         song: || {
                             let amps: Vec<f32> = (1..=8).map(|n| 1.0 / n as f32).collect();
@@ -482,6 +494,7 @@ fn harmonics() -> Lesson {
                         },
                     },
                     Example {
+                        mixed: false,
                         label: "odd harmonics",
                         song: || {
                             let odd = [1.0, 0.0, 1.0 / 3.0, 0.0, 0.2, 0.0, 1.0 / 7.0];
@@ -577,10 +590,12 @@ fn loud_and_soft_over_time() -> Lesson {
                  a pluck starts loud and dies away.",
                 vec![
                     Example {
+                        mixed: false,
                         label: "a pad",
                         song: pad,
                     },
                     Example {
+                        mixed: false,
                         label: "a pluck",
                         song: pluck,
                     },
@@ -676,10 +691,12 @@ fn a_sound_that_changes() -> Lesson {
                  or the other way round.",
                 vec![
                     Example {
+                        mixed: false,
                         label: "round to bright",
                         song: || held("Sine to saw", morphing(Curve::sine(), Curve::saw())),
                     },
                     Example {
+                        mixed: false,
                         label: "bright to round",
                         song: || held("Saw to sine", morphing(Curve::saw(), Curve::sine())),
                     },
@@ -775,14 +792,17 @@ fn brightness_the_tone_filter() -> Lesson {
                  Resonance makes the filter ring at its Cutoff.",
                 vec![
                     Example {
+                        mixed: false,
                         label: "a saw, no filter",
                         song: || synth(saw(), &PHRASE),
                     },
                     Example {
+                        mixed: false,
                         label: "Cutoff at 500 Hz",
                         song: || synth(filtered(500.0, 0.0, None), &PHRASE),
                     },
                     Example {
+                        mixed: false,
                         label: "with Resonance",
                         song: || synth(filtered(500.0, 0.8, None), &PHRASE),
                     },
