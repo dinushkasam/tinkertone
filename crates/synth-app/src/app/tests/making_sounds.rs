@@ -738,6 +738,41 @@ fn making_sounds_lessons_arrange_sound_design_and_put_the_dock_back() {
 }
 
 #[test]
+fn sound_dragged_beside_the_other_pane_during_a_lesson_stays_there_after_it() {
+    // In lesson 34's checklist, Sound's tab dragged from its pane above the others to
+    // their left edge: the same two panes, side by side now.
+    let mut app = offline_app(None);
+    let _engine = last_engine();
+    app.dock = Layout::Mix.dock();
+    let mut h = lesson_in(app, Assist::Standard, "A sound for your song");
+    next(&mut h, 0);
+    let tab = (h.get_all_by_label("Sound"))
+        .map(|n| n.rect())
+        .min_by(|a, b| a.height().total_cmp(&b.height()))
+        .unwrap();
+    let below = h.get_by_role_and_label(Role::Canvas, "Piano roll").rect();
+    drag(
+        &mut h,
+        tab.center(),
+        pos2(below.left() + 8.0, below.center().y),
+    );
+    assert_eq!(
+        panes(h.state()),
+        panes_of(Layout::SoundDesign),
+        "the same panes"
+    );
+    let moved = dock::arrangement(&h.state().dock);
+    assert_ne!(
+        moved,
+        dock::arrangement(&Layout::SoundDesign.dock()),
+        "split another way"
+    );
+    card_button(&mut h, "Exit");
+    assert_eq!(lesson_at(&h), None);
+    assert_eq!(dock::arrangement(&h.state().dock), moved);
+}
+
+#[test]
 fn a_finished_making_sounds_lesson_puts_the_dock_back_and_other_chapters_leave_it() {
     let mut app = offline_app(None);
     let _engine = last_engine();

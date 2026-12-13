@@ -76,8 +76,8 @@ struct BeforeLesson {
     note_len: u32,
     snap: Snap,
     /// With a lesson whose chapter arranges the dock (`Lesson::layout`): the dock before
-    /// it, and the panes the lesson arranged, to tell whether you rearranged them since.
-    dock: Option<(DockState<Tab>, Vec<Vec<Tab>>)>,
+    /// it, and how the lesson arranged it, to tell whether you rearranged it since.
+    dock: Option<(DockState<Tab>, dock::Arrangement)>,
 }
 
 /// What plays from the engine's preview slot, one at a time: each stops, and shows as
@@ -2496,7 +2496,7 @@ impl App {
             return;
         };
         let dock = std::mem::replace(&mut self.dock, layout.dock());
-        let arranged = dock::panes(&self.dock);
+        let arranged = dock::arrangement(&self.dock);
         match &mut before.dock {
             Some((_, set)) => *set = arranged,
             None => before.dock = Some((dock, arranged)),
@@ -2517,7 +2517,7 @@ impl App {
             self.roll.note_len = before.note_len;
             self.transport.snap = before.snap;
             if let Some((dock, arranged)) = before.dock
-                && dock::panes(&self.dock) == arranged
+                && dock::arrangement(&self.dock) == arranged
             {
                 self.dock = dock;
             }
@@ -3058,7 +3058,10 @@ mod tests {
 
     /// Each pane's tabs, in order.
     fn panes(app: &App) -> Vec<Vec<Tab>> {
-        dock::panes(&app.dock)
+        app.dock
+            .iter_leaves()
+            .map(|(_, leaf)| leaf.tabs().to_vec())
+            .collect()
     }
 
     /// Opens the View menu and clicks its entry `item`, a widget of `role`.
