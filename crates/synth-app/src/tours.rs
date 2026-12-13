@@ -234,7 +234,9 @@ pub fn report(ctx: &Context, target: Target, rect: Rect, shown: Rect) -> bool {
     wanted && !shown.is_positive() && rect.is_positive()
 }
 
-/// [`report`] for a spot of `ui` at `rect`, scrolled into view if a step points at it.
+/// [`report`] for a spot of `ui` at `rect`, scrolled into view if a step points at it:
+/// centred, or its top at the view's top if it is taller than the view, so its header and
+/// switch show.
 pub fn spot(ui: &Ui, spot: Spot, rect: Rect) {
     if report(
         ui.ctx(),
@@ -242,7 +244,8 @@ pub fn spot(ui: &Ui, spot: Spot, rect: Rect) {
         rect,
         rect.intersect(ui.clip_rect()),
     ) {
-        ui.scroll_to_rect(rect, Some(Align::Center));
+        let tall = rect.height() > ui.clip_rect().height();
+        ui.scroll_to_rect(rect, Some(if tall { Align::Min } else { Align::Center }));
     }
 }
 

@@ -221,6 +221,13 @@ pub fn deduplicated(mut dock: DockState<Tab>) -> DockState<Tab> {
     dock
 }
 
+/// The tabs of each pane, in order: how the dock is arranged, whichever tab each shows.
+pub fn panes(dock: &DockState<Tab>) -> Vec<Vec<Tab>> {
+    dock.iter_leaves()
+        .map(|(_, leaf)| leaf.tabs.clone())
+        .collect()
+}
+
 /// Whether `tab` is in sight: its pane's active tab.
 pub fn in_sight(dock: &DockState<Tab>, tab: Tab) -> bool {
     dock.iter_leaves()

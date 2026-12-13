@@ -68,13 +68,16 @@ pub const DEFAULT_WINDOW: egui::Vec2 = egui::Vec2::new(1100.0, 760.0);
 const MIDDLE_C: u8 = 60;
 
 /// The Piano roll's view and the snap as a lesson found them (see `App::lesson_ended`).
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 struct BeforeLesson {
     left: f64,
     top: f32,
     zoom: f32,
     note_len: u32,
     snap: Snap,
+    /// With a lesson whose chapter arranges the dock (`Lesson::layout`): the dock before
+    /// it, and the panes the lesson arranged, to tell whether you rearranged them since.
+    dock: Option<(DockState<Tab>, Vec<Vec<Tab>>)>,
 }
 
 /// What plays from the engine's preview slot, one at a time: each stops, and shows as
@@ -181,6 +184,8 @@ pub struct App {
     /// The Piano roll's view, its new notes' length and the snap as they were before the
     /// lesson under way set its own (`lessons::View`), put back as it ends.
     before_lesson: Option<BeforeLesson>,
+    /// The layout a lesson just started wants, for the dock once it is drawn.
+    lesson_layout: Option<Layout>,
     /// The start screen (MVP design §2.12), shown at launch.
     start: StartScreen,
     /// The guided tours (MVP design §2.12) and the lessons (beta design §6.2).
@@ -305,6 +310,7 @@ impl App {
             preview_bake: None,
             previewer: None,
             before_lesson: None,
+            lesson_layout: None,
             start: StartScreen::new(),
             tours: Tours::new(progress, lesson_progress, lessons::lessons()),
             heard: Heard::default(),
@@ -1188,13 +1194,19 @@ impl App {
         // 1/16, so the Drum grid's steps are the 16ths lessons count, four to a beat. What
         // they were is kept, for the lesson's end (`App::lesson_ended`): a lesson started
         // from another keeps the first one's.
-        if let Some(view) = self.tours.song_replaced().map(|lesson| lesson.view) {
+        // A lesson whose chapter wants a layout arranges the dock as the Layout menu does
+        // (`App::arrange_for_lesson`), once the dock is drawn: the Learn tab starting it
+        // is drawn inside it.
+        if let Some(lesson) = self.tours.song_replaced() {
+            let view = lesson.view;
+            self.lesson_layout = lesson.layout();
             self.before_lesson.get_or_insert(BeforeLesson {
                 left: self.roll.left,
                 top: self.roll.top,
                 zoom: self.roll.zoom,
                 note_len: self.roll.note_len,
                 snap: self.transport.snap,
+                dock: None,
             });
             self.roll.left = 0.0;
             self.roll.top = view.top;
@@ -2476,8 +2488,24 @@ impl App {
         self.lesson_ended();
     }
 
+    /// Arranges the dock as the lesson just started wants it, keeping the dock it found
+    /// for its end; a lesson started from another keeps the first one's.
+    fn arrange_for_lesson(&mut self) {
+        let (Some(layout), Some(before)) = (self.lesson_layout.take(), &mut self.before_lesson)
+        else {
+            return;
+        };
+        let dock = std::mem::replace(&mut self.dock, layout.dock());
+        let arranged = dock::panes(&self.dock);
+        match &mut before.dock {
+            Some((_, set)) => *set = arranged,
+            None => before.dock = Some((dock, arranged)),
+        }
+    }
+
     /// Once no lesson is under way (finished, exited, or its song replaced by another, a
-    /// tour's included), the view the lesson set goes back to what it was before.
+    /// tour's included), the view the lesson set goes back to what it was before, and the
+    /// dock too, unless you rearranged its panes during the lesson: then yours stays.
     fn lesson_ended(&mut self) {
         if self.tours.lesson().is_some() {
             return;
@@ -2488,6 +2516,11 @@ impl App {
             self.roll.zoom = before.zoom;
             self.roll.note_len = before.note_len;
             self.transport.snap = before.snap;
+            if let Some((dock, arranged)) = before.dock
+                && dock::panes(&self.dock) == arranged
+            {
+                self.dock = dock;
+            }
         }
     }
 
@@ -2567,6 +2600,7 @@ impl App {
                 .show_inside(ui, &mut Views { app: self, active });
         });
         self.dock = state;
+        self.arrange_for_lesson();
         if let Some(tab) = self.reveal.take() {
             dock::open(&mut self.dock, tab);
         }
@@ -3024,10 +3058,7 @@ mod tests {
 
     /// Each pane's tabs, in order.
     fn panes(app: &App) -> Vec<Vec<Tab>> {
-        app.dock
-            .iter_leaves()
-            .map(|(_, leaf)| leaf.tabs().to_vec())
-            .collect()
+        dock::panes(&app.dock)
     }
 
     /// Opens the View menu and clicks its entry `item`, a widget of `role`.
