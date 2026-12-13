@@ -237,11 +237,14 @@ fn checklist(heading: &'static str, text: &str, check: fn(&Seen, &Seen) -> Said)
     }
 }
 
+/// The level an Amp's peak is loud at.
+const LOUD: f32 = 0.8;
+
 /// The Amp peaks loud, within 0.05 s, and stays silent from `by` seconds on with the key
 /// held.
 fn dies_away(amp: &Envelope, by: f32) -> Said {
     let top = checks::peak(amp);
-    checks::over("Amp's peak", top.y, 0.8, 0.0, LEVEL)?;
+    checks::over("Amp's peak", top.y, LOUD, 0.0, LEVEL)?;
     checks::under("Amp's peak", top.x, 0.05, 0.0, SECONDS)?;
     let after = checks::highest_from(amp, by);
     checks::under(&format!("Amp after {by} s"), after, 0.01, 0.0, LEVEL)
@@ -622,10 +625,11 @@ fn harmonics() -> Lesson {
 // ---------------------------------------------------------------------------------------
 // 26, Loud and soft over time
 
-/// The Amp, its key held, peaks after 0.3 s.
+/// The Amp, its key held, peaks loud after 0.3 s.
 fn swells(now: &Seen) -> Said {
-    let at = checks::peak(&checks::sound(now).amp).x;
-    checks::over("Amp's peak", at, 0.3, 0.0, SECONDS)
+    let top = checks::peak(&checks::sound(now).amp);
+    checks::over("Amp's peak", top.x, 0.3, 0.0, SECONDS)?;
+    checks::over("Amp's peak", top.y, LOUD, 0.0, LEVEL)
 }
 
 /// The Amp peaks loud, within 0.05 s, and stays silent from 1 s on with the key held.
@@ -2268,6 +2272,18 @@ mod tests {
         assert_eq!(
             two_keyframes(&with(morphing(Curve::sine(), Curve::square()))),
             Ok(())
+        );
+    }
+
+    #[test]
+    fn a_pad_peaks_loud_not_only_late() {
+        let faint = envelope(
+            &[(0.0, 0.0), (0.5, 0.05), (1.0, 0.05), (1.1, 0.0)],
+            Some(Sustain::Point(2)),
+        );
+        assert_eq!(
+            swells(&with(shaped(plain(), faint))).unwrap_err(),
+            "The Amp's peak is at 5 %. Draw it up over 80 %."
         );
     }
 
