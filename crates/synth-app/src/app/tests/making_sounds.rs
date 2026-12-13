@@ -582,7 +582,8 @@ fn keep_your_sound_saves_it_into_my_instruments_for_the_chords_track() {
     h.get_by_role_and_label(Role::Button, "Save as…").click();
     h.run();
     let mine = data.join(library::MY_INSTRUMENTS);
-    crate::file_menu::tests::pick_in_dialog(Some(mine.join("Glow pad.json")));
+    // Typed without .json, which Save as… adds, so My instruments lists it.
+    crate::file_menu::tests::pick_in_dialog(Some(mine.join("Glow pad")));
     h.run();
     let saved: Vec<&str> = (h.state().saved.iter()).map(|i| i.name.as_str()).collect();
     assert_eq!(saved, ["Glow pad"]);

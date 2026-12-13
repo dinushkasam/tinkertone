@@ -3,10 +3,11 @@
 //! master, through the model's own fields. A plain field (a Cutoff, a send, the Limiter's
 //! Ceiling) is read as it is and compared with [`over`], [`under`] or [`near`]; the
 //! helpers here find what may be missing (a section switched off, a keyframe of the other
-//! kind, a track renamed) and read what takes working out (an envelope at a time, a
-//! harmonic's level, a wave's shape). Each that compares numbers takes a tolerance, and
-//! each `Err` says what to change, in the lessons' words: "The Cutoff is at 3.2 kHz. Turn
-//! it down under 1.0 kHz."
+//! kind, a track renamed) and read what takes working out (an envelope at a time as
+//! playback reads it, a harmonic's level, a wave's shape as it bakes). Each that compares
+//! numbers takes a tolerance and says values as their controls show them, through the
+//! controls' own formatters, and each `Err` says what to change, in the lessons' words:
+//! "The Cutoff is at 3.2 kHz. Turn it down under 1.0 kHz."
 #![cfg_attr(
     not(test),
     expect(dead_code, reason = "tier 3's Mixing lessons (T17) use the rest")
@@ -18,15 +19,16 @@ use std::sync::Arc;
 use synth_core::bake::Baker;
 use synth_core::curve::{Curve, InterpKind, Point};
 use synth_core::effects::{CompressorParams, DelayTime, EqParams};
-use synth_core::envelope::{Envelope, Sustain};
+use synth_core::envelope::{BakedEnvelope, BakedSustain, ENVELOPE_RATE, Envelope, EnvelopeClock};
 use synth_core::instrument::{FilterMode, Instrument, NoiseBand, NoiseLayer, Sound, ToneFilter};
 use synth_core::partials::Partial;
 use synth_core::song::Track;
 use synth_core::wave::{Harmonics, MAX_HARMONICS, Wave};
 
-use crate::mixer::{db_text, hz_text, nearest_note, signed};
+use crate::mixer::{db_text, hz_text, lufs_text, nearest_note, send_text, signed};
 use crate::sound::{mode_name, octaves, two_decimals};
 use crate::tours::Seen;
+use crate::tracks::pan_label;
 use crate::widgets::noise_bands::FLOOR_DB as NOISE_FLOOR_DB;
 use crate::widgets::partials_editor::field_text;
 
@@ -92,8 +94,17 @@ pub const SEMITONES: Unit = unit(|st| format!("{} st", trim(signed(st, 1, true))
 pub const OCTAVES: Unit = unit(octaves, TURN);
 /// Hundredths, as Resonance shows them: "0.20".
 pub const HUNDREDTHS: Unit = unit(two_decimals, TURN);
-/// A compressor's ratio, as "4:1".
-pub const RATIO: Unit = unit(|r| format!("{}:1", number(r, 1)), TURN);
+/// A compressor's ratio, as its Ratio slider shows it: "4.0:1".
+pub const RATIO: Unit = unit(|r| format!("{r:.1}:1"), TURN);
+/// A pan, from −1 left to 1 right, as the pan knobs show it: "C", "L30", "R30". Its
+/// tolerance is half a percent, 0.005, so a pan shown as the one asked for passes.
+pub const PAN: Unit = unit(
+    pan_label,
+    ["Turn it right to", "Turn it left to", "Turn it to"],
+);
+/// A send's level in dB, as its knob shows it: whole dB, "−∞ dB" when off. Its tolerance
+/// is half a dB, so a send shown as the one asked for passes.
+pub const SEND: Unit = unit(send_text, TURN);
 /// A plain number, to at most two places: "2.76", "3".
 pub const PLAIN: Unit = unit(|v| number(v, 2), TURN);
 /// A partial's Ratio, as its field shows it: "2.756", "2.00".
@@ -152,6 +163,31 @@ fn compare(what: &str, value: f32, want: f32, met: bool, how: &str, unit: Unit) 
     }
     let show = unit.show;
     Err(format!("The {what} is at {}. {how} {}.", show(value), show(want)).into())
+}
+
+/// The `what`, a pan at `pan`, is `by` or more off the centre, left or right, give or take
+/// `tolerance`.
+pub fn panned(what: &str, pan: f32, by: f32, tolerance: f32) -> Said {
+    if pan.abs() >= by - tolerance {
+        return Ok(());
+    }
+    let (left, right) = (pan_label(-by), pan_label(by));
+    Err(format!(
+        "The {what} is at {}. Turn it left to {left} or right to {right}.",
+        pan_label(pan)
+    )
+    .into())
+}
+
+/// The `what`, a loudness at `lufs` as the Loudness readout and exports measure it, is
+/// `want`, give or take `tolerance`, all in LUFS, as they show it: "−14.2 LUFS",
+/// "−∞ LUFS" for silence.
+pub fn near_lufs(what: &str, lufs: f64, want: f64, tolerance: f64) -> Said {
+    if (lufs - want).abs() <= tolerance {
+        return Ok(());
+    }
+    let (now, want) = (lufs_text(lufs), lufs_text(want));
+    Err(format!("The {what} is at {now}. Bring it to {want}.").into())
 }
 
 /// `what`, a switch, is on.
@@ -231,27 +267,34 @@ pub fn segments(curve: &Curve, kind: InterpKind) -> usize {
 const SHAPE_POINTS: usize = 2 * MAX_HARMONICS + 1;
 
 /// Whether waves `a` and `b` differ in shape anywhere in their cycle by more than
-/// `tolerance`, each scaled to a peak of 1 as a bake scales it, so one only louder doesn't
-/// count.
+/// `tolerance`, as each bakes: without a DC offset or harmonics past [`MAX_HARMONICS`],
+/// scaled to a peak of 1, so one only louder or shifted up or down doesn't count.
 pub fn differ(a: &Wave, b: &Wave, tolerance: f32) -> bool {
     let (a, b) = (shape(a), shape(b));
     a.iter().zip(&b).any(|(a, b)| (a - b).abs() > tolerance)
 }
 
-/// `wave`'s cycle at [`SHAPE_POINTS`] even phases, scaled to a peak of 1.
+/// `wave` as the harmonics its bake keeps: a curve's first [`MAX_HARMONICS`], its DC
+/// offset dropped.
+fn baked_harmonics(wave: &Wave) -> Cow<'_, Harmonics> {
+    match wave {
+        Wave::Harmonics(harmonics) => Cow::Borrowed(harmonics),
+        Wave::Curve(curve) => Cow::Owned(Baker::new().curve_to_harmonics(curve)),
+    }
+}
+
+/// `wave`'s baked cycle at [`SHAPE_POINTS`] even phases, scaled to a peak of 1.
 fn shape(wave: &Wave) -> Vec<f32> {
-    let values = match wave {
-        Wave::Curve(curve) => curve.sample(SHAPE_POINTS),
-        Wave::Harmonics(harmonics) => (0..SHAPE_POINTS)
-            .map(|i| {
-                let x = i as f32 / SHAPE_POINTS as f32;
-                (harmonics.amps().iter().zip(harmonics.phases()))
-                    .enumerate()
-                    .map(|(k, (a, ph))| a * (std::f32::consts::TAU * (k + 1) as f32 * x + ph).sin())
-                    .sum()
-            })
-            .collect(),
-    };
+    let harmonics = baked_harmonics(wave);
+    let values: Vec<f32> = (0..SHAPE_POINTS)
+        .map(|i| {
+            let x = i as f32 / SHAPE_POINTS as f32;
+            (harmonics.amps().iter().zip(harmonics.phases()))
+                .enumerate()
+                .map(|(k, (a, ph))| a * (std::f32::consts::TAU * (k + 1) as f32 * x + ph).sin())
+                .sum()
+        })
+        .collect();
     let peak = values.iter().fold(0.0_f32, |m, v| m.max(v.abs()));
     let scale = if peak > 0.0 { 1.0 / peak } else { 0.0 };
     values.into_iter().map(|v| v * scale).collect()
@@ -262,16 +305,9 @@ fn shape(wave: &Wave) -> Vec<f32> {
 /// a square's is near 3, a saw's near 4. A curve is read as Harmonics over the wave would
 /// make it; a silent wave's is 0.
 pub fn brightness(wave: &Wave) -> f32 {
-    let converted;
-    let amps = match wave {
-        Wave::Harmonics(harmonics) => harmonics.amps(),
-        Wave::Curve(curve) => {
-            converted = Baker::new().curve_to_harmonics(curve);
-            converted.amps()
-        }
-    };
+    let harmonics = baked_harmonics(wave);
     let (mut weighted, mut energy) = (0.0, 0.0);
-    for (n, a) in (1..).zip(amps) {
+    for (n, a) in (1..).zip(harmonics.amps()) {
         weighted += n as f32 * a * a;
         energy += a * a;
     }
@@ -301,171 +337,138 @@ pub fn sounding(harmonics: &Harmonics, on: &[usize], off: &[usize], floor: f32) 
     Ok(())
 }
 
-/// `envelope`'s value `t` seconds into a note held down, as `EnvelopeClock` reads it: at a
-/// sustain point it waits, holding that point's own value, and round a loop it goes
-/// again.
+/// `envelope`'s value `t` seconds into a note held down, as playback reads it: its bake,
+/// read by an `EnvelopeClock`. At a sustain point it waits, holding that point's own
+/// value, and round a loop it goes again, back at its start as it reaches its end.
 pub fn value_at(envelope: &Envelope, t: f32) -> f32 {
-    let curve = envelope.curve();
-    let x = |i: usize| curve.points()[i].x;
-    let t = match envelope.sustain() {
-        // Not a later point's at the same time, which the curve jumps to.
-        Some(Sustain::Point(i)) if t >= x(i) => return curve.points()[i].y,
-        // As playback does: at the loop's end it is back at its start, and a loop of no
-        // length holds there.
-        Some(Sustain::Loop(a, b)) if t >= x(b) => {
-            let (a, b) = (x(a), x(b));
-            if b > a { a + (t - b) % (b - a) } else { a }
-        }
-        _ => t,
-    };
-    curve.eval(t)
+    read(&BakedEnvelope::bake(envelope), t)
 }
 
-/// Where `envelope`, its key held down, first reaches the highest value it reaches: its
-/// time in seconds, and that value. Only what `EnvelopeClock` reads while the key is held
-/// counts (see [`held`]).
+/// What a clock reads of `baked` `t` seconds after its key went down, the key held.
+fn read(baked: &BakedEnvelope, t: f32) -> f32 {
+    let mut clock = EnvelopeClock::START;
+    clock.advance(baked, t);
+    clock.value(baked)
+}
+
+/// Where `envelope`, its key held down, first reaches the highest value it reaches, give
+/// or take float error: its time in seconds, and that value, as playback reads it (see
+/// [`held`]).
 pub fn peak(envelope: &Envelope) -> Point {
-    let read = held(envelope, 0.0);
-    let top = (read.iter()).fold(f32::NEG_INFINITY, |m, p| m.max(p.y));
-    (read.into_iter())
-        .find(|p| p.y == top)
+    let reads = held(envelope, 0.0);
+    let top = (reads.iter()).fold(f32::NEG_INFINITY, |m, p| m.max(p.y));
+    (reads.into_iter())
+        .find(|read| read.y >= top - TIE)
         .expect("a held key reads something")
 }
 
-/// The highest value `envelope` takes from `t` seconds on, its key held down (see
-/// [`held`]).
+/// How far apart [`peak`] takes two reads of one value to be at most: through the bake,
+/// they can differ in their last places.
+const TIE: f32 = 1e-6;
+
+/// The highest value `envelope` takes from `t` seconds on, its key held down, as playback
+/// reads it (see [`held`]).
 pub fn highest_from(envelope: &Envelope, t: f32) -> f32 {
     (held(envelope, t).into_iter()).fold(f32::NEG_INFINITY, |m, p| m.max(p.y))
 }
 
-/// The lowest value `envelope` takes in its first `t` seconds, its key held down (see
-/// [`held`]).
+/// The lowest value `envelope` takes in its first `t` seconds, its key held down, as
+/// playback reads it (see [`held`]).
 pub fn lowest_until(envelope: &Envelope, t: f32) -> f32 {
-    // Between the places `held` lists the curve runs one way, so they and `t` hold it.
+    // Between the places `held` lists the clock's line runs one way, so they and `t`
+    // hold its lowest.
     (held(envelope, 0.0).into_iter())
         .filter(|p| p.x <= t)
         .fold(value_at(envelope, t), |m, p| m.min(p.y))
 }
 
 /// Each place where what a key held down reads of `envelope`, from `t` seconds on, can top
-/// out or bottom out, at its time, in time order, as `EnvelopeClock` reads it:
-/// - up to a sustain point, then that point's own value, never a later point's at the
-///   same time, which the curve jumps to;
-/// - round a loop, wrapping to its start as it reaches its end, so its end point is only
-///   arrived at, as the segment into it runs (a Hold segment arrives at its own value);
-///   from the loop's end on, the whole loop again;
-/// - without a sustain, to the end and there on.
-///
-/// At a point the curve jumps at, both the value arriving and the value from there on
-/// count; at a Bézier bend, its top or bottom.
+/// out or bottom out, as playback reads it (an `EnvelopeClock` reading its bake), in time
+/// order: its time and value. The clock runs along the bake, straight lines between its
+/// samples ([`ENVELOPE_RATE`] a second), in runs: from `t` (or the key going down) to
+/// where it stops or wraps, then round a loop. Along a run it can top out or bottom out
+/// only at the run's start, at a sample, or nearing the run's end, which it never quite
+/// reads; where it jumps, at the value it jumps to. So a spike between two samples is
+/// never heard. The runs, each read so:
+/// - to a sustain point, then that point's own value, at its own time, never a later
+///   point's at the same time, which the curve jumps to;
+/// - to a loop's end, then from its start to its end again, each time it wraps: one pass,
+///   from the end or `t`, if later;
+/// - for a loop of no length, to it, then its value;
+/// - without a sustain, to the end, then the last sample's value.
 fn held(envelope: &Envelope, t: f32) -> Vec<Point> {
-    let curve = envelope.curve();
-    let points = curve.points();
-    let x = |i: usize| points[i].x;
-    // From `lo` up to `hi` the curve is read, `hi` only as it is arrived at; then the
-    // clock stops at `stop`, if anywhere.
-    let (lo, hi, stop) = match envelope.sustain() {
-        Some(Sustain::Point(i)) => (t.min(x(i)), x(i), Some(points[i])),
-        Some(Sustain::Loop(a, b)) if x(b) > x(a) => (t.min(x(a)), x(b), None),
-        // A loop of no length holds at its start.
-        Some(Sustain::Loop(a, _)) => {
-            let at = Point::new(x(a), curve.eval(x(a)));
-            (t.min(x(a)), x(a), Some(at))
+    let baked = BakedEnvelope::bake(envelope);
+    let read_at = |time: f32, x: f32| Point::new(time, read(&baked, x));
+    // A run's start is read already; its samples, then its end, neared at `near`, all
+    // `shift` later.
+    let run = |reads: &mut Vec<Point>, (from, to): (f32, f32), near: f32, shift: f32| {
+        reads.extend(samples(from, to).map(|(time, x)| read_at(shift + time, x)));
+        reads.push(Point::new(shift + to, near));
+    };
+    let stop = |at: f32| nearing(envelope.curve(), &baked, at);
+    let mut reads = vec![read_at(t, t)];
+    match baked.sustain() {
+        Some(BakedSustain::Point { time, value }) => {
+            if time > t {
+                run(&mut reads, (t, time), stop(time), 0.0);
+                reads.push(Point::new(time, value));
+            }
+        }
+        Some(BakedSustain::Loop(a, b)) if b > a => {
+            if b > t {
+                run(&mut reads, (t, b), stop(b), 0.0);
+            }
+            let shift = t.max(b) - a;
+            reads.push(read_at(shift + a, a));
+            run(&mut reads, (a, b), stop(b), shift);
+        }
+        // A loop of no length: the clock comes to it as to the end, and holds there,
+        // reading the bake at its point: at the curve's end, the later point's own value.
+        Some(BakedSustain::Loop(a, _)) => {
+            if a > t {
+                run(&mut reads, (t, a), baked.value_at(a.next_down()), 0.0);
+                reads.push(Point::new(a, baked.value_at(a)));
+            }
         }
         None => {
-            let end = x(points.len() - 1);
-            (t.min(end), end, Some(Point::new(end, curve.eval(end))))
-        }
-    };
-    let mut read = Vec::new();
-    if lo < hi {
-        read.push(Point::new(lo, curve.eval(lo)));
-    }
-    for (place, point) in places(curve) {
-        if !(lo < place.x && place.x <= hi) {
-            continue;
-        }
-        if point {
-            read.push(Point::new(place.x, arriving(curve, place.x)));
-        }
-        if place.x < hi {
-            read.push(if point {
-                Point::new(place.x, curve.eval(place.x))
-            } else {
-                place
-            });
+            let end = baked.end();
+            if end > t {
+                run(&mut reads, (t, end), baked.value_at(end.next_down()), 0.0);
+                reads.push(read_at(end, end));
+            }
         }
     }
-    read.extend(stop);
-    read
+    reads
 }
 
-/// The value `curve` arrives at `x` with, from the left: at a jump, the earlier side's; at
-/// the end of a Hold segment, its start's.
-fn arriving(curve: &Curve, x: f32) -> f32 {
-    let points = curve.points();
-    let j = points.partition_point(|p| p.x < x);
-    if j == 0 || j == points.len() {
-        return curve.eval(x);
-    }
-    // The segment from the last point left of x runs on to x or past it.
-    let i = j - 1;
-    match curve.segs()[i].kind() {
-        InterpKind::Hold => points[i].y,
-        _ if points[j].x == x => points[j].y,
-        _ => curve.eval(x),
-    }
-}
-
-/// Every place along `curve` its highest or lowest value can be, in time order: each
-/// point (`true`), and the top or bottom of each Bézier segment's bend.
-fn places(curve: &Curve) -> Vec<(Point, bool)> {
-    let points = curve.points();
-    let mut places = vec![(points[0], true)];
-    for (seg, end) in points[1..].iter().enumerate() {
-        if let Some([h1, h2]) = curve.handle_points(seg) {
-            let p0 = points[seg];
-            let at = |s: f32| {
-                Point::new(
-                    cubic(p0.x, h1.x, h2.x, end.x, s),
-                    cubic(p0.y, h1.y, h2.y, end.y, s),
-                )
-            };
-            let mut turns = turns(p0.y, h1.y, h2.y, end.y);
-            turns.sort_by(f32::total_cmp);
-            places.extend(turns.into_iter().map(|s| (at(s), false)));
-        }
-        places.push((*end, true));
-    }
-    places
-}
-
-/// A cubic Bézier through `p0` to `p3`, with handles `p1` and `p2`, at `s` from 0 to 1.
-fn cubic(p0: f32, p1: f32, p2: f32, p3: f32, s: f32) -> f32 {
-    let m = 1.0 - s;
-    m * m * m * p0 + 3.0 * m * m * s * p1 + 3.0 * m * s * s * p2 + s * s * s * p3
-}
-
-/// Where, between 0 and 1, the cubic Bézier of `p0` to `p3` turns: where its slope is 0.
-fn turns(p0: f32, p1: f32, p2: f32, p3: f32) -> Vec<f32> {
-    // The slope is 3 (a s² + b s + c).
-    let (d0, d1, d2) = (p1 - p0, p2 - p1, p3 - p2);
-    let (a, b, c) = (d0 - 2.0 * d1 + d2, 2.0 * (d1 - d0), d0);
-    let roots = if a.abs() < 1e-9 {
-        if b.abs() < 1e-9 { vec![] } else { vec![-c / b] }
+/// The value a held key's clock nears as it comes to `stop`, a sustain point or a loop's
+/// end, where it stops or wraps, never quite reading it: where the curve jumps there,
+/// the value it arrives with, which the clock eases toward over the last sample, so the
+/// jump isn't heard; elsewhere the bake's own line, on toward its next sample.
+fn nearing(curve: &Curve, baked: &BakedEnvelope, stop: f32) -> f32 {
+    let arriving = curve.arriving(stop);
+    if arriving == curve.eval(stop) {
+        baked.value_at(stop.next_down())
     } else {
-        let disc = b * b - 4.0 * a * c;
-        if disc < 0.0 {
-            vec![]
-        } else {
-            let root = disc.sqrt();
-            vec![(-b - root) / (2.0 * a), (-b + root) / (2.0 * a)]
-        }
-    };
-    roots
-        .into_iter()
-        .filter(|s| (0.0..=1.0).contains(s))
-        .collect()
+        arriving
+    }
+}
+
+/// The bake's samples after `from` and before `to`: each one's time, and where to read it,
+/// at that time or just before it, never just past it, where rounding would lean towards
+/// the next sample, which the clock may never reach.
+fn samples(from: f32, to: f32) -> impl Iterator<Item = (f32, f32)> {
+    let first = (from * ENVELOPE_RATE).floor() as usize + 1;
+    (first..)
+        .map(|k| {
+            let time = k as f32 / ENVELOPE_RATE;
+            let mut x = time;
+            while x * ENVELOPE_RATE > k as f32 {
+                x = x.next_down();
+            }
+            (time, x)
+        })
+        .take_while(move |&(time, _)| time < to)
 }
 
 /// The partials, or what to switch on.
@@ -620,8 +623,10 @@ pub fn saved<'s>(now: &'s Seen, base: &Seen) -> Result<&'s Instrument, Cow<'stat
 
 #[cfg(test)]
 mod tests {
-    use synth_core::curve::{Interp, Point};
+    use synth_core::curve::{Handle, Interp, Point};
+    use synth_core::envelope::Sustain;
     use synth_core::instrument::NoiseFilter;
+    use synth_core::mix::SEND_OFF_DB;
     use synth_core::partials::Partials;
     use synth_core::song::Project;
 
@@ -671,7 +676,7 @@ mod tests {
 
     #[test]
     fn each_unit_writes_a_value_as_its_control_shows_it() {
-        let cases: [(Unit, f32, &str); 27] = [
+        let cases: [(Unit, f32, &str); 33] = [
             (HZ, 800.0, "800 Hz"),
             (BAND_HZ, 6_000.0, "6.0 kHz"),
             (HZ, 1_000.0, "1.0 kHz"),
@@ -689,8 +694,14 @@ mod tests {
             (OCTAVES, 2.0, "2.0 oct"),
             (OCTAVES, -1.5, "−1.5 oct"),
             (HUNDREDTHS, 0.2, "0.20"),
-            (RATIO, 4.0, "4:1"),
+            (RATIO, 4.0, "4.0:1"),
             (RATIO, 2.5, "2.5:1"),
+            (PAN, 0.0, "C"),
+            (PAN, -0.3, "L30"),
+            (PAN, 0.3, "R30"),
+            (SEND, SEND_OFF_DB, "−∞ dB"),
+            (SEND, -9.2, "−9 dB"),
+            (SEND, 3.0, "+3 dB"),
             (PLAIN, 2.756, "2.76"),
             (PLAIN, 3.0, "3"),
             (PARTIAL_RATIO, 2.756, "2.756"),
@@ -738,6 +749,53 @@ mod tests {
         );
         assert_eq!(on("Legato", true), Ok(()));
         assert_eq!(said(on("Legato", false)), "Legato is off. Switch it on.");
+        assert_eq!(
+            said(over("Ratio", 2.0, 4.0, 0.05, RATIO)),
+            "The Ratio is at 2.0:1. Turn it up over 4.0:1."
+        );
+        assert_eq!(
+            said(over("Lead's Reverb send", SEND_OFF_DB, -20.0, 0.5, SEND)),
+            "The Lead's Reverb send is at −∞ dB. Turn it up over −20 dB."
+        );
+        // Within half a dB, a send shown at −20 dB passes.
+        assert_eq!(over("Lead's Delay send", -20.4, -20.0, 0.5, SEND), Ok(()));
+        assert_eq!(
+            said(near("Bass's pan", 0.4, 0.0, 0.1, PAN)),
+            "The Bass's pan is at R40. Turn it to C."
+        );
+    }
+
+    #[test]
+    fn a_pan_off_the_centre_counts_either_way() {
+        assert_eq!(panned("Pad's pan", -0.3, 0.3, 0.005), Ok(()));
+        assert_eq!(
+            panned("Pad's pan", 0.296, 0.3, 0.005),
+            Ok(()),
+            "shown as R30"
+        );
+        assert_eq!(
+            said(panned("Pad's pan", 0.0, 0.3, 0.005)),
+            "The Pad's pan is at C. Turn it left to L30 or right to R30."
+        );
+        assert_eq!(
+            said(panned("Lead's pan", -0.2, 0.3, 0.005)),
+            "The Lead's pan is at L20. Turn it left to L30 or right to R30."
+        );
+    }
+
+    #[test]
+    fn a_loudness_is_read_in_lufs_from_its_f64() {
+        assert_eq!(near_lufs("loudness", -14.9, -14.0, 1.0), Ok(()));
+        assert_eq!(
+            said(near_lufs("loudness", -19.04, -14.0, 1.0)),
+            "The loudness is at −19.0 LUFS. Bring it to −14.0 LUFS."
+        );
+        assert_eq!(
+            said(near_lufs("loudness", f64::NEG_INFINITY, -14.0, 1.0)),
+            "The loudness is at −∞ LUFS. Bring it to −14.0 LUFS."
+        );
+        // Kept as an f64: just past the tolerance fails, where an f32 would round it in.
+        assert!(near_lufs("loudness", -15.000_000_001, -14.0, 1.0).is_err());
     }
 
     #[test]
@@ -795,6 +853,13 @@ mod tests {
         assert!(!differ(&curve, &harmonic, 0.05));
         let square = Wave::Curve(Curve::square());
         assert!(differ(&curve, &square, 0.05));
+        // Shifted up, a curve bakes as it did, its DC offset dropped: no change.
+        let Wave::Curve(sine) = &curve else {
+            unreachable!()
+        };
+        let raised = sine.points().iter().map(|p| Point::new(p.x, p.y + 0.3));
+        let raised = Curve::new(raised.collect(), sine.segs().to_vec()).unwrap();
+        assert!(!differ(&Wave::Curve(raised), &curve, 0.05));
         // A high harmonic added, at zero phase, changes the shape too, up to the last.
         for n in [64, MAX_HARMONICS] {
             let mut amps = vec![0.0; n];
@@ -856,10 +921,243 @@ mod tests {
         let swell = Curve::new(points(&[(0.0, 0.0), (1.0, 0.0)]), vec![bend]).unwrap();
         let swell = Envelope::new(swell, None).unwrap();
         let top = peak(&swell);
-        assert!((top.x - 17.0 / 54.0).abs() < 1e-5, "peaks at {top:?}");
+        assert!((top.x - 17.0 / 54.0).abs() <= 0.001, "peaks at {top:?}");
         assert!((top.y - 4.0 / 9.0).abs() < 1e-4);
         assert!((value_at(&swell, top.x) - 4.0 / 9.0).abs() < 1e-4);
         assert_eq!(over("Amp's peak", top.x, 0.3, 0.0, SECONDS), Ok(()));
+    }
+
+    #[test]
+    fn a_spike_shorter_than_the_bakes_step_is_not_heard() {
+        // Jumping up at 0.4004 s and back by 0.4008 s, between two of the bake's samples,
+        // 1 ms apart: the curve reaches 1, but playback only 0.5.
+        let spike = &[
+            (0.0, 0.0),
+            (0.05, 0.5),
+            (0.4004, 0.5),
+            (0.4004, 1.0),
+            (0.4008, 0.5),
+            (1.0, 0.5),
+        ];
+        let spike = drawn(spike, &[], Some(Sustain::Point(5)));
+        assert_eq!(spike.curve().eval(0.4004), 1.0, "the curve itself spikes");
+        let top = peak(&spike);
+        assert!(
+            (top.x - 0.05).abs() < 1e-6 && (top.y - 0.5).abs() < 1e-6,
+            "{top:?}"
+        );
+        assert!((highest_from(&spike, 0.3) - 0.5).abs() < 1e-6);
+        assert!((value_at(&spike, 0.4004) - 0.5).abs() < 1e-6);
+    }
+
+    #[test]
+    fn where_the_clock_starts_stops_or_wraps_between_two_samples_counts() {
+        // Falling from 1 at 0.1 s to 0 at 1.1 s: at 0.5005 s it is at 0.5995, over the
+        // sample after it, 0.599 at 0.501 s.
+        let falling = drawn(&[(0.0, 0.0), (0.1, 1.0), (1.1, 0.0)], &[], None);
+        assert!((highest_from(&falling, 0.5005) - 0.5995).abs() < 1e-4);
+        // A sustain point at 0.2995 s, its top: the clock stops there and holds it, so the
+        // peak is at 0.2995 s, not at the next sample, 0.3 s.
+        let early = drawn(
+            &[(0.0, 0.0), (0.2995, 1.0), (1.0, 0.0)],
+            &[],
+            Some(Sustain::Point(1)),
+        );
+        assert_eq!(peak(&early), Point::new(0.2995, 1.0));
+        assert!(over("Amp's peak", peak(&early).x, 0.3, 0.0, SECONDS).is_err());
+        // A loop from 0.5005 s, on the way down from 1 at 0.4 s to 0 at 1 s: round it
+        // again, the clock wraps to its start, at 0.8325, over its first sample, 0.8317.
+        let late = drawn(
+            &[(0.0, 0.0), (0.4, 1.0), (0.5005, 0.8325), (1.0, 0.0)],
+            &[],
+            Some(Sustain::Loop(2, 3)),
+        );
+        assert!((highest_from(&late, 0.7) - 0.8325).abs() < 1e-4);
+    }
+
+    /// A drawn envelope of 2 to 6 points from 0 s: each the last's time or up to 0.4 s
+    /// later (often under 2 ms, so jumps, short loops and points between the bake's
+    /// samples are common), each segment straight, Hold or Bézier, any sustain.
+    fn any_envelope() -> impl proptest::strategy::Strategy<Value = Envelope> {
+        use proptest::prelude::*;
+        let gap = prop_oneof![Just(0.0_f32), 0.00001_f32..0.002, 0.002_f32..0.4];
+        let handle = (0.0_f32..=1.0, -0.5_f32..0.5).prop_map(|(t, dy)| Handle { t, dy });
+        let seg = prop_oneof![
+            Just(Interp::Linear),
+            Just(Interp::Hold),
+            (handle.clone(), handle).prop_map(|(c1, c2)| Interp::Bezier { c1, c2 }),
+        ];
+        (2_usize..=6).prop_flat_map(move |n| {
+            let sustain = prop_oneof![
+                Just(None),
+                (0..n).prop_map(|i| Some(Sustain::Point(i))),
+                (0..n - 1).prop_flat_map(
+                    move |a| (a + 1..n).prop_map(move |b| { Some(Sustain::Loop(a, b)) })
+                ),
+            ];
+            // Or a loop of no length: a second point at a point's own time, of another
+            // value (most often off the grid, often at the end), the loop from one to the
+            // other.
+            let tie = prop::option::weighted(0.25, (1..n, 0.0_f32..=1.0, seg.clone()));
+            (
+                0.0_f32..=1.0,
+                prop::collection::vec((gap.clone(), 0.0_f32..=1.0), n - 1),
+                prop::collection::vec(seg.clone(), n - 1),
+                sustain,
+                tie,
+            )
+                .prop_map(|(first, rest, mut segs, mut sustain, tie)| {
+                    let mut points = vec![Point::new(0.0, first)];
+                    for (gap, y) in rest {
+                        points.push(Point::new(points[points.len() - 1].x + gap, y));
+                    }
+                    if let Some((k, y, seg)) = tie {
+                        points.insert(k + 1, Point::new(points[k].x, y));
+                        segs.insert(k, seg);
+                        sustain = Some(Sustain::Loop(k, k + 1));
+                    }
+                    Envelope::new(Curve::new(points, segs).unwrap(), sustain).unwrap()
+                })
+        })
+    }
+
+    /// The reads of playback's own clock, per sample at 48 kHz, along `envelope` held down
+    /// from `t` seconds for `seconds`: each one's time and value, the first at `t`.
+    fn played(envelope: &Envelope, t: f32, seconds: f64) -> Vec<(f64, f32)> {
+        use synth_core::envelope::{BakedEnvelope, EnvelopeClock};
+        const RATE: f64 = 48_000.0;
+        let baked = BakedEnvelope::bake(envelope);
+        let mut clock = EnvelopeClock::START;
+        clock.advance(&baked, t);
+        (0..=(seconds * RATE).ceil() as usize)
+            .map(|i| {
+                let read = (f64::from(t) + i as f64 / RATE, clock.value(&baked));
+                clock.advance(&baked, (1.0 / RATE) as f32);
+                read
+            })
+            .collect()
+    }
+
+    /// What the helpers say of `envelope` held down, from 0 s and from `t`, is what
+    /// playback's clock reads, sample by sample: the highest it reaches from `t` on, where
+    /// it first reaches its top, the lowest it reaches by `t`, and its value at any time.
+    /// Playback reads in 48 kHz steps, so it can fall short of a top or a bottom it only
+    /// nears (a loop's end, a sustain point) by as much as the clock's line moves in a
+    /// step: a 48th of the bake's steepest step, or more on its way into a stop on a jump.
+    fn read_as_played(
+        envelope: &Envelope,
+        t: f32,
+    ) -> Result<(), proptest::test_runner::TestCaseError> {
+        use proptest::prop_assert;
+        use synth_core::envelope::{BakedEnvelope, BakedSustain, ENVELOPE_RATE};
+        let baked = BakedEnvelope::bake(envelope);
+        let curve = envelope.curve();
+        let sample = |k: usize| baked.value_at(k as f32 / ENVELOPE_RATE);
+        let steepest = (0..=(baked.end() * ENVELOPE_RATE).ceil() as usize)
+            .map(|k| (sample(k + 1) - sample(k)).abs())
+            .fold(0.0_f32, f32::max);
+        let (lap, stop) = match baked.sustain() {
+            Some(BakedSustain::Loop(a, b)) => (b - a, Some(b).filter(|&b| b > a)),
+            Some(BakedSustain::Point { time, .. }) => (0.0, Some(time)),
+            None => (0.0, None),
+        };
+        // Into a stop on a jump, the clock eases from the last sample before it.
+        let easing = stop
+            .filter(|&s| curve.arriving(s) != curve.eval(s))
+            .map_or(0.0, |s| {
+                let from = ((s * ENVELOPE_RATE).ceil() - 1.0).max(0.0) / ENVELOPE_RATE;
+                (curve.arriving(s) - baked.value_at(from)).abs() / (s - from).max(1e-9)
+            });
+        let short = (steepest * ENVELOPE_RATE + easing) / 48_000.0 + 1e-4;
+        let seconds = f64::from((baked.end() - t).max(0.0) + lap) + 0.01;
+        let top =
+            |reads: &[(f64, f32)]| reads.iter().fold(f32::NEG_INFINITY, |m, &(_, v)| m.max(v));
+
+        let from = played(envelope, t, seconds);
+        let (said, heard) = (highest_from(envelope, t), top(&from));
+        prop_assert!(
+            said >= heard - 1e-4 && said <= heard + short,
+            "{said} said, {heard} heard"
+        );
+        let read = played(envelope, 0.0, seconds + f64::from(t));
+        let (said, heard) = (peak(envelope), top(&read));
+        prop_assert!(
+            said.y >= heard - 1e-4 && said.y <= heard + short,
+            "{said:?} said, {heard} heard"
+        );
+        let near = 1.0 / 48_000.0 + 2e-6;
+        let x = f64::from(said.x);
+        prop_assert!(
+            read.iter()
+                .any(|&(at, v)| (at - x).abs() <= near && v >= said.y - short),
+            "nothing near the top at {said:?}"
+        );
+        let top = highest_from(envelope, 0.0);
+        let early = (read.iter()).find(|&&(at, v)| at < x - 0.001 - near && v > top - TIE + 1e-6);
+        prop_assert!(early.is_none(), "{early:?} heard before {said:?}");
+        // The lowest by `t`: what is heard up to it, give or take a step's move, as at a
+        // top.
+        let bottom = (read.iter())
+            .filter(|&&(at, _)| at <= f64::from(t))
+            .fold(f32::INFINITY, |m, &(_, v)| m.min(v));
+        let said = lowest_until(envelope, t);
+        prop_assert!(
+            said <= bottom + 1e-4 && said >= bottom - short,
+            "{said} said lowest by {t}, {bottom} heard"
+        );
+
+        // One step to a time lands where many small ones do, but within a float's
+        // last place of a stop or a wrap, where either side may be read.
+        let jumps = |at: f64| {
+            stop.is_some_and(|s| {
+                let (from, lap) = (at - f64::from(s), f64::from(lap));
+                from.abs() < 1e-5
+                    || (lap > 0.0 && from > 0.0 && (from % lap < 1e-5 || lap - from % lap < 1e-5))
+            }) || (at - f64::from(baked.end())).abs() < 1e-5
+        };
+        for &(at, v) in read.iter().step_by(997).filter(|&&(at, _)| !jumps(at)) {
+            let said = value_at(envelope, at as f32);
+            prop_assert!(
+                (said - v).abs() <= 1e-3 + steepest * 0.01,
+                "at {at}: {said} said, {v} heard"
+            );
+        }
+        Ok(())
+    }
+
+    proptest::proptest! {
+        #![proptest_config(proptest::prelude::ProptestConfig {
+            cases: 400,
+            rng_seed: proptest::test_runner::RngSeed::Fixed(15),
+            ..proptest::prelude::ProptestConfig::default()
+        })]
+
+        #[test]
+        fn a_held_key_is_read_as_playback_reads_it(
+            envelope in any_envelope(),
+            t in proptest::prop_oneof![proptest::strategy::Just(0.0_f32), 0.0_f32..3.0],
+        ) {
+            read_as_played(&envelope, t)?;
+        }
+    }
+
+    #[test]
+    fn a_loop_ending_at_the_envelopes_end_between_two_samples_is_read_as_played() {
+        // Found by the test above: a clock a float's last place short of the loop's end
+        // read the envelope's last sample, past it.
+        let points = vec![
+            Point::new(0.0, 0.0),
+            Point::new(0.146_212_01, 0.0),
+            Point::new(0.146_222_01, 0.831_809),
+        ];
+        let handle = Handle { t: 0.0, dy: 0.0 };
+        let bend = Interp::Bezier {
+            c1: handle,
+            c2: handle,
+        };
+        let curve = Curve::new(points, vec![Interp::Linear, bend]).unwrap();
+        let envelope = Envelope::new(curve, Some(Sustain::Loop(1, 2))).unwrap();
+        read_as_played(&envelope, 0.0).unwrap();
     }
 
     /// An envelope through `points`, every segment linear but those `holds` names (by the
@@ -897,17 +1195,16 @@ mod tests {
         let points = [(0.0, 0.0), (0.1, 0.8), (0.5, 0.8), (0.6, 1.0), (0.8, 0.0)];
         assert_eq!(peak(&at(&points, None)).x, 0.6);
         assert_eq!(peak(&at(&points, Some(Sustain::Point(2)))).x, 0.1);
-        // So does a top past a loop's end; one inside it counts.
+        // So does a top past a loop's end; one inside it counts, the end neared as the
+        // clock wraps.
         assert_eq!(peak(&at(&points, Some(Sustain::Loop(1, 2)))).x, 0.1);
         assert_eq!(peak(&at(&points, Some(Sustain::Loop(1, 3)))).x, 0.6);
 
         // From 0.3 s on: held at 0.8 at its sustain point, or round the loop's top at 1.
         let held = at(&points, Some(Sustain::Point(2)));
         assert_eq!(highest_from(&held, 0.3), 0.8);
-        assert_eq!(
-            highest_from(&at(&points, Some(Sustain::Loop(1, 3))), 0.7),
-            1.0
-        );
+        let looped = highest_from(&at(&points, Some(Sustain::Loop(1, 3))), 0.7);
+        assert!((looped - 1.0).abs() < 1e-6, "{looped}");
         // A loop back at its silent start at 1 s rises again on each pass.
         let rising = [(0.0, 0.0), (0.5, 0.0), (0.75, 0.6), (1.0, 0.0), (1.1, 0.0)];
         let rising = at(&rising, Some(Sustain::Loop(1, 3)));
@@ -987,13 +1284,14 @@ mod tests {
             Some(Sustain::Loop(2, 4)),
         );
         assert_eq!(highest_from(&pluck, 1.0), 0.0);
-        // A linear segment into the loop's end is arrived at: it rises to 1.
+        // A linear segment into the loop's end is neared as the clock wraps: it rises
+        // to 1.
         let ramp = drawn(
             &[(0.0, 0.0), (0.5, 0.0), (1.0, 1.0), (1.2, 0.0)],
             &[],
             Some(Sustain::Loop(1, 2)),
         );
-        assert_eq!(highest_from(&ramp, 0.2), 1.0);
+        assert!((highest_from(&ramp, 0.2) - 1.0).abs() < 1e-6);
 
         // Each, and the envelopes above, as playback's clock reads them: the same highest
         // value from 1 s on, and the same peak, first read within 0.01 of its top within
