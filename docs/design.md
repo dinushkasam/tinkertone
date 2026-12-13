@@ -932,7 +932,9 @@ The UI repaints on input, continuously while playing or recording, and every 16 
 audio-synth-poc/
   Cargo.toml            workspace (edition 2024, resolver 3), shared dependencies and lints
   LICENSE               the GNU GPL, version 3, which the app is under (D28); each release package carries it
-  rust-toolchain.toml   pinned stable toolchain (egui 0.37 needs Rust 1.95 or newer)
+  rust-toolchain.toml   pinned stable toolchain; the floor, `rust-version` in Cargo.toml, is 1.98,
+                        Flathub's Rust (its rust-stable extension for 26.08), which builds its
+                        package (§8, Linux packages); egui 0.37 needs 1.95
   .github/workflows/    release.yml: builds Linux, macOS and Windows packages and publishes a GitHub release, run by hand (README, Releases);
                         downloads.yml: copies a published release's packages to the site; site.yml: tests and deploys the site (Site, below)
   site/                 the site at tinkertone.moonlitmedow.com: mdBook pages (src/), Pages Functions (functions/), D1 migrations (migrations/),

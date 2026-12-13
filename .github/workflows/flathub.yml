@@ -48,6 +48,8 @@ jobs:
           flatpak-builder-lint manifest "$MANIFEST"
           flatpak-builder-lint appstream "$METAINFO"
 
+      # Now and then the runtime's update fails with "Invalid cross-device link" before
+      # anything of ours builds; a re-run clears it.
       - uses: flatpak/flatpak-github-actions/flatpak-builder@v6
         with:
           manifest-path: tools/flathub/checkout.yml
