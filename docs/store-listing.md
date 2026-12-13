@@ -2,6 +2,19 @@
 
 A draft to paste into Partner Center (T18.3, v0.3-design §6.1). Each heading is a field of the submission. It describes the app as it is at 0.2; once 0.3's lessons on making sounds and mixing, and the loudness meter, are released, add them to the description and the features.
 
+Partner Center's pages, and the headings each takes ([Create an app submission](https://learn.microsoft.com/en-us/windows/apps/publish/publish-your-app/msix/create-app-submission)):
+
+- **Pricing and availability:** Pricing and availability, below.
+- **Properties:** Category, Privacy policy URL, Website and Support contact.
+- **Age ratings:** Age ratings.
+- **Packages:** the unsigned MSIX (README, step 14).
+- **Store listings:** Product name to Search terms, Copyright and trademark info, Additional license terms, and Screenshots.
+- **Submission options:** Restricted capability: runFullTrust.
+
+## Pricing and availability
+
+Base price: Free, with no free trial or sale. Leave the rest as Partner Center sets it: all markets, a public audience, available and discoverable in the Store, released as soon as it passes certification.
+
 ## Product name
 
 TinkerTone
@@ -83,11 +96,18 @@ The GNU General Public License, version 3 or later: https://www.gnu.org/licenses
 
 Partner Center asks why the package needs it:
 
-> TinkerTone is a desktop app (Win32), packaged as an MSIX. It runs as a full-trust desktop application, which needs runFullTrust.
+> TinkerTone is a desktop app (Win32) for making music, packaged as an MSIX. It runs as a full-trust desktop application, which needs runFullTrust: it plays sound through Windows' audio output (WASAPI), reads MIDI keyboards, opens and saves songs where the user chooses through Windows' file dialogs, and draws its own windows.
 
 ## Age ratings
 
-Your part, in the questionnaire: the app has no user-generated content others see, no chat, no purchases and no ads. Feedback you write goes to the developer alone.
+The questionnaire's answers, true to the app and to the MetaInfo's content rating (Flathub's OARS, in `tools/linux/`):
+
+- The app's category: a music app, not a game.
+- No violence, blood, sexual content, nudity, strong language, drugs, alcohol, tobacco or gambling.
+- Users can't talk to, message or share content with each other. Feedback you write, and crash reports you send, go to the developer, never to other users. A feedback's email address, if given, identifies its sender (the MetaInfo's `social-info`: `intense`).
+- No location is shared or collected.
+- No purchases, in-app or digital goods, and no ads.
+- No web browser inside the app: links open in the user's own browser.
 
 ## Screenshots
 
