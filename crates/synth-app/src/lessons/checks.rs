@@ -352,6 +352,12 @@ pub fn brightness(wave: &Wave) -> f32 {
     if energy > 0.0 { weighted / energy } else { 0.0 }
 }
 
+/// The level of `wave`'s strongest harmonic, as it bakes: 1 for a sine at full level, 0
+/// for a silent wave.
+pub fn loudest(wave: &Wave) -> f32 {
+    (baked_harmonics(wave).amps().iter()).fold(0.0, |m, a| m.max(a.abs()))
+}
+
 /// Harmonic `n`'s level (1 first) in dB against the strongest, as its bar shows it:
 /// minus infinity for a silent one.
 pub fn harmonic_db(harmonics: &Harmonics, n: usize) -> f32 {

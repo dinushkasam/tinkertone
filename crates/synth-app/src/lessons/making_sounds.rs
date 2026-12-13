@@ -1711,9 +1711,27 @@ fn changes(inst: &Instrument) -> (Vec<&'static str>, Vec<&'static str>) {
     (pick(true), pick(false))
 }
 
-/// The Synth track's sound differs from the plain sound's in two parts or more.
+/// The Synth track's sound can be heard, its waves and its Amp, and differs from the plain
+/// sound's in two parts or more.
 fn own_sound(now: &Seen) -> Said {
-    let (changed, same) = changes(&checks::track(now, "Synth")?.instrument);
+    let inst = &checks::track(now, "Synth")?.instrument;
+    let sound = &inst.zones()[0].sound;
+    checks::over("Waves level", sound.tone_gain, 0.01, 0.005, PERCENT)?;
+    // A wave sounds once a harmonic of it rises over the bars' floor.
+    let floor = 10_f32.powf(FLOOR_DB / 20.0);
+    if sound
+        .waves()
+        .iter()
+        .all(|wave| checks::loudest(wave) <= floor)
+    {
+        return Err(
+            "The Synth's wave is silent. Draw a wave, or drag a harmonic's bar up, so it \
+             sounds."
+                .into(),
+        );
+    }
+    checks::over("Amp's peak", checks::peak(&sound.amp).y, 0.01, 0.0, LEVEL)?;
+    let (changed, same) = changes(inst);
     match changed.as_slice() {
         [] => Err(
             "It's the plain sine. Change two of its wave, Amp envelope, Tone filter and Voice."
@@ -2933,5 +2951,33 @@ mod tests {
             "The Drums track has 3 of 4 hits. Select it, and add hits in the Drum grid."
         );
         assert_eq!(with_drums(&with_notes(&filled, 4)), Ok(()));
+    }
+
+    #[test]
+    fn a_sound_of_your_own_must_be_heard_before_its_changes_count() {
+        // Each with the Tone filter on, and one more change that leaves it silent.
+        let silent = |change: fn(&mut Sound)| {
+            let mut inst = Instrument::new("Sine", plain());
+            inst.filter = filtered(500.0, 0.0, None).filter;
+            change(&mut inst.zone_mut(0).unwrap().sound);
+            own_sound(&seen(inst)).unwrap_err()
+        };
+        assert_eq!(
+            silent(|s| {
+                s.amp = envelope(
+                    &[(0.0, 0.0), (1.0, 0.0), (1.1, 0.0)],
+                    Some(Sustain::Point(1)),
+                );
+            }),
+            "The Amp's peak is at 0 %. Draw it up over 1 %."
+        );
+        assert_eq!(
+            silent(|s| *s.wave_mut(0).unwrap() = of_harmonics(&[0.0; 8]).waves()[0].clone()),
+            "The Synth's wave is silent. Draw a wave, or drag a harmonic's bar up, so it sounds."
+        );
+        assert_eq!(
+            silent(|s| s.tone_gain = 0.0),
+            "The Waves level is at 0 %. Turn it up over 1 %."
+        );
     }
 }
