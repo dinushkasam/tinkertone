@@ -48,8 +48,18 @@ jobs:
           flatpak-builder-lint manifest "$MANIFEST"
           flatpak-builder-lint appstream "$METAINFO"
 
-      # Now and then the runtime's update fails with "Invalid cross-device link" before
-      # anything of ours builds; a re-run clears it.
+      # The image's runtimes are installed in /var/lib/flatpak, in its own overlay layers.
+      # Updating them renames their deploy folders, which overlayfs refuses on some runners
+      # ("Invalid cross-device link", as in
+      # https://github.com/FH1-ReImagined/ForzaHorizon1-ReImagined/issues/886). So the
+      # installation, 3.2 GB, is copied onto the runner's own disk, hard links kept, and
+      # FLATPAK_SYSTEM_DIR points flatpak and flatpak-builder there for the later steps.
+      # (The image has no `mount` to bind it over /var/lib/flatpak.)
+      - name: Keep Flatpak's installation off the image's layers
+        run: |
+          cp -a /var/lib/flatpak "$RUNNER_TEMP/flatpak"
+          echo "FLATPAK_SYSTEM_DIR=$RUNNER_TEMP/flatpak" >> "$GITHUB_ENV"
+
       - uses: flatpak/flatpak-github-actions/flatpak-builder@v6
         with:
           manifest-path: tools/flathub/checkout.yml
