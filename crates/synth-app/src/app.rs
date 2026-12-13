@@ -3275,7 +3275,10 @@ mod tests {
 
     #[test]
     fn a_newer_version_shows_in_the_status_bar_with_its_download_link() {
-        let mut h = window(no_audio());
+        // An ordinary build, even when the tests are built for a store.
+        let mut app = no_audio();
+        app.store = None;
+        let mut h = window(app);
         // The thread's answer comes on a later frame.
         let (answer, answers) = std::sync::mpsc::channel();
         h.state_mut().update = UpdateCheck::Waiting(answers);
@@ -3331,8 +3334,10 @@ mod tests {
             h.get_by_label(from);
         }
 
-        // An ordinary build names no store.
-        let mut h = window(no_audio());
+        // An ordinary build names no store, even when the tests are built for one.
+        let mut app = no_audio();
+        app.store = None;
+        let mut h = window(app);
         h.get_by_label("Help").click();
         h.run();
         h.get_by_label("About").click();
