@@ -672,7 +672,7 @@ Exit: a lesson can point at every Sound and Mixer control tier 3 uses and check 
   - Done when:
     - a lesson in the tests points at each new spot, and its checks pass and fail as they should;
     - each new control works with the mouse and a screen reader during its step.
-- [ ] **T15.2 Listen through a mix** (needs T15.1) — [#2](https://github.com/dinushkasam/tinkertone/issues/2)
+- [x] **T15.2 Listen through a mix** (needs T15.1) — [#2](https://github.com/dinushkasam/tinkertone/issues/2)
   - The preview slot gets a strip of its own (gain, pan, EQ, compressor, sends) and plays through the example's returns and master.
   - Done when: an example with EQ, a compressor, sends, its returns and its master all set away from their defaults plays as its export renders it, within float error, and `process` still allocates nothing.
 - [x] **T15.3 Loudness** (needs M14) — [#3](https://github.com/dinushkasam/tinkertone/issues/3)

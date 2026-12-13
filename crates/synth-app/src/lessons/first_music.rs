@@ -712,6 +712,7 @@ fn beat_and_tempo() -> Lesson {
                     .to_owned(),
                 kind: Kind::Explain {
                     examples: vec![Example {
+                        mixed: false,
                         label: "a steady beat",
                         song: || drums(BPM, 2, beat(&[(KICK, &"x...".repeat(8))])),
                     }],
@@ -736,10 +737,12 @@ fn beat_and_tempo() -> Lesson {
                 kind: Kind::Explain {
                     examples: vec![
                         Example {
+                            mixed: false,
                             label: "slow, 70 BPM",
                             song: || drums(70.0, 2, groove(2)),
                         },
                         Example {
+                            mixed: false,
                             label: "fast, 140 BPM",
                             song: || drums(140.0, 2, groove(2)),
                         },
@@ -752,10 +755,12 @@ fn beat_and_tempo() -> Lesson {
                 kind: Kind::Question {
                     examples: vec![
                         Example {
+                            mixed: false,
                             label: "first",
                             song: || drums(130.0, 2, groove(2)),
                         },
                         Example {
+                            mixed: false,
                             label: "second",
                             song: || drums(80.0, 2, groove(2)),
                         },
@@ -887,6 +892,7 @@ fn bars_and_counting() -> Lesson {
                     .to_owned(),
                 kind: Kind::Explain {
                     examples: vec![Example {
+                        mixed: false,
                         label: "four beats a bar",
                         song: || drums(BPM, 4, counted(4, 4, HAT)),
                     }],
@@ -900,6 +906,7 @@ fn bars_and_counting() -> Lesson {
                     .to_owned(),
                 kind: Kind::Explain {
                     examples: vec![Example {
+                        mixed: false,
                         label: "three beats a bar",
                         song: || drums(BPM, 3, counted(3, 4, HAT)),
                     }],
@@ -912,6 +919,7 @@ fn bars_and_counting() -> Lesson {
                     .to_owned(),
                 kind: Kind::Question {
                     examples: vec![Example {
+                        mixed: false,
                         label: "the beat",
                         song: || drums(BPM, 3, counted(3, 4, SNARE)),
                     }],
@@ -1003,10 +1011,12 @@ fn a_first_drum_beat() -> Lesson {
                 kind: Kind::Explain {
                     examples: vec![
                         Example {
+                            mixed: false,
                             label: "the kick",
                             song: || drums(BPM, 1, beat(&[(KICK, "x...x...x...x...")])),
                         },
                         Example {
+                            mixed: false,
                             label: "the snare",
                             song: || drums(BPM, 1, beat(&[(SNARE, "x...x...x...x...")])),
                         },
@@ -1019,10 +1029,12 @@ fn a_first_drum_beat() -> Lesson {
                 kind: Kind::Question {
                     examples: vec![
                         Example {
+                            mixed: false,
                             label: "first",
                             song: || drums(BPM, 1, beat(&[(SNARE, "x...x...x...x...")])),
                         },
                         Example {
+                            mixed: false,
                             label: "second",
                             song: || drums(BPM, 1, beat(&[(KICK, "x...x...x...x...")])),
                         },
@@ -1117,10 +1129,12 @@ fn hi_hats_and_groove() -> Lesson {
                 kind: Kind::Explain {
                     examples: vec![
                         Example {
+                            mixed: false,
                             label: "eighth-note hi-hats",
                             song: || drums(BPM, 2, beat(&[(HAT, &"x.x.".repeat(8))])),
                         },
                         Example {
+                            mixed: false,
                             label: "with the kick and snare",
                             song: || drums(BPM, 2, groove(2)),
                         },
@@ -1150,10 +1164,12 @@ fn hi_hats_and_groove() -> Lesson {
                 kind: Kind::Explain {
                     examples: vec![
                         Example {
+                            mixed: false,
                             label: "flat",
                             song: || drums(BPM, 2, beat(&[(HAT, &"x.x.".repeat(8))])),
                         },
                         Example {
+                            mixed: false,
                             label: "accented",
                             song: || drums(BPM, 2, beat(&[(HAT, &"X.x.".repeat(8))])),
                         },
@@ -1166,10 +1182,12 @@ fn hi_hats_and_groove() -> Lesson {
                 kind: Kind::Question {
                     examples: vec![
                         Example {
+                            mixed: false,
                             label: "first",
                             song: || drums(BPM, 2, beat(&[(HAT, &"X.x.x.x.x.x.x.x.".repeat(2))])),
                         },
                         Example {
+                            mixed: false,
                             label: "second",
                             song: || drums(BPM, 2, beat(&[(HAT, &"x.x.".repeat(8))])),
                         },
@@ -1242,14 +1260,17 @@ fn long_and_short() -> Lesson {
                 kind: Kind::Explain {
                     examples: vec![
                         Example {
+                            mixed: false,
                             label: "four beats",
                             song: || piano(1, tune(&[(C4, W)])),
                         },
                         Example {
+                            mixed: false,
                             label: "one beat each",
                             song: || piano(1, tune(&[(C4, Q), (D4, Q), (E4, Q), (F4, Q)])),
                         },
                         Example {
+                            mixed: false,
                             label: "half a beat each",
                             song: || {
                                 let notes = [C4, D4, E4, F4, G4, F4, E4, D4].map(|k| (k, E));
@@ -1281,10 +1302,12 @@ fn long_and_short() -> Lesson {
                 kind: Kind::Explain {
                     examples: vec![
                         Example {
+                            mixed: false,
                             label: "no rests",
                             song: || piano(1, tune(&[(C4, Q), (E4, Q), (G4, Q), (C5, Q)])),
                         },
                         Example {
+                            mixed: false,
                             label: "with a rest",
                             song: || piano(1, tune(&[(C4, Q), (E4, Q), (REST, Q), (C5, Q)])),
                         },
@@ -1297,10 +1320,12 @@ fn long_and_short() -> Lesson {
                 kind: Kind::Question {
                     examples: vec![
                         Example {
+                            mixed: false,
                             label: "first",
                             song: || piano(1, tune(&[(G4, Q), (E4, Q), (REST, Q), (C4, Q)])),
                         },
                         Example {
+                            mixed: false,
                             label: "second",
                             song: || piano(1, tune(&[(G4, Q), (E4, Q), (D4, Q), (C4, Q)])),
                         },
@@ -1374,6 +1399,7 @@ fn high_and_low() -> Lesson {
                 kind: Kind::Explain {
                     examples: vec![
                         Example {
+                            mixed: false,
                             label: "going up",
                             song: || {
                                 let up = [C4, D4, E4, F4, G4, A4, B4, C5].map(|k| (k, Q));
@@ -1381,6 +1407,7 @@ fn high_and_low() -> Lesson {
                             },
                         },
                         Example {
+                            mixed: false,
                             label: "going down",
                             song: || {
                                 let down = [C5, B4, A4, G4, F4, E4, D4, C4].map(|k| (k, Q));
@@ -1395,6 +1422,7 @@ fn high_and_low() -> Lesson {
                 text: "Listen: is the second note higher or lower than the first?".to_owned(),
                 kind: Kind::Question {
                     examples: vec![Example {
+                        mixed: false,
                         label: "two notes",
                         song: || piano(1, tune(&[(G4, H), (C4, H)])),
                     }],
@@ -1419,6 +1447,7 @@ fn high_and_low() -> Lesson {
                 text: "Is the second note higher or lower this time?".to_owned(),
                 kind: Kind::Question {
                     examples: vec![Example {
+                        mixed: false,
                         label: "two notes",
                         song: || piano(1, tune(&[(E4, H), (A4, H)])),
                     }],
@@ -1447,6 +1476,7 @@ fn high_and_low() -> Lesson {
                     .to_owned(),
                 kind: Kind::Explain {
                     examples: vec![Example {
+                        mixed: false,
                         label: "C4, then C5",
                         song: || piano(1, tune(&[(C4, H), (C5, H)])),
                     }],
@@ -1571,12 +1601,14 @@ fn steps_and_the_major_scale() -> Lesson {
                 kind: Kind::Explain {
                     examples: vec![
                         Example {
+                            mixed: false,
                             label: "half steps",
                             song: || {
                                 piano(1, tune(&(C4..C4 + 8).map(|k| (k, E)).collect::<Vec<_>>()))
                             },
                         },
                         Example {
+                            mixed: false,
                             label: "whole steps",
                             song: || {
                                 let whole: Vec<_> = (0..7).map(|i| (C4 + 2 * i, E)).collect();
@@ -1591,6 +1623,7 @@ fn steps_and_the_major_scale() -> Lesson {
                 text: "Listen: are these two notes a half step or a whole step apart?".to_owned(),
                 kind: Kind::Question {
                     examples: vec![Example {
+                        mixed: false,
                         label: "two notes",
                         song: || piano(1, tune(&[(E4, H), (F4, H)])),
                     }],
@@ -1619,6 +1652,7 @@ fn steps_and_the_major_scale() -> Lesson {
                     .to_owned(),
                 kind: Kind::Explain {
                     examples: vec![Example {
+                        mixed: false,
                         label: "C major, going up",
                         song: || {
                             let up = UP_C_MAJOR.map(|s| (C4 + s, Q));
@@ -1691,6 +1725,7 @@ fn a_melody_from_the_scale() -> Lesson {
                     .to_owned(),
                 kind: Kind::Explain {
                     examples: vec![Example {
+                        mixed: false,
                         label: "a melody in C major",
                         song: || {
                             let notes = [E4, G4, F4, D4, E4, D4, B3].map(|k| (k, Q));
@@ -1706,6 +1741,7 @@ fn a_melody_from_the_scale() -> Lesson {
                 kind: Kind::Question {
                     examples: vec![
                         Example {
+                            mixed: false,
                             label: "first",
                             song: || {
                                 let notes = [E4, G4, F4, D4, E4, D4, C4].map(|k| (k, Q));
@@ -1713,6 +1749,7 @@ fn a_melody_from_the_scale() -> Lesson {
                             },
                         },
                         Example {
+                            mixed: false,
                             label: "second",
                             song: || {
                                 let notes = [E4, G4, F4, D4, E4, D4, B3].map(|k| (k, Q));
@@ -1791,6 +1828,7 @@ fn repeat_and_change() -> Lesson {
                 kind: Kind::Explain {
                     examples: vec![
                         Example {
+                            mixed: false,
                             label: "an idea, twice",
                             song: || {
                                 let idea = [(C4, Q), (E4, Q), (G4, Q), (E4, Q)];
@@ -1798,6 +1836,7 @@ fn repeat_and_change() -> Lesson {
                             },
                         },
                         Example {
+                            mixed: false,
                             label: "an idea, then changed",
                             song: || {
                                 let idea = [(C4, Q), (E4, Q), (G4, Q), (E4, Q)];
@@ -1813,6 +1852,7 @@ fn repeat_and_change() -> Lesson {
                 text: "Listen: is the second bar the same as the first, or changed?".to_owned(),
                 kind: Kind::Question {
                     examples: vec![Example {
+                        mixed: false,
                         label: "two bars",
                         song: || {
                             let first = [(E4, Q), (D4, Q), (C4, Q), (D4, Q)];
@@ -1928,16 +1968,19 @@ fn your_first_loop() -> Lesson {
                 kind: Kind::Explain {
                     examples: vec![
                         Example {
+                            mixed: false,
                             label: "drums",
                             song: || drums(BPM, 2, groove(2)),
                         },
                         Example {
+                            mixed: false,
                             label: "a bass line",
                             song: || {
                                 song(BPM, 2, &[(&start::BASS, &BASS, tune(&[(C2, W), (F2, W)]))])
                             },
                         },
                         Example {
+                            mixed: false,
                             label: "a tune",
                             song: || {
                                 let notes = [

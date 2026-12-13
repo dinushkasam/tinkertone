@@ -14,8 +14,8 @@ use cpal::{
 use rtrb::{Consumer, Producer, PushError};
 use serde::{Deserialize, Serialize};
 use synth_core::engine::{
-    Command, Engine, MAX_TRACKS, MasterParams, MidiEvent, Played, RETURNS, Retired, ReturnParams,
-    SLOTS, Shared, Strip,
+    Command, Engine, MAX_TRACKS, MasterParams, MidiEvent, Played, PreviewMix, RETURNS, Retired,
+    ReturnParams, SLOTS, Shared, Strip,
 };
 use synth_core::instrument::BakedInstrument;
 use synth_core::loudness::{Metered, Tracker};
@@ -194,7 +194,8 @@ pub struct Audio {
     /// Snapshots that did not fit in the command queue, the newest of each kind: an
     /// instrument per slot (the preview's included) and a strip per track, the song (and
     /// whether the engine is to keep the playhead on its tick, for a new tempo), the loop,
-    /// each return, the master and the preview's phrase.
+    /// each return, the master and the preview: its [`Command::Preview`] or
+    /// [`Command::MixedPreview`].
     pending: [Option<Arc<BakedInstrument>>; SLOTS],
     pending_strips: [Option<Strip>; MAX_TRACKS],
     pending_song: Option<Arc<CompiledSong>>,
@@ -202,7 +203,7 @@ pub struct Audio {
     pending_loop: Option<Option<(u64, u64)>>,
     pending_returns: [Option<ReturnParams>; RETURNS],
     pending_master: Option<MasterParams>,
-    pending_preview: Option<Option<Arc<[Event]>>>,
+    pending_preview: Option<Command>,
     pub shared: Arc<Shared>,
     /// What the stream has reported: errors, and a refused real-time priority.
     pub health: Arc<StreamHealth>,
@@ -522,11 +523,14 @@ impl Audio {
         self.push(Command::NoteOff { key });
     }
 
-    /// Plays `phrase` with the instrument in the preview slot, stopping any preview
-    /// playing; `None` just stops it. If the queue is full, the newest waits for
-    /// [`Audio::pump`], after the instruments.
-    pub fn preview(&mut self, phrase: Option<Arc<[Event]>>) {
-        self.pending_preview = Some(phrase);
+    /// Plays `phrase` with the instrument in the preview slot, through `mix` if it has
+    /// one, stopping any preview playing; no phrase just stops it. If the queue is full,
+    /// the newest waits for [`Audio::pump`], after the instruments.
+    pub fn preview(&mut self, phrase: Option<Arc<[Event]>>, mix: Option<Arc<PreviewMix>>) {
+        self.pending_preview = Some(match (phrase, mix) {
+            (Some(phrase), Some(mix)) => Command::MixedPreview { phrase, mix },
+            (phrase, _) => Command::Preview(phrase),
+        });
         self.pump();
     }
 
@@ -640,11 +644,10 @@ impl Audio {
         {
             self.pending_master = Some(params);
         }
-        if let Some(phrase) = self.pending_preview.take()
-            && let Err(PushError::Full(Command::Preview(phrase))) =
-                self.commands.push(Command::Preview(phrase))
+        if let Some(preview) = self.pending_preview.take()
+            && let Err(PushError::Full(preview)) = self.commands.push(preview)
         {
-            self.pending_preview = Some(phrase);
+            self.pending_preview = Some(preview);
         }
     }
 
