@@ -4,7 +4,7 @@
 //! the learner changes in the Sound tab. Their Listen examples are such sounds too, and
 //! their checks read the sound through [`checks`].
 
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use synth_core::curve::{Curve, Interp, Point};
 use synth_core::envelope::{Envelope, Sustain};
@@ -24,6 +24,7 @@ use super::first_music::{BPM, E, KIT, PIANO, Q, Said, W, play, play_step, redone
 use super::{Answer, Example, Kind, Lesson, Step, View};
 use crate::actions::Action;
 use crate::dock::Tab;
+use crate::library;
 use crate::start;
 use crate::tours::{Seen, Spot, Target, keys, zoom_key};
 use crate::widgets::harmonic_bars::FLOOR_DB;
@@ -265,11 +266,22 @@ fn explain(heading: &'static str, text: &str, examples: Vec<Example>) -> Step {
 // ---------------------------------------------------------------------------------------
 // 23, What makes a sound
 
-/// The Synth track plays Classic synth's `name`, used from the Library.
+/// Classic synth's instruments, as the Library gives them.
+static CLASSIC: LazyLock<Vec<Instrument>> = LazyLock::new(|| library::classic_synth().collect());
+
+/// The Synth track plays Classic synth's `name`, used from the Library: that preset
+/// itself, not a sound of the same name.
 fn uses(now: &Seen, name: &str) -> Said {
     let inst = now.instrument().expect("a track is selected");
-    if inst.name == name && inst.category == Category::Synth {
-        return Ok(());
+    if inst.name == name {
+        if CLASSIC.iter().any(|preset| preset == inst) {
+            return Ok(());
+        }
+        return Err(format!(
+            "The Synth track plays another {name}, not Classic synth's. Click {name} under \
+             Classic synth in the Library, then click Use."
+        )
+        .into());
     }
     Err(format!(
         "The Synth track plays {}. Click {name} under Classic synth in the Library, then \
@@ -2103,6 +2115,20 @@ mod tests {
     /// What a check sees of a lesson's song playing `sound`.
     fn with(sound: Sound) -> Seen<'static> {
         seen(Instrument::new("Sine", sound))
+    }
+
+    #[test]
+    fn lesson_23_wants_classic_synths_preset_not_a_sound_of_its_name() {
+        let organ = crate::library::built_in("Organ", Category::Synth);
+        assert_eq!(uses(&seen(organ), "Organ"), Ok(()));
+        // A sound of your own in My instruments, named Organ in the Synth category.
+        let mut own = Instrument::new("Organ", plain());
+        own.category = Category::Synth;
+        assert_eq!(
+            uses(&seen(own), "Organ").unwrap_err(),
+            "The Synth track plays another Organ, not Classic synth's. Click Organ under \
+             Classic synth in the Library, then click Use."
+        );
     }
 
     #[test]
