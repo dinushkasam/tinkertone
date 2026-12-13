@@ -32,8 +32,10 @@ ICO_SIZES = [size for size in SIZES if size <= 256]
 # the icon with a margin, as Windows' own tiles are; the others are the icon whole.
 MSIX_LOGOS = [("StoreLogo", 50, 1), ("Square44x44Logo", 44, 1), ("Square150x150Logo", 150, 2 / 3)]
 MSIX_SCALES = [100, 125, 150, 200, 400]
-# The taskbar's, the title bar's and Explorer's icons, plated (on the accent colour) and not.
-MSIX_TARGET_SIZES = [16, 24, 32, 48, 256]
+# The taskbar's, the title bar's and Explorer's icons, plated (on the accent colour) and not,
+# at each target size Microsoft lists. The light taskbar's unplated icon is the same art,
+# as its blue reads on white too.
+MSIX_TARGET_SIZES = [16, 20, 24, 30, 32, 36, 40, 48, 60, 64, 72, 80, 96, 256]
 
 
 def render(size, fill=1):
@@ -71,7 +73,7 @@ def main():
             png = render((size * scale + 50) // 100, fill)
             (MSIX_ASSETS / f"{name}.scale-{scale}.png").write_bytes(png)
     for size in MSIX_TARGET_SIZES:
-        for variant in ["", "_altform-unplated"]:
+        for variant in ["", "_altform-unplated", "_altform-lightunplated"]:
             (MSIX_ASSETS / f"Square44x44Logo.targetsize-{size}{variant}.png").write_bytes(render(size))
 
 

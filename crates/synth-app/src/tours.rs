@@ -1299,8 +1299,8 @@ impl Running {
 pub struct Shown {
     /// The tab a step beginning needs.
     pub tab: Option<Tab>,
-    /// The example song a Listen button asked for.
-    pub listen: Option<fn() -> Project>,
+    /// The example a Listen button asked for.
+    pub listen: Option<Example>,
     /// The step whose example played has been left: the example stops.
     pub hush: bool,
 }
@@ -1311,7 +1311,7 @@ enum Press {
     Back,
     Skip,
     Exit,
-    Listen(fn() -> Project),
+    Listen(Example),
     Answer { right: bool, why: &'static str },
 }
 
@@ -1570,8 +1570,8 @@ impl Tours {
             Some(Press::Back) => self.go_back(),
             Some(Press::Skip) => self.pass(),
             Some(Press::Exit) => self.running = None,
-            Some(Press::Listen(song)) => {
-                shown.listen = Some(song);
+            Some(Press::Listen(example)) => {
+                shown.listen = Some(example);
                 self.listening = self.running.as_ref().map(|r| (r.run, r.step));
             }
             Some(Press::Answer { right, why }) => {
@@ -2046,7 +2046,7 @@ fn listen(ui: &mut Ui, examples: &[Example], press: &mut Option<Press>) {
             let button = Button::new(&label).min_size(vec2(0.0, CONTROL_HEIGHT));
             let help = "Plays the example. Another Listen, or moving on, stops it.";
             if actions::describe(ui.add(button), &label, help, Ok(())).clicked() {
-                *press = Some(Press::Listen(example.song));
+                *press = Some(Press::Listen(*example));
             }
         }
     });

@@ -44,9 +44,11 @@ pub const DELAY_BUS: usize = 1;
 pub const BLOCK_LEN: usize = 32;
 /// Capacity of the command queue.
 pub const COMMAND_CAPACITY: usize = 1024;
-/// Capacity of the retired queue. The engine retires at most one object per command and
-/// the UI drains this queue before every push, so twice the command capacity never fills.
-pub const RETIRED_CAPACITY: usize = 2 * COMMAND_CAPACITY;
+/// Capacity of the retired queue. The engine retires at most two objects per command (a
+/// mixed preview: the phrase it replaces, and its mix) and the UI drains this queue before
+/// every push. While the UI pumps a full queue, the callback can free a slot and take
+/// another command, so this keeps room for two queues' worth of commands at two each.
+pub const RETIRED_CAPACITY: usize = 4 * COMMAND_CAPACITY;
 /// Capacity of the MIDI queue: far more than the events a keyboard sends in a buffer.
 pub const MIDI_CAPACITY: usize = 256;
 /// Capacity of the queue of notes played while recording; the UI empties it every frame.
@@ -60,6 +62,10 @@ const CLICK_DECAY_SECONDS: f32 = 0.006;
 const CLICK_HZ: f32 = 1000.0;
 const ACCENT_HZ: f32 = 1500.0;
 const CLICK_LEVEL: f32 = 0.3;
+/// How long the preview's own mix runs on once nothing comes into its master: ten of the
+/// limiter's release times, after which its gain has recovered as far as it goes, so
+/// leaving the mix out from then on changes nothing.
+const PREVIEW_REST_SECONDS: f32 = 1.0;
 /// −1 dBFS: the master's soft clipper leaves samples up to this level alone.
 pub const CLIP_KNEE: f32 = 0.891_250_9;
 /// How long a gain takes to glide to a new value, so changing it never clicks (MVP design
@@ -162,6 +168,17 @@ pub enum Command {
     /// first, its notes released; `None` just stops it. The phrase it replaces comes back
     /// as [`Retired`].
     Preview(Option<Arc<[Event]>>),
+    /// Plays a preview as [`Command::Preview`] does, through a mix of its own (T15.2):
+    /// `mix`'s strip on the preview slot, then its returns and master, apart from the
+    /// song's and after the song's master, so a lesson's example sounds as its export
+    /// renders it. Its settings take effect at once if the preview's mix has fallen
+    /// silent, else they glide and fade as a strip's do. The preview's notes, those still
+    /// sounding from the one before included, go through it until a [`Command::Preview`]
+    /// with a phrase comes. The mix comes back as [`Retired`] at once.
+    MixedPreview {
+        phrase: Arc<[Event]>,
+        mix: Arc<PreviewMix>,
+    },
     /// Another song: the loudness queue gets [`Metered::Reset`], after everything the
     /// engine sent of the old one.
     ResetLoudness,
@@ -193,6 +210,16 @@ impl Strip {
             compressor: CompressorSettings::default().coefficients(sample_rate),
         }
     }
+}
+
+/// A preview's own mix (T15.2): the preview slot's strip, and the returns and master it
+/// plays through, apart from the song's.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PreviewMix {
+    pub strip: Strip,
+    /// Each return's, the reverb's first, its delay timed as the engine is to play it.
+    pub returns: [ReturnParams; RETURNS],
+    pub master: MasterParams,
 }
 
 /// A return's settings (MVP design §4.3): its effect's coefficients, and the gain it
@@ -317,6 +344,8 @@ pub enum Retired {
     Song(Arc<CompiledSong>),
     /// A preview's phrase.
     Phrase(Arc<[Event]>),
+    /// A preview's mix.
+    Mix(Arc<PreviewMix>),
 }
 
 /// State that the engine and the UI thread both see.
@@ -493,6 +522,8 @@ pub struct Engine {
     returns: [Return; RETURNS],
     /// The master's EQ, compressor, gain and limiter.
     master: Master,
+    /// The preview's own mix, for a preview that has one.
+    preview_mixer: PreviewMixer,
     /// Whether the mix goes through the master and its clipper: stems leave them out.
     master_on: bool,
     /// The one track whose song notes take voices, for its stem; `None`: every track's.
@@ -544,6 +575,9 @@ pub struct Engine {
     phrase: Option<Arc<[Event]>>,
     phrase_cursor: usize,
     phrase_at: u64,
+    /// The phrase's notes started so far, which seed a mixed preview's noise and
+    /// variation as its export's would: as track 0's in an engine of its own.
+    phrase_notes: u64,
     /// The output's loudness while the song plays, and where it goes; none until
     /// [`Engine::loudness_queue`] gives it a queue.
     meter: Meter,
@@ -587,6 +621,7 @@ impl Engine {
             channels: boxed(Channel::new(sample_rate)),
             returns: returns.map(|params| Return::new(&params, sample_rate)),
             master: Master::new(&master, sample_rate),
+            preview_mixer: PreviewMixer::new(sample_rate),
             master_on: true,
             voiced: None,
             glide_len: (GLIDE_SECONDS * sample_rate).round() as u32,
@@ -617,6 +652,7 @@ impl Engine {
             phrase: None,
             phrase_cursor: 0,
             phrase_at: 0,
+            phrase_notes: 0,
             meter: Meter::new(sample_rate),
             metered: None,
             step_limiter: 0.0,
@@ -736,6 +772,7 @@ impl Engine {
             if self.master_on {
                 self.master_block(len);
             }
+            let previewed = self.preview_block(len);
             let block = frames[done..done + len].iter_mut();
             for (frame, (&l, &r)) in block.zip(self.left.iter().zip(&self.right)) {
                 master_peak = [master_peak[0].max(l.abs()), master_peak[1].max(r.abs())];
@@ -751,6 +788,22 @@ impl Engine {
                         let limiter_db = std::mem::take(&mut self.step_limiter);
                         self.send_metered(Metered::Step { energy, limiter_db });
                     }
+                }
+            }
+            if previewed {
+                // The preview's own mix joins after the song's master, its meters and the
+                // loudness meter, so none of them takes it for the song's.
+                let song = self.left.iter().zip(&self.right);
+                let mixer = &self.preview_mixer;
+                let preview = mixer.left.iter().zip(&mixer.right);
+                let block = frames[done..done + len].iter_mut();
+                for (frame, ((&l, &r), (&pl, &pr))) in block.zip(song.zip(preview)) {
+                    let (l, r) = (l + pl, r + pr);
+                    *frame = if self.master_on {
+                        [soft_clip(l), soft_clip(r)]
+                    } else {
+                        [l, r]
+                    };
                 }
             }
             if self.playing {
@@ -810,8 +863,8 @@ impl Engine {
     }
 
     /// Renders one block of every voice into `left` and `right`: audition notes at the
-    /// centre; each track's notes, with their fading tails, through its channel, which
-    /// also feeds the returns; then the returns.
+    /// centre, but for a preview with a mix of its own; each track's notes, with their
+    /// fading tails, through its channel, which also feeds the returns; then the returns.
     fn mix_block(&mut self, len: usize) {
         let (left, right) = (&mut self.left[..len], &mut self.right[..len]);
         left.fill(0.0);
@@ -823,8 +876,10 @@ impl Engine {
 
         let audition = self.audition.iter_mut();
         let audition_tails = self.tails.iter_mut().filter(|v| !v.song);
+        let mixed = self.preview_mixer.on;
+        let centred = |v: &&mut Voice| !v.is_off() && !(mixed && v.slot == PREVIEW_SLOT);
         let mut sounding = false;
-        for voice in audition.chain(audition_tails).filter(|v| !v.is_off()) {
+        for voice in audition.chain(audition_tails).filter(centred) {
             if !sounding {
                 bus_l.fill(0.0);
                 bus_r.fill(0.0);
@@ -884,26 +939,74 @@ impl Engine {
             *held = [held[0].max(peaks[0]), held[1].max(peaks[1])];
         }
 
-        let returns = self.returns.iter_mut().zip(&mut self.return_buses);
-        for (((ret, [ret_l, ret_r]), fed), [peak_l, peak_r]) in
-            returns.zip(fed).zip(&mut self.return_peaks)
-        {
-            if !fed && ret.effect.is_silent() {
-                ret.gain.skip(len as u32);
-                continue;
-            }
-            let (ret_l, ret_r) = (&mut ret_l[..len], &mut ret_r[..len]);
-            ret.effect.process(ret_l, ret_r);
-            let wet = ret_l.iter().zip(ret_r.iter());
-            for ((&wl, &wr), (l, r)) in wet.zip(left.iter_mut().zip(right.iter_mut())) {
-                let gain = ret.gain.next_sample();
-                let (wl, wr) = (gain * wl, gain * wr);
-                *peak_l = peak_l.max(wl.abs());
-                *peak_r = peak_r.max(wr.abs());
-                *l += wl;
-                *r += wr;
+        let peaks = run_returns(&mut self.returns, &mut self.return_buses, fed, left, right);
+        for (held, block) in self.return_peaks.iter_mut().zip(peaks) {
+            *held = [held[0].max(block[0]), held[1].max(block[1])];
+        }
+    }
+
+    /// Renders one block of a preview through its own mix into the preview mixer's `left`
+    /// and `right`, as a track's notes go through theirs: its channel, then its returns
+    /// and master. Returns whether it did: once the mixer rests, with nothing coming into
+    /// it, it is left out, its gains gliding on.
+    fn preview_block(&mut self, len: usize) -> bool {
+        let mixer = &mut self.preview_mixer;
+        let (bus_l, bus_r) = (&mut self.bus_l[..len], &mut self.bus_r[..len]);
+        let mut sounding = false;
+        if mixer.on {
+            let inst = self.slots[PREVIEW_SLOT].as_deref();
+            let tails = self.tails.iter_mut().filter(|v| !v.song);
+            let voices = self.audition.iter_mut().chain(tails);
+            for voice in voices.filter(|v| v.slot == PREVIEW_SLOT && !v.is_off()) {
+                if !sounding {
+                    bus_l.fill(0.0);
+                    bus_r.fill(0.0);
+                    sounding = true;
+                }
+                voice.render(inst, self.sample_rate, bus_l, bus_r);
             }
         }
+        // No automation: the level's lines stay at 1.
+        let line = [[1.0; 2]; 2];
+        mixer.channel.level.begin(line[0], self.glide_len);
+        if !sounding && mixer.is_resting() {
+            mixer.channel.skip(line[1], len as u32);
+            for ret in &mut mixer.returns {
+                ret.gain.skip(len as u32);
+            }
+            mixer.master.gain.skip(len as u32);
+            return false;
+        }
+        let channel = &mut mixer.channel;
+        let (left, right) = (&mut mixer.left[..len], &mut mixer.right[..len]);
+        left.fill(0.0);
+        right.fill(0.0);
+        // The song's returns are done with their buses.
+        for side in self.return_buses.iter_mut().flatten() {
+            side.fill(0.0);
+        }
+        let mut fed = [false; RETURNS];
+        if sounding || !channel.is_silent() {
+            if !sounding {
+                bus_l.fill(0.0);
+                bus_r.fill(0.0);
+            }
+            channel.eq.process(bus_l, bus_r);
+            channel.compressor.process(bus_l, bus_r);
+            channel.level.apply(line, self.glide_len, bus_l, bus_r);
+            channel.mix_into(bus_l, bus_r, left, right, &mut self.return_buses, &mut fed);
+        } else {
+            channel.skip(line[1], len as u32);
+        }
+        run_returns(&mut mixer.returns, &mut self.return_buses, fed, left, right);
+        let silent = left.iter().chain(right.iter()).all(|&s| s == 0.0);
+        mixer.quiet = if silent {
+            mixer.quiet.saturating_add(len as u32)
+        } else {
+            0
+        };
+        mixer.master.process(left, right);
+        true
     }
 
     /// Puts one block of the mix through the master: its EQ, compressor and gain, then
@@ -911,14 +1014,7 @@ impl Engine {
     fn master_block(&mut self, len: usize) {
         let (left, right) = (&mut self.left[..len], &mut self.right[..len]);
         let master = &mut self.master;
-        master.eq.process(left, right);
-        master.compressor.process(left, right);
-        for (l, r) in left.iter_mut().zip(right.iter_mut()) {
-            let gain = master.gain.next_sample();
-            *l *= gain;
-            *r *= gain;
-        }
-        master.limiter.process(left, right);
+        master.process(left, right);
         let compressor = master.compressor.gain_reduction_db();
         self.master_reduction = self.master_reduction.max(compressor);
         let limiter = master.limiter.gain_reduction_db();
@@ -1079,7 +1175,11 @@ impl Engine {
                         }
                     }
                 }
-                Command::Preview(phrase) => self.preview(phrase),
+                Command::Preview(phrase) => self.preview(phrase, None),
+                Command::MixedPreview { phrase, mix } => {
+                    self.preview(Some(phrase), Some(&mix));
+                    self.retire(Retired::Mix(mix));
+                }
                 Command::ResetLoudness => {
                     self.reset_owed = true;
                     self.send_reset();
@@ -1132,7 +1232,7 @@ impl Engine {
                 inst,
                 (slot, key, vel),
                 midi,
-                &mut self.notes_started,
+                (&mut self.notes_started, None),
                 self.sample_rate,
             )
         {
@@ -1186,12 +1286,18 @@ impl Engine {
     }
 
     /// Stops the preview playing, releasing its notes, and plays `phrase` from its start,
-    /// if there is one.
-    fn preview(&mut self, phrase: Option<Arc<[Event]>>) {
+    /// if there is one: through `mix`, or else at the centre.
+    fn preview(&mut self, phrase: Option<Arc<[Event]>>, mix: Option<&PreviewMix>) {
         let inst = self.slots[PREVIEW_SLOT].as_deref();
         for voice in self.audition.iter_mut() {
             if voice.slot == PREVIEW_SLOT {
                 voice.release(inst);
+            }
+        }
+        if phrase.is_some() {
+            match mix {
+                Some(mix) => self.preview_mixer.set(mix, self.glide_len),
+                None => self.preview_mixer.on = false,
             }
         }
         if let Some(old) = std::mem::replace(&mut self.phrase, phrase) {
@@ -1199,6 +1305,7 @@ impl Engine {
         }
         self.phrase_cursor = 0;
         self.phrase_at = 0;
+        self.phrase_notes = 0;
     }
 
     /// Whether the preview has notes still to start.
@@ -1220,13 +1327,15 @@ impl Engine {
             let Some(inst) = &self.slots[PREVIEW_SLOT] else {
                 continue;
             };
+            // A mixed preview plays as its export: on track 0 of an engine of its own.
+            let seed = (self.preview_mixer.on).then_some((0, &mut self.phrase_notes));
             if let Some(voice) = start_note(
                 &mut *self.audition,
                 &mut *self.tails,
                 inst,
                 (PREVIEW_SLOT, event.key, event.vel),
                 false,
-                &mut self.notes_started,
+                (&mut self.notes_started, seed),
                 self.sample_rate,
             ) {
                 voice.let_go_after(event.hold);
@@ -1285,7 +1394,7 @@ impl Engine {
                     inst,
                     (track, event.key, event.vel),
                     false,
-                    &mut self.notes_started,
+                    (&mut self.notes_started, None),
                     self.sample_rate,
                 ) {
                     voice.hold_for(event.hold);
@@ -1639,7 +1748,9 @@ fn playable(
 }
 
 /// Starts a note on a voice of `pool`, taking a free one or stealing, and counts it in
-/// `notes_started`; returns the voice. A stolen voice fades out in `tails`. A note that
+/// `notes_started`; returns the voice. Its noise and variation are seeded from its slot
+/// and that count, or else from `seed`'s slot and count, which it counts in too. A
+/// stolen voice fades out in `tails`. A note that
 /// cannot sound takes no voice from one that does (see [`playable`]). With a legato
 /// instrument, a note joins the newest voice on its slot whose key is down or was let go
 /// at this very sample, from a MIDI keyboard (`midi`) or not, rather than starting afresh;
@@ -1651,11 +1762,18 @@ fn start_note<'a>(
     inst: &BakedInstrument,
     (slot, key, vel): (usize, u8, f32),
     midi: bool,
-    notes_started: &mut u64,
+    (notes_started, seed): (&mut u64, Option<(usize, &mut u64)>),
     sample_rate: f32,
 ) -> Option<&'a mut Voice> {
     let (vel, choice) = playable(inst, key, vel, sample_rate)?;
     *notes_started += 1;
+    let seed = match seed {
+        Some((seed_slot, count)) => {
+            *count += 1;
+            (seed_slot, *count)
+        }
+        None => (slot, *notes_started),
+    };
     if inst.voice.legato
         && let Some(i) = (0..pool.len())
             .filter(|&i| pool[i].can_join(slot, midi))
@@ -1678,7 +1796,7 @@ fn start_note<'a>(
         }
     };
     let voice = &mut pool[index];
-    voice.start((slot, key, vel), *notes_started, inst, choice);
+    voice.start((slot, key, vel), *notes_started, seed, inst, choice);
     Some(voice)
 }
 
@@ -1817,6 +1935,39 @@ impl Channel {
     }
 }
 
+/// Runs each of `returns` that was `fed`, or still rings, on its bus in `buses`, adding
+/// what comes back at its level to `left` and `right`; one that wasn't is skipped, its
+/// level gliding on. Returns each one's left and right peaks in the block.
+fn run_returns(
+    returns: &mut [Return; RETURNS],
+    buses: &mut [[[f32; BLOCK_LEN]; 2]; RETURNS],
+    fed: [bool; RETURNS],
+    left: &mut [f32],
+    right: &mut [f32],
+) -> [[f32; 2]; RETURNS] {
+    let len = left.len();
+    let mut peaks = [[0.0_f32; 2]; RETURNS];
+    let returns = returns.iter_mut().zip(buses);
+    for (((ret, [ret_l, ret_r]), fed), [peak_l, peak_r]) in returns.zip(fed).zip(&mut peaks) {
+        if !fed && ret.effect.is_silent() {
+            ret.gain.skip(len as u32);
+            continue;
+        }
+        let (ret_l, ret_r) = (&mut ret_l[..len], &mut ret_r[..len]);
+        ret.effect.process(ret_l, ret_r);
+        let wet = ret_l.iter().zip(ret_r.iter());
+        for ((&wl, &wr), (l, r)) in wet.zip(left.iter_mut().zip(right.iter_mut())) {
+            let gain = ret.gain.next_sample();
+            let (wl, wr) = (gain * wl, gain * wr);
+            *peak_l = peak_l.max(wl.abs());
+            *peak_r = peak_r.max(wr.abs());
+            *l += wl;
+            *r += wr;
+        }
+    }
+    peaks
+}
+
 /// A return's effect. The reverb, with its coefficients for eight lines, is boxed to keep
 /// the two the same size.
 #[derive(Clone, Debug)]
@@ -1931,6 +2082,86 @@ impl Master {
             self.fresh = false;
         }
     }
+
+    /// Puts a block through its EQ, compressor and gain, then the limiter.
+    fn process(&mut self, left: &mut [f32], right: &mut [f32]) {
+        self.eq.process(left, right);
+        self.compressor.process(left, right);
+        for (l, r) in left.iter_mut().zip(right.iter_mut()) {
+            let gain = self.gain.next_sample();
+            *l *= gain;
+            *r *= gain;
+        }
+        self.limiter.process(left, right);
+    }
+}
+
+/// The preview's own mix (T15.2): a channel for the preview slot, then returns and a
+/// master apart from the song's, all built for the engine's rate.
+#[derive(Clone, Debug)]
+struct PreviewMixer {
+    channel: Channel,
+    returns: [Return; RETURNS],
+    master: Master,
+    /// Whether the preview's notes go through it; otherwise they play at the centre, into
+    /// the song's master.
+    on: bool,
+    /// Samples since anything last came into its master, up to `rest`.
+    quiet: u32,
+    rest: u32,
+    /// Its output for one block.
+    left: [f32; BLOCK_LEN],
+    right: [f32; BLOCK_LEN],
+}
+
+impl PreviewMixer {
+    /// A mixer at `sample_rate` with its effects off, resting.
+    fn new(sample_rate: f32) -> Self {
+        let returns = Returns::default().params(DEFAULT_BPM, sample_rate);
+        let rest = (PREVIEW_REST_SECONDS * sample_rate).round() as u32;
+        Self {
+            channel: Channel::new(sample_rate),
+            returns: returns.map(|params| Return::new(&params, sample_rate)),
+            master: Master::new(&MasterParams::new(1.0, sample_rate), sample_rate),
+            on: false,
+            quiet: rest,
+            rest,
+            left: [0.0; BLOCK_LEN],
+            right: [0.0; BLOCK_LEN],
+        }
+    }
+
+    /// Whether it has fallen silent: nothing has come into its master for
+    /// [`PREVIEW_REST_SECONDS`], and no part of it rings or holds a gain reduction, so it
+    /// would give silence and stay as it is.
+    fn is_resting(&self) -> bool {
+        self.quiet >= self.rest
+            && self.channel.is_silent()
+            && self.returns.iter().all(|r| r.effect.is_silent())
+            && self.master.eq.is_silent()
+            && self.master.compressor.is_silent()
+    }
+
+    /// Plays the next preview through `mix`: at once, as a new mix would, if it rests,
+    /// else gliding and fading to it over `glide_len` samples.
+    fn set(&mut self, mix: &PreviewMix, glide_len: u32) {
+        let glide_len = if self.is_resting() {
+            self.channel.fresh = true;
+            self.master.fresh = true;
+            for ret in &mut self.returns {
+                ret.fresh = true;
+            }
+            0
+        } else {
+            glide_len
+        };
+        self.channel.set(&mix.strip, glide_len);
+        for (ret, params) in self.returns.iter_mut().zip(&mix.returns) {
+            ret.set(params, glide_len);
+        }
+        self.master.set(&mix.master, glide_len);
+        self.on = true;
+    }
 }
 
 /// The voice to steal from a full pool: the oldest released one, or else the oldest.
@@ -2005,6 +2236,7 @@ impl Level {
     fn set_strip(&mut self, strip: [f32; 2], glide_len: u32, at_once: bool) {
         if at_once || glide_len == 0 {
             self.strip = strip;
+            self.left = 0;
         } else if strip != self.strip {
             self.from = self.gains(glide_len);
             self.left = glide_len;
@@ -3936,5 +4168,169 @@ mod tests {
         assert_eq!(preview_held(&engine), 0, "stopping releases it");
         engine.process(&mut vec![0.0; 2 * 48_000]);
         assert!(!engine.shared.is_previewing());
+    }
+
+    /// A preview's mix at 48 kHz with every part away from its default: the strip's gain
+    /// and pan, an EQ peak, a compressor working and both sends; a longer reverb and a
+    /// dotted-eighth delay; and the master turned up into a low limiter.
+    fn mix_on() -> PreviewMix {
+        use crate::effects::{CompressorParams, Peak};
+        use crate::mix::{CompressorSettings, MasterBus};
+        let rate = 48_000.0;
+        let mut song = Project::default();
+        let track = song.track_mut(0).unwrap();
+        (track.gain_db, track.pan) = (-3.0, 0.4);
+        track.eq.peak = Peak {
+            freq_hz: 900.0,
+            gain_db: 9.0,
+            q: 2.0,
+        };
+        track.compressor = CompressorSettings {
+            on: true,
+            params: CompressorParams {
+                threshold_db: -30.0,
+                ..CompressorParams::default()
+            },
+        };
+        track.sends_db = [-6.0, -9.0];
+        let mut returns = Returns::default();
+        returns.reverb.params.decay_s = 2.0;
+        returns.delay.params.time = DelayTime::Note(0.1875);
+        assert!(song.set_returns(returns));
+        let master = MasterBus {
+            limiter: LimiterParams { ceiling_db: -6.0 },
+            ..MasterBus::default()
+        };
+        assert!(song.set_master_bus(master));
+        song.set_master_gain_db(6.0);
+        PreviewMix {
+            strip: song.tracks()[0].strip(false, rate),
+            returns: song.return_params(rate),
+            master: song.master_params(rate),
+        }
+    }
+
+    /// A phrase of one note from its start, held `hold` samples, through `mix`.
+    fn mixed_phrase(hold: u64, key: u8, mix: PreviewMix) -> Command {
+        Command::MixedPreview {
+            phrase: Arc::from([Event {
+                at: 0,
+                hold,
+                key,
+                vel: 0.8,
+            }]),
+            mix: Arc::new(mix),
+        }
+    }
+
+    #[test]
+    fn a_mixed_preview_once_the_last_has_died_away_plays_as_in_an_engine_of_its_own() {
+        let (mut engine, mut tx, mut rx) = Engine::with_queues(48_000.0, Arc::default());
+        tx.push(Command::SetInstrument {
+            slot: PREVIEW_SLOT,
+            inst: saw(),
+        })
+        .unwrap();
+        // The first, louder into its limiter, rings out until its mix rests.
+        let louder = PreviewMix {
+            master: MasterParams::new(4.0, 48_000.0),
+            ..mix_on()
+        };
+        tx.push(mixed_phrase(4_800, 48, louder)).unwrap();
+        let mut chunk = vec![0.0; 2 * 4_800];
+        for _ in 0..300 {
+            engine.process(&mut chunk);
+            if engine.preview_mixer.is_resting() {
+                break;
+            }
+        }
+        assert!(engine.preview_mixer.is_resting(), "it died away");
+        engine.process(&mut chunk);
+        assert!(chunk.iter().all(|&s| s == 0.0), "silent while it rests");
+        tx.push(mixed_phrase(9_600, 60, mix_on())).unwrap();
+        let mut heard = vec![0.0; 2 * 48_000];
+        engine.process(&mut heard);
+
+        let (mut alone, mut alone_tx, _rx) = Engine::with_queues(48_000.0, Arc::default());
+        alone_tx
+            .push(Command::SetInstrument {
+                slot: PREVIEW_SLOT,
+                inst: saw(),
+            })
+            .unwrap();
+        alone_tx.push(mixed_phrase(9_600, 60, mix_on())).unwrap();
+        let mut expected = vec![0.0; 2 * 48_000];
+        alone.process(&mut expected);
+        assert!(expected.iter().any(|&s| s.abs() > 0.1));
+        assert!(heard == expected, "it starts afresh, at once");
+        let retired = std::iter::from_fn(|| rx.pop().ok());
+        let mixes = retired.filter(|r| matches!(r, Retired::Mix(_))).count();
+        assert_eq!(mixes, 2, "both mixes came back");
+    }
+
+    #[test]
+    fn two_full_queues_of_mixed_previews_retire_all_they_replace() {
+        // Between two drains of the retired queue the engine can take a full command
+        // queue and, as the UI pumps, another: here every one a mixed preview replacing a
+        // phrase, so each retires two.
+        let (mut engine, mut tx, mut rx) = Engine::with_queues(48_000.0, Arc::default());
+        let phrase: Arc<[Event]> = Arc::from([]);
+        tx.push(Command::Preview(Some(Arc::clone(&phrase))))
+            .unwrap();
+        engine.process(&mut [0.0; 2]);
+        let mix = Arc::new(mix_on());
+        for _ in 0..2 {
+            for _ in 0..COMMAND_CAPACITY {
+                tx.push(Command::MixedPreview {
+                    phrase: Arc::clone(&phrase),
+                    mix: Arc::clone(&mix),
+                })
+                .unwrap();
+            }
+            engine.process(&mut [0.0; 2]);
+        }
+        let retired = std::iter::from_fn(|| rx.pop().ok()).count();
+        assert_eq!(retired, 4 * COMMAND_CAPACITY, "none leaked");
+        drop(engine);
+        assert_eq!(Arc::strong_count(&mix), 1, "every mix came back");
+    }
+
+    #[test]
+    fn a_mixed_preview_over_the_song_is_left_out_of_its_meters() {
+        use crate::loudness::Metered;
+        // A second of a bar-long note on track 0, with a mixed preview over it or not:
+        // what comes out, what was metered, and the master's highest peak.
+        let play = |preview: bool| {
+            let rate = 48_000.0;
+            let (mut engine, mut tx, _rx) = Engine::with_queues(rate, Arc::default());
+            let mut metered = engine.loudness_queue();
+            for slot in [0, PREVIEW_SLOT] {
+                tx.push(Command::SetInstrument { slot, inst: saw() })
+                    .unwrap();
+            }
+            let mut project = Project::default();
+            let track = project.track_mut(0).unwrap();
+            track.add_note(Note::new(0, BAR, 48)).unwrap();
+            tx.push(Command::SetSong(Arc::new(project.compile(rate))))
+                .unwrap();
+            tx.push(Command::Play).unwrap();
+            if preview {
+                tx.push(mixed_phrase(24_000, 64, mix_on())).unwrap();
+            }
+            let mut out = vec![0.0; 2 * 48_000];
+            let mut peak = 0.0_f32;
+            for chunk in out.chunks_mut(2 * 480) {
+                engine.process(chunk);
+                peak = peak.max(engine.shared.master_peak());
+            }
+            let metered: Vec<Metered> = std::iter::from_fn(|| metered.pop().ok()).collect();
+            (out, metered, peak)
+        };
+        let (alone, metered, peak) = play(false);
+        let (with_preview, metered_with, peak_with) = play(true);
+        assert!(with_preview != alone, "the preview is heard");
+        assert!(metered.len() > 5, "{metered:?}");
+        assert_eq!(metered_with, metered);
+        assert_eq!(peak_with, peak);
     }
 }
