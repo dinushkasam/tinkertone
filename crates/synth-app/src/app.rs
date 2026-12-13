@@ -9836,12 +9836,23 @@ mod tests {
     /// An example's song with its whole mix away from the defaults: notes on Init through
     /// a gain, a pan, a low cut and a peak, a compressor working and both sends; a longer
     /// reverb and a dotted-eighth delay with feedback, each back at its own level; and a
-    /// master turned up through its own EQ and compressor into a low limiter.
+    /// master turned up through its own EQ and compressor into a low limiter. Its sound
+    /// has noise and varies from note to note, so each note's seed is heard.
     fn mixed_song() -> Project {
         use synth_core::effects::{CompressorParams, LimiterParams, Peak};
         use synth_core::mix::{CompressorSettings, MasterBus, Returns};
         let mut song = Project::default();
         let track = song.track_mut(0).unwrap();
+        let mut sound = Sound::init();
+        let filter = NoiseFilter {
+            mode: FilterMode::BandPass,
+            cutoff_hz: 2_000.0,
+            q: 1.0,
+        };
+        sound.noise = Some(NoiseLayer::single(sound.amp.clone(), filter));
+        let mut breathy = Instrument::new("Breathy", sound);
+        breathy.voice.variation = 0.8;
+        track.instrument = Arc::new(breathy);
         for (i, key) in [60, 64, 67, 72].into_iter().enumerate() {
             track.add_note(Note::new(i as u32 * PPQ, PPQ / 2, key));
         }
@@ -9883,27 +9894,47 @@ mod tests {
         song
     }
 
+    /// The example `mixed_song`, mixed or not.
+    fn mixed_example(mixed: bool) -> lessons::Example {
+        lessons::Example {
+            label: "mixed",
+            song: mixed_song,
+            mixed,
+        }
+    }
+
+    /// Three seconds of `engine`, by when `mixed_song`'s notes and their release are over.
+    fn whole_phrase(app: &App, engine: &mut Engine) -> Vec<f32> {
+        let heard = render(engine, 3 * 48_000);
+        let audio = app.audio.as_ref().expect("an offline output");
+        assert!(!audio.shared.is_previewing(), "the phrase is over");
+        heard
+    }
+
     #[test]
     fn a_mixed_example_plays_as_its_export_renders_it() {
         let mut app = offline_app(None);
         let mut engine = last_engine();
         render(&mut engine, 4800);
-        app.listen(&lessons::Example {
-            label: "mixed",
-            song: mixed_song,
-            mixed: true,
-        });
-        let late = 2 * engine.latency();
-        let heard = render(&mut engine, 2 * 48_000);
+        // Notes played before it don't change its noise or variation.
+        app.listen(&mixed_example(false));
+        whole_phrase(&app, &mut engine);
+        app.listen(&mixed_example(true));
         let mut file = std::io::Cursor::new(Vec::new());
         crate::export::render(&mixed_song(), &mut file, Format::Wav, &Default::default()).unwrap();
         let exported = hound::WavReader::new(file.get_ref().as_slice()).unwrap();
         let exported: Vec<f32> = (exported.into_samples::<f32>())
-            .take(heard.len() - late)
             .map(Result::unwrap)
             .collect();
+        // The export runs until its reverb and echoes have died away.
+        assert!(
+            exported.len() > 2 * 3 * 48_000,
+            "{} samples",
+            exported.len()
+        );
         assert!(exported.iter().any(|&s| s.abs() > 0.1), "it sounds");
-        assert_eq!(exported.len(), heard.len() - late, "it rings past the take");
+        let late = 2 * engine.latency();
+        let heard = render(&mut engine, (late + exported.len()) / 2);
         assert!(heard[..late].iter().all(|&s| s == 0.0));
         assert!(
             heard[late..] == exported,
@@ -9916,12 +9947,8 @@ mod tests {
         let mut app = offline_app(None);
         let mut engine = last_engine();
         render(&mut engine, 4800);
-        app.listen(&lessons::Example {
-            label: "plain",
-            song: mixed_song,
-            mixed: false,
-        });
-        let heard = render(&mut engine, 48_000);
+        app.listen(&mixed_example(false));
+        let heard = whole_phrase(&app, &mut engine);
         // Its notes alone from the preview slot, at the centre through a plain master.
         let song = mixed_song();
         let (mut alone, mut tx, _retired) = Engine::with_queues(48_000.0, Arc::default());
@@ -9936,7 +9963,7 @@ mod tests {
         ] {
             tx.push(command).unwrap();
         }
-        let expected = render(&mut alone, 48_000);
+        let expected = render(&mut alone, 3 * 48_000);
         assert!(expected.iter().any(|&s| s.abs() > 0.1));
         assert!(heard == expected, "bit for bit");
     }

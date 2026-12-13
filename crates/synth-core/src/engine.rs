@@ -46,8 +46,9 @@ pub const BLOCK_LEN: usize = 32;
 pub const COMMAND_CAPACITY: usize = 1024;
 /// Capacity of the retired queue. The engine retires at most two objects per command (a
 /// mixed preview: the phrase it replaces, and its mix) and the UI drains this queue before
-/// every push, so twice the command capacity never fills.
-pub const RETIRED_CAPACITY: usize = 2 * COMMAND_CAPACITY;
+/// every push. While the UI pumps a full queue, the callback can free a slot and take
+/// another command, so this keeps room for two queues' worth of commands at two each.
+pub const RETIRED_CAPACITY: usize = 4 * COMMAND_CAPACITY;
 /// Capacity of the MIDI queue: far more than the events a keyboard sends in a buffer.
 pub const MIDI_CAPACITY: usize = 256;
 /// Capacity of the queue of notes played while recording; the UI empties it every frame.
@@ -574,6 +575,9 @@ pub struct Engine {
     phrase: Option<Arc<[Event]>>,
     phrase_cursor: usize,
     phrase_at: u64,
+    /// The phrase's notes started so far, which seed a mixed preview's noise and
+    /// variation as its export's would: as track 0's in an engine of its own.
+    phrase_notes: u64,
     /// The output's loudness while the song plays, and where it goes; none until
     /// [`Engine::loudness_queue`] gives it a queue.
     meter: Meter,
@@ -648,6 +652,7 @@ impl Engine {
             phrase: None,
             phrase_cursor: 0,
             phrase_at: 0,
+            phrase_notes: 0,
             meter: Meter::new(sample_rate),
             metered: None,
             step_limiter: 0.0,
@@ -1227,7 +1232,7 @@ impl Engine {
                 inst,
                 (slot, key, vel),
                 midi,
-                &mut self.notes_started,
+                (&mut self.notes_started, None),
                 self.sample_rate,
             )
         {
@@ -1300,6 +1305,7 @@ impl Engine {
         }
         self.phrase_cursor = 0;
         self.phrase_at = 0;
+        self.phrase_notes = 0;
     }
 
     /// Whether the preview has notes still to start.
@@ -1321,13 +1327,15 @@ impl Engine {
             let Some(inst) = &self.slots[PREVIEW_SLOT] else {
                 continue;
             };
+            // A mixed preview plays as its export: on track 0 of an engine of its own.
+            let seed = (self.preview_mixer.on).then_some((0, &mut self.phrase_notes));
             if let Some(voice) = start_note(
                 &mut *self.audition,
                 &mut *self.tails,
                 inst,
                 (PREVIEW_SLOT, event.key, event.vel),
                 false,
-                &mut self.notes_started,
+                (&mut self.notes_started, seed),
                 self.sample_rate,
             ) {
                 voice.let_go_after(event.hold);
@@ -1386,7 +1394,7 @@ impl Engine {
                     inst,
                     (track, event.key, event.vel),
                     false,
-                    &mut self.notes_started,
+                    (&mut self.notes_started, None),
                     self.sample_rate,
                 ) {
                     voice.hold_for(event.hold);
@@ -1740,7 +1748,9 @@ fn playable(
 }
 
 /// Starts a note on a voice of `pool`, taking a free one or stealing, and counts it in
-/// `notes_started`; returns the voice. A stolen voice fades out in `tails`. A note that
+/// `notes_started`; returns the voice. Its noise and variation are seeded from its slot
+/// and that count, or else from `seed`'s slot and count, which it counts in too. A
+/// stolen voice fades out in `tails`. A note that
 /// cannot sound takes no voice from one that does (see [`playable`]). With a legato
 /// instrument, a note joins the newest voice on its slot whose key is down or was let go
 /// at this very sample, from a MIDI keyboard (`midi`) or not, rather than starting afresh;
@@ -1752,11 +1762,18 @@ fn start_note<'a>(
     inst: &BakedInstrument,
     (slot, key, vel): (usize, u8, f32),
     midi: bool,
-    notes_started: &mut u64,
+    (notes_started, seed): (&mut u64, Option<(usize, &mut u64)>),
     sample_rate: f32,
 ) -> Option<&'a mut Voice> {
     let (vel, choice) = playable(inst, key, vel, sample_rate)?;
     *notes_started += 1;
+    let seed = match seed {
+        Some((seed_slot, count)) => {
+            *count += 1;
+            (seed_slot, *count)
+        }
+        None => (slot, *notes_started),
+    };
     if inst.voice.legato
         && let Some(i) = (0..pool.len())
             .filter(|&i| pool[i].can_join(slot, midi))
@@ -1779,7 +1796,7 @@ fn start_note<'a>(
         }
     };
     let voice = &mut pool[index];
-    voice.start((slot, key, vel), *notes_started, inst, choice);
+    voice.start((slot, key, vel), *notes_started, seed, inst, choice);
     Some(voice)
 }
 
@@ -4249,6 +4266,33 @@ mod tests {
         let retired = std::iter::from_fn(|| rx.pop().ok());
         let mixes = retired.filter(|r| matches!(r, Retired::Mix(_))).count();
         assert_eq!(mixes, 2, "both mixes came back");
+    }
+
+    #[test]
+    fn two_full_queues_of_mixed_previews_retire_all_they_replace() {
+        // Between two drains of the retired queue the engine can take a full command
+        // queue and, as the UI pumps, another: here every one a mixed preview replacing a
+        // phrase, so each retires two.
+        let (mut engine, mut tx, mut rx) = Engine::with_queues(48_000.0, Arc::default());
+        let phrase: Arc<[Event]> = Arc::from([]);
+        tx.push(Command::Preview(Some(Arc::clone(&phrase))))
+            .unwrap();
+        engine.process(&mut [0.0; 2]);
+        let mix = Arc::new(mix_on());
+        for _ in 0..2 {
+            for _ in 0..COMMAND_CAPACITY {
+                tx.push(Command::MixedPreview {
+                    phrase: Arc::clone(&phrase),
+                    mix: Arc::clone(&mix),
+                })
+                .unwrap();
+            }
+            engine.process(&mut [0.0; 2]);
+        }
+        let retired = std::iter::from_fn(|| rx.pop().ok()).count();
+        assert_eq!(retired, 4 * COMMAND_CAPACITY, "none leaked");
+        drop(engine);
+        assert_eq!(Arc::strong_count(&mix), 1, "every mix came back");
     }
 
     #[test]
