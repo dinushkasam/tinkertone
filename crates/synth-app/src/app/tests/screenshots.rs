@@ -6,8 +6,8 @@
 //! cargo test -p synth-app screenshots -- --ignored
 //! ```
 //!
-//! Flathub's MetaInfo (`tools/linux/*.metainfo.xml`) names them at a commit, and each
-//! release at its tag, so new renders reach it with the next release.
+//! Flathub's MetaInfo (`tools/linux/*.metainfo.xml`) names them at the commit that last
+//! changed them: push new renders, then point it at that commit (README, Flathub).
 
 use eframe::egui::Theme;
 

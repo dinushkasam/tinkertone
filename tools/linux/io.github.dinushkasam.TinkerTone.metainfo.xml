@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- TinkerTone's AppStream MetaInfo, for Flathub (v0.3 design §6.2). The screenshots,
-     rendered by crates/synth-app/src/app/tests/screenshots.rs, are named at a commit, as
-     Flathub asks of images in a git repository: each release points them at its tag. -->
+     rendered by crates/synth-app/src/app/tests/screenshots.rs, are named at the pushed commit
+     that last changed them, as Flathub asks of images in a git repository; not at a release's
+     tag, which doesn't exist yet when CI builds this (README, Flathub). -->
 <component type="desktop-application">
   <id>io.github.dinushkasam.TinkerTone</id>
   <name>TinkerTone</name>
