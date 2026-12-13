@@ -4253,6 +4253,7 @@ dependencies = [
  "lame",
  "midir",
  "parking_lot",
+ "proptest",
  "rfd",
  "rtrb",
  "rustls",

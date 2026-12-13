@@ -9961,6 +9961,43 @@ mod tests {
         heard
     }
 
+    /// `frames` frames of `engine` from the example Listen just started, in the export's
+    /// buffers ([`crate::export::CHUNK_FRAMES`]) from its start. The engine cuts its blocks
+    /// at buffer edges too, and a voice ramps its envelopes and partials block by block, so
+    /// only in the export's buffers does an example play sample for sample as its export.
+    fn listened_as_exported(engine: &mut Engine, frames: usize) -> Vec<f32> {
+        let mut heard = Vec::with_capacity(2 * frames);
+        while heard.len() < 2 * frames {
+            let chunk = crate::export::CHUNK_FRAMES.min(frames - heard.len() / 2);
+            heard.extend(render(engine, chunk));
+        }
+        heard
+    }
+
+    /// Listens to `example` and checks that it plays, past the limiter's look-ahead and in
+    /// the export's buffers, exactly what its export renders; returns the export.
+    fn listen_as_exported(
+        app: &mut App,
+        engine: &mut Engine,
+        example: &lessons::Example,
+    ) -> Vec<f32> {
+        app.listen(example);
+        let mut file = std::io::Cursor::new(Vec::new());
+        let song = (example.song)();
+        crate::export::render(&song, &mut file, Format::Wav, &Default::default()).unwrap();
+        let exported = hound::WavReader::new(file.get_ref().as_slice()).unwrap();
+        let exported: Vec<f32> = (exported.into_samples::<f32>())
+            .map(Result::unwrap)
+            .collect();
+        assert!(exported.iter().any(|&s| s.abs() > 0.1), "it sounds");
+        let late = 2 * engine.latency();
+        let heard = listened_as_exported(engine, (late + exported.len()) / 2);
+        assert!(heard[..late].iter().all(|&s| s == 0.0));
+        let differ = (heard[late..].iter().zip(&exported)).position(|(a, b)| a != b);
+        assert_eq!(differ, None, "it plays what its export renders");
+        exported
+    }
+
     #[test]
     fn a_mixed_example_plays_as_its_export_renders_it() {
         let mut app = offline_app(None);
@@ -9969,27 +10006,60 @@ mod tests {
         // Notes played before it don't change its noise or variation.
         app.listen(&mixed_example(false));
         whole_phrase(&app, &mut engine);
-        app.listen(&mixed_example(true));
-        let mut file = std::io::Cursor::new(Vec::new());
-        crate::export::render(&mixed_song(), &mut file, Format::Wav, &Default::default()).unwrap();
-        let exported = hound::WavReader::new(file.get_ref().as_slice()).unwrap();
-        let exported: Vec<f32> = (exported.into_samples::<f32>())
-            .map(Result::unwrap)
-            .collect();
+        let exported = listen_as_exported(&mut app, &mut engine, &mixed_example(true));
         // The export runs until its reverb and echoes have died away.
         assert!(
             exported.len() > 2 * 3 * 48_000,
             "{} samples",
             exported.len()
         );
-        assert!(exported.iter().any(|&s| s.abs() > 0.1), "it sounds");
-        let late = 2 * engine.latency();
-        let heard = render(&mut engine, (late + exported.len()) / 2);
-        assert!(heard[..late].iter().all(|&s| s == 0.0));
-        assert!(
-            heard[late..] == exported,
-            "it plays what its export renders"
-        );
+    }
+
+    /// T17.1's accented groove on the Kit: 2 bars at 120 BPM, its track at −6 dB.
+    fn accented_kit() -> Project {
+        let rows = [
+            (36, "X.......X.x....."),
+            (38, "....X..x....X..x"),
+            (42, "x.x.x.x.x.x.x.x."),
+        ];
+        let mut track = crate::start::DRUMS.track(Arc::new(crate::start::DRUMS.instrument()));
+        track.gain_db = -6.0;
+        for (key, steps) in rows {
+            for (i, c) in steps.repeat(2).chars().enumerate() {
+                let vel = match c {
+                    'x' => 0.7,
+                    'X' => 0.95,
+                    _ => continue,
+                };
+                let start = i as u32 * (PPQ / 4);
+                let len = PPQ / 4;
+                track
+                    .add_note(Note {
+                        start,
+                        len,
+                        key,
+                        vel,
+                    })
+                    .unwrap();
+            }
+        }
+        let mut song = Project::default();
+        *song.track_mut(0).unwrap() = track;
+        assert!(song.set_tempo(0, 120.0) && song.set_length(2 * BAR));
+        song
+    }
+
+    #[test]
+    fn an_accented_groove_on_the_kit_plays_as_its_export_renders_it() {
+        let mut app = offline_app(None);
+        let mut engine = last_engine();
+        render(&mut engine, 4800);
+        let example = lessons::Example {
+            label: "accented",
+            song: accented_kit,
+            mixed: true,
+        };
+        listen_as_exported(&mut app, &mut engine, &example);
     }
 
     #[test]
