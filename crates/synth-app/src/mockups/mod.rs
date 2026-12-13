@@ -42,7 +42,7 @@ const SCREENS: [(&str, Screen); 8] = [
 const SIZE: Vec2 = Vec2::new(1440.0, 900.0);
 /// The harness keeps this margin around the `Ui` it hands out; the render is that much
 /// larger and cropped back.
-const HARNESS_MARGIN: f32 = 8.0;
+pub(crate) const HARNESS_MARGIN: f32 = 8.0;
 
 fn render(screen: fn(&mut Ui), theme: Theme) -> image::RgbaImage {
     // The harness draws its first frame as it is built, so the fonts go in at the start

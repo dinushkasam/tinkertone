@@ -5,7 +5,9 @@ members = ["crates/synth-core", "crates/synth-app", "crates/synth-analysis", "cr
 [workspace.package]
 version = "0.2.1-beta"
 edition = "2024"
-rust-version = "1.95"
+# The oldest Rust that builds the app: Flathub's, its rust-stable extension for the 26.08
+# runtime (design §12, Repository and dependencies).
+rust-version = "1.98"
 publish = false
 license = "GPL-3.0-or-later"
 

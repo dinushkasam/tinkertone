@@ -3,6 +3,6 @@ Type=Application
 Name=TinkerTone
 Comment=Make songs with synthesized instruments
 Exec=tinkertone
-Icon=io.github.dinushkasam.AudioSynth
+Icon=io.github.dinushkasam.TinkerTone
 Terminal=false
 Categories=AudioVideo;Audio;Music;

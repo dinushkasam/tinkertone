@@ -1,0 +1,90 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- TinkerTone's AppStream MetaInfo, for Flathub (v0.3 design §6.2). The screenshots,
+     rendered by crates/synth-app/src/app/tests/screenshots.rs, are named at the pushed commit
+     that last changed them, as Flathub asks of images in a git repository; not at a release's
+     tag, which doesn't exist yet when CI builds this (README, Flathub). -->
+<component type="desktop-application">
+  <id>io.github.dinushkasam.TinkerTone</id>
+  <name>TinkerTone</name>
+  <summary>Make music with instruments you shape yourself</summary>
+  <developer id="io.github.dinushkasam">
+    <name>Dinushka Samaranayake</name>
+  </developer>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+
+  <description>
+    <p>
+      TinkerTone is a desktop app for making music. Write notes on a piano roll and beats on a
+      drum grid, arrange them into a song, and mix its tracks.
+    </p>
+    <p>
+      Its instruments are yours to change: recorded ones, such as a grand piano, a violin and
+      a drum kit, and synthesized ones, built from waveforms and envelopes you draw. Each track
+      has an EQ and a compressor, and sends to a reverb and a delay.
+    </p>
+    <p>
+      Lessons inside the app teach the music as you make it: beats and tempo, rhythm, melody
+      and scales, then keys, chords and a song's form. Each step asks you to do something, and
+      says what to try when it isn't right yet.
+    </p>
+    <ul>
+      <li>Play notes from the computer keyboard or a MIDI keyboard</li>
+      <li>Open demo songs, each with an explanation of how it is made</li>
+      <li>Import MIDI files</li>
+      <li>Export songs as WAV, FLAC, Ogg Vorbis or MP3</li>
+    </ul>
+  </description>
+
+  <launchable type="desktop-id">io.github.dinushkasam.TinkerTone.desktop</launchable>
+  <provides>
+    <binary>tinkertone</binary>
+  </provides>
+
+  <url type="homepage">https://tinkertone.moonlitmedow.com</url>
+  <url type="bugtracker">https://github.com/dinushkasam/tinkertone/issues</url>
+  <url type="vcs-browser">https://github.com/dinushkasam/tinkertone</url>
+
+  <screenshots>
+    <screenshot type="default">
+      <image>https://raw.githubusercontent.com/dinushkasam/tinkertone/e04ceba57c834398d693c63f6ff73bc89d6cf001/docs/screenshots/compose-dark.png</image>
+      <caption>A demo song, explained as it plays</caption>
+    </screenshot>
+    <screenshot>
+      <image>https://raw.githubusercontent.com/dinushkasam/tinkertone/e04ceba57c834398d693c63f6ff73bc89d6cf001/docs/screenshots/sound-dark.png</image>
+      <caption>Shaping an instrument</caption>
+    </screenshot>
+    <screenshot>
+      <image>https://raw.githubusercontent.com/dinushkasam/tinkertone/e04ceba57c834398d693c63f6ff73bc89d6cf001/docs/screenshots/mixer-dark.png</image>
+      <caption>The mixer</caption>
+    </screenshot>
+    <screenshot>
+      <image>https://raw.githubusercontent.com/dinushkasam/tinkertone/e04ceba57c834398d693c63f6ff73bc89d6cf001/docs/screenshots/lesson-dark.png</image>
+      <caption>A lesson under way</caption>
+    </screenshot>
+  </screenshots>
+
+  <branding>
+    <color type="primary" scheme_preference="light">#B4CDFA</color>
+    <color type="primary" scheme_preference="dark">#163672</color>
+  </branding>
+
+  <!-- Feedback and crash reports go to the developer only when the user sends them, and
+       feedback carries an email address if the user adds one, which identifies them. -->
+  <content_rating type="oars-1.1">
+    <content_attribute id="social-info">intense</content_attribute>
+  </content_rating>
+
+  <supports>
+    <control>keyboard</control>
+    <control>pointing</control>
+  </supports>
+
+  <releases>
+    <release version="0.2.1-beta" date="2026-12-11" type="development">
+      <description>
+        <p>The app is now called TinkerTone. Twelve new lessons on songwriting: keys, chords, bass lines, drums and a song's form.</p>
+      </description>
+    </release>
+  </releases>
+</component>
