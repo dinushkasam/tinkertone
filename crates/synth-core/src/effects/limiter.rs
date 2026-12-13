@@ -74,8 +74,8 @@ pub struct Limiter {
     /// The window's lowest gains in fixed point, and their sum.
     box_gains: Box<[u32]>,
     box_sum: u64,
-    /// The gain the last sample came out with.
-    gain: f32,
+    /// The lowest gain a sample came out with in the last block processed.
+    lowest: f32,
 }
 
 impl Limiter {
@@ -99,7 +99,7 @@ impl Limiter {
             count: 0,
             box_gains: vec![0; window].into_boxed_slice(),
             box_sum: 0,
-            gain: 1.0,
+            lowest: 1.0,
         };
         limiter.reset();
         limiter
@@ -124,7 +124,7 @@ impl Limiter {
         self.count = 0;
         self.box_gains.fill(FIXED_ONE as u32);
         self.box_sum = u64::from(FIXED_ONE as u32) * self.box_gains.len() as u64;
-        self.gain = 1.0;
+        self.lowest = 1.0;
     }
 
     /// How many samples late the input comes out.
@@ -132,14 +132,15 @@ impl Limiter {
         self.latency
     }
 
-    /// The gain reduction on the last sample out, in dB: 0 or more.
+    /// The deepest gain reduction in the last block processed, in dB: 0 or more.
     pub fn gain_reduction_db(&self) -> f32 {
-        20.0 * self.gain.recip().log10()
+        20.0 * self.lowest.recip().log10()
     }
 
     /// Limits a stereo block in place; both sides are the same length.
     pub fn process(&mut self, left: &mut [f32], right: &mut [f32]) {
         let window = self.latency + 1;
+        self.lowest = 1.0;
         for (l, r) in left.iter_mut().zip(right.iter_mut()) {
             if self.fade.next() {
                 let (from, to, t) = (&self.fade.from, &self.fade.to, self.fade.t);
@@ -187,7 +188,7 @@ impl Limiter {
             self.box_sum = self.box_sum - u64::from(self.box_gains[self.pos]) + u64::from(fixed);
             self.box_gains[self.pos] = fixed;
             let gain = (self.box_sum as f64 / (f64::from(FIXED_ONE) * window as f64)) as f32;
-            self.gain = gain;
+            self.lowest = self.lowest.min(gain);
 
             let (xl, xr) = (*l, *r);
             let [delay_l, delay_r] = &mut self.delay;
