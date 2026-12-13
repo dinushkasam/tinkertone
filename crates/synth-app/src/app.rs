@@ -11000,6 +11000,9 @@ mod tests {
     /// The last lesson the Learn tab, the start screen and Help list.
     const LAST_LESSON: &str = "Brightness: the tone filter";
 
+    /// The stores' screenshots, rendered into `docs/screenshots/` by hand.
+    mod screenshots;
+
     // -----------------------------------------------------------------------------------
     // The keyboard, accessible names and motion (MVP design §2.2, §2.3)
 

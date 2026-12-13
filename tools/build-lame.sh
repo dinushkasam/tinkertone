@@ -48,7 +48,8 @@ for i in "${!destinations[@]}"; do
 done
 
 rm -rf "$work/lame-$version"
-tar -xzf "$tarball" -C "$work"
+# Flatpak's build sandbox runs as root, where tar would try to keep the archive's owner and fail.
+tar --no-same-owner -xzf "$tarball" -C "$work"
 cd "$work/lame-$version"
 # The one change: a name newer linkers refuse taken out of the export list (see the patch).
 patch --quiet -p1 < "$here/lame-$version-export-list.patch"

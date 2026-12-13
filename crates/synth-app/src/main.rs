@@ -56,9 +56,9 @@ pub const APP_NAME: &str = "TinkerTone";
 /// before it was TinkerTone, kept so settings, favourites, autosaves and reports stay where
 /// they are (design §10).
 const DATA_FOLDER_ID: &str = "Audio Synth POC";
-/// The window's app ID on Linux (Wayland's app ID, X11's class): the Flatpak's, so the
+/// The window's app ID on Linux (Wayland's app ID, X11's class): the Flatpaks', so the
 /// desktop matches the window to its entry (design §8, Linux packages).
-const WINDOW_APP_ID: &str = "io.github.dinushkasam.AudioSynth";
+const WINDOW_APP_ID: &str = "io.github.dinushkasam.TinkerTone";
 /// The app's icon at 256 px (`assets/icon/`, design §10): the window's, and on macOS the
 /// Dock's. `tools/render-icon.py` renders it from `tinkertone.svg`.
 const ICON_PNG: &[u8] = include_bytes!("../assets/icon/tinkertone-256.png");
@@ -148,8 +148,29 @@ mod tests {
     fn the_window_is_titled_tinkertone() {
         let options = native_options(None);
         assert_eq!(options.viewport.title.as_deref(), Some("TinkerTone"));
-        assert_eq!(options.viewport.app_id.as_deref(), Some(WINDOW_APP_ID));
+        assert_eq!(
+            options.viewport.app_id.as_deref(),
+            Some("io.github.dinushkasam.TinkerTone")
+        );
         assert_eq!(options.persistence_path, None);
+    }
+
+    #[test]
+    fn both_flatpaks_and_their_desktop_entry_have_the_windows_app_id() {
+        // Otherwise the desktop shows the window without the entry's name and icon.
+        let id = format!("\napp-id: {WINDOW_APP_ID}\n");
+        assert!(
+            include_str!("../../../tools/linux/io.github.dinushkasam.TinkerTone.yml").contains(&id)
+        );
+        assert!(
+            include_str!("../../../tools/flathub/io.github.dinushkasam.TinkerTone.yml")
+                .contains(&id)
+        );
+        let icon = format!("\nIcon={WINDOW_APP_ID}\n");
+        assert!(
+            include_str!("../../../tools/linux/io.github.dinushkasam.TinkerTone.desktop")
+                .contains(&icon)
+        );
     }
 
     #[test]

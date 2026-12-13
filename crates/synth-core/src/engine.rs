@@ -765,7 +765,7 @@ impl Engine {
             .audition
             .iter()
             .chain(self.tracks.iter().flatten())
-            .chain(&self.tails)
+            .chain(self.tails.iter())
             .filter(|v| !v.is_off())
             .count();
         self.shared
@@ -1543,7 +1543,7 @@ impl Engine {
             s if s > track && s <= last => s - 1,
             s => s,
         };
-        for voice in self.audition.iter_mut().chain(&mut self.tails) {
+        for voice in self.audition.iter_mut().chain(self.tails.iter_mut()) {
             voice.slot = moved(voice.slot);
         }
         self.midi_target = moved(self.midi_target);
@@ -1574,7 +1574,7 @@ impl Engine {
                 voice.slot = slot;
             }
         }
-        for voice in self.audition.iter_mut().chain(&mut self.tails) {
+        for voice in self.audition.iter_mut().chain(self.tails.iter_mut()) {
             voice.slot = moved_place(from, to, voice.slot);
         }
         self.midi_target = moved_place(from, to, self.midi_target);
