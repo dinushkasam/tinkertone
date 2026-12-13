@@ -25,7 +25,7 @@ If you don't have TinkerTone yet, [download it](../download/index.md).
 
 ## Pages for each lesson
 
-Each page explains the ideas of one lesson, with TinkerTone's own recordings of the lesson's examples to listen to. They're the same notes on the same instruments, with a little of the room sound a song gets, so they may sound fuller than the Listen buttons. Mixing's Listen buttons play each example through its own mix, as these recordings do.
+Each page explains the ideas of one lesson, with TinkerTone's own recordings of the lesson's examples to listen to. They're the same notes on the same instruments. First music's and Songwriting's have a little of the room sound a song gets, so they may sound fuller than the Listen buttons. Mixing's Listen buttons play each example through its own mix, as these recordings do.
 
 ### First music
 
