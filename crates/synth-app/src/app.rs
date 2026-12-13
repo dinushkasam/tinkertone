@@ -6561,21 +6561,8 @@ mod tests {
         render(&mut engine, 96_032);
         audio.pump();
         assert!(app.last_play().is_some());
-        // Exported, too.
-        let dir = std::env::temp_dir().join(format!("synth-forget-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let ctx = egui::Context::default();
-        app.files.answer_dialogs_in_tests();
-        app.files.run(&ctx, Action::ExportAudio, &mut app.project);
-        crate::file_menu::tests::pick_in_dialog(Some(dir.join("song.wav")));
-        for _ in 0..2_000 {
-            app.files.poll(&ctx, &mut app.project);
-            if app.files.export_loudness().is_some() {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        assert!(app.files.export_loudness().is_some());
+        // Exported, too, as far as the File menu knows: no worker to wait for.
+        crate::file_menu::tests::exported(&mut app.files, -14.0);
         // Played to its end again, not gathered yet, as another song comes.
         let audio = app.audio.as_mut().unwrap();
         audio.play();
@@ -6588,7 +6575,6 @@ mod tests {
         render(&mut engine, 32);
         app.audio.as_mut().unwrap().pump();
         assert_eq!(app.last_play(), None);
-        std::fs::remove_dir_all(dir).unwrap();
 
         // Another song comes as the bar loops, the queue full, so its Stop and Seek are
         // dropped; then one place frees at a time, room for the reset but not for the song
@@ -10469,6 +10455,53 @@ mod tests {
         h.run();
         assert_eq!(lesson_at(&h), Some((0, 0)), "the lesson goes on");
         assert_eq!(h.state().project.tracks().len(), 2, "on its own song");
+    }
+
+    /// The Master strip's Loudness readout (T15.3) says, while the song plays, its last
+    /// 3 s's loudness and the limiter's largest reduction so far; stopped, the full play's.
+    #[test]
+    fn the_loudness_readout_follows_the_play_then_holds_the_full_ones() {
+        use egui_kittest::kittest::NodeT;
+        let mut app = offline_app(None);
+        let mut engine = last_engine();
+        // A loud bar into the limiter, then a quiet one.
+        let track = app.project.track_mut(0).unwrap();
+        track.add_note(Note::new(0, BAR, 48)).unwrap();
+        let mut quiet = Note::new(BAR, BAR, 48);
+        quiet.vel = 0.2;
+        track.add_note(quiet).unwrap();
+        assert!(app.project.set_length(2 * BAR));
+        app.project.set_master_gain_db(12.0);
+        app.send_everything();
+        finish_bakes(&mut app);
+        app.start.close();
+        let mut h = large(app);
+        h.state_mut().dock = DockState::new(vec![Tab::Mixer]);
+        h.run();
+        let readout = |h: &Harness<'_, App>| {
+            let node = h.get_by_label_contains("largest limiter reduction");
+            node.accesskit_node().value().unwrap_or_default()
+        };
+        assert_eq!(readout(&h), "Loudness —, largest limiter reduction —");
+        h.state_mut().audio.as_mut().unwrap().play();
+        // Three of its four seconds, gathered as a frame of the app does.
+        let mut frame = |h: &mut Harness<'_, App>, frames| {
+            render(&mut engine, frames);
+            h.state_mut().audio.as_mut().unwrap().pump();
+            h.run();
+        };
+        frame(&mut h, 144_000);
+        assert_eq!(
+            readout(&h),
+            "Loudness −5.6 LUFS, largest limiter reduction −2.0 dB"
+        );
+        // To its end: the whole play, the quiet bar's second included.
+        frame(&mut h, 48_032);
+        assert!(!h.state().playing());
+        assert_eq!(
+            readout(&h),
+            "Loudness −6.6 LUFS, largest limiter reduction −2.0 dB"
+        );
     }
 
     /// A step pointing at the Loudness readout spotlights its rows, inside the Master
