@@ -410,6 +410,15 @@ pub fn highest_from(envelope: &Envelope, t: f32) -> f32 {
     (held(envelope, t).into_iter()).fold(f32::NEG_INFINITY, |m, p| m.max(p.y))
 }
 
+/// The highest value `envelope` takes in its first `t` seconds, its key held down, as
+/// playback reads it (see [`held`]).
+pub fn highest_until(envelope: &Envelope, t: f32) -> f32 {
+    // As in `lowest_until`: the places `held` lists, and `t`, hold its highest.
+    (held(envelope, 0.0).into_iter())
+        .filter(|p| p.x <= t)
+        .fold(value_at(envelope, t), |m, p| m.max(p.y))
+}
+
 /// The lowest value `envelope` takes in its first `t` seconds, its key held down, as
 /// playback reads it (see [`held`]).
 pub fn lowest_until(envelope: &Envelope, t: f32) -> f32 {

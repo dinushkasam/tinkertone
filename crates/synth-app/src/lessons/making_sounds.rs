@@ -733,21 +733,37 @@ fn two_keyframes(now: &Seen) -> Said {
     Ok(())
 }
 
-/// Two keyframes that differ, and the Morph envelope reaching the second.
+/// Two keyframes that differ, and the Morph envelope, its key held, starting at the first
+/// and reaching the second within 1 s, as the card says.
 fn morphs(now: &Seen) -> Said {
     two_keyframes(now)?;
     let sound = checks::sound(now);
+    let morph = &sound.morph;
     // Morph runs from 0 at keyframe 1 to 1 at the last; keyframe 2 is a step along.
     let second = 1.0 / (sound.waves().len() - 1) as f32;
-    let top = checks::peak(&sound.morph).y;
-    if top >= second - 0.01 {
-        return Ok(());
+    if checks::value_at(morph, 0.0) > 0.01 {
+        return Err(
+            "The Morph envelope doesn't start at keyframe 1. Drag its first point, on the \
+             left, down to the bottom."
+                .into(),
+        );
     }
-    Err(
-        "The Morph envelope doesn't reach keyframe 2. Drag its last point up to the line \
-         marked 2."
-            .into(),
-    )
+    if checks::peak(morph).y < second - 0.01 {
+        return Err(
+            "The Morph envelope doesn't reach keyframe 2. Drag its last point up to the line \
+             marked 2."
+                .into(),
+        );
+    }
+    // By 1 s as the readout shows it, in hundredths.
+    if checks::highest_until(morph, 1.005) < second - 0.01 {
+        return Err(
+            "The Morph envelope reaches keyframe 2 only after 1 s. Drag its last point left, \
+             to 1 s."
+                .into(),
+        );
+    }
+    Ok(())
 }
 
 fn a_sound_that_changes() -> Lesson {
@@ -2317,6 +2333,30 @@ mod tests {
             "The Env depth is at 1.9 oct. Turn it up over 2.0 oct."
         );
         assert_eq!(check(opens, 800.0, 0.6, Some(1.95)), Ok(()));
+    }
+
+    #[test]
+    fn the_morph_starts_at_keyframe_1_and_reaches_keyframe_2_within_a_second() {
+        let morphed = |points: &[(f32, f32)]| {
+            let mut sound = morphing(Curve::sine(), Curve::saw());
+            sound.morph = envelope(points, None);
+            morphs(&with(sound))
+        };
+        assert_eq!(morphed(&[(0.0, 0.0), (1.0, 1.0)]), Ok(()));
+        // 1.004 s shows as 1.00 s.
+        assert_eq!(morphed(&[(0.0, 0.0), (1.004, 1.0)]), Ok(()));
+        // Raised to sit on keyframe 2 from the start.
+        assert_eq!(
+            morphed(&[(0.0, 1.0), (1.0, 1.0)]).unwrap_err(),
+            "The Morph envelope doesn't start at keyframe 1. Drag its first point, on the \
+             left, down to the bottom."
+        );
+        // Reaching it seconds later.
+        assert_eq!(
+            morphed(&[(0.0, 0.0), (3.0, 1.0)]).unwrap_err(),
+            "The Morph envelope reaches keyframe 2 only after 1 s. Drag its last point left, \
+             to 1 s."
+        );
     }
 
     #[test]
