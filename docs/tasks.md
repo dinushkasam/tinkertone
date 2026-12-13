@@ -695,7 +695,7 @@ Exit: chapter 3's twelve lessons and their pages are in, and you approve them.
   - Done when:
     - a test drives each lesson to its end;
     - you approve each lesson.
-- [ ] **T16.3 Making sounds' Learn pages** (needs T16.1, T16.2) — [#6](https://github.com/dinushkasam/tinkertone/issues/6)
+- [x] **T16.3 Making sounds' Learn pages** (needs T16.1, T16.2) — [#6](https://github.com/dinushkasam/tinkertone/issues/6)
   - A page per lesson, the new glossary terms, and the app's examples, as tiers 1 and 2's (v0.3-design §5).
   - Done when:
     - the link check passes;
