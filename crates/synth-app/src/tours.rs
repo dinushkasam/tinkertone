@@ -390,7 +390,8 @@ pub struct Seen<'a> {
     /// The last exported mix's integrated loudness, LUFS.
     pub export_loudness: Option<f64>,
     /// The last full play's integrated loudness, and the limiter's largest reduction
-    /// during it.
+    /// during it; none once the song has changed since it ended, as it may sound
+    /// otherwise now.
     pub last_play: Option<FullPlay>,
     /// The song has changes not saved yet.
     pub unsaved: bool,

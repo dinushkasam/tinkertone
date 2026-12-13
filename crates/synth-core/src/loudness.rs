@@ -191,6 +191,9 @@ pub struct Tracker {
     /// The limiter's largest gain reduction since the play under way began, dB.
     largest: f32,
     last: Option<FullPlay>,
+    /// Full plays measured so far, of any song: kept when another comes, so a new play
+    /// tells from the last even where it measures the same.
+    plays: u64,
     /// Forgotten for another song, until [`Metered::Reset`] comes: what comes before it
     /// is the old song's, and is ignored.
     forgotten: bool,
@@ -223,13 +226,19 @@ impl Tracker {
                         lufs: integrated(&play),
                         limiter_db: self.largest,
                     });
+                    self.plays += 1;
                 }
             }
             Metered::Broken => {
                 self.play = None;
                 self.largest = 0.0;
             }
-            Metered::Reset => *self = Self::default(),
+            Metered::Reset => {
+                *self = Self {
+                    plays: self.plays,
+                    ..Self::default()
+                }
+            }
         }
     }
 
@@ -238,9 +247,15 @@ impl Tracker {
     /// steps and plays it may still send before it.
     pub fn forget(&mut self) {
         *self = Self {
+            plays: self.plays,
             forgotten: true,
             ..Self::default()
         };
+    }
+
+    /// Full plays measured so far, of this song and those before it.
+    pub fn plays(&self) -> u64 {
+        self.plays
     }
 
     /// Forgets the last 3 s, once the song has stopped, so the next play's short-term
@@ -384,6 +399,7 @@ mod tests {
         let last = t.last().unwrap();
         assert!((last.lufs + 20.0).abs() < 1e-9, "{last:?}");
         assert_eq!(last.limiter_db, 3.0);
+        assert_eq!(t.plays(), 1);
         // Broken off: the last full play stays.
         t.take(Metered::Start);
         t.take(step(-5.0, 9.0));
@@ -411,5 +427,7 @@ mod tests {
         let new = t.last().unwrap();
         assert!((new.lufs + 14.0).abs() < 1e-9, "{new:?}");
         assert_eq!(new.limiter_db, 0.5);
+        // Every full play counts, the old song's before it too.
+        assert_eq!(t.plays(), 2);
     }
 }

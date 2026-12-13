@@ -20,8 +20,9 @@ use synth_core::curve::{Curve, InterpKind, Point};
 use synth_core::effects::{CompressorParams, DelayTime, EqParams};
 use synth_core::envelope::{BakedEnvelope, BakedSustain, ENVELOPE_RATE, Envelope, EnvelopeClock};
 use synth_core::instrument::{FilterMode, NoiseBand, NoiseLayer, Sound, ToneFilter};
+use synth_core::loudness::FullPlay;
 use synth_core::partials::Partial;
-use synth_core::song::Track;
+use synth_core::song::{Project, Track};
 use synth_core::wave::{Harmonics, MAX_HARMONICS, Wave};
 
 use crate::mixer::{db_text, hz_text, lufs_text, nearest_note, send_text, signed};
@@ -167,6 +168,44 @@ pub fn near_lufs(what: &str, lufs: f64, want: f64, tolerance: f64) -> Said {
     }
     let (now, want) = (lufs_text(lufs), lufs_text(want));
     Err(format!("The {what} is at {now}. Bring it to {want}.").into())
+}
+
+/// The last full play of the song as it is now, or how to measure one: a change since
+/// the last needs another (v0.3 design §8).
+pub fn full_play(seen: &Seen) -> Result<FullPlay, Cow<'static, str>> {
+    seen.last_play.ok_or_else(|| {
+        if seen.playing {
+            "Let it play to the end to measure it.".into()
+        } else {
+            "Play the whole song to measure it.".into()
+        }
+    })
+}
+
+/// The Limiter took `db` or less off in `play`, give or take `tolerance`, as Largest
+/// shows it, to a tenth of a dB; else it says how much, and `fix`.
+pub fn limited(play: FullPlay, db: f32, tolerance: f32, fix: &str) -> Said {
+    if play.limiter_db <= db + tolerance {
+        return Ok(());
+    }
+    let took = signed(play.limiter_db, 1, false);
+    Err(format!("The Limiter took off {took} dB in the last full play. {fix}").into())
+}
+
+/// `track` of `project` is heard: neither muted nor silenced by another track's solo.
+pub fn audible(project: &Project, track: &Track) -> Said {
+    let name = &track.name;
+    if track.mute {
+        Err(format!("The {name} track is muted. Click its M to hear it.").into())
+    } else if project.any_solo() && !track.solo {
+        Err(format!(
+            "The {name} track is silent while another is soloed. Click that track's S to hear \
+             them all."
+        )
+        .into())
+    } else {
+        Ok(())
+    }
 }
 
 /// `what`, a switch, is on.
@@ -682,6 +721,63 @@ mod tests {
             said(panned("Lead's pan", -0.2, 0.3, 0.005)),
             "The Lead's pan is at L20. Turn it left to L30 or right to R30."
         );
+    }
+
+    #[test]
+    fn a_full_play_is_needed_and_the_limiter_is_read_to_a_tenth() {
+        let mut now = seen(Project::default(), &[]);
+        assert_eq!(
+            said(full_play(&now).map(|_| ())),
+            "Play the whole song to measure it."
+        );
+        now.playing = true;
+        assert_eq!(
+            said(full_play(&now).map(|_| ())),
+            "Let it play to the end to measure it."
+        );
+        let play = FullPlay {
+            lufs: -14.0,
+            limiter_db: 4.23,
+        };
+        now.last_play = Some(play);
+        assert_eq!(full_play(&now), Ok(play));
+        assert_eq!(
+            said(limited(play, 1.0, 0.05, "Turn the faders down.")),
+            "The Limiter took off 4.2 dB in the last full play. Turn the faders down."
+        );
+        let shown_as_one = FullPlay {
+            limiter_db: 1.04,
+            ..play
+        };
+        assert_eq!(limited(shown_as_one, 1.0, 0.05, ""), Ok(()));
+        let past = FullPlay {
+            limiter_db: 1.06,
+            ..play
+        };
+        assert!(limited(past, 1.0, 0.05, "").is_err());
+    }
+
+    #[test]
+    fn a_track_muted_or_left_out_by_a_solo_is_not_heard() {
+        let mut song = Project::default();
+        song.track_mut(0).unwrap().name = "Lead".to_owned();
+        song.add_track(Track::new("Bass", Instrument::init()))
+            .unwrap();
+        let heard = |song: &Project, i: usize| audible(song, &song.tracks()[i]);
+        assert_eq!(heard(&song, 0), Ok(()));
+        song.track_mut(0).unwrap().mute = true;
+        assert_eq!(
+            said(heard(&song, 0)),
+            "The Lead track is muted. Click its M to hear it."
+        );
+        song.track_mut(0).unwrap().mute = false;
+        song.track_mut(1).unwrap().solo = true;
+        assert_eq!(
+            said(heard(&song, 0)),
+            "The Lead track is silent while another is soloed. Click that track's S to hear \
+             them all."
+        );
+        assert_eq!(heard(&song, 1), Ok(()), "the soloed one is heard");
     }
 
     #[test]

@@ -8,12 +8,13 @@
 //!
 //! The Learn tab lists the lessons by chapter, each with how far you got in it. The
 //! lessons themselves are in a module per chapter: [`first_music`] (tier 1, §6.8),
-//! [`songwriting`] (tier 2) and [`making_sounds`] (tier 3, v0.3 design §4); [`checks`]
-//! has helpers for checks that read sounds and mixes.
+//! [`songwriting`] (tier 2), and [`making_sounds`] and [`mixing`] (tier 3, v0.3 design
+//! §4); [`checks`] has helpers for checks that read sounds and mixes.
 
 pub mod checks;
 mod first_music;
 mod making_sounds;
+mod mixing;
 mod songwriting;
 
 use std::borrow::Cow;
@@ -146,7 +147,8 @@ pub struct Answer {
 }
 
 /// The lessons the Learn tab lists, in order, each First music and Songwriting lesson
-/// linking its Learn page. Making sounds' link none until their pages are written (T16.3).
+/// linking its Learn page. Making sounds' and Mixing's link none until their pages are
+/// written (T16.3, T17.2).
 pub fn lessons() -> Vec<Lesson> {
     let mut lessons = first_music::lessons();
     lessons.extend(songwriting::lessons());
@@ -154,6 +156,7 @@ pub fn lessons() -> Vec<Lesson> {
         lesson.page = Some(address(lesson.slug));
     }
     lessons.extend(making_sounds::lessons());
+    lessons.extend(mixing::lessons());
     lessons
 }
 
@@ -724,8 +727,10 @@ pub mod tests {
         for lesson in &lessons {
             let slug = lesson.slug;
             let page = learn_pages().join(slug).join("index.md");
-            // A page not written yet (Making sounds', until T16.3 writes them) isn't linked.
-            if !page.exists() && lesson.chapter == making_sounds::CHAPTER {
+            // A page not written yet (Making sounds' and Mixing's, until T16.3 and T17.2
+            // write them) isn't linked.
+            let tier_3 = [making_sounds::CHAPTER, mixing::CHAPTER];
+            if !page.exists() && tier_3.contains(&lesson.chapter) {
                 assert_eq!(lesson.page, None, "{}: no page to link yet", lesson.name);
                 continue;
             }

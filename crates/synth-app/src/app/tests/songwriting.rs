@@ -538,7 +538,7 @@ const E3: u8 = 52;
 
 /// Clicks the dock's tab named `name`: of the nodes so named, the shortest, as the Piano
 /// roll's canvas shares its tab's name.
-fn show_tab(h: &mut Harness<'_, App>, name: &str) {
+pub(super) fn show_tab(h: &mut Harness<'_, App>, name: &str) {
     let tab = (h.get_all_by_label(name))
         .map(|n| n.rect())
         .min_by(|a, b| a.height().total_cmp(&b.height()))

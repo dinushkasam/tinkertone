@@ -190,6 +190,9 @@ pub struct App {
     /// and lessons see done.
     heard: Heard,
     plays: u64,
+    /// The full plays measured so far (`Tracker::plays`), and the song as the last of
+    /// them ended: the lessons count its measure only while the song stays so.
+    measured: (u64, Project),
     /// The names of the instruments saved into My instruments so far, oldest first.
     saved: Vec<String>,
     /// Whether a newer version is out (beta design §5.3).
@@ -308,6 +311,7 @@ impl App {
             tours: Tours::new(progress, lesson_progress, lessons::lessons()),
             heard: Heard::default(),
             plays: 0,
+            measured: (0, Project::default()),
             saved: Vec::new(),
             update: UpdateCheck::default(),
             store: update::STORE,
@@ -342,6 +346,16 @@ impl App {
     /// The last full play's loudness and the limiter's largest reduction during it.
     fn last_play(&self) -> Option<FullPlay> {
         self.audio.as_ref().ok().and_then(|a| a.loudness.last())
+    }
+
+    /// [`App::last_play`], while the song is as it was when that play ended: what the
+    /// lessons measure by, so a change since needs another play (v0.3 design §8).
+    fn current_play(&mut self) -> Option<FullPlay> {
+        let plays = self.audio.as_ref().ok()?.loudness.plays();
+        if self.measured.0 != plays {
+            self.measured = (plays, self.project.clone());
+        }
+        self.last_play().filter(|_| self.measured.1 == self.project)
     }
 
     /// The fastest sample rate bakes serve: the output's, and at least 96 kHz, so a slower
@@ -2447,6 +2461,7 @@ impl App {
             self.tours.wait(ctx);
             return;
         }
+        let last_play = self.current_play();
         let seen = Seen {
             project: Cow::Borrowed(&self.project),
             selected: self.selected,
@@ -2456,7 +2471,7 @@ impl App {
             range: self.arrange.range,
             exports: self.files.exports(),
             export_loudness: self.files.export_loudness(),
-            last_play: self.last_play(),
+            last_play,
             unsaved: self.files.unsaved(&self.project),
             keyboards: self.midi.open().count(),
             saved: Cow::Borrowed(&self.saved),
@@ -6560,6 +6575,37 @@ mod tests {
         render(&mut engine, 32);
         audio.pump();
         assert_eq!(app.last_play(), Some(play));
+    }
+
+    /// The lessons count a full play only while the song is as it was when the play
+    /// ended: a change since needs another.
+    #[test]
+    fn a_full_play_counts_for_the_lessons_only_while_the_song_stays_as_it_played() {
+        let mut app = offline_app(None);
+        let mut engine = last_engine();
+        let track = app.project.track_mut(0).unwrap();
+        track.add_note(Note::new(0, BAR, 48)).unwrap();
+        assert!(app.project.set_length(BAR));
+        app.send_everything();
+        finish_bakes(&mut app);
+        let play = |app: &mut App, engine: &mut Engine| {
+            app.audio.as_mut().unwrap().play();
+            render(engine, 96_032);
+            app.audio.as_mut().unwrap().pump();
+        };
+        assert_eq!(app.current_play(), None);
+        play(&mut app, &mut engine);
+        let first = app.current_play().expect("a full play");
+        // Renamed, the track sounds the same, but the song has changed since.
+        app.project.track_mut(0).unwrap().name = "Renamed".to_owned();
+        assert_eq!(app.current_play(), None);
+        assert_eq!(
+            app.last_play(),
+            Some(first),
+            "the Master strip still shows it"
+        );
+        play(&mut app, &mut engine);
+        assert!(app.current_play().is_some(), "counted");
     }
 
     /// Another song forgets the old one's loudness, played or exported: a full play the
@@ -11179,8 +11225,9 @@ mod tests {
         let names: Vec<&str> = h.state().tours.lessons.iter().map(|l| l.name).collect();
         assert_eq!(
             names.len(),
-            28,
-            "First music's ten, Songwriting's twelve, then Making sounds' first six"
+            35,
+            "First music's ten, Songwriting's twelve, Making sounds' first six, then Mixing's \
+             seven"
         );
         assert_eq!(names.last(), Some(&LAST_LESSON));
         for name in names {
@@ -11188,6 +11235,7 @@ mod tests {
         }
         h.get_by_label("Songwriting");
         h.get_by_label("Making sounds");
+        h.get_by_label("Mixing");
         assert_eq!(h.state().tours.lesson_done(0), 1, "how far it got");
     }
 
@@ -11200,8 +11248,11 @@ mod tests {
     /// Tier 3's Making sounds lessons, each driven to its end (v0.3 design §4).
     mod making_sounds;
 
+    /// Tier 3's Mixing lessons, each driven to its end (v0.3 design §4).
+    mod mixing;
+
     /// The last lesson the Learn tab, the start screen and Help list.
-    const LAST_LESSON: &str = "Brightness: the tone filter";
+    const LAST_LESSON: &str = "Finish and share";
 
     /// The stores' screenshots, rendered into `docs/screenshots/` by hand.
     mod screenshots;
@@ -11401,7 +11452,7 @@ mod tests {
     }
 
     /// The controls with no tooltip of their own, by role and name, each with its reason.
-    const NO_TOOLTIP: [(&str, &str); 12] = [
+    const NO_TOOLTIP: [(&str, &str); 13] = [
         // egui lets you select a label's text, so a label takes clicks.
         ("Label \"\"", "text, not a control"),
         (
@@ -11447,6 +11498,7 @@ mod tests {
             "Button \"Making sounds\"",
             "Help's submenu of lessons: as Layout",
         ),
+        ("Button \"Mixing\"", "Help's submenu of lessons: as Layout"),
     ];
 
     /// Rests the pointer on each control of `scope`, as [`controls`] finds them, and
