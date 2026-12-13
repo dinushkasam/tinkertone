@@ -11,7 +11,7 @@ The lesson gives you a checklist:
 1. **Your own sound:** in the **Sound** tab, change two or more of the Synth track's wave, Amp envelope, Tone filter and Voice.
 2. **Four bars:** write notes on the Synth track in each of the four bars, in the Piano roll.
 3. **Drums:** select the Drums track, and add four hits or more in the Drum grid: kicks, snares or hi-hats.
-4. **Loop it:** press Ctrl+L, or click **Loop** beside Play, so your four bars play over and over.
+4. **Loop it:** press Ctrl+L (⌘L on a Mac), or click **Loop** beside Play, so your four bars play over and over.
 
 The lesson takes them one at a time, and says what's still to do.
 
@@ -34,6 +34,6 @@ The ideas from all of Making sounds work together in one sound:
 - its [brightness](../brightness-the-tone-filter/index.md), with the tone filter;
 - [noise](../noise-air-and-hats/index.md), [partials](../bells-and-metal/index.md) and [unison](../thick-and-wide/index.md), for air, metal and width.
 
-At the end of the lesson, press Ctrl+S to save the song, and [Save as…](../keep-your-sound/index.md#my-instruments) in Sound keeps your sound in My instruments.
+At the end of the lesson, press Ctrl+S (⌘S on a Mac) to save the song, and [Save as…](../keep-your-sound/index.md#my-instruments) in Sound keeps your sound in My instruments.
 
 **Words on this page:** [lead](../glossary.md#lead), [pad](../glossary.md#pad), [bass line](../glossary.md#bass-line), [loop](../glossary.md#loop).

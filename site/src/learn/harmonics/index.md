@@ -39,6 +39,6 @@ A sound with only the odd harmonics, 1, 3, 5 and 7, and none of the even ones, s
 
 In the lesson, the Synth track plays a sine. Click **Harmonics** above the wave in the **Sound** tab: the wave becomes a row of bars, one for each harmonic, its number under it. A sine has only harmonic 1.
 
-Drag a bar up to make its harmonic louder, or down to the bottom to take it away. For the hollow sound, drag the bars of harmonics 3, 5 and 7 up and leave 2, 4 and 6 at the bottom. To make the bars wider, hold Ctrl and turn the mouse wheel up over the first bar.
+Drag a bar up to make its harmonic louder, or down to the bottom to take it away. For the hollow sound, drag the bars of harmonics 3, 5 and 7 up and leave 2, 4 and 6 at the bottom. To make the bars wider, hold Ctrl (⌘ on a Mac) and turn the mouse wheel up over the first bar.
 
 **Words on this page:** [harmonic](../glossary.md#harmonic), [sine](../glossary.md#sine), [saw](../glossary.md#saw), [square](../glossary.md#square).
