@@ -584,6 +584,8 @@ mod tests {
             playing: false,
             range: None,
             exports: 0,
+            export_loudness: None,
+            last_play: None,
             unsaved: false,
             keyboards: 0,
             saved: saved.iter().map(|&name| name.to_owned()).collect(),
