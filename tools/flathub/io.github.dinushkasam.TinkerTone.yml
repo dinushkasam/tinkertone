@@ -1,0 +1,80 @@
+# TinkerTone on Flathub (v0.3 design §6.2, D24): built from the published source, offline,
+# on the Freedesktop runtime. At submission this file and cargo-sources.json go to Flathub's
+# repository for the app; each release then updates the tag, its commit and
+# cargo-sources.json there (README, Flathub). The Flathub workflow builds it here from the
+# checkout and lints it.
+app-id: io.github.dinushkasam.TinkerTone
+runtime: org.freedesktop.Platform
+runtime-version: '26.08'
+sdk: org.freedesktop.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+  # libclang, for bindgen, which makes PipeWire's bindings at build time.
+  - org.freedesktop.Sdk.Extension.llvm23
+command: tinkertone
+finish-args:
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --share=ipc
+  # PipeWire's socket, for its own host.
+  - --filesystem=xdg-run/pipewire-0
+  # Where PipeWire doesn't run, the runtime's ALSA plays through PulseAudio.
+  - --socket=pulseaudio
+  # ALSA's devices, for MIDI keyboards (/dev/snd/seq); it takes the GPU's too.
+  - --device=all
+  # Feedback and crash reports, which the user sends. This build has no update check:
+  # Flathub updates it (D25).
+  - --share=network
+  # No RtKit: it refuses threads in Flatpak's own PID namespace, so the audio thread plays
+  # at normal priority here (design §8).
+modules:
+  - name: tinkertone
+    buildsystem: simple
+    build-options:
+      append-path: /usr/lib/sdk/rust-stable/bin:/usr/lib/sdk/llvm23/bin
+      prepend-ld-library-path: /usr/lib/sdk/llvm23/lib
+      env:
+        CARGO_HOME: /run/build/tinkertone/cargo
+        CARGO_NET_OFFLINE: 'true'
+        # A store build: no update check, and About says where it came from (D25).
+        TINKERTONE_STORE: flathub
+      # The app keeps its line tables, for crash reports' backtraces (beta design §5.2), rather
+      # than flatpak-builder moving them into a debug extension no one installs.
+      no-debuginfo: true
+    sources:
+      - type: git
+        url: https://github.com/dinushkasam/tinkertone.git
+        # Main's commit before T18.4, until the first release from this repository sets
+        # its tag and commit here (README, Flathub).
+        commit: d29a83d8539b69253f37fc2f7e66ac4168e4f1d5
+      # The crates, from Cargo.lock, by flatpak-cargo-generator.
+      - cargo-sources.json
+      # LAME's release tarball, which tools/build-lame.sh takes from beside itself rather
+      # than downloading.
+      - type: file
+        url: https://downloads.sourceforge.net/project/lame/lame/3.100/lame-3.100.tar.gz
+        sha256: ddfe36cab873794038ae2c1210557ad34857a4b6bdc515785d1da9e175b1da1e
+        dest: tools
+    build-commands:
+      # The PipeWire build, as the tar.gz's tinkertone-pipewire: the runtime has PipeWire.
+      - cargo --offline build --release --locked -p synth-app
+      - install -Dm755 target/release/tinkertone -t /app/bin
+      # LAME, the MP3 encoder, with the release's one patch; the app loads it from its own
+      # folder.
+      - tools/build-lame.sh target/release
+      - install -Dm755 target/release/libmp3lame.so.0 -t /app/bin
+      - install -Dm644 tools/linux/io.github.dinushkasam.TinkerTone.desktop -t /app/share/applications
+      - install -Dm644 tools/linux/io.github.dinushkasam.TinkerTone.metainfo.xml -t /app/share/metainfo
+      # The icon, named after the app ID, where the desktop looks for the desktop entry's Icon.
+      - |
+        for size in 16 24 32 48 64 128 256 512; do
+          install -Dm644 "crates/synth-app/assets/icon/tinkertone-$size.png" "/app/share/icons/hicolor/${size}x${size}/apps/$FLATPAK_ID.png"
+        done
+        install -Dm644 crates/synth-app/assets/icon/tinkertone.svg "/app/share/icons/hicolor/scalable/apps/$FLATPAK_ID.svg"
+      # The licences: the app's, its fonts', LAME's, and each crate's from its vendored
+      # source (the release's THIRD-PARTY-LICENSES.md takes cargo-about, which isn't here).
+      - install -Dm644 LICENSE crates/synth-app/assets/fonts/*-OFL.txt -t "/app/share/licenses/$FLATPAK_ID"
+      - install -Dm644 target/lame/lame-3.100/COPYING "/app/share/licenses/$FLATPAK_ID/LAME-COPYING"
+      - >-
+        find cargo/vendor -mindepth 2 -maxdepth 2 -type f \( -iname 'licen[cs]e*' -o -iname 'copying*' \)
+        -exec sh -c 'for f; do install -Dm644 "$f" "/app/share/licenses/$FLATPAK_ID/crates/${f#cargo/vendor/}"; done' sh {} +
