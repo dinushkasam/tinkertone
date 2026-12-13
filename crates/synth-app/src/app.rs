@@ -6561,21 +6561,8 @@ mod tests {
         render(&mut engine, 96_032);
         audio.pump();
         assert!(app.last_play().is_some());
-        // Exported, too.
-        let dir = std::env::temp_dir().join(format!("synth-forget-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let ctx = egui::Context::default();
-        app.files.answer_dialogs_in_tests();
-        app.files.run(&ctx, Action::ExportAudio, &mut app.project);
-        crate::file_menu::tests::pick_in_dialog(Some(dir.join("song.wav")));
-        for _ in 0..2_000 {
-            app.files.poll(&ctx, &mut app.project);
-            if app.files.export_loudness().is_some() {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        assert!(app.files.export_loudness().is_some());
+        // Exported, too, as far as the File menu knows: no worker to wait for.
+        crate::file_menu::tests::exported(&mut app.files, -14.0);
         // Played to its end again, not gathered yet, as another song comes.
         let audio = app.audio.as_mut().unwrap();
         audio.play();
@@ -6588,7 +6575,6 @@ mod tests {
         render(&mut engine, 32);
         app.audio.as_mut().unwrap().pump();
         assert_eq!(app.last_play(), None);
-        std::fs::remove_dir_all(dir).unwrap();
 
         // Another song comes as the bar loops, the queue full, so its Stop and Seek are
         // dropped; then one place frees at a time, room for the reset but not for the song

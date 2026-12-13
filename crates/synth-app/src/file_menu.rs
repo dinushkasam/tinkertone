@@ -909,6 +909,20 @@ pub mod tests {
         send.expect("a dialog was shown").send(path).unwrap();
     }
 
+    /// As if `menu`'s last export of the mix measured `lufs`, without exporting.
+    pub fn exported(menu: &mut FileMenu, lufs: f64) {
+        menu.export_loudness = Some(lufs);
+    }
+
+    #[test]
+    fn another_song_forgets_the_last_exports_loudness() {
+        let mut menu = FileMenu::new(&Project::default(), Vec::new(), None);
+        exported(&mut menu, -14.0);
+        assert_eq!(menu.export_loudness(), Some(-14.0));
+        menu.song_replaced();
+        assert_eq!(menu.export_loudness(), None);
+    }
+
     /// Picks `path` in the file dialog the menu showed last.
     fn answer_dialog(h: &mut Harness<'_, State>, path: Option<PathBuf>) {
         pick_in_dialog(path);
