@@ -2604,7 +2604,8 @@ mod tests {
             "the Library reads My instruments again"
         );
         let library = crate::library::Library::new(Default::default(), Some(&dir));
-        assert_eq!(library.saved_name(&copy), Some("Kick"));
+        let listed = library.saved(&copy).map(|saved| (**saved).clone());
+        assert_eq!(listed, Some(kick));
         h.get_by_label(&format!("Saved {}", copy.display()));
         std::fs::remove_dir_all(dir).unwrap();
     }

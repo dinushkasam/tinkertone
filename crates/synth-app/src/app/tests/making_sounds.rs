@@ -4,7 +4,10 @@
 //! wrong answer and unmet checks whose lines are checked word for word, the card clear of
 //! each spotlit control.
 
-use super::first_music::{answer, clear_of_the_spotlight, done, finish, lesson, next, says};
+use super::first_music::{
+    answer, clear_of_the_spotlight, done, finish, lesson, lesson_in, next, play, says, write,
+};
+use super::songwriting::{pick_track, show_tab};
 use super::*;
 
 /// Step `at` waits for a key played, and A on the computer keyboard does it.
@@ -23,10 +26,32 @@ fn hear(h: &mut Harness<'_, App>, at: usize) {
 
 /// Clicks Classic synth's `name` in the Library, scrolled to, then Use.
 fn use_from_library(h: &mut Harness<'_, App>, name: &str) {
+    use_on(h, name, "Synth");
+}
+
+/// Clicks the Library's `name`, scrolled to, then Use on the track `track`.
+fn use_on(h: &mut Harness<'_, App>, name: &str, track: &str) {
     let row = entry_at(h, name);
     click_at(h, row);
-    h.get_by_role_and_label(Role::Button, "Use on Synth")
+    h.get_by_role_and_label(Role::Button, &format!("Use on {track}"))
         .click();
+    h.run();
+}
+
+/// Right-clicks at `at` and picks `item` from the menu that opens.
+fn right_click_pick(h: &mut Harness<'_, App>, at: Pos2, item: &str) {
+    h.hover_at(at);
+    h.run();
+    for pressed in [true, false] {
+        h.input_mut().events.push(egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Secondary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        });
+    }
+    h.run();
+    h.get_by_label(item).click();
     h.run();
 }
 
@@ -51,19 +76,12 @@ fn shape_tile(h: &mut Harness<'_, App>, k: usize, shape: &str) {
     let tile = (h.get_by_role_and_label(Role::RadioButton, &format!("Keyframe {k}")))
         .rect()
         .center();
-    h.hover_at(tile);
-    h.run();
-    for pressed in [true, false] {
-        h.input_mut().events.push(egui::Event::PointerButton {
-            pos: tile,
-            button: egui::PointerButton::Secondary,
-            pressed,
-            modifiers: Modifiers::NONE,
-        });
-    }
-    h.run();
-    h.get_by_label(shape).click();
-    h.run();
+    right_click_pick(h, tile, shape);
+}
+
+/// The Synth track's voice.
+fn voice(h: &Harness<'_, App>) -> synth_core::instrument::VoiceSettings {
+    h.state().project.tracks()[0].instrument.voice
 }
 
 /// Drags the knob or slider labelled `name` up by `by` points.
@@ -317,4 +335,353 @@ fn brightness_the_tone_filter_darkens_a_saw_then_makes_it_pluck() {
     done(&mut h, 3);
     hear(&mut h, 4);
     finish(&mut h, 5);
+}
+
+#[test]
+fn pitch_on_the_move_falls_an_octave_then_glides() {
+    let (mut h, _engine) = lesson(Assist::Standard, "Pitch on the move");
+    next(&mut h, 0);
+    // 2: the Pitch's last point dragged to 0.2 s, a semitone down, then on past the lane's
+    // bottom edge to an octave down.
+    clear_of_the_spotlight(&h);
+    let fall =
+        |at| format!("In its first 0.2 s, the Pitch falls {at} st. Draw it down 12 st or more.");
+    says(&h, 1, &fall("0"));
+    let pitch = "Pitch envelope";
+    drag_point(&mut h, pitch, (1.0, 0.0), (0.2, -1.0));
+    says(&h, 1, &fall("1"));
+    drag_point(&mut h, pitch, (0.2, -1.0), (0.2, -12.0));
+    done(&mut h, 1);
+    let end = *shown_sound(&h).pitch.curve().points().last().unwrap();
+    assert!((end.x - 0.2).abs() < 0.01 && end.y <= -11.99, "{end:?}");
+    next(&mut h, 2);
+    // 4: Legato on, then Glide up from its 50 ms.
+    clear_of_the_spotlight(&h);
+    says(&h, 3, "Legato is off. Switch it on.");
+    h.get_by_role_and_label(Role::Switch, "Legato").click();
+    h.run();
+    says(&h, 3, "The Glide is at 50 ms. Turn it up over 200 ms.");
+    turn(&mut h, "Glide", 120.0);
+    assert!(
+        voice(&h).legato && voice(&h).glide >= 0.2,
+        "{:?}",
+        voice(&h)
+    );
+    done(&mut h, 3);
+    hear(&mut h, 4);
+    finish(&mut h, 5);
+}
+
+#[test]
+fn noise_air_and_hats_makes_a_hi_hat_from_high_noise_made_short() {
+    let (mut h, _engine) = lesson(Assist::Standard, "Noise: air and hats");
+    next(&mut h, 0);
+    // 2: Low-pass from the band's menu first, then High-pass.
+    clear_of_the_spotlight(&h);
+    let no_high = "No noise band is High-pass. Right-click a band and pick High-pass.";
+    says(&h, 1, no_high);
+    let band = band_handle(&h, 0);
+    right_click_pick(&mut h, band, "Low-pass");
+    says(&h, 1, no_high);
+    right_click_pick(&mut h, band, "High-pass");
+    done(&mut h, 1);
+    // 3: the band dragged right to 9 kHz; a second band, double-clicked in at 1 kHz, lets
+    // the lows through until deleted.
+    clear_of_the_spotlight(&h);
+    says(
+        &h,
+        2,
+        "The High-pass band is at 2.0 kHz. Drag it right past 6.0 kHz.",
+    );
+    let (from, to) = (band_handle(&h, 0), on_noise(&h, 9_000.0, 1.0));
+    drag(&mut h, from, to);
+    let at = on_noise(&h, 1_000.0, 0.5);
+    double_click_at(&mut h, at);
+    says(
+        &h,
+        2,
+        "Band 2 lets through the noise under 6 kHz. Drag it right, past 6.0 kHz, or \
+         right-click it and pick Delete band.",
+    );
+    // Follows amp off, by the keyboard: the next step's Amp wouldn't shape the noise.
+    let follows = |h: &mut Harness<'_, App>| {
+        h.get_by_role_and_label(Role::Switch, "Follows amp").focus();
+        h.run();
+        h.key_press(Key::Space);
+        h.run();
+    };
+    follows(&mut h);
+    assert!(!shown_sound(&h).noise.as_ref().unwrap().follows_amp);
+    let band = band_handle(&h, 1);
+    right_click_pick(&mut h, band, "Delete band");
+    let bands = shown_sound(&h).noise.as_ref().unwrap().bands().to_vec();
+    assert_eq!(bands.len(), 1);
+    assert!(bands[0].filter.cutoff_hz > 8_000.0, "{bands:?}");
+    says(
+        &h,
+        2,
+        "Follows amp is off, so the Amp won't shape the noise. Switch it on, under the noise \
+         bands.",
+    );
+    follows(&mut h);
+    done(&mut h, 2);
+    // 4: the Amp's sustain point down to the bottom at 0.1 s.
+    clear_of_the_spotlight(&h);
+    says(
+        &h,
+        3,
+        "The Amp after 0.3 s is at 100 %. Draw it down under 1 %.",
+    );
+    drag_point(&mut h, "Amp envelope", (1.0, 1.0), (0.1, 0.0));
+    done(&mut h, 3);
+    hear(&mut h, 4);
+    finish(&mut h, 5);
+}
+
+#[test]
+fn bells_and_metal_rings_partials_off_the_whole_numbers_the_high_one_shorter() {
+    let (mut h, _engine) = lesson(Assist::Standard, "Bells and metal");
+    next(&mut h, 0);
+    // 2: Partials on.
+    clear_of_the_spotlight(&h);
+    says(&h, 1, "Partials are off. Switch Partials on.");
+    h.get_by_role_and_label(Role::Switch, "Partials").click();
+    h.run();
+    done(&mut h, 1);
+    // 3: the ratio typed as 3, still whole; then 2.76, and a second partial double-clicked
+    // in and typed as 5.4.
+    clear_of_the_spotlight(&h);
+    let whole = "No partial is off the whole numbers. Click the Ratio field, under the plot, \
+                 and type 2.76.";
+    says(&h, 2, whole);
+    let ratio = |text| type_into(Role::SpinButton, "Partial ratio", text);
+    ratio("3")(&mut h);
+    says(&h, 2, whole);
+    ratio("2.76")(&mut h);
+    says(
+        &h,
+        2,
+        "Only one partial is off the whole numbers. Double-click the plot between 5 and 6 to \
+         add another, then type 5.4 as its Ratio.",
+    );
+    let at = on_partials(&h, 5.4, 0.05);
+    double_click_at(&mut h, at);
+    ratio("5.4")(&mut h);
+    done(&mut h, 2);
+    // 4: the high one given the longer Decay first; then 1 s, and the low one 3 s.
+    clear_of_the_spotlight(&h);
+    let decay = |text| type_into(Role::SpinButton, "Partial decay", text);
+    says(
+        &h,
+        3,
+        "The partial at 5.40 decays over 1.00 s, no faster than the one at 2.76, over 1.00 s. Click \
+         its bar and type a shorter Decay.",
+    );
+    decay("3")(&mut h);
+    says(
+        &h,
+        3,
+        "The partial at 5.40 decays over 3.00 s, no faster than the one at 2.76, over 1.00 s. Click \
+         its bar and type a shorter Decay.",
+    );
+    decay("1")(&mut h);
+    // Low on its bar: the plot's top is under Sound's tab bar at this size.
+    let low = on_partials(&h, 2.76, 0.05);
+    click_at(&mut h, low);
+    decay("3")(&mut h);
+    let partials = shown_sound(&h).partials.clone().unwrap();
+    let got: Vec<_> = (partials.partials().iter())
+        .map(|p| (p.ratio, p.decay))
+        .collect();
+    assert_eq!(got, [(2.76, 3.0), (5.4, 1.0)]);
+    done(&mut h, 3);
+    hear(&mut h, 4);
+    finish(&mut h, 5);
+}
+
+#[test]
+fn thick_and_wide_sets_unison_3_then_detune_and_spread() {
+    let (mut h, _engine) = lesson(Assist::Standard, "Thick and wide");
+    next(&mut h, 0);
+    // 2: Unison 2, then 3.
+    clear_of_the_spotlight(&h);
+    says(&h, 1, "The Unison is at 1. Set it to 3.");
+    h.get_by_label("Unison 2").click();
+    h.run();
+    says(&h, 1, "The Unison is at 2. Set it to 3.");
+    h.get_by_label("Unison 3").click();
+    h.run();
+    done(&mut h, 1);
+    // 3: Detune a little, then past 10 ct.
+    clear_of_the_spotlight(&h);
+    says(&h, 2, "The Detune is at 0 ct. Turn it up over 10 ct.");
+    turn(&mut h, "Detune", 4.0);
+    let little = voice(&h).detune_cents;
+    assert!(little > 0.5 && little < 9.5, "{little}");
+    says(
+        &h,
+        2,
+        &format!("The Detune is at {little:.0} ct. Turn it up over 10 ct."),
+    );
+    turn(&mut h, "Detune", 30.0);
+    done(&mut h, 2);
+    // 4: Spread up.
+    clear_of_the_spotlight(&h);
+    says(&h, 3, "The Spread is at 0 %. Turn it up over 50 %.");
+    turn(&mut h, "Spread", 100.0);
+    let voice = voice(&h);
+    assert!(voice.unison == 3 && voice.detune_cents >= 10.0 && voice.spread >= 0.5);
+    done(&mut h, 3);
+    hear(&mut h, 4);
+    finish(&mut h, 5);
+}
+
+#[test]
+fn keep_your_sound_saves_it_into_my_instruments_for_the_chords_track() {
+    let data = std::env::temp_dir().join(format!("synth-keep-{}", std::process::id()));
+    let mut app = App::new(offline_output, NO_PORTS, None, Some(data.clone()));
+    let _engine = last_engine();
+    app.settings_window = SettingsWindow::answered_by(test_devices, test_offers);
+    finish_bakes(&mut app);
+    app.editor.answer_dialogs_in_tests();
+    let mut h = lesson_in(app, Assist::Standard, "Keep your sound");
+    next(&mut h, 0);
+    // 2: a name of its own, typed on.
+    clear_of_the_spotlight(&h);
+    says(
+        &h,
+        1,
+        "Your sound is still called Wide pad. Click its name, at the top of Sound, and type a \
+         name of your own.",
+    );
+    h.get_by_label("Instrument name").click();
+    h.run();
+    h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    h.run();
+    h.get_by_label("Instrument name").type_text("Glow pad");
+    h.key_press(Key::Enter);
+    h.run();
+    done(&mut h, 1);
+    // 3: Classic synth from the Category's menu.
+    clear_of_the_spotlight(&h);
+    says(
+        &h,
+        2,
+        "Its Category is My instruments. Click it, right of the name, and pick the kind of \
+         sound it is, such as Classic synth.",
+    );
+    h.get_by_role_and_label(Role::ComboBox, "Category").click();
+    h.run();
+    h.get_by_role_and_label(Role::Button, "Classic synth")
+        .click();
+    h.run();
+    done(&mut h, 2);
+    // 4: Save as…, into My instruments.
+    clear_of_the_spotlight(&h);
+    says(&h, 3, "Save your sound into My instruments with Save as….");
+    h.get_by_role_and_label(Role::Button, "Save as…").click();
+    h.run();
+    let mine = data.join(library::MY_INSTRUMENTS);
+    // Typed without .json, which Save as… adds, so My instruments lists it.
+    crate::file_menu::tests::pick_in_dialog(Some(mine.join("Glow pad")));
+    h.run();
+    let saved: Vec<&str> = (h.state().saved.iter()).map(|i| i.name.as_str()).collect();
+    assert_eq!(saved, ["Glow pad"]);
+    done(&mut h, 3);
+    // 5: the Chords track selected in Arrange.
+    clear_of_the_spotlight(&h);
+    says(
+        &h,
+        4,
+        "Select the Chords track: click its lane in Arrange, the second row.",
+    );
+    let lane = in_lane(&h, 1, BAR / 2);
+    click_at(&mut h, lane);
+    done(&mut h, 4);
+    // 6: Classic synth's Organ used first, then the pad from My instruments.
+    clear_of_the_spotlight(&h);
+    let plays = |name: &str| {
+        format!(
+            "The Chords track plays {name}. Click your sound under My instruments in the \
+             Library, then click Use."
+        )
+    };
+    says(&h, 5, &plays("Grand piano"));
+    use_on(&mut h, "Organ", "Chords");
+    says(&h, 5, &plays("Organ"));
+    use_on(&mut h, "Glow pad", "Chords");
+    let tracks = h.state().project.tracks();
+    assert_eq!(tracks[1].instrument.zones(), tracks[0].instrument.zones());
+    done(&mut h, 5);
+    play(&mut h, 6);
+    finish(&mut h, 7);
+    std::fs::remove_dir_all(data).unwrap();
+}
+
+#[test]
+fn a_sound_for_your_song_ticks_a_sound_of_your_own_four_bars_drums_and_the_loop() {
+    let (mut h, _engine) = lesson(Assist::Standard, "A sound for your song");
+    next(&mut h, 0);
+    // 2: the Tone filter alone is one change; a saw for a wave makes two.
+    says(
+        &h,
+        1,
+        "It's the plain sine. Change two of its wave, Amp envelope, Tone filter and Voice.",
+    );
+    // The Tone filter and Legato, each scrolled to in Sound, clear of the card in the
+    // window's corner.
+    show_tab(&mut h, "Sound");
+    let in_sight = |h: &mut Harness<'_, App>, role: Role, name: &str| {
+        h.get_by_role_and_label(role, name).scroll_to_me();
+        h.run();
+        let (card, _) = Tours::shown(&h.ctx);
+        let rect = h.get_by_role_and_label(role, name).rect();
+        assert!(!card.unwrap().intersects(rect), "the card clears {name}");
+    };
+    in_sight(&mut h, Role::Switch, "Tone filter");
+    h.get_by_role_and_label(Role::Switch, "Tone filter").click();
+    h.run();
+    says(
+        &h,
+        1,
+        "Only its Tone filter differs from the plain sine. Change one more: its wave, Amp \
+         envelope or Voice.",
+    );
+    in_sight(&mut h, Role::Switch, "Legato");
+    h.get_by_role_and_label(Role::Switch, "Legato").click();
+    h.run();
+    done(&mut h, 1);
+    // 3: a note in each of the four bars, bar 4's last.
+    show_tab(&mut h, "Piano roll");
+    for bar in 0..3 {
+        write(&mut h, bar * BAR, 60 + 2 * bar as u8);
+    }
+    says(
+        &h,
+        2,
+        "Nothing plays on the Synth track in bar 4 yet. Write notes there in the Piano roll.",
+    );
+    write(&mut h, 3 * BAR, 67);
+    done(&mut h, 2);
+    // 4: four kicks on the Drums track.
+    says(
+        &h,
+        3,
+        "The Drums track has 0 of 4 hits. Select it, and add hits in the Drum grid.",
+    );
+    pick_track(&mut h, "Drums");
+    show_tab(&mut h, "Drum grid");
+    for step in [1, 5, 9, 13] {
+        h.get_by_label(&format!("Kick, bar 1, step {step}")).click();
+        h.run();
+    }
+    done(&mut h, 3);
+    // 5: Loop on, by its shortcut.
+    clear_of_the_spotlight(&h);
+    says(&h, 4, "Press Ctrl+L or click Loop beside Play.");
+    h.key_press_modifiers(Modifiers::COMMAND, Key::L);
+    h.run();
+    done(&mut h, 4);
+    play(&mut h, 5);
+    finish(&mut h, 6);
 }

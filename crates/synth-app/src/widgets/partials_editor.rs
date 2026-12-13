@@ -53,6 +53,12 @@ const NO_KNEE: &str = "No second stage: set a knee first";
 /// Why the beat's level, decay and phase wait.
 const NO_BEAT: &str = "No beat: set Beat first";
 
+/// A partial's Ratio or Decay as its field shows it, without its unit: two to three
+/// decimals, "2.00", "2.756".
+pub fn field_text(value: f64) -> String {
+    egui::emath::format_with_decimals_in_range(value, 2..=3)
+}
+
 /// What switching partials on adds: one partial an octave up at −12 dB, with no attack
 /// and a decay of 1 s, at a level held at 1 while the key is down and released over
 /// 100 ms.
@@ -301,6 +307,7 @@ pub fn partial_fields(
                 .speed(0.01)
                 .min_decimals(2)
                 .max_decimals(3)
+                .custom_formatter(|v, _| field_text(v))
         },
         "Partial ratio",
         "The partial's frequency over the note's: 2 is an octave up. Drag, or click to type.",
@@ -348,6 +355,7 @@ pub fn partial_fields(
                 .speed(0.01)
                 .min_decimals(2)
                 .max_decimals(3)
+                .custom_formatter(|v, _| field_text(v))
                 .suffix(" s")
         },
         "Partial decay",

@@ -190,8 +190,9 @@ pub struct App {
     /// and lessons see done.
     heard: Heard,
     plays: u64,
-    /// The names of the instruments saved into My instruments so far, oldest first.
-    saved: Vec<String>,
+    /// The instruments saved into My instruments so far, as the Library reads them back,
+    /// oldest first.
+    saved: Vec<Arc<Instrument>>,
     /// Whether a newer version is out (beta design §5.3).
     update: UpdateCheck,
     /// The store this build is made for, if any: Settings and About say so.
@@ -2162,8 +2163,8 @@ impl App {
         }
         if let Some(path) = out.saved {
             self.library.refresh();
-            if let Some(name) = self.library.saved_name(&path) {
-                self.saved.push(name.to_owned());
+            if let Some(saved) = self.library.saved(&path) {
+                self.saved.push(Arc::clone(saved));
             }
         }
     }
@@ -10819,7 +10820,7 @@ mod tests {
         let mine = data.join(library::MY_INSTRUMENTS);
         crate::file_menu::tests::pick_in_dialog(Some(mine.join("Plain.json")));
         h.run();
-        assert_eq!(h.state().saved, ["Plain"]);
+        assert_eq!(h.state().saved[0].name, "Plain");
         done(&mut h);
 
         // 10, each strip's EQ: the Mixer comes forward; outside the step a click does
@@ -11249,8 +11250,8 @@ mod tests {
         let names: Vec<&str> = h.state().tours.lessons.iter().map(|l| l.name).collect();
         assert_eq!(
             names.len(),
-            28,
-            "First music's ten, Songwriting's twelve, then Making sounds' first six"
+            34,
+            "First music's ten, Songwriting's twelve, then Making sounds' twelve"
         );
         assert_eq!(names.last(), Some(&LAST_LESSON));
         for name in names {
@@ -11271,7 +11272,7 @@ mod tests {
     mod making_sounds;
 
     /// The last lesson the Learn tab, the start screen and Help list.
-    const LAST_LESSON: &str = "Brightness: the tone filter";
+    const LAST_LESSON: &str = "A sound for your song";
 
     /// The stores' screenshots, rendered into `docs/screenshots/` by hand.
     mod screenshots;

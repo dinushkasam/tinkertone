@@ -76,7 +76,7 @@ fn place(h: &mut Harness<'_, App>, chord: &str, tick: u32, key: u8) {
 
 /// Selects the track named `name` from the track list, left of the lesson's card, then
 /// presses the Piano roll's key strip, so the Edit commands go to its notes.
-fn pick_track(h: &mut Harness<'_, App>, name: &str) {
+pub(super) fn pick_track(h: &mut Harness<'_, App>, name: &str) {
     let left = (h.query_all_by_role_and_label(Role::Button, name))
         .map(|n| n.rect())
         .min_by(|a, b| a.left().total_cmp(&b.left()))
@@ -538,7 +538,7 @@ const E3: u8 = 52;
 
 /// Clicks the dock's tab named `name`: of the nodes so named, the shortest, as the Piano
 /// roll's canvas shares its tab's name.
-fn show_tab(h: &mut Harness<'_, App>, name: &str) {
+pub(super) fn show_tab(h: &mut Harness<'_, App>, name: &str) {
     let tab = (h.get_all_by_label(name))
         .map(|n| n.rect())
         .min_by(|a, b| a.height().total_cmp(&b.height()))

@@ -1,30 +1,41 @@
-//! Tier 3's first chapter, Making sounds (v0.3 design §4): lessons 23 to 28, from what
-//! makes a sound to the tone filter. Each starts on a song of one track, Synth, whose
-//! sound is built here: most the plain sound (§2), a sine at full level, which the
-//! learner changes in the Sound tab. Their Listen examples are such sounds too, and their
-//! checks read the sound through [`checks`].
+//! Tier 3's first chapter, Making sounds (v0.3 design §4): lessons 23 to 34, from what
+//! makes a sound to a sound of your own in a song. Each starts on a song whose track
+//! Synth plays a sound built here: most the plain sound (§2), a sine at full level, which
+//! the learner changes in the Sound tab. Their Listen examples are such sounds too, and
+//! their checks read the sound through [`checks`].
 
 use std::sync::Arc;
 
 use synth_core::curve::{Curve, Interp, Point};
 use synth_core::envelope::{Envelope, Sustain};
-use synth_core::instrument::{Category, FilterMode, Instrument, Sound, ToneFilter};
-use synth_core::song::{BAR, Project};
+use synth_core::instrument::{
+    Category, FilterMode, Instrument, NoiseBand, NoiseFilter, NoiseLayer, Sound, ToneFilter,
+    VoiceSettings,
+};
+use synth_core::partials::{Partial, Partials};
+use synth_core::song::{BAR, Note, PPQ, Project};
 use synth_core::wave::{Harmonics, Wave};
 
-use super::checks::{self, HUNDREDTHS, HZ, LEVEL, OCTAVES, SECONDS};
-use super::first_music::{BPM, Q, Said, W, tune};
+use super::checks::{
+    self, BAND_HZ, CENTS, COUNT, HUNDREDTHS, HZ, LEVEL, MS, OCTAVES, PARTIAL_RATIO,
+    PARTIAL_SECONDS, PERCENT, PLAIN, SECONDS,
+};
+use super::first_music::{BPM, E, KIT, PIANO, Q, Said, W, play, play_step, redone, tune};
 use super::{Answer, Example, Kind, Lesson, Step, View};
 use crate::actions::Action;
 use crate::dock::Tab;
-use crate::tours::{Seen, Spot, Target};
+use crate::start;
+use crate::tours::{Seen, Spot, Target, keys};
 use crate::widgets::harmonic_bars::FLOOR_DB;
+use crate::widgets::partials_editor::{self, default_partials};
 
 pub(super) const CHAPTER: &str = "Making sounds";
 
 const C4: u8 = 60;
 const E4: u8 = 64;
+const F4: u8 = 65;
 const G4: u8 = 67;
+const A4: u8 = 69;
 const C5: u8 = 72;
 
 /// A tune to hear a sound by: C4, E4, G4 and C5, a beat each.
@@ -39,6 +50,12 @@ pub fn lessons() -> Vec<Lesson> {
         loud_and_soft_over_time(),
         a_sound_that_changes(),
         brightness_the_tone_filter(),
+        pitch_on_the_move(),
+        noise_air_and_hats(),
+        bells_and_metal(),
+        thick_and_wide(),
+        keep_your_sound(),
+        a_sound_for_your_song(),
     ]
 }
 
@@ -181,6 +198,52 @@ fn sound_step(
 /// A step to play the sound from Sound's keys, while `spot` stays spotlit.
 fn hear_step(heading: &'static str, text: &str, spot: Spot) -> Step {
     sound_step(heading, text.to_owned(), spot, heard)
+}
+
+/// A do step pointing at `spot` in `tab`.
+fn step_at(
+    heading: &'static str,
+    text: &str,
+    spot: Spot,
+    tab: Tab,
+    check: fn(&Seen, &Seen) -> Said,
+) -> Step {
+    Step {
+        heading,
+        text: text.to_owned(),
+        kind: Kind::Do {
+            target: Some(Target::Spot(spot)),
+            tab: Some(tab),
+            check,
+            done: None,
+            open: &[],
+        },
+    }
+}
+
+/// A checklist's do step, with no spotlight: every control works.
+fn checklist(heading: &'static str, text: &str, check: fn(&Seen, &Seen) -> Said) -> Step {
+    Step {
+        heading,
+        text: text.to_owned(),
+        kind: Kind::Do {
+            target: None,
+            tab: None,
+            check,
+            done: None,
+            open: &[],
+        },
+    }
+}
+
+/// The Amp peaks loud, within 0.05 s, and stays silent from `by` seconds on with the key
+/// held.
+fn dies_away(amp: &Envelope, by: f32) -> Said {
+    let top = checks::peak(amp);
+    checks::over("Amp's peak", top.y, 0.8, 0.0, LEVEL)?;
+    checks::under("Amp's peak", top.x, 0.05, 0.0, SECONDS)?;
+    let after = checks::highest_from(amp, by);
+    checks::under(&format!("Amp after {by} s"), after, 0.01, 0.0, LEVEL)
 }
 
 fn recap(text: &str) -> Step {
@@ -553,11 +616,7 @@ fn swells(now: &Seen) -> Said {
 
 /// The Amp peaks loud, within 0.05 s, and stays silent from 1 s on with the key held.
 fn plucks(now: &Seen) -> Said {
-    let top = checks::peak(&checks::sound(now).amp);
-    checks::over("Amp's peak", top.y, 0.8, 0.0, LEVEL)?;
-    checks::under("Amp's peak", top.x, 0.05, 0.0, SECONDS)?;
-    let after = checks::highest_from(&checks::sound(now).amp, 1.0);
-    checks::under("Amp after 1 s", after, 0.01, 0.0, LEVEL)
+    dies_away(&checks::sound(now).amp, 1.0)
 }
 
 fn loud_and_soft_over_time() -> Lesson {
@@ -847,6 +906,931 @@ fn brightness_the_tone_filter() -> Lesson {
     }
 }
 
+// ---------------------------------------------------------------------------------------
+// 29, Pitch on the move
+
+/// The plain sound, its Pitch falling an octave over its first 0.2 s and staying there.
+fn falling() -> Sound {
+    let mut sound = plain();
+    sound.pitch = envelope(&[(0.0, 0.0), (0.2, -12.0)], None);
+    sound
+}
+
+/// The plain sound played legato, each note gliding to its pitch over `glide` seconds.
+fn legato(glide: f32) -> Instrument {
+    let mut inst = Instrument::new("Legato sine", plain());
+    inst.voice.legato = true;
+    inst.voice.glide = glide;
+    inst
+}
+
+/// In its first 0.2 s, the Pitch falls 12 st or more from where it starts, a key held.
+fn falls(now: &Seen) -> Said {
+    let pitch = &checks::sound(now).pitch;
+    let fall = checks::value_at(pitch, 0.0) - checks::lowest_until(pitch, 0.2);
+    // Half the last place of the readout by the pointer, which shows hundredths.
+    if fall >= 12.0 - 0.005 {
+        return Ok(());
+    }
+    Err(format!(
+        "In its first 0.2 s, the Pitch falls {} st. Draw it down 12 st or more.",
+        PLAIN.text(fall.max(0.0))
+    )
+    .into())
+}
+
+/// Legato on, and Glide at 200 ms or more.
+fn glides(now: &Seen) -> Said {
+    let voice = &now.instrument().expect("a track is selected").voice;
+    checks::on("Legato", voice.legato)?;
+    checks::over("Glide", voice.glide, 0.2, 0.0005, MS)
+}
+
+fn pitch_on_the_move() -> Lesson {
+    Lesson {
+        chapter: CHAPTER,
+        name: "Pitch on the move",
+        about: "Make a note swoop down an octave, then glide from note to note",
+        song: || start("Sine", plain()),
+        slug: "pitch-on-the-move",
+        page: None,
+        view: View::FIRST_MUSIC,
+        steps: vec![
+            explain(
+                "Pitch over time",
+                "A note's pitch can move as it plays. In the Sound tab, Pitch, at the bottom \
+                 of Envelopes, draws it in semitones, st: a semitone is one key up or down, \
+                 and 12 make an octave. At 0 st a note plays the key you press; drawn down, \
+                 it plays lower, so a note can swoop down as it starts.",
+                vec![Example {
+                    label: "a note falling an octave",
+                    song: || held("Falling sine", falling()),
+                    mixed: false,
+                }],
+            ),
+            sound_step(
+                "Fall an octave",
+                "This sound's Pitch is flat at 0 st. Drag its last point, at 1 s, to the left \
+                 and down, past the lane's bottom edge, until the readout by the pointer says \
+                 0.200 s · -12.00: an octave down by 0.2 s. Hold a key down to hear it swoop."
+                    .to_owned(),
+                Spot::PitchEnvelope,
+                |now, _| falls(now),
+            ),
+            explain(
+                "Legato and Glide",
+                "Legato plays one note at a time: a note that starts as the last one ends, or \
+                 while you still hold it, carries it on instead of starting afresh. Glide then \
+                 slides the pitch from one note to the next, over as long as you set.",
+                vec![
+                    Example {
+                        label: "legato, no Glide",
+                        song: || synth(legato(0.0), &PHRASE),
+                        mixed: false,
+                    },
+                    Example {
+                        label: "Glide at 200 ms",
+                        song: || synth(legato(0.2), &PHRASE),
+                        mixed: false,
+                    },
+                ],
+            ),
+            sound_step(
+                "Slide between notes",
+                "Under Instrument, in Voice, switch Legato on. Then drag the Glide knob up, to \
+                 200 ms or more."
+                    .to_owned(),
+                Spot::Voice,
+                |now, _| glides(now),
+            ),
+            hear_step(
+                "Hear it slide",
+                "Hold A, then press S before you let go of A: the note slides up from C4 to \
+                 D4.",
+                Spot::Voice,
+            ),
+            recap(
+                "The Pitch envelope moves a note's pitch as it plays, in semitones: 12 make \
+                 an octave. Legato carries one note on into the next, and Glide slides from \
+                 one pitch to the next.",
+            ),
+        ],
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// 30, Noise: air and hats
+
+/// A band letting noise through `mode` at `hz`, at full gain.
+fn noise_band(mode: FilterMode, hz: f32) -> NoiseBand {
+    let filter = NoiseFilter {
+        mode,
+        cutoff_hz: hz,
+        q: 1.0,
+    };
+    NoiseBand::new(filter, 1.0)
+}
+
+/// Noise alone, with no wave, through `band`, shaped by `amp`.
+fn noise(band: NoiseBand, amp: Envelope) -> Sound {
+    let mut sound = shaped(plain(), amp);
+    sound.tone_gain = 0.0;
+    let level = envelope(
+        &[(0.0, 1.0), (0.1, 1.0), (0.2, 0.0)],
+        Some(Sustain::Point(1)),
+    );
+    sound.noise = Some(NoiseLayer::new(level, vec![band]).expect("a valid band"));
+    sound
+}
+
+/// A hi-hat's Amp: loud at once, silent 0.1 s later.
+fn tick() -> Envelope {
+    envelope(&[(0.0, 0.0), (0.002, 1.0), (0.1, 0.0)], None)
+}
+
+/// The highest High-pass band at 6.0 kHz or over, no other band sounding under it, and
+/// the noise following the Amp, which the next step shapes.
+fn hisses(now: &Seen) -> Said {
+    let high = checks::band(now, FilterMode::HighPass)?;
+    // Half a tenth of a kHz, the last place the readout shows.
+    checks::over(
+        "High-pass band",
+        high.filter.cutoff_hz,
+        6_000.0,
+        50.0,
+        BAND_HZ,
+    )?;
+    let noise = checks::noise(now)?;
+    let low = (noise.bands().iter()).position(|band| {
+        checks::band_sounds(noise, band)
+            && (band.filter.mode == FilterMode::LowPass || band.filter.cutoff_hz < 5_950.0)
+    });
+    if let Some(i) = low {
+        return Err(format!(
+            "Band {} lets through the noise under 6 kHz. Drag it right, past 6.0 kHz, or \
+             right-click it and pick Delete band.",
+            i + 1
+        )
+        .into());
+    }
+    if checks::noise(now)?.follows_amp {
+        return Ok(());
+    }
+    Err(
+        "Follows amp is off, so the Amp won't shape the noise. Switch it on, under the noise \
+         bands."
+            .into(),
+    )
+}
+
+/// [`hisses`], and the noise, shaped by the Amp, silent from 0.3 s on with the key held.
+fn ticks(now: &Seen) -> Said {
+    hisses(now)?;
+    dies_away(&checks::sound(now).amp, 0.3)
+}
+
+fn noise_air_and_hats() -> Lesson {
+    Lesson {
+        chapter: CHAPTER,
+        name: "Noise: air and hats",
+        about: "Make a hi-hat from noise, its highs alone, made short",
+        song: || {
+            let band = noise_band(FilterMode::BandPass, 2_000.0);
+            start("Noise", noise(band, flat()))
+        },
+        slug: "noise-air-and-hats",
+        page: None,
+        view: View::FIRST_MUSIC,
+        steps: vec![
+            explain(
+                "Noise",
+                "Noise is a hiss, like air rushing: pitches all jumbled at random, with no \
+                 note. A sound can hold noise as well as a wave, or noise alone. In the Sound \
+                 tab, Noise's bands each let part of it through, the low pitches on the left \
+                 and the high on the right. Low noise sounds dark, like wind. The highs alone, \
+                 above 6 kHz (6,000 times a second), sound bright and thin, and made short, \
+                 they tick like a hi-hat.",
+                vec![
+                    Example {
+                        label: "low noise, around 500 Hz",
+                        song: || {
+                            let band = noise_band(FilterMode::BandPass, 500.0);
+                            held("Low noise", noise(band, flat()))
+                        },
+                        mixed: false,
+                    },
+                    Example {
+                        label: "high noise, over 8 kHz",
+                        song: || {
+                            let band = noise_band(FilterMode::HighPass, 8_000.0);
+                            held("High noise", noise(band, flat()))
+                        },
+                        mixed: false,
+                    },
+                    Example {
+                        label: "a hi-hat",
+                        song: || {
+                            let band = noise_band(FilterMode::HighPass, 8_000.0);
+                            synth(
+                                Instrument::new("Hi-hat", noise(band, tick())),
+                                &[(C4, E); 8],
+                            )
+                        },
+                        mixed: false,
+                    },
+                ],
+            ),
+            sound_step(
+                "Keep the highs",
+                "This sound is noise alone, through one band around 2 kHz. Right-click the \
+                 band, the hump in Noise's plot, and pick High-pass: it keeps only the noise \
+                 above the band's frequency."
+                    .to_owned(),
+                Spot::Noise,
+                |now, _| checks::band(now, FilterMode::HighPass).map(|_| ()),
+            ),
+            sound_step(
+                "Over 6 kHz",
+                "Drag the band's dot to the right, past 6.0 kHz: the readout by the pointer \
+                 shows its frequency. Play a few keys as you go: the hiss turns thin and \
+                 bright."
+                    .to_owned(),
+                Spot::Noise,
+                |now, _| hisses(now),
+            ),
+            sound_step(
+                "Short",
+                "A hi-hat is short. Drag the Amp's Sustain point, at 1 s, down to the bottom \
+                 and left, to 0.1 s: the hiss dies away at once, even with a key held."
+                    .to_owned(),
+                Spot::AmpEnvelope,
+                |now, _| ticks(now),
+            ),
+            hear_step(
+                "Hear it tick",
+                "Play A, S, D and F quickly, one after another, for a hi-hat's ticking.",
+                Spot::AmpEnvelope,
+            ),
+            recap(
+                "Noise is a hiss of pitches at random. Its bands keep part of it: High-pass \
+                 keeps what's above its frequency. The highs alone, made short by the Amp, \
+                 are a hi-hat.",
+            ),
+        ],
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// 31, Bells and metal
+
+/// A sine struck: full level at once, dying away over 3 s, held or not.
+fn struck() -> Sound {
+    shaped(
+        plain(),
+        envelope(&[(0.0, 0.0), (0.005, 1.0), (3.0, 0.0)], None),
+    )
+}
+
+/// [`struck`], with a partial at each of `partials`' ratios at −6 dB, falling 60 dB over
+/// its decay in seconds.
+fn ringing(partials: &[(f32, f32)]) -> Sound {
+    let mut sound = struck();
+    let partials = (partials.iter())
+        .map(|&(ratio, decay)| Partial {
+            ratio,
+            gain: 0.5,
+            attack: 0.0,
+            decay,
+            knee: None,
+            decay2: None,
+            beat: None,
+        })
+        .collect();
+    let partials = Partials::new(default_partials().level, partials).expect("valid partials");
+    sound.partials = Some(partials);
+    sound
+}
+
+/// The partials sounding, over the plot's floor, at ratios 0.1 or more off every whole
+/// number, lowest first; none while the partials' level, its key held, stays at the floor.
+fn bell_partials(now: &Seen) -> Result<Vec<Partial>, std::borrow::Cow<'static, str>> {
+    let floor = 10.0_f32.powf(partials_editor::FLOOR_DB / 20.0);
+    let partials = checks::partials(now)?;
+    let level = &checks::sound(now)
+        .partials
+        .as_ref()
+        .expect("partials on")
+        .level;
+    if checks::peak(level).y <= floor {
+        return Err(
+            "The partials' level is drawn down to nothing. Drag its points up, under the plot."
+                .into(),
+        );
+    }
+    let mut bell: Vec<Partial> = (partials.iter())
+        .filter(|p| p.gain > floor && checks::off_whole(p.ratio, 0.1))
+        .copied()
+        .collect();
+    bell.sort_by(|a, b| a.ratio.total_cmp(&b.ratio));
+    Ok(bell)
+}
+
+/// Two partials or more sound off the whole numbers.
+fn inharmonic(now: &Seen) -> Said {
+    match bell_partials(now)?.len() {
+        0 => Err(
+            "No partial is off the whole numbers. Click the Ratio field, under the plot, and \
+             type 2.76."
+                .into(),
+        ),
+        1 => Err(
+            "Only one partial is off the whole numbers. Double-click the plot between 5 and \
+             6 to add another, then type 5.4 as its Ratio."
+                .into(),
+        ),
+        _ => Ok(()),
+    }
+}
+
+/// [`inharmonic`], each partial off the whole numbers dying away faster than the one
+/// below it, as the field shows its Decay.
+fn rings(now: &Seen) -> Said {
+    inharmonic(now)?;
+    for pair in bell_partials(now)?.windows(2) {
+        let (low, high) = (pair[0], pair[1]);
+        // Shorter by the field's last place, a thousandth.
+        if high.decay < low.decay - 0.0005 {
+            continue;
+        }
+        return Err(format!(
+            "The partial at {} decays over {}, no faster than the one at {}, over {}. Click \
+             its bar and type a shorter Decay.",
+            PARTIAL_RATIO.text(high.ratio),
+            PARTIAL_SECONDS.text(high.decay),
+            PARTIAL_RATIO.text(low.ratio),
+            PARTIAL_SECONDS.text(low.decay)
+        )
+        .into());
+    }
+    Ok(())
+}
+
+fn bells_and_metal() -> Lesson {
+    Lesson {
+        chapter: CHAPTER,
+        name: "Bells and metal",
+        about: "Add partials off the whole numbers, each dying away at its own speed",
+        song: || start("Struck sine", struck()),
+        slug: "bells-and-metal",
+        page: None,
+        view: View::FIRST_MUSIC,
+        steps: vec![
+            explain(
+                "Partials",
+                "A string's or a pipe's overtones are its harmonics, at whole numbers of \
+                 times the note's speed: 2, 3, 4. A bell's and a metal bar's aren't: they sit \
+                 at ratios such as 2.76 or 5.4, which makes them clang. In the Sound tab, \
+                 Partials adds such overtones: each is a sine at its own ratio to the note, \
+                 dying away over its own Decay.",
+                vec![
+                    Example {
+                        label: "at 2 and 3",
+                        song: || phrase("Whole ratios", ringing(&[(2.0, 1.5), (3.0, 1.5)])),
+                        mixed: false,
+                    },
+                    Example {
+                        label: "a bell, at 2.76 and 5.4",
+                        song: || phrase("Bell", ringing(&[(2.76, 2.5), (5.4, 1.0)])),
+                        mixed: false,
+                    },
+                ],
+            ),
+            sound_step(
+                "Switch Partials on",
+                "This sound is a sine struck, dying away over 3 s. Switch on Partials: it adds \
+                 one partial, a bar at 2, an octave above the note, a whole number."
+                    .to_owned(),
+                Spot::Partials,
+                |now, _| checks::partials(now).map(|_| ()),
+            ),
+            sound_step(
+                "Off the whole numbers",
+                "Click the partial's Ratio field, under the plot, and type 2.76. Then \
+                 double-click the plot between 5 and 6 to add a second partial, and type 5.4 \
+                 as its Ratio. Play a few keys: the note clangs like a bell."
+                    .to_owned(),
+                Spot::Partials,
+                |now, _| inharmonic(now),
+            ),
+            sound_step(
+                "Each its own Decay",
+                "A bell's higher partials die away first. Click the bar at 2.76 and type 3 \
+                 in its Decay field: it rings for 3 s. Keep the one at 5.4 shorter, at 1 s."
+                    .to_owned(),
+                Spot::Partials,
+                |now, _| rings(now),
+            ),
+            hear_step(
+                "Hear it ring",
+                "Play a few keys, and hear the high clang die away before the low ring.",
+                Spot::Partials,
+            ),
+            recap(
+                "Partials are overtones at any ratio to the note, each dying away over its \
+                 own Decay. At whole numbers they sound like harmonics; off them, like a \
+                 bell or metal, the higher ones dying away first.",
+            ),
+        ],
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// 32, Thick and wide
+
+/// A saw pad, swelling in over 0.3 s: `unison` copies, `detune` cents apart, spread
+/// `spread`.
+fn pad(unison: u8, detune: f32, spread: f32) -> Instrument {
+    let swell = envelope(
+        &[(0.0, 0.0), (0.3, 1.0), (1.0, 1.0), (1.5, 0.0)],
+        Some(Sustain::Point(2)),
+    );
+    let mut inst = Instrument::new("Saw pad", shaped(sound(Curve::saw()), swell));
+    inst.voice.unison = unison;
+    inst.voice.detune_cents = detune;
+    inst.voice.spread = spread;
+    inst
+}
+
+/// Unison at 3.
+fn three(now: &Seen) -> Said {
+    let voice = &now.instrument().expect("a track is selected").voice;
+    checks::near("Unison", f32::from(voice.unison), 3.0, 0.0, COUNT)
+}
+
+/// [`three`], Detune at 10 ct or more.
+fn thick(now: &Seen) -> Said {
+    three(now)?;
+    let voice = &now.instrument().expect("a track is selected").voice;
+    checks::over("Detune", voice.detune_cents, 10.0, 0.5, CENTS)
+}
+
+/// [`thick`], Spread at 50 % or more.
+fn wide(now: &Seen) -> Said {
+    thick(now)?;
+    let voice = &now.instrument().expect("a track is selected").voice;
+    checks::over("Spread", voice.spread, 0.5, 0.005, PERCENT)
+}
+
+fn thick_and_wide() -> Lesson {
+    Lesson {
+        chapter: CHAPTER,
+        name: "Thick and wide",
+        about: "Play each note as three copies, detuned and spread, for a wide pad",
+        song: || synth(pad(1, 0.0, 0.0), &[]),
+        slug: "thick-and-wide",
+        page: None,
+        view: View::FIRST_MUSIC,
+        steps: vec![
+            explain(
+                "Unison",
+                "Unison plays each note as several copies of its wave at once. Detune tunes \
+                 them a little apart, in cents, hundredths of a semitone: they drift in and \
+                 out against each other, and the note sounds thick, like many players rather \
+                 than one. Spread then sets the copies apart, left and right, so the note \
+                 sounds wide.",
+                vec![
+                    Example {
+                        label: "one copy",
+                        song: || synth(pad(1, 0.0, 0.0), &[(C4, W)]),
+                        mixed: false,
+                    },
+                    Example {
+                        label: "three, detuned",
+                        song: || synth(pad(3, 15.0, 0.0), &[(C4, W)]),
+                        mixed: false,
+                    },
+                    Example {
+                        label: "three, detuned and spread",
+                        song: || synth(pad(3, 15.0, 1.0), &[(C4, W)]),
+                        mixed: false,
+                    },
+                ],
+            ),
+            sound_step(
+                "Three copies",
+                "This sound is a saw pad. Under Instrument, in Voice, click 3 beside Unison: \
+                 each note now plays three copies. With Detune at 0 they play as one, so \
+                 nothing changes yet."
+                    .to_owned(),
+                Spot::Voice,
+                |now, _| three(now),
+            ),
+            sound_step(
+                "Thick",
+                "Drag the Detune knob up, to 10 ct or more, as you hold a key: the note turns \
+                 thick and shimmering."
+                    .to_owned(),
+                Spot::Voice,
+                |now, _| thick(now),
+            ),
+            sound_step(
+                "Wide",
+                "Drag the Spread knob up, to 50 % or more: the copies move apart, left and \
+                 right."
+                    .to_owned(),
+                Spot::Voice,
+                |now, _| wide(now),
+            ),
+            hear_step(
+                "Hear it wide",
+                "Hold A, D and G together, best with headphones, and hear the chord fill the \
+                 space from left to right.",
+                Spot::Voice,
+            ),
+            recap(
+                "Unison plays each note as copies of its wave. Detune tunes them apart, \
+                 which makes the note thick; Spread sets them left and right, which makes \
+                 it wide.",
+            ),
+        ],
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// 33, Keep your sound
+
+/// The name lesson 33's sound starts with.
+const KEPT: &str = "Wide pad";
+
+/// Lesson 33's Synth track's instrument.
+fn kept<'s>(now: &'s Seen) -> Result<&'s Instrument, std::borrow::Cow<'static, str>> {
+    Ok(&*checks::track(now, "Synth")?.instrument)
+}
+
+/// The Synth track's sound has a name of its own.
+fn named(now: &Seen) -> Said {
+    let name = kept(now)?.name.trim();
+    if !name.is_empty() && name != KEPT {
+        return Ok(());
+    }
+    Err(format!(
+        "Your sound is still called {KEPT}. Click its name, at the top of Sound, and type a \
+         name of your own."
+    )
+    .into())
+}
+
+/// [`named`], and its Category picked.
+fn categorised(now: &Seen) -> Said {
+    named(now)?;
+    if kept(now)?.category != Category::Mine {
+        return Ok(());
+    }
+    Err(format!(
+        "Its Category is {}. Click it, right of the name, and pick the kind of sound it is, \
+         such as {}.",
+        Category::Mine.name(),
+        Category::Synth.name()
+    )
+    .into())
+}
+
+/// The Chords track plays the sound saved last into My instruments, which the Save step
+/// saved, as the Library reads it back.
+fn uses_kept(now: &Seen) -> Said {
+    let chords = &*checks::track(now, "Chords")?.instrument;
+    let name = &chords.name;
+    match now.saved.last() {
+        Some(saved) if **saved == *chords => Ok(()),
+        Some(saved) if saved.name == *name => Err(format!(
+            "The Chords track plays another {name}, not the one you saved. Click the {name} \
+             saved last under My instruments, then click Use."
+        )
+        .into()),
+        _ => Err(format!(
+            "The Chords track plays {name}. Click your sound under My instruments in the \
+             Library, then click Use."
+        )
+        .into()),
+    }
+}
+
+/// Lesson 33's song: the Synth track's wide pad, which the learner plays from Sound's
+/// keys, and C and F on the piano, a bar each, on Chords.
+fn kept_song() -> Project {
+    let mut inst = pad(3, 15.0, 0.6);
+    inst.name = KEPT.to_owned();
+    let mut song = synth(inst, &[]);
+    let mut chords = start::PIANO.track(Arc::clone(&PIANO));
+    chords.name = "Chords".to_owned();
+    for (bar, keys) in [(0, [C4, E4, G4]), (1, [C4, F4, A4])] {
+        for key in keys {
+            let note = Note::new(bar * BAR, BAR, key);
+            chords.add_note(note).expect("the lessons' notes are valid");
+        }
+    }
+    song.add_track(chords).expect("room for a second track");
+    assert!(song.set_length(2 * BAR));
+    song
+}
+
+fn keep_your_sound() -> Lesson {
+    Lesson {
+        chapter: CHAPTER,
+        name: "Keep your sound",
+        about: "Name a sound, save it into My instruments and use it on another track",
+        song: kept_song,
+        slug: "keep-your-sound",
+        page: None,
+        view: View::FIRST_MUSIC,
+        steps: vec![
+            explain(
+                "My instruments",
+                "A sound you make belongs to its track, in this one song. Saved into My \
+                 instruments, the Library lists it, for any track of any song. This song's \
+                 Synth track plays a wide pad, from the last lesson; its Chords track plays \
+                 C and F on the piano. Keep the pad, then let Chords play it.",
+                Vec::new(),
+            ),
+            sound_step(
+                "Name it",
+                format!(
+                    "Click the sound's name, {KEPT}, at the top of Sound, and type a name of \
+                     your own. Press Enter when done."
+                ),
+                Spot::SoundName,
+                |now, _| named(now),
+            ),
+            sound_step(
+                "Its Category",
+                format!(
+                    "Right of the name, its Category says {}. Click it and pick the kind of \
+                     sound yours is: {} for this pad.",
+                    Category::Mine.name(),
+                    Category::Synth.name()
+                ),
+                Spot::SoundName,
+                |now, _| categorised(now),
+            ),
+            sound_step(
+                "Save it",
+                "Click Save as…, right of the name. The window that opens is in the folder of \
+                 My instruments; keep the name it offers, and click Save."
+                    .to_owned(),
+                Spot::SoundName,
+                |now, base| {
+                    categorised(now)?;
+                    checks::saved(now, base).map(|_| ())
+                },
+            ),
+            step_at(
+                "Pick the Chords track",
+                "Click the Chords track's lane in Arrange, the second row, to select it.",
+                Spot::Lanes,
+                Tab::Arrange,
+                |now, _| match now.selected {
+                    1 => Ok(()),
+                    _ => Err(
+                        "Select the Chords track: click its lane in Arrange, the second \
+                              row."
+                            .into(),
+                    ),
+                },
+            ),
+            step_at(
+                "Use it",
+                "In the Library, scroll down to My instruments, at the bottom, and click your \
+                 sound to hear it. Then click Use: the Chords track plays it.",
+                Spot::Library,
+                Tab::Library,
+                |now, _| uses_kept(now),
+            ),
+            play_step(
+                "Hear it",
+                format!(
+                    "Press {} to hear the chords on your sound.",
+                    keys(Action::PlayStop)
+                ),
+                |now, base| redone(uses_kept(now)).and(play(now, base)),
+            ),
+            recap(
+                "Name a sound and pick its Category, then Save as… keeps it in My \
+                 instruments. The Library lists it there, for any track of any song.",
+            ),
+        ],
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// 34, A sound for your song
+
+/// What of `inst`'s sound differs from the plain sound's, out of its wave, its Amp
+/// envelope, its Tone filter and its Voice, in words, and what doesn't.
+fn changes(inst: &Instrument) -> (Vec<&'static str>, Vec<&'static str>) {
+    let sound = &inst.zones()[0].sound;
+    let sine = Wave::Curve(Curve::sine());
+    let plain = flat();
+    let wave = sound.waves().len() > 1 || checks::differ(&sound.waves()[0], &sine, 0.1);
+    // Drawn 5 % or more away anywhere over its first 3 s.
+    let drawn = (0..=300).any(|i| {
+        let t = i as f32 / 100.0;
+        (sound.amp.curve().eval(t) - plain.curve().eval(t)).abs() > 0.05
+    });
+    // Where the held key waits: from and to, in seconds, past the readout's last place.
+    let held = |amp: &Envelope| {
+        let x = |i: usize| amp.curve().points()[i].x;
+        amp.sustain().map(|sustain| match sustain {
+            Sustain::Point(i) => (x(i), x(i)),
+            Sustain::Loop(a, b) => (x(a), x(b)),
+        })
+    };
+    let waits = match (held(&sound.amp), held(&plain)) {
+        (Some(a), Some(b)) => (a.0 - b.0).abs() > 0.0005 || (a.1 - b.1).abs() > 0.0005,
+        (a, b) => a.is_some() != b.is_some(),
+    };
+    let amp = drawn || waits;
+    // Each knob past half its last place; Spread and Detune do nothing at Unison 1.
+    let (voice, plain) = (inst.voice, VoiceSettings::default());
+    let voice = voice.legato
+        || voice.attack >= 0.0005
+        || (voice.key_pan - plain.key_pan).abs() >= 0.005
+        || (voice.velocity_curve - plain.velocity_curve).abs() >= 0.005
+        || voice.variation >= 0.005
+        || voice.unison > 1 && voice.detune_cents >= 0.5;
+    let parts = [
+        (wave, "wave"),
+        (amp, "Amp envelope"),
+        (inst.filter.is_some(), "Tone filter"),
+        (voice, "Voice"),
+    ];
+    let pick = |want| {
+        (parts.iter())
+            .filter(|p| p.0 == want)
+            .map(|p| p.1)
+            .collect()
+    };
+    (pick(true), pick(false))
+}
+
+/// The Synth track's sound differs from the plain sound's in two parts or more.
+fn own_sound(now: &Seen) -> Said {
+    let (changed, same) = changes(&checks::track(now, "Synth")?.instrument);
+    match changed.as_slice() {
+        [] => Err(
+            "It's the plain sine. Change two of its wave, Amp envelope, Tone filter and Voice."
+                .into(),
+        ),
+        [one] => Err(format!(
+            "Only its {one} differs from the plain sine. Change one more: its {}.",
+            or_list(&same)
+        )
+        .into()),
+        _ => Ok(()),
+    }
+}
+
+/// `items` as "a, b or c".
+fn or_list(items: &[&str]) -> String {
+    match items {
+        [] => String::new(),
+        [one] => (*one).to_owned(),
+        [rest @ .., last] => format!("{} or {last}", rest.join(", ")),
+    }
+}
+
+/// [`own_sound`], and notes on the Synth track sounding in each of bars 1 to 4.
+fn four_bars(now: &Seen) -> Said {
+    own_sound(now)?;
+    let notes = checks::track(now, "Synth")?.notes();
+    for bar in 0..4 {
+        let (from, to) = (bar * BAR, (bar + 1) * BAR);
+        if !notes.iter().any(|n| n.start < to && n.start + n.len > from) {
+            return Err(format!(
+                "Nothing plays on the Synth track in bar {} yet. Write notes there in the \
+                 Piano roll.",
+                bar + 1
+            )
+            .into());
+        }
+    }
+    Ok(())
+}
+
+/// [`four_bars`], and four hits or more on the Drums track.
+fn with_drums(now: &Seen) -> Said {
+    four_bars(now)?;
+    let hits = checks::track(now, "Drums")?.notes().len();
+    if hits >= 4 {
+        return Ok(());
+    }
+    Err(
+        format!("The Drums track has {hits} of 4 hits. Select it, and add hits in the Drum grid.")
+            .into(),
+    )
+}
+
+/// Loop is on.
+fn looping(now: &Seen) -> Said {
+    if now.project.loop_range().is_some() {
+        return Ok(());
+    }
+    Err(format!(
+        "Press {} or click {} beside Play.",
+        keys(Action::Loop),
+        Action::Loop.label()
+    )
+    .into())
+}
+
+fn a_sound_for_your_song() -> Lesson {
+    Lesson {
+        chapter: CHAPTER,
+        name: "A sound for your song",
+        about: "Make a lead, a pad or a bass of your own, and play it in a loop with drums",
+        song: || {
+            let mut song = synth(Instrument::new("Sine", plain()), &[]);
+            song.add_track(start::DRUMS.track(Arc::clone(&KIT)))
+                .expect("room for the drums");
+            assert!(song.set_length(4 * BAR));
+            song
+        },
+        slug: "a-sound-for-your-song",
+        page: None,
+        view: View {
+            top: 72.5,
+            bars: 4,
+            note_len: PPQ,
+            chord_helper: false,
+        },
+        steps: vec![
+            explain(
+                "Your own sound",
+                "Time to make a sound of your own and play it in a song: a lead for a tune, \
+                 a pad for long chords, or a bass. This lesson starts a new song of four \
+                 bars, with two tracks: Synth, playing the plain sine, and Drums, empty. If \
+                 the song you had open has changes, you're asked to save it first. The \
+                 checklist: your own sound, notes in all four bars, drums, and the loop on.",
+                Vec::new(),
+            ),
+            // Its card, in the window's corner, keeps short, clear of the Tone filter's
+            // switch at the default window.
+            checklist(
+                "1. Your own sound",
+                "In the Sound tab, change two or more of the Synth track's wave, Amp \
+                 envelope, Tone filter and Voice.",
+                |now, _| own_sound(now),
+            ),
+            checklist(
+                "2. Four bars",
+                "Write notes on the Synth track in each of the four bars, in the Piano roll: \
+                 a tune for a lead, long chords for a pad, or a low line for a bass.",
+                |now, _| four_bars(now),
+            ),
+            checklist(
+                "3. Drums",
+                "Select the Drums track, and add four hits or more in the Drum grid: kicks, \
+                 snares or hi-hats.",
+                |now, _| with_drums(now),
+            ),
+            Step {
+                heading: "4. Loop it",
+                text: format!(
+                    "Press {} or click {} beside Play: your four bars will play over and \
+                     over.",
+                    keys(Action::Loop),
+                    Action::Loop.label()
+                ),
+                kind: Kind::Do {
+                    target: Some(Target::Action(Action::Loop)),
+                    tab: None,
+                    check: |now, _| redone(with_drums(now)).and(looping(now)),
+                    done: None,
+                    open: &[],
+                },
+            },
+            play_step(
+                "Play your loop",
+                format!(
+                    "Press {} to hear your sound in your loop. Press it again to stop.",
+                    keys(Action::PlayStop)
+                ),
+                |now, base| {
+                    redone(with_drums(now))
+                        .and(looping(now))
+                        .and(play(now, base))
+                },
+            ),
+            recap(&format!(
+                "You've made a sound of your own and played it in a song. That's all of \
+                 Making sounds: waves, envelopes, the tone filter, noise, partials and unison. \
+                 Press {} to save the song, and Save as… in Sound keeps your sound in My \
+                 instruments.",
+                keys(Action::Save)
+            )),
+        ],
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use synth_core::engine::{Command, key_freq};
@@ -860,6 +1844,12 @@ mod tests {
     /// The left channel of `inst` playing C4 at full velocity, before the master, for
     /// `seconds`, the key let go after `held` seconds.
     fn note(inst: &Instrument, held: f32, seconds: f32) -> Vec<f32> {
+        left(&keys_played(inst, &[(C4, 0.0, held)], seconds))
+    }
+
+    /// Both channels of `inst`, before the master, interleaved, for `seconds`, as `keys`
+    /// play at full velocity: each a key, and when it goes down and is let go, in seconds.
+    fn keys_played(inst: &Instrument, keys: &[(u8, f32, f32)], seconds: f32) -> Vec<f32> {
         let mut offline = Offline::new(RATE);
         offline.leave_out_master();
         let baked = Arc::new(InstrumentBaker::new().bake(inst));
@@ -867,16 +1857,60 @@ mod tests {
             slot: 0,
             inst: baked,
         });
-        offline.send(Command::NoteOn {
-            slot: 0,
-            key: C4,
-            vel: 1.0,
-        });
-        let frames = |s: f32| (s * RATE) as usize;
-        let mut out = offline.render(frames(held));
-        offline.send(Command::NoteOff { key: C4 });
-        out.extend(offline.render(frames(seconds - held)));
-        out.into_iter().step_by(2).collect()
+        let frame = |s: f32| (s * RATE) as usize;
+        // Each key let go before the next goes down at the same moment, as a song's notes.
+        let mut events: Vec<(usize, bool, u8)> = (keys.iter())
+            .flat_map(|&(key, on, off)| [(frame(on), true, key), (frame(off), false, key)])
+            .collect();
+        events.sort_by_key(|&(at, down, _)| (at, down));
+        let (mut out, mut at) = (Vec::new(), 0);
+        for (when, down, key) in events {
+            out.extend(offline.render(when - at));
+            at = when;
+            offline.send(match down {
+                true => Command::NoteOn {
+                    slot: 0,
+                    key,
+                    vel: 1.0,
+                },
+                false => Command::NoteOff { key },
+            });
+        }
+        out.extend(offline.render(frame(seconds) - at));
+        out
+    }
+
+    /// The left channel of `frames`.
+    fn left(frames: &[f32]) -> Vec<f32> {
+        frames.iter().step_by(2).copied().collect()
+    }
+
+    /// The right channel of `frames`.
+    fn right(frames: &[f32]) -> Vec<f32> {
+        frames.iter().skip(1).step_by(2).copied().collect()
+    }
+
+    /// The pitch of `samples`, a sine, in Hz: how often it crosses zero going up.
+    fn pitch(samples: &[f32]) -> f32 {
+        let ups: Vec<f32> = (1..samples.len())
+            .filter(|&i| samples[i - 1] < 0.0 && samples[i] >= 0.0)
+            .map(|i| i as f32 - samples[i] / (samples[i] - samples[i - 1]))
+            .collect();
+        let (first, last) = (ups[0], ups[ups.len() - 1]);
+        (ups.len() - 1) as f32 * RATE / (last - first)
+    }
+
+    /// The instrument of the Listen example `label` in lesson `name`.
+    fn example(name: &str, label: &str) -> Instrument {
+        let lessons = lessons();
+        let lesson = lessons.iter().find(|l| l.name == name).unwrap();
+        let example = (lesson.steps.iter())
+            .find_map(|step| match &step.kind {
+                Kind::Explain { examples } => examples.iter().find(|e| e.label == label),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("{name} has {label}"));
+        inst(&(example.song)())
     }
 
     /// The first track's instrument of `song`.
@@ -1033,12 +2067,17 @@ mod tests {
 
     /// What a check sees of a lesson's song playing `inst`.
     fn seen(inst: Instrument) -> Seen<'static> {
+        seen_song(synth(inst, &[]), &[])
+    }
+
+    /// What a check sees of `song`, its first track selected, `saved` saved so far.
+    fn seen_song(song: Project, saved: &[Instrument]) -> Seen<'static> {
         use std::borrow::Cow;
 
         use crate::tours::Heard;
 
         Seen {
-            project: Cow::Owned(synth(inst, &[])),
+            project: Cow::Owned(song),
             selected: 0,
             heard: Cow::Owned(Heard::default()),
             plays: 0,
@@ -1049,7 +2088,7 @@ mod tests {
             last_play: None,
             unsaved: false,
             keyboards: 0,
-            saved: Cow::Owned(Vec::new()),
+            saved: saved.iter().cloned().map(Arc::new).collect(),
         }
     }
 
@@ -1271,5 +2310,528 @@ mod tests {
             "The Amp's peak is at 0 %. Draw it up over 80 %."
         );
         assert_eq!(opens(&seen(filtered(500.0, 0.6, Some(2.0)))), Ok(()));
+    }
+
+    /// The mean level of `samples` at ten frequencies from `from` to `to` Hz.
+    fn band_level(samples: &[f32], from: f32, to: f32) -> f32 {
+        (0..10)
+            .map(|i| level_at(samples, from + (to - from) * i as f32 / 9.0))
+            .sum::<f32>()
+            / 10.0
+    }
+
+    #[test]
+    fn the_words_of_lessons_29_to_32_hold_for_their_sounds() {
+        let c4 = key_freq(C4) as f32;
+        let e4 = key_freq(E4) as f32;
+        let near = |hz: f32, want: f32| (hz / want - 1.0).abs() < 0.01;
+
+        // 29: the fall starts at C4 and is an octave down from 0.2 s on.
+        let out = note(
+            &example("Pitch on the move", "a note falling an octave"),
+            1.0,
+            1.0,
+        );
+        let start = pitch(span(&out, 0.0, 0.03));
+        assert!(start > 0.9 * c4, "{start}");
+        let low = pitch(span(&out, 0.25, 0.95));
+        assert!(near(low, c4 / 2.0), "{low}");
+        // Legato from C4 to E4: at once without Glide; with 200 ms, between them 30 to
+        // 100 ms in, and at E4 once the glide is over.
+        let glide = |label| {
+            let keys = [(C4, 0.0, 0.5), (E4, 0.5, 1.0)];
+            let out = left(&keys_played(
+                &example("Pitch on the move", label),
+                &keys,
+                1.0,
+            ));
+            (pitch(span(&out, 0.53, 0.6)), pitch(span(&out, 0.75, 0.95)))
+        };
+        let (during, after) = glide("legato, no Glide");
+        assert!(near(during, e4) && near(after, e4), "{during}, {after}");
+        let (during, after) = glide("Glide at 200 ms");
+        assert!(during > 1.03 * c4 && during < 0.97 * e4, "{during}");
+        assert!(near(after, e4), "{after}");
+
+        // 30: the low noise is darker than the high; each keeps its own part of the noise.
+        let noise = |label| note(&example("Noise: air and hats", label), 1.0, 1.0);
+        let (low, high) = (
+            noise("low noise, around 500 Hz"),
+            noise("high noise, over 8 kHz"),
+        );
+        let (low, high) = (span(&low, 0.2, 0.8), span(&high, 0.2, 0.8));
+        assert!(brightness(high) > 3.0 * brightness(low));
+        assert!(band_level(low, 400.0, 600.0) > 10.0 * band_level(low, 7_000.0, 9_000.0));
+        assert!(band_level(high, 9_000.0, 12_000.0) > 10.0 * band_level(high, 1_000.0, 2_000.0));
+        // The hi-hat starts loud and is silent from 0.1 s on, its key held.
+        let hat = note(&example("Noise: air and hats", "a hi-hat"), 0.5, 0.5);
+        assert!(rms(span(&hat, 0.0, 0.02)) > 0.01 && rms(span(&hat, 0.1, 0.5)) < 1e-4);
+        // So is the hi-hat the lesson asks for, from 0.3 s on.
+        let learnt = hi_hat(flat_dropped(0.1));
+        assert_eq!(ticks(&with(learnt.clone())), Ok(()));
+        let out = note(&Instrument::new("Hat", learnt), 1.0, 1.0);
+        assert!(rms(span(&out, 0.0, 0.05)) > 0.01 && rms(span(&out, 0.3, 1.0)) < 1e-4);
+
+        // 31: the struck sine is silent after 3 s, held or not. The bell's partials sound at
+        // 2.76 and 5.4 times the note, and not at 3 or 5; the whole ratios at 2 and 3.
+        let out = note(&Instrument::new("Struck", struck()), 4.0, 4.0);
+        assert!(rms(span(&out, 0.0, 0.5)) > 0.1 && rms(span(&out, 3.0, 4.0)) < 1e-4);
+        assert_eq!(
+            default_partials().partials()[0].ratio,
+            2.0,
+            "Partials on adds 2"
+        );
+        let at = |out: &[f32], ratio: f32, from, to| level_at(span(out, from, to), ratio * c4);
+        let bell = note(
+            &example("Bells and metal", "a bell, at 2.76 and 5.4"),
+            1.5,
+            1.5,
+        );
+        let whole = note(&example("Bells and metal", "at 2 and 3"), 1.5, 1.5);
+        let early = |out: &[f32], ratio| at(out, ratio, 0.05, 0.45);
+        assert!(early(&bell, 2.76) > 5.0 * early(&bell, 3.0));
+        assert!(early(&bell, 5.4) > 5.0 * early(&bell, 5.0));
+        assert!(early(&whole, 2.0) > 5.0 * early(&whole, 2.76));
+        assert!(early(&whole, 3.0) > 5.0 * early(&whole, 2.76));
+        // The high one dies away first, in the example and in the bell the lesson asks for.
+        let learnt = ringing(&[(2.76, 3.0), (5.4, 1.0)]);
+        assert_eq!(rings(&with(learnt.clone())), Ok(()));
+        for bell in [bell, note(&Instrument::new("Bell", learnt), 1.5, 1.5)] {
+            let fall = |ratio| at(&bell, ratio, 0.8, 1.2) / early(&bell, ratio);
+            assert!(
+                fall(5.4) < fall(2.76) / 2.0,
+                "{} against {}",
+                fall(5.4),
+                fall(2.76)
+            );
+        }
+
+        // 32: three copies at Detune 0 play as one. Detuned, the level beats; spread, the
+        // copies part left and right.
+        let pad_out = |inst: &Instrument| keys_played(inst, &[(C4, 0.0, 1.5)], 1.5);
+        let one = pad_out(&example("Thick and wide", "one copy"));
+        let as_one = pad_out(&pad(3, 0.0, 0.0));
+        assert!(one.iter().zip(&as_one).all(|(a, b)| (a - b).abs() < 1e-5));
+        let detuned = pad_out(&example("Thick and wide", "three, detuned"));
+        let spread = pad_out(&example("Thick and wide", "three, detuned and spread"));
+        let beating = |out: &[f32]| {
+            let levels: Vec<f32> = (0..50)
+                .map(|i| {
+                    rms(span(
+                        &left(out),
+                        0.4 + 0.02 * i as f32,
+                        0.42 + 0.02 * i as f32,
+                    ))
+                })
+                .collect();
+            let (low, high) = levels
+                .iter()
+                .fold((f32::MAX, 0.0_f32), |(l, h), &v| (l.min(v), h.max(v)));
+            (high - low) / high
+        };
+        let (thick, thin) = (beating(&detuned), beating(&one));
+        assert!(thick > 4.0 * thin, "{thick} against {thin}");
+        let width = |out: &[f32]| {
+            let (l, r) = (left(out), right(out));
+            let side: Vec<f32> = l.iter().zip(&r).map(|(l, r)| l - r).collect();
+            let mid: Vec<f32> = l.iter().zip(&r).map(|(l, r)| l + r).collect();
+            rms(span(&side, 0.4, 1.4)) / rms(span(&mid, 0.4, 1.4))
+        };
+        assert!(width(&one) < 1e-4 && width(&detuned) < 1e-4);
+        assert!(width(&spread) > 0.2, "{}", width(&spread));
+    }
+
+    /// The plain sound's Amp, its sustain point drawn down to nothing at `at` seconds.
+    fn flat_dropped(at: f32) -> Envelope {
+        envelope(
+            &[(0.0, 0.0), (0.005, 1.0), (at, 0.0), (1.1, 0.0)],
+            Some(Sustain::Point(2)),
+        )
+    }
+
+    /// High noise alone, over 9 kHz, at `amp`.
+    fn hi_hat(amp: Envelope) -> Sound {
+        noise(noise_band(FilterMode::HighPass, 9_000.0), amp)
+    }
+
+    /// `sound` with `band` added to its noise.
+    fn plus_band(mut sound: Sound, band: NoiseBand) -> Sound {
+        sound.noise.as_mut().unwrap().push_band(band).unwrap();
+        sound
+    }
+
+    /// The struck sine with partials of `partials`' ratio, gain and decay.
+    fn partialled(partials: &[(f32, f32, f32)]) -> Seen<'static> {
+        let mut sound = ringing(&partials.iter().map(|&(r, _, d)| (r, d)).collect::<Vec<_>>());
+        let list = sound.partials.as_mut().unwrap();
+        for (i, &(_, gain, _)) in partials.iter().enumerate() {
+            let partial = Partial {
+                gain,
+                ..list.partials()[i]
+            };
+            list.set(i, partial).unwrap();
+        }
+        with(sound)
+    }
+
+    #[test]
+    fn the_checks_of_lessons_29_to_32_ask_for_what_their_cards_say() {
+        // 29: an octave's fall within 0.2 s, from wherever the Pitch starts, back up after
+        // or not; 11 st, or an octave by 0.4 s, isn't.
+        let pitched = |points: &[(f32, f32)]| {
+            let mut sound = plain();
+            sound.pitch = envelope(points, None);
+            falls(&with(sound))
+        };
+        let short = |by| {
+            format!("In its first 0.2 s, the Pitch falls {by} st. Draw it down 12 st or more.")
+        };
+        assert_eq!(falls(&with(plain())).unwrap_err(), short("0"));
+        assert_eq!(falls(&with(falling())), Ok(()));
+        assert_eq!(pitched(&[(0.0, 12.0), (0.2, 0.0)]), Ok(()));
+        assert_eq!(pitched(&[(0.0, 0.0), (0.1, -12.0), (0.4, 0.0)]), Ok(()));
+        assert_eq!(
+            pitched(&[(0.0, 0.0), (0.2, -11.0)]).unwrap_err(),
+            short("11")
+        );
+        assert_eq!(
+            pitched(&[(0.0, 0.0), (0.4, -12.0)]).unwrap_err(),
+            short("6")
+        );
+        assert_eq!(
+            pitched(&[(0.0, 0.0), (0.2, -11.996)]),
+            Ok(()),
+            "shown as −12.00"
+        );
+        // Legato, and Glide at 200 ms as the knob shows it.
+        assert_eq!(
+            glides(&with(plain())).unwrap_err(),
+            "Legato is off. Switch it on."
+        );
+        assert_eq!(
+            glides(&seen(legato(0.19))).unwrap_err(),
+            "The Glide is at 190 ms. Turn it up over 200 ms."
+        );
+        assert_eq!(glides(&seen(legato(0.1996))), Ok(()));
+
+        // 30: a High-pass band at 6.0 kHz as the readout shows it, and no band sounding
+        // under it; then silent from 0.3 s, through the Amp.
+        let start = noise(noise_band(FilterMode::BandPass, 2_000.0), flat());
+        assert_eq!(
+            hisses(&with(start)).unwrap_err(),
+            "No noise band is High-pass. Right-click a band and pick High-pass."
+        );
+        let high = |hz| noise(noise_band(FilterMode::HighPass, hz), flat());
+        assert_eq!(hisses(&with(high(5_960.0))), Ok(()));
+        assert_eq!(
+            hisses(&with(high(5_940.0))).unwrap_err(),
+            "The High-pass band is at 5.9 kHz. Drag it right past 6.0 kHz."
+        );
+        let lows = "Band 2 lets through the noise under 6 kHz. Drag it right, past 6.0 kHz, or \
+                    right-click it and pick Delete band.";
+        let low_band = noise_band(FilterMode::BandPass, 1_000.0);
+        assert_eq!(
+            hisses(&with(plus_band(high(9_000.0), low_band.clone()))).unwrap_err(),
+            lows
+        );
+        let silent = NoiseBand {
+            gain: 0.0,
+            ..low_band
+        };
+        assert_eq!(hisses(&with(plus_band(high(9_000.0), silent))), Ok(()));
+        // A High-pass band dragged down to the floor is silent, alone or beside a high
+        // Band-pass band that sounds.
+        let mut floored = high(9_000.0);
+        floored.noise.as_mut().unwrap().bands_mut()[0].gain = 0.0;
+        let quiet = "The High-pass band is silent. Drag it up off the floor, and the levels \
+                     under the bands up.";
+        assert_eq!(hisses(&with(floored.clone())).unwrap_err(), quiet);
+        let beside = plus_band(floored, noise_band(FilterMode::BandPass, 9_000.0));
+        assert_eq!(hisses(&with(beside)).unwrap_err(), quiet);
+        // So is one whose own level, or the whole noise's level, is drawn down to nothing,
+        // as the engine scales each band by both.
+        let nothing = || {
+            envelope(
+                &[(0.0, 0.0), (0.1, 0.0), (0.2, 0.0)],
+                Some(Sustain::Point(1)),
+            )
+        };
+        let mut own_muted = high(9_000.0);
+        own_muted.noise.as_mut().unwrap().bands_mut()[0].level = Some(nothing());
+        assert_eq!(hisses(&with(own_muted)).unwrap_err(), quiet);
+        let mut all_muted = high(9_000.0);
+        all_muted.noise.as_mut().unwrap().level = nothing();
+        assert_eq!(hisses(&with(all_muted)).unwrap_err(), quiet);
+        // A low band muted by its own level lets nothing through under 6 kHz; one whose
+        // own level rises later in the note does.
+        let mut low_muted = plus_band(high(9_000.0), noise_band(FilterMode::BandPass, 1_000.0));
+        low_muted.noise.as_mut().unwrap().bands_mut()[1].level = Some(nothing());
+        assert_eq!(hisses(&with(low_muted.clone())), Ok(()));
+        low_muted.noise.as_mut().unwrap().bands_mut()[1].level = Some(envelope(
+            &[(0.0, 0.0), (0.1, 0.0), (0.15, 0.5), (0.2, 0.0)],
+            None,
+        ));
+        assert_eq!(hisses(&with(low_muted)).unwrap_err(), lows);
+        let low_pass = noise_band(FilterMode::LowPass, 12_000.0);
+        assert_eq!(
+            hisses(&with(plus_band(high(9_000.0), low_pass))).unwrap_err(),
+            lows
+        );
+        assert_eq!(
+            ticks(&with(high(9_000.0))).unwrap_err(),
+            "The Amp after 0.3 s is at 100 %. Draw it down under 1 %."
+        );
+        assert_eq!(
+            ticks(&with(hi_hat(flat_dropped(0.4)))).unwrap_err(),
+            "The Amp after 0.3 s is at 25 %. Draw it down under 1 %."
+        );
+        let mut free = high(9_000.0);
+        free.noise.as_mut().unwrap().follows_amp = false;
+        assert_eq!(
+            hisses(&with(free)).unwrap_err(),
+            "Follows amp is off, so the Amp won't shape the noise. Switch it on, under the \
+             noise bands."
+        );
+
+        // 31: two partials sounding off the whole numbers, the higher dying away first.
+        assert_eq!(
+            inharmonic(&with(struck())).unwrap_err(),
+            "Partials are off. Switch Partials on."
+        );
+        let mut switched = struck();
+        switched.partials = Some(default_partials());
+        let none = "No partial is off the whole numbers. Click the Ratio field, under the plot, \
+                    and type 2.76.";
+        assert_eq!(inharmonic(&with(switched)).unwrap_err(), none);
+        assert_eq!(
+            inharmonic(&partialled(&[(2.05, 0.5, 1.0)])).unwrap_err(),
+            none
+        );
+        let one = "Only one partial is off the whole numbers. Double-click the plot between 5 \
+                   and 6 to add another, then type 5.4 as its Ratio.";
+        assert_eq!(
+            inharmonic(&partialled(&[(2.76, 0.5, 3.0), (3.0, 0.5, 1.0)])).unwrap_err(),
+            one
+        );
+        // The partials' level drawn down to nothing mutes them all.
+        let mut muted = ringing(&[(2.76, 3.0), (5.4, 1.0)]);
+        muted.partials.as_mut().unwrap().level = envelope(
+            &[(0.0, 0.0), (0.1, 0.0), (0.2, 0.0)],
+            Some(Sustain::Point(1)),
+        );
+        assert_eq!(
+            rings(&with(muted)).unwrap_err(),
+            "The partials' level is drawn down to nothing. Drag its points up, under the plot."
+        );
+        // A partial at the plot's floor is silent.
+        assert_eq!(
+            inharmonic(&partialled(&[(2.76, 0.5, 3.0), (5.4, 0.01, 1.0)])).unwrap_err(),
+            one
+        );
+        assert_eq!(
+            rings(&partialled(&[(5.4, 0.5, 1.0), (2.76, 0.5, 3.0)])),
+            Ok(())
+        );
+        // A thousandth shorter shows in the field, so it counts.
+        assert_eq!(
+            rings(&partialled(&[(2.76, 0.5, 1.0), (5.4, 0.5, 0.999)])),
+            Ok(())
+        );
+        assert_eq!(
+            rings(&partialled(&[(2.76, 0.5, 1.0), (5.4, 0.5, 1.0)])).unwrap_err(),
+            "The partial at 5.40 decays over 1.00 s, no faster than the one at 2.76, over 1.00 s. \
+             Click its bar and type a shorter Decay."
+        );
+        assert_eq!(
+            rings(&partialled(&[(2.76, 0.5, 1.0), (5.4, 0.5, 2.5)])).unwrap_err(),
+            "The partial at 5.40 decays over 2.50 s, no faster than the one at 2.76, over 1.00 s. \
+             Click its bar and type a shorter Decay."
+        );
+
+        // 32: Unison 3, Detune 10 ct and Spread 50 % as their controls show them.
+        assert_eq!(
+            three(&seen(pad(1, 0.0, 0.0))).unwrap_err(),
+            "The Unison is at 1. Set it to 3."
+        );
+        assert_eq!(
+            thick(&seen(pad(3, 9.4, 0.0))).unwrap_err(),
+            "The Detune is at 9 ct. Turn it up over 10 ct."
+        );
+        assert_eq!(thick(&seen(pad(3, 9.6, 0.0))), Ok(()));
+        assert_eq!(
+            wide(&seen(pad(3, 15.0, 0.49))).unwrap_err(),
+            "The Spread is at 49 %. Turn it up over 50 %."
+        );
+        assert_eq!(wide(&seen(pad(3, 15.0, 0.6))), Ok(()));
+    }
+
+    #[test]
+    fn keeping_a_sound_and_using_it_in_a_song_ask_for_what_their_cards_say() {
+        // 33: a name of its own, a Category, then the Chords track on a sound saved.
+        let renamed = |name: &str, category, saved: &[Instrument]| {
+            let mut song = kept_song();
+            let synth = song.track_mut(0).unwrap();
+            let inst = Arc::make_mut(&mut synth.instrument);
+            inst.name = name.to_owned();
+            inst.category = category;
+            seen_song(song, saved)
+        };
+        let unnamed = "Your sound is still called Wide pad. Click its name, at the top of \
+                       Sound, and type a name of your own.";
+        assert_eq!(named(&seen_song(kept_song(), &[])).unwrap_err(), unnamed);
+        assert_eq!(
+            named(&renamed("  ", Category::Mine, &[])).unwrap_err(),
+            unnamed
+        );
+        assert_eq!(
+            categorised(&renamed("Glow pad", Category::Mine, &[])).unwrap_err(),
+            "Its Category is My instruments. Click it, right of the name, and pick the kind \
+             of sound it is, such as Classic synth."
+        );
+        assert_eq!(
+            categorised(&renamed("Glow pad", Category::Synth, &[])),
+            Ok(())
+        );
+        // The pad as saved, and an older sound of the same name, a sine.
+        let glow = {
+            let mut inst = (*kept_song().tracks()[0].instrument).clone();
+            inst.name = "Glow pad".to_owned();
+            inst.category = Category::Synth;
+            inst
+        };
+        let older = Instrument::new("Glow pad", plain());
+        let on_chords = |inst: &Instrument, saved: &[Instrument]| {
+            let mut song = kept_song();
+            song.track_mut(1).unwrap().instrument = Arc::new(inst.clone());
+            uses_kept(&seen_song(song, saved))
+        };
+        assert_eq!(
+            uses_kept(&seen_song(kept_song(), std::slice::from_ref(&glow))).unwrap_err(),
+            "The Chords track plays Grand piano. Click your sound under My instruments in \
+             the Library, then click Use."
+        );
+        assert!(on_chords(&glow, &[]).is_err(), "not saved");
+        assert_eq!(on_chords(&glow, std::slice::from_ref(&glow)), Ok(()));
+        // Saved twice, the same sound: either copy is it.
+        assert_eq!(on_chords(&glow, &[glow.clone(), glow.clone()]), Ok(()));
+        // An older Glow pad, saved before or already in My instruments, isn't.
+        let another = "The Chords track plays another Glow pad, not the one you saved. Click \
+                       the Glow pad saved last under My instruments, then click Use.";
+        assert_eq!(
+            on_chords(&older, &[older.clone(), glow.clone()]).unwrap_err(),
+            another
+        );
+        assert_eq!(
+            on_chords(&older, std::slice::from_ref(&glow)).unwrap_err(),
+            another
+        );
+
+        // 34: two of the wave, the Amp, the filter and the voice changed; a nudge isn't a
+        // change.
+        let lessons = lessons();
+        let lesson = lessons
+            .iter()
+            .find(|l| l.name == "A sound for your song")
+            .unwrap();
+        let song = (lesson.song)();
+        assert_eq!(song.tracks().len(), 2);
+        assert_eq!(song.length(), 4 * BAR);
+        let changed = |change: &dyn Fn(&mut Instrument)| {
+            let mut song = (lesson.song)();
+            change(Arc::make_mut(&mut song.track_mut(0).unwrap().instrument));
+            song
+        };
+        let filter = |inst: &mut Instrument| inst.filter = filtered(500.0, 0.0, None).filter;
+        assert_eq!(
+            own_sound(&seen_song(song, &[])).unwrap_err(),
+            "It's the plain sine. Change two of its wave, Amp envelope, Tone filter and Voice."
+        );
+        assert_eq!(
+            own_sound(&seen_song(changed(&filter), &[])).unwrap_err(),
+            "Only its Tone filter differs from the plain sine. Change one more: its wave, Amp \
+             envelope or Voice."
+        );
+        let nudged = |inst: &mut Instrument| {
+            filter(inst);
+            inst.zone_mut(0).unwrap().sound.amp = envelope(
+                &[(0.0, 0.0), (0.005, 0.97), (1.0, 0.97), (1.1, 0.0)],
+                Some(Sustain::Point(2)),
+            );
+            inst.voice.spread = 1.0;
+        };
+        assert!(own_sound(&seen_song(changed(&nudged), &[])).is_err());
+        let detuned = |inst: &mut Instrument| {
+            nudged(inst);
+            inst.voice.unison = 3;
+            inst.voice.detune_cents = 12.0;
+        };
+        // The held key's wait moved or gone is a change to the Amp, though its curve stays.
+        let points = [(0.0, 0.0), (0.005, 1.0), (1.0, 1.0), (1.1, 0.0)];
+        for sustain in [None, Some(Sustain::Point(1)), Some(Sustain::Loop(1, 2))] {
+            let waits = |inst: &mut Instrument| {
+                filter(inst);
+                inst.zone_mut(0).unwrap().sound.amp = envelope(&points, sustain);
+            };
+            assert_eq!(
+                own_sound(&seen_song(changed(&waits), &[])),
+                Ok(()),
+                "{sustain:?}"
+            );
+        }
+        // Each Voice knob that changes playback counts; Detune at Unison 1 doesn't.
+        let voiced = |change: fn(&mut VoiceSettings)| {
+            let mut inst = Instrument::new("Sine", plain());
+            filter(&mut inst);
+            change(&mut inst.voice);
+            changes(&inst).0
+        };
+        for change in [
+            (|v: &mut VoiceSettings| v.key_pan = -0.4) as fn(&mut VoiceSettings),
+            |v| v.velocity_curve = 2.0,
+            |v| v.variation = 0.3,
+            |v| v.attack = 0.02,
+            |v| v.legato = true,
+        ] {
+            assert_eq!(voiced(change), ["Tone filter", "Voice"]);
+        }
+        assert_eq!(voiced(|v| v.detune_cents = 20.0), ["Tone filter"]);
+        assert_eq!(
+            voiced(|v| v.variation = 0.004),
+            ["Tone filter"],
+            "shown as 0 %"
+        );
+        let plucked = |inst: &mut Instrument| {
+            filter(inst);
+            inst.zone_mut(0).unwrap().sound.amp = flat_dropped(0.5);
+        };
+        assert_eq!(own_sound(&seen_song(changed(&detuned), &[])), Ok(()));
+        assert_eq!(own_sound(&seen_song(changed(&plucked), &[])), Ok(()));
+        // Notes sounding in each bar, one held across bars 3 and 4 included; then drums.
+        let with_notes = |notes: &[(u32, u32)], hits: usize| {
+            let mut song = changed(&detuned);
+            for &(start, len) in notes {
+                song.track_mut(0)
+                    .unwrap()
+                    .add_note(Note::new(start, len, C4))
+                    .unwrap();
+            }
+            for i in 0..hits {
+                let hit = Note::new(i as u32 * PPQ, PPQ / 4, 36);
+                song.track_mut(1).unwrap().add_note(hit).unwrap();
+            }
+            seen_song(song, &[])
+        };
+        assert_eq!(
+            four_bars(&with_notes(&[(0, PPQ), (BAR, PPQ), (2 * BAR, PPQ)], 0)).unwrap_err(),
+            "Nothing plays on the Synth track in bar 4 yet. Write notes there in the Piano \
+             roll."
+        );
+        let filled = [(0, PPQ), (BAR, PPQ), (2 * BAR, 2 * BAR)];
+        assert_eq!(four_bars(&with_notes(&filled, 0)), Ok(()));
+        assert_eq!(
+            with_drums(&with_notes(&filled, 3)).unwrap_err(),
+            "The Drums track has 3 of 4 hits. Select it, and add hits in the Drum grid."
+        );
+        assert_eq!(with_drums(&with_notes(&filled, 4)), Ok(()));
     }
 }
