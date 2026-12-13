@@ -398,7 +398,19 @@ impl EnvelopeClock {
     }
 
     pub fn value(&self, envelope: &BakedEnvelope) -> f32 {
-        let t = self.t as f32;
+        let mut t = self.t as f32;
+        // Round a loop ending where the curve ends, between two samples, a time a hair
+        // under its end can round onto it, where the bake reads the last sample, past the
+        // end: the line nearing it instead. On a sample, that sample is the line's end. A
+        // stop elsewhere can't: the clock lands on one within a microsecond of it, more
+        // than an f32 rounds away below 30 s, and round a loop ending before the curve's
+        // end the samples are continuous.
+        if let (Release::Held, Some(BakedSustain::Loop(..))) = (self.release, envelope.sustain)
+            && t >= envelope.end
+            && envelope.end * ENVELOPE_RATE < (envelope.values.len() - 1) as f32
+        {
+            t = envelope.end.next_down();
+        }
         let held = self.release == Release::Held;
         // Into a stop on a jump: toward the value arriving there, not past the jump.
         let lead_in =
@@ -605,6 +617,19 @@ mod tests {
         held.release(&env, false);
         assert_eq!(held.value(&env), 1.0);
         assert_eq!(env.lowest(), 0.0);
+    }
+
+    #[test]
+    fn a_held_note_round_a_loop_ending_off_the_grid_at_the_curves_end_never_reads_past_it() {
+        // A loop 10 µs long, up a straight line to 0.83 at the curve's end, between two
+        // samples: near its end the bake reads about 0.18, its last sample 0.83.
+        let points = [(0.0, 0.0), (0.146_212, 0.0), (0.146_222, 0.83)];
+        let env = BakedEnvelope::bake(&envelope(&points, Some(Sustain::Loop(1, 2))));
+        let near = env.value_at(0.146_222_f32.next_down());
+        assert!(near < 0.19, "{near}");
+        // Ten seconds at 48 kHz: a pass every sample, some a float step under its end.
+        let (highest, _) = held_at_48k(&env, 10.0);
+        assert!(highest <= near, "{highest}");
     }
 
     #[test]
