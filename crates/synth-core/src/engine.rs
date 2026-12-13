@@ -728,7 +728,13 @@ impl Engine {
     /// A queue of the output's loudness while the song plays ([`Metered`]), for the UI to
     /// gate. Call it before the engine renders: it replaces any queue given before.
     pub fn loudness_queue(&mut self) -> Consumer<Metered> {
-        let (tx, rx) = RingBuffer::new(LOUDNESS_CAPACITY);
+        self.loudness_queue_of(LOUDNESS_CAPACITY)
+    }
+
+    /// [`Engine::loudness_queue`] with room for `capacity` events, so a test can fill it
+    /// without minutes of audio.
+    pub fn loudness_queue_of(&mut self, capacity: usize) -> Consumer<Metered> {
+        let (tx, rx) = RingBuffer::new(capacity);
         self.metered = Some(tx);
         rx
     }
