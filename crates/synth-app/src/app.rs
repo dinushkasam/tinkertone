@@ -10471,6 +10471,53 @@ mod tests {
         assert_eq!(h.state().project.tracks().len(), 2, "on its own song");
     }
 
+    /// The Master strip's Loudness readout (T15.3) says, while the song plays, its last
+    /// 3 s's loudness and the limiter's largest reduction so far; stopped, the full play's.
+    #[test]
+    fn the_loudness_readout_follows_the_play_then_holds_the_full_ones() {
+        use egui_kittest::kittest::NodeT;
+        let mut app = offline_app(None);
+        let mut engine = last_engine();
+        // A loud bar into the limiter, then a quiet one.
+        let track = app.project.track_mut(0).unwrap();
+        track.add_note(Note::new(0, BAR, 48)).unwrap();
+        let mut quiet = Note::new(BAR, BAR, 48);
+        quiet.vel = 0.2;
+        track.add_note(quiet).unwrap();
+        assert!(app.project.set_length(2 * BAR));
+        app.project.set_master_gain_db(12.0);
+        app.send_everything();
+        finish_bakes(&mut app);
+        app.start.close();
+        let mut h = large(app);
+        h.state_mut().dock = DockState::new(vec![Tab::Mixer]);
+        h.run();
+        let readout = |h: &Harness<'_, App>| {
+            let node = h.get_by_label_contains("largest limiter reduction");
+            node.accesskit_node().value().unwrap_or_default()
+        };
+        assert_eq!(readout(&h), "Loudness —, largest limiter reduction —");
+        h.state_mut().audio.as_mut().unwrap().play();
+        // Three of its four seconds, gathered as a frame of the app does.
+        let mut frame = |h: &mut Harness<'_, App>, frames| {
+            render(&mut engine, frames);
+            h.state_mut().audio.as_mut().unwrap().pump();
+            h.run();
+        };
+        frame(&mut h, 144_000);
+        assert_eq!(
+            readout(&h),
+            "Loudness −5.6 LUFS, largest limiter reduction −2.0 dB"
+        );
+        // To its end: the whole play, the quiet bar's second included.
+        frame(&mut h, 48_032);
+        assert!(!h.state().playing());
+        assert_eq!(
+            readout(&h),
+            "Loudness −6.6 LUFS, largest limiter reduction −2.0 dB"
+        );
+    }
+
     /// A step pointing at the Loudness readout spotlights its rows, inside the Master
     /// strip's Limiter but not its Ceiling knob.
     #[test]

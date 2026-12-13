@@ -1375,8 +1375,7 @@ pub mod tests {
         let lufs = synth_core::loudness::of(frames, crate::export::EXPORT_RATE as f32);
         assert!(lufs.is_finite());
         let shown = dir.join("song.wav").display().to_string();
-        let said = crate::mixer::lufs_text(lufs);
-        h.get_by_label(&format!("Exported {shown}. {said}"));
+        h.get_by_label(&format!("Exported {shown}. −15.5 LUFS"));
         assert_eq!(h.state().menu.export_loudness(), Some(lufs));
         // Exporting doesn't save the project.
         h.get_by_label("Untitled *");
