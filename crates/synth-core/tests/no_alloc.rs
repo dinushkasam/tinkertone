@@ -464,10 +464,14 @@ fn the_loudness_meter_does_not_allocate() {
     };
 
     assert_no_alloc(|| {
-        // Passes of the loop, a seek into it, then the song to its end without it.
+        // Passes of the loop, a revision of the song during one, a seek into it, then
+        // the song to its end without it.
         tx.push(Command::SetLoop(looped)).unwrap();
+        tx.push(Command::Revision(1)).unwrap();
         tx.push(Command::Play).unwrap();
-        render(&mut engine, 2 * end);
+        render(&mut engine, end);
+        tx.push(Command::Revision(2)).unwrap();
+        render(&mut engine, end);
         tx.push(Command::Seek(1000)).unwrap();
         render(&mut engine, end / 4);
         tx.push(Command::SetLoop(None)).unwrap();

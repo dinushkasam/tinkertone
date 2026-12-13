@@ -163,8 +163,12 @@ pub enum Metered {
     /// A full play begins: the song from its start, or the loop from its start.
     Start,
     /// The song's end, or the loop's end, is reached: with the limiter's deepest gain
-    /// reduction since the last step, dB.
-    End { limiter_db: f32 },
+    /// reduction since the last step, dB, and the song's revision if the whole play was
+    /// of it ([`crate::engine::Command::Revision`]).
+    End {
+        limiter_db: f32,
+        revision: Option<u64>,
+    },
     /// Playing stopped or jumped, or steps were lost: the play under way isn't full.
     Broken,
     /// Another song: what came before was the old one's ([`Tracker::forget`]).
@@ -191,9 +195,8 @@ pub struct Tracker {
     /// The limiter's largest gain reduction since the play under way began, dB.
     largest: f32,
     last: Option<FullPlay>,
-    /// Full plays measured so far, of any song: kept when another comes, so a new play
-    /// tells from the last even where it measures the same.
-    plays: u64,
+    /// The song's revision the last full play was all of, if it was.
+    last_revision: Option<u64>,
     /// Forgotten for another song, until [`Metered::Reset`] comes: what comes before it
     /// is the old song's, and is ignored.
     forgotten: bool,
@@ -219,26 +222,24 @@ impl Tracker {
                 self.play = Some(Vec::new());
                 self.largest = 0.0;
             }
-            Metered::End { limiter_db } => {
+            Metered::End {
+                limiter_db,
+                revision,
+            } => {
                 self.largest = self.largest.max(limiter_db);
                 if let Some(play) = self.play.take() {
                     self.last = Some(FullPlay {
                         lufs: integrated(&play),
                         limiter_db: self.largest,
                     });
-                    self.plays += 1;
+                    self.last_revision = revision;
                 }
             }
             Metered::Broken => {
                 self.play = None;
                 self.largest = 0.0;
             }
-            Metered::Reset => {
-                *self = Self {
-                    plays: self.plays,
-                    ..Self::default()
-                }
-            }
+            Metered::Reset => *self = Self::default(),
         }
     }
 
@@ -247,15 +248,14 @@ impl Tracker {
     /// steps and plays it may still send before it.
     pub fn forget(&mut self) {
         *self = Self {
-            plays: self.plays,
             forgotten: true,
             ..Self::default()
         };
     }
 
-    /// Full plays measured so far, of this song and those before it.
-    pub fn plays(&self) -> u64 {
-        self.plays
+    /// The last full play's measure, if it was all of the song's revision `revision`.
+    pub fn last_of(&self, revision: u64) -> Option<FullPlay> {
+        self.last.filter(|_| self.last_revision == Some(revision))
     }
 
     /// Forgets the last 3 s, once the song has stopped, so the next play's short-term
@@ -384,28 +384,42 @@ mod tests {
             energy: 10_f64.powf((db + 0.691) / 10.0),
             limiter_db,
         };
+        let end = |limiter_db: f32| Metered::End {
+            limiter_db,
+            revision: Some(1),
+        };
         let mut t = Tracker::default();
         // Begun after the start: its end doesn't count.
         t.take(Metered::Broken);
         (0..10).for_each(|_| t.take(step(-10.0, 5.0)));
-        t.take(Metered::End { limiter_db: 0.0 });
+        t.take(end(0.0));
         assert_eq!(t.last(), None);
         t.stopped();
         t.take(Metered::Start);
         (0..10).for_each(|_| t.take(step(-20.0, 1.5)));
         t.take(step(-20.0, 2.0));
         assert!((t.short_term() + 20.0).abs() < 1e-9);
-        t.take(Metered::End { limiter_db: 3.0 });
+        t.take(end(3.0));
         let last = t.last().unwrap();
         assert!((last.lufs + 20.0).abs() < 1e-9, "{last:?}");
         assert_eq!(last.limiter_db, 3.0);
-        assert_eq!(t.plays(), 1);
+        // It was all of revision 1, and counts for it alone.
+        assert_eq!((t.last_of(1), t.last_of(2)), (Some(last), None));
         // Broken off: the last full play stays.
         t.take(Metered::Start);
         t.take(step(-5.0, 9.0));
         t.take(Metered::Broken);
-        t.take(Metered::End { limiter_db: 0.0 });
+        t.take(end(0.0));
         assert_eq!(t.last(), Some(last));
+        // A play the revision changed during is shown, but is of no revision.
+        t.take(Metered::Start);
+        (0..10).for_each(|_| t.take(step(-20.0, 1.0)));
+        t.take(Metered::End {
+            limiter_db: 0.0,
+            revision: None,
+        });
+        assert!(t.last().is_some());
+        assert_eq!(t.last_of(1), None);
         // Another song: until the engine's reset, what comes is the old song's, a whole
         // pass of its loop included.
         t.take(Metered::Start);
@@ -413,21 +427,20 @@ mod tests {
         t.forget();
         assert_eq!((t.last(), t.largest()), (None, 0.0));
         assert!(t.short_term().is_infinite(), "{}", t.short_term());
-        t.take(Metered::End { limiter_db: 0.0 });
+        t.take(end(0.0));
         t.take(Metered::Start);
         (0..10).for_each(|_| t.take(step(-8.0, 4.0)));
-        t.take(Metered::End { limiter_db: 4.0 });
+        t.take(end(4.0));
         assert_eq!(t.last(), None);
         assert!(t.short_term().is_infinite());
         // After it, the new song's plays count.
         t.take(Metered::Reset);
         t.take(Metered::Start);
         (0..10).for_each(|_| t.take(step(-14.0, 0.5)));
-        t.take(Metered::End { limiter_db: 0.0 });
+        t.take(end(0.0));
         let new = t.last().unwrap();
         assert!((new.lufs + 14.0).abs() < 1e-9, "{new:?}");
         assert_eq!(new.limiter_db, 0.5);
-        // Every full play counts, the old song's before it too.
-        assert_eq!(t.plays(), 2);
+        assert_eq!(t.last_of(1), Some(new));
     }
 }

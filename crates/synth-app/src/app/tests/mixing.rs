@@ -523,6 +523,13 @@ fn finish_and_share_mixes_the_band_then_exports_it_at_about_minus_14_lufs() {
     );
     let master = h.state().project.master_gain_db();
     master_to(&mut h, master - 14.0 - lufs as f32);
+    // The output restarts, as after a device change, the song playing on: the new one
+    // measures afresh, and its first whole pass counts.
+    h.state_mut().restart_audio();
+    engine = last_engine();
+    render(&mut engine, 480);
+    h.run();
+    says(&h, 4, "Let it play to the end to measure it.");
     go_round(&mut h, &mut engine);
     done(&mut h, 4);
     // 5: stopped, and exported: first with the Master turned down by the keyboard, too

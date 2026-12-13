@@ -9,6 +9,7 @@ use std::sync::{Arc, LazyLock};
 
 use synth_core::effects::DelayTime;
 use synth_core::instrument::{Category, Instrument};
+use synth_core::mix::RETURN_DB_RANGE;
 use synth_core::song::{BAR, Note, Project, Track};
 
 use super::checks::{self, DB, HZ, PAN, PERCENT, RATIO, SEND};
@@ -712,14 +713,21 @@ fn short_lead_track() -> (&'static str, &'static Arc<Instrument>, Vec<Note>) {
 const RETURNS: [&str; 2] = ["Reverb", "Delay"];
 
 /// The Lead's send to return `bus` (0 the Reverb, 1 the Delay) at −20 dB or over, as its
-/// knob shows it, into that return's level at −20 dB or over, as its fader shows it.
+/// knob shows it, into that return heard: its fader not all the way down, where it is
+/// silent. The cards leave the returns' levels alone, so any other level will do.
 fn sends_to(now: &Seen, bus: usize) -> Said {
     let send = checks::track(now, "Lead")?.sends_db[bus];
     let name = RETURNS[bus];
     checks::over(&format!("Lead's {name} send"), send, -20.0, 0.5, SEND)?;
     let returns = now.project.returns();
     let level = [returns.reverb.level_db, returns.delay.level_db][bus];
-    checks::over(&format!("{name}'s level"), level, -20.0, 0.05, DB)
+    if level > RETURN_DB_RANGE.start() + 0.05 {
+        return Ok(());
+    }
+    Err(format!(
+        "The {name}'s fader is all the way down, so nothing comes back from it. Drag it up."
+    )
+    .into())
 }
 
 /// The Lead heard, sent to the Reverb and the Delay, both heard ([`sends_to`]).
@@ -1531,16 +1539,22 @@ mod tests {
         let sent = with(reverb, "Lead", |t| t.sends_db[1] = -12.0);
         let now = seen(sent.clone());
         assert_eq!(send(&now, &now), Ok(()), "−20 dB, as the knob shows it");
-        // A send into a return turned all the way down isn't heard, nor a muted Lead's.
-        let mut silent = sent.clone();
-        let mut returns = *silent.returns();
-        returns.delay.level_db = -60.0;
-        assert!(silent.set_returns(returns));
-        let now = seen(silent);
+        // A send into a return turned all the way down isn't heard, nor a muted Lead's;
+        // a return turned down but not off is.
+        let delay_at = |db: f32| {
+            let mut song = sent.clone();
+            let mut returns = *song.returns();
+            returns.delay.level_db = db;
+            assert!(song.set_returns(returns));
+            seen(song)
+        };
+        let now = delay_at(-60.0);
         assert_eq!(
             said(send(&now, &now)),
-            "The Delay's level is at −60.0 dB. Turn it up over −20.0 dB."
+            "The Delay's fader is all the way down, so nothing comes back from it. Drag it up."
         );
+        let now = delay_at(-21.0);
+        assert_eq!(send(&now, &now), Ok(()));
         let now = seen(with(sent.clone(), "Lead", |t| t.mute = true));
         assert_eq!(
             said(send(&now, &now)),
@@ -1662,7 +1676,7 @@ mod tests {
         let now = seen(unheard);
         assert_eq!(
             said(space(&now, &now)),
-            "The Delay's level is at −60.0 dB. Turn it up over −20.0 dB."
+            "The Delay's fader is all the way down, so nothing comes back from it. Drag it up."
         );
         let mut master = *mixed.master_bus();
         master.limiter.ceiling_db = -1.0;
