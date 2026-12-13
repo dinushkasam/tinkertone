@@ -13,12 +13,13 @@
 )]
 
 use std::borrow::Cow;
+use std::sync::Arc;
 
 use synth_core::bake::Baker;
 use synth_core::curve::{Curve, InterpKind, Point};
 use synth_core::effects::{CompressorParams, DelayTime, EqParams};
 use synth_core::envelope::{Envelope, Sustain};
-use synth_core::instrument::{FilterMode, NoiseBand, NoiseLayer, Sound, ToneFilter};
+use synth_core::instrument::{FilterMode, Instrument, NoiseBand, NoiseLayer, Sound, ToneFilter};
 use synth_core::partials::Partial;
 use synth_core::song::Track;
 use synth_core::wave::{Harmonics, MAX_HARMONICS, Wave};
@@ -484,15 +485,18 @@ pub fn noise<'s>(seen: &'s Seen) -> Result<&'s NoiseLayer, Cow<'static, str>> {
     (sound(seen).noise.as_ref()).ok_or_else(|| "Noise is off. Switch Noise on.".into())
 }
 
-/// Of the noise's bands of `mode`, the one highest in frequency.
+/// Of the noise's sounding bands of `mode` (over the plot's floor), the one highest in
+/// frequency.
 pub fn band<'s>(seen: &'s Seen, mode: FilterMode) -> Result<&'s NoiseBand, Cow<'static, str>> {
-    (noise(seen)?.bands().iter())
-        .filter(|band| band.filter.mode == mode)
+    let bands = noise(seen)?.bands();
+    let of_mode = || (bands.iter()).filter(|band| band.filter.mode == mode);
+    let name = mode_name(mode);
+    if of_mode().next().is_none() {
+        return Err(format!("No noise band is {name}. Right-click a band and pick {name}.").into());
+    }
+    (of_mode().filter(|band| band.gain > 0.0))
         .max_by(|a, b| a.filter.cutoff_hz.total_cmp(&b.filter.cutoff_hz))
-        .ok_or_else(|| {
-            let mode = mode_name(mode);
-            format!("No noise band is {mode}. Right-click a band and pick {mode}.").into()
-        })
+        .ok_or_else(|| format!("The {name} band is silent. Drag it up off the floor.").into())
 }
 
 /// The selected track's tone filter, or what to switch on.
@@ -582,20 +586,18 @@ pub fn delay_note(seen: &Seen, value: f32, tolerance: f32) -> Said {
     }
 }
 
-/// The name of the last instrument saved into My instruments since `base`.
-pub fn saved<'s>(now: &'s Seen, base: &Seen) -> Result<&'s str, Cow<'static, str>> {
+/// The last instrument saved into My instruments since `base`.
+pub fn saved<'s>(now: &'s Seen, base: &Seen) -> Result<&'s Instrument, Cow<'static, str>> {
     (now.saved.get(base.saved.len()..))
-        .and_then(<[String]>::last)
-        .map(String::as_str)
+        .and_then(<[Arc<Instrument>]>::last)
+        .map(|saved| &**saved)
         .ok_or_else(|| "Save your sound into My instruments with Save as….".into())
 }
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
-
     use synth_core::curve::{Interp, Point};
-    use synth_core::instrument::{Instrument, NoiseFilter};
+    use synth_core::instrument::NoiseFilter;
     use synth_core::partials::Partials;
     use synth_core::song::Project;
 
@@ -616,7 +618,9 @@ mod tests {
             last_play: None,
             unsaved: false,
             keyboards: 0,
-            saved: saved.iter().map(|&name| name.to_owned()).collect(),
+            saved: (saved.iter())
+                .map(|&name| Arc::new(Instrument::new(name, Sound::init())))
+                .collect(),
         }
     }
 
@@ -1069,10 +1073,13 @@ mod tests {
                 1.0,
             )
         };
+        let silent = |band: NoiseBand| NoiseBand { gain: 0.0, ..band };
         let bands = vec![
             noise_band(FilterMode::HighPass, 4_000.0),
             noise_band(FilterMode::HighPass, 7_000.0),
+            silent(noise_band(FilterMode::HighPass, 12_000.0)),
             noise_band(FilterMode::LowPass, 9_000.0),
+            silent(noise_band(FilterMode::BandPass, 2_000.0)),
         ];
         sound.noise = Some(NoiseLayer::new(sound.amp.clone(), bands).unwrap());
         inst.filter = Some(ToneFilter {
@@ -1090,13 +1097,22 @@ mod tests {
             .collect();
         assert_eq!(ratios, [true, false]);
         assert!(!off_whole(2.03, 0.05), "within the tolerance");
-        // The highest High-pass band.
+        // The highest High-pass band sounding: one silent at the floor doesn't count.
         assert_eq!(
             band(&now, FilterMode::HighPass).map(|b| b.filter.cutoff_hz),
             Ok(7_000.0)
         );
         assert_eq!(
             said(band(&now, FilterMode::BandPass).map(|_| ())),
+            "The Band-pass band is silent. Drag it up off the floor."
+        );
+        let mut low = Sound::init();
+        let level = low.amp.clone();
+        low.noise =
+            Some(NoiseLayer::new(level, vec![noise_band(FilterMode::LowPass, 500.0)]).unwrap());
+        let low = seen(playing(Instrument::new("Low", low)), &[]);
+        assert_eq!(
+            said(band(&low, FilterMode::BandPass).map(|_| ())),
             "No noise band is Band-pass. Right-click a band and pick Band-pass."
         );
         let f = filter(&now).unwrap();
@@ -1174,6 +1190,6 @@ mod tests {
             "Save your sound into My instruments with Save as…."
         );
         let now = seen(Project::default(), &["Old", "Bright", "Brighter"]);
-        assert_eq!(saved(&now, &base), Ok("Brighter"));
+        assert_eq!(saved(&now, &base).map(|i| i.name.as_str()), Ok("Brighter"));
     }
 }

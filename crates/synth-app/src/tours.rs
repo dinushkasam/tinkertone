@@ -21,7 +21,7 @@
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::f32::consts::{FRAC_PI_2, PI};
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
 
 use eframe::egui::accesskit::{self, NodeId};
 use eframe::egui::{
@@ -396,8 +396,9 @@ pub struct Seen<'a> {
     pub unsaved: bool,
     /// MIDI keyboards playing.
     pub keyboards: usize,
-    /// The names of the instruments saved into My instruments so far, oldest first.
-    pub saved: Cow<'a, [String]>,
+    /// The instruments saved into My instruments so far, as the Library reads them back,
+    /// oldest first.
+    pub saved: Cow<'a, [Arc<Instrument>]>,
 }
 
 impl Seen<'_> {

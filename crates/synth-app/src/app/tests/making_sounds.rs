@@ -584,7 +584,8 @@ fn keep_your_sound_saves_it_into_my_instruments_for_the_chords_track() {
     let mine = data.join(library::MY_INSTRUMENTS);
     crate::file_menu::tests::pick_in_dialog(Some(mine.join("Glow pad.json")));
     h.run();
-    assert_eq!(h.state().saved, ["Glow pad"]);
+    let saved: Vec<&str> = (h.state().saved.iter()).map(|i| i.name.as_str()).collect();
+    assert_eq!(saved, ["Glow pad"]);
     done(&mut h, 3);
     // 5: the Chords track selected in Arrange.
     clear_of_the_spotlight(&h);

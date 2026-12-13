@@ -10,6 +10,7 @@ use synth_core::curve::{Curve, Interp, Point};
 use synth_core::envelope::{Envelope, Sustain};
 use synth_core::instrument::{
     Category, FilterMode, Instrument, NoiseBand, NoiseFilter, NoiseLayer, Sound, ToneFilter,
+    VoiceSettings,
 };
 use synth_core::partials::{Partial, Partials};
 use synth_core::song::{BAR, Note, PPQ, Project};
@@ -1210,10 +1211,22 @@ fn ringing(partials: &[(f32, f32)]) -> Sound {
 }
 
 /// The partials sounding, over the plot's floor, at ratios 0.1 or more off every whole
-/// number, lowest first.
+/// number, lowest first; none while the partials' level, its key held, stays at the floor.
 fn bell_partials(now: &Seen) -> Result<Vec<Partial>, std::borrow::Cow<'static, str>> {
     let floor = 10.0_f32.powf(partials_editor::FLOOR_DB / 20.0);
-    let mut bell: Vec<Partial> = (checks::partials(now)?.iter())
+    let partials = checks::partials(now)?;
+    let level = &checks::sound(now)
+        .partials
+        .as_ref()
+        .expect("partials on")
+        .level;
+    if checks::peak(level).y <= floor {
+        return Err(
+            "The partials' level is drawn down to nothing. Drag its points up, under the plot."
+                .into(),
+        );
+    }
+    let mut bell: Vec<Partial> = (partials.iter())
         .filter(|p| p.gain > floor && checks::off_whole(p.ratio, 0.1))
         .copied()
         .collect();
@@ -1481,18 +1494,24 @@ fn categorised(now: &Seen) -> Said {
     .into())
 }
 
-/// The Chords track plays a sound saved into My instruments.
+/// The Chords track plays the sound saved last into My instruments, which the Save step
+/// saved, as the Library reads it back.
 fn uses_kept(now: &Seen) -> Said {
-    let chords = &checks::track(now, "Chords")?.instrument;
-    if now.saved.contains(&chords.name) {
-        return Ok(());
+    let chords = &*checks::track(now, "Chords")?.instrument;
+    let name = &chords.name;
+    match now.saved.last() {
+        Some(saved) if **saved == *chords => Ok(()),
+        Some(saved) if saved.name == *name => Err(format!(
+            "The Chords track plays another {name}, not the one you saved. Click the {name} \
+             saved last under My instruments, then click Use."
+        )
+        .into()),
+        _ => Err(format!(
+            "The Chords track plays {name}. Click your sound under My instruments in the \
+             Library, then click Use."
+        )
+        .into()),
     }
-    Err(format!(
-        "The Chords track plays {}. Click your sound under My instruments in the Library, \
-         then click Use.",
-        chords.name
-    )
-    .into())
 }
 
 /// Lesson 33's song: the Synth track's wide pad, which the learner plays from Sound's
@@ -1545,8 +1564,7 @@ fn keep_your_sound() -> Lesson {
                 "Its Category",
                 format!(
                     "Right of the name, its Category says {}. Click it and pick the kind of \
-                     sound yours is: {} for this pad. The Library lists sounds by their \
-                     Category.",
+                     sound yours is: {} for this pad.",
                     Category::Mine.name(),
                     Category::Synth.name()
                 ),
@@ -1613,12 +1631,31 @@ fn changes(inst: &Instrument) -> (Vec<&'static str>, Vec<&'static str>) {
     let plain = flat();
     let wave = sound.waves().len() > 1 || checks::differ(&sound.waves()[0], &sine, 0.1);
     // Drawn 5 % or more away anywhere over its first 3 s.
-    let amp = (0..=300).any(|i| {
+    let drawn = (0..=300).any(|i| {
         let t = i as f32 / 100.0;
         (sound.amp.curve().eval(t) - plain.curve().eval(t)).abs() > 0.05
     });
-    let voice = inst.voice;
-    let voice = voice.legato || voice.attack > 0.0 || voice.unison > 1 && voice.detune_cents > 0.0;
+    // Where the held key waits: from and to, in seconds, past the readout's last place.
+    let held = |amp: &Envelope| {
+        let x = |i: usize| amp.curve().points()[i].x;
+        amp.sustain().map(|sustain| match sustain {
+            Sustain::Point(i) => (x(i), x(i)),
+            Sustain::Loop(a, b) => (x(a), x(b)),
+        })
+    };
+    let waits = match (held(&sound.amp), held(&plain)) {
+        (Some(a), Some(b)) => (a.0 - b.0).abs() > 0.0005 || (a.1 - b.1).abs() > 0.0005,
+        (a, b) => a.is_some() != b.is_some(),
+    };
+    let amp = drawn || waits;
+    // Each knob past half its last place; Spread and Detune do nothing at Unison 1.
+    let (voice, plain) = (inst.voice, VoiceSettings::default());
+    let voice = voice.legato
+        || voice.attack >= 0.0005
+        || (voice.key_pan - plain.key_pan).abs() >= 0.005
+        || (voice.velocity_curve - plain.velocity_curve).abs() >= 0.005
+        || voice.variation >= 0.005
+        || voice.unison > 1 && voice.detune_cents >= 0.5;
     let parts = [
         (wave, "wave"),
         (amp, "Amp envelope"),
@@ -2033,7 +2070,7 @@ mod tests {
     }
 
     /// What a check sees of `song`, its first track selected, `saved` saved so far.
-    fn seen_song(song: Project, saved: &[&str]) -> Seen<'static> {
+    fn seen_song(song: Project, saved: &[Instrument]) -> Seen<'static> {
         use std::borrow::Cow;
 
         use crate::tours::Heard;
@@ -2050,7 +2087,7 @@ mod tests {
             last_play: None,
             unsaved: false,
             keyboards: 0,
-            saved: saved.iter().map(|&name| name.to_owned()).collect(),
+            saved: saved.iter().cloned().map(Arc::new).collect(),
         }
     }
 
@@ -2501,6 +2538,14 @@ mod tests {
             ..low_band
         };
         assert_eq!(hisses(&with(plus_band(high(9_000.0), silent))), Ok(()));
+        // A High-pass band dragged down to the floor is silent, alone or beside a high
+        // Band-pass band that sounds.
+        let mut floored = high(9_000.0);
+        floored.noise.as_mut().unwrap().bands_mut()[0].gain = 0.0;
+        let quiet = "The High-pass band is silent. Drag it up off the floor.";
+        assert_eq!(hisses(&with(floored.clone())).unwrap_err(), quiet);
+        let beside = plus_band(floored, noise_band(FilterMode::BandPass, 9_000.0));
+        assert_eq!(hisses(&with(beside)).unwrap_err(), quiet);
         let low_pass = noise_band(FilterMode::LowPass, 12_000.0);
         assert_eq!(
             hisses(&with(plus_band(high(9_000.0), low_pass))).unwrap_err(),
@@ -2541,6 +2586,16 @@ mod tests {
         assert_eq!(
             inharmonic(&partialled(&[(2.76, 0.5, 3.0), (3.0, 0.5, 1.0)])).unwrap_err(),
             one
+        );
+        // The partials' level drawn down to nothing mutes them all.
+        let mut muted = ringing(&[(2.76, 3.0), (5.4, 1.0)]);
+        muted.partials.as_mut().unwrap().level = envelope(
+            &[(0.0, 0.0), (0.1, 0.0), (0.2, 0.0)],
+            Some(Sustain::Point(1)),
+        );
+        assert_eq!(
+            rings(&with(muted)).unwrap_err(),
+            "The partials' level is drawn down to nothing. Drag its points up, under the plot."
         );
         // A partial at the plot's floor is silent.
         assert_eq!(
@@ -2587,7 +2642,7 @@ mod tests {
     #[test]
     fn keeping_a_sound_and_using_it_in_a_song_ask_for_what_their_cards_say() {
         // 33: a name of its own, a Category, then the Chords track on a sound saved.
-        let renamed = |name: &str, category, saved: &[&str]| {
+        let renamed = |name: &str, category, saved: &[Instrument]| {
             let mut song = kept_song();
             let synth = song.track_mut(0).unwrap();
             let inst = Arc::make_mut(&mut synth.instrument);
@@ -2611,20 +2666,39 @@ mod tests {
             categorised(&renamed("Glow pad", Category::Synth, &[])),
             Ok(())
         );
-        let on_chords = |name: &str, saved: &[&str]| {
+        // The pad as saved, and an older sound of the same name, a sine.
+        let glow = {
+            let mut inst = (*kept_song().tracks()[0].instrument).clone();
+            inst.name = "Glow pad".to_owned();
+            inst.category = Category::Synth;
+            inst
+        };
+        let older = Instrument::new("Glow pad", plain());
+        let on_chords = |inst: &Instrument, saved: &[Instrument]| {
             let mut song = kept_song();
-            let mut inst = (*song.tracks()[0].instrument).clone();
-            inst.name = name.to_owned();
-            song.track_mut(1).unwrap().instrument = Arc::new(inst);
+            song.track_mut(1).unwrap().instrument = Arc::new(inst.clone());
             uses_kept(&seen_song(song, saved))
         };
         assert_eq!(
-            uses_kept(&seen_song(kept_song(), &["Glow pad"])).unwrap_err(),
+            uses_kept(&seen_song(kept_song(), std::slice::from_ref(&glow))).unwrap_err(),
             "The Chords track plays Grand piano. Click your sound under My instruments in \
              the Library, then click Use."
         );
-        assert!(on_chords("Glow pad", &[]).is_err(), "not saved");
-        assert_eq!(on_chords("Glow pad", &["Glow pad"]), Ok(()));
+        assert!(on_chords(&glow, &[]).is_err(), "not saved");
+        assert_eq!(on_chords(&glow, std::slice::from_ref(&glow)), Ok(()));
+        // Saved twice, the same sound: either copy is it.
+        assert_eq!(on_chords(&glow, &[glow.clone(), glow.clone()]), Ok(()));
+        // An older Glow pad, saved before or already in My instruments, isn't.
+        let another = "The Chords track plays another Glow pad, not the one you saved. Click \
+                       the Glow pad saved last under My instruments, then click Use.";
+        assert_eq!(
+            on_chords(&older, &[older.clone(), glow.clone()]).unwrap_err(),
+            another
+        );
+        assert_eq!(
+            on_chords(&older, std::slice::from_ref(&glow)).unwrap_err(),
+            another
+        );
 
         // 34: two of the wave, the Amp, the filter and the voice changed; a nudge isn't a
         // change.
@@ -2665,6 +2739,41 @@ mod tests {
             inst.voice.unison = 3;
             inst.voice.detune_cents = 12.0;
         };
+        // The held key's wait moved or gone is a change to the Amp, though its curve stays.
+        let points = [(0.0, 0.0), (0.005, 1.0), (1.0, 1.0), (1.1, 0.0)];
+        for sustain in [None, Some(Sustain::Point(1)), Some(Sustain::Loop(1, 2))] {
+            let waits = |inst: &mut Instrument| {
+                filter(inst);
+                inst.zone_mut(0).unwrap().sound.amp = envelope(&points, sustain);
+            };
+            assert_eq!(
+                own_sound(&seen_song(changed(&waits), &[])),
+                Ok(()),
+                "{sustain:?}"
+            );
+        }
+        // Each Voice knob that changes playback counts; Detune at Unison 1 doesn't.
+        let voiced = |change: fn(&mut VoiceSettings)| {
+            let mut inst = Instrument::new("Sine", plain());
+            filter(&mut inst);
+            change(&mut inst.voice);
+            changes(&inst).0
+        };
+        for change in [
+            (|v: &mut VoiceSettings| v.key_pan = -0.4) as fn(&mut VoiceSettings),
+            |v| v.velocity_curve = 2.0,
+            |v| v.variation = 0.3,
+            |v| v.attack = 0.02,
+            |v| v.legato = true,
+        ] {
+            assert_eq!(voiced(change), ["Tone filter", "Voice"]);
+        }
+        assert_eq!(voiced(|v| v.detune_cents = 20.0), ["Tone filter"]);
+        assert_eq!(
+            voiced(|v| v.variation = 0.004),
+            ["Tone filter"],
+            "shown as 0 %"
+        );
         let plucked = |inst: &mut Instrument| {
             filter(inst);
             inst.zone_mut(0).unwrap().sound.amp = flat_dropped(0.5);
