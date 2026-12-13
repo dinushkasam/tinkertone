@@ -333,7 +333,7 @@ fn read(baked: &BakedEnvelope, t: f32) -> f32 {
 /// Where `envelope`, its key held down, first reaches the highest value it reaches: its
 /// time in seconds, and that value, as playback reads it (see [`held`]).
 pub fn peak(envelope: &Envelope) -> Point {
-    (held(envelope, 0.0))
+    (held(envelope, 0.0).into_iter())
         .reduce(|top, read| if read.y > top.y { read } else { top })
         .expect("a held key reads something")
 }
@@ -341,39 +341,68 @@ pub fn peak(envelope: &Envelope) -> Point {
 /// The highest value `envelope` takes from `t` seconds on, its key held down, as playback
 /// reads it (see [`held`]).
 pub fn highest_from(envelope: &Envelope, t: f32) -> f32 {
-    (held(envelope, t).filter(|read| read.x >= t)).fold(f32::NEG_INFINITY, |m, p| m.max(p.y))
+    (held(envelope, t).into_iter()).fold(f32::NEG_INFINITY, |m, p| m.max(p.y))
 }
 
-/// What a key held down reads of `envelope`, as playback does: an `EnvelopeClock` reading
-/// its bake, at each of the bake's samples ([`ENVELOPE_RATE`] a second) from the key going
-/// down, each read's time and value. Its straight lines between samples top out and bottom
-/// out only at them, so these are all it can reach; a spike between two is never heard.
-/// The clock reads on to `t` and past:
-/// - to a sustain point, then that point's own value, never a later point's at the same
-///   time, which the curve jumps to;
+/// Each place where what a key held down reads of `envelope`, from `t` seconds on, can top
+/// out or bottom out, as playback reads it (an `EnvelopeClock` reading its bake), in time
+/// order: its time and value. The bake is straight lines between samples
+/// ([`ENVELOPE_RATE`] a second), so these are `t` itself, the samples, and where the clock
+/// stops or wraps to; a spike between two samples is never heard. The clock reads on:
+/// - to a sustain point, then that point's own value, at its own time, never a later
+///   point's at the same time, which the curve jumps to;
 /// - round a loop, wrapping to its start as it reaches its end, so it never reads the end
 ///   itself (a Hold segment into it reads its own value): up to the end, which takes in
-///   the whole loop from `t` at its start or before, else one more pass from the end or
-///   `t`, if later;
+///   the whole loop from `t` at its start or before, else one more pass from its start,
+///   read from the end or `t`, if later;
 /// - without a sustain, to the end.
-fn held(envelope: &Envelope, t: f32) -> impl Iterator<Item = Point> {
+fn held(envelope: &Envelope, t: f32) -> Vec<Point> {
     let baked = BakedEnvelope::bake(envelope);
-    let until = match baked.sustain() {
-        Some(BakedSustain::Point { time, .. }) => t.max(time),
-        Some(BakedSustain::Loop(a, b)) if t > a => t.max(b) + (b - a),
-        Some(BakedSustain::Loop(_, b)) => b,
-        None => t.max(baked.end()),
-    };
-    (0..=(until * ENVELOPE_RATE).ceil() as usize).map(move |k| {
-        let at = k as f32 / ENVELOPE_RATE;
-        // Read at sample k or just before it, never just past it, where the bake's
-        // rounding would lean towards sample k + 1, which the clock may never reach.
-        let mut t = at;
-        while t * ENVELOPE_RATE > k as f32 {
-            t = t.next_down();
+    let at = |(time, x): (f32, f32)| Point::new(time, read(&baked, x));
+    let mut reads = vec![at((t, t))];
+    match baked.sustain() {
+        Some(BakedSustain::Point { time, value }) if time > t => {
+            reads.extend(samples(t, time).map(at));
+            reads.push(Point::new(time, value));
         }
-        Point::new(at, read(&baked, t))
-    })
+        Some(BakedSustain::Loop(a, b)) if b > a => {
+            reads.extend(samples(t, b).map(at));
+            if t > a {
+                let from = t.max(b) - a;
+                let pass = std::iter::once((a, a)).chain(samples(a, b));
+                reads.extend(pass.map(|(time, x)| at((from + time, x))));
+            }
+        }
+        // A loop of no length holds at its start.
+        Some(BakedSustain::Loop(a, _)) if a > t => {
+            reads.extend(samples(t, a).map(at));
+            reads.push(at((a, a)));
+        }
+        None if baked.end() > t => {
+            reads.extend(samples(t, baked.end()).map(at));
+            reads.push(at((baked.end(), baked.end())));
+        }
+        // From `t` on, the clock stays where it is.
+        _ => {}
+    }
+    reads
+}
+
+/// The bake's samples after `from` and before `to`: each one's time, and where to read it,
+/// at that time or just before it, never just past it, where rounding would lean towards
+/// the next sample, which the clock may never reach.
+fn samples(from: f32, to: f32) -> impl Iterator<Item = (f32, f32)> {
+    let first = (from * ENVELOPE_RATE).floor() as usize + 1;
+    (first..)
+        .map(|k| {
+            let time = k as f32 / ENVELOPE_RATE;
+            let mut x = time;
+            while x * ENVELOPE_RATE > k as f32 {
+                x = x.next_down();
+            }
+            (time, x)
+        })
+        .take_while(move |&(time, _)| time < to)
 }
 
 /// The partials, or what to switch on.
@@ -822,6 +851,31 @@ mod tests {
         assert!((value_at(&spike, 0.4004) - 0.5).abs() < 1e-6);
     }
 
+    #[test]
+    fn where_the_clock_starts_stops_or_wraps_between_two_samples_counts() {
+        // Falling from 1 at 0.1 s to 0 at 1.1 s: at 0.5005 s it is at 0.5995, over the
+        // sample after it, 0.599 at 0.501 s.
+        let falling = drawn(&[(0.0, 0.0), (0.1, 1.0), (1.1, 0.0)], &[], None);
+        assert!((highest_from(&falling, 0.5005) - 0.5995).abs() < 1e-4);
+        // A sustain point at 0.2995 s, its top: the clock stops there and holds it, so the
+        // peak is at 0.2995 s, not at the next sample, 0.3 s.
+        let early = drawn(
+            &[(0.0, 0.0), (0.2995, 1.0), (1.0, 0.0)],
+            &[],
+            Some(Sustain::Point(1)),
+        );
+        assert_eq!(peak(&early), Point::new(0.2995, 1.0));
+        assert!(over("Amp's peak", peak(&early).x, 0.3, 0.0, SECONDS).is_err());
+        // A loop from 0.5005 s, on the way down from 1 at 0.4 s to 0 at 1 s: round it
+        // again, the clock wraps to its start, at 0.8325, over its first sample, 0.8317.
+        let late = drawn(
+            &[(0.0, 0.0), (0.4, 1.0), (0.5005, 0.8325), (1.0, 0.0)],
+            &[],
+            Some(Sustain::Loop(2, 3)),
+        );
+        assert!((highest_from(&late, 0.7) - 0.8325).abs() < 1e-4);
+    }
+
     /// An envelope through `points`, every segment linear but those `holds` names (by the
     /// point each starts at), which are Hold.
     fn drawn(points: &[(f32, f32)], holds: &[usize], sustain: Option<Sustain>) -> Envelope {
@@ -862,13 +916,12 @@ mod tests {
         assert_eq!(peak(&at(&points, Some(Sustain::Loop(1, 2)))).x, 0.1);
         assert_eq!(peak(&at(&points, Some(Sustain::Loop(1, 3)))).x, 0.599);
 
-        // From 0.3 s on: held at 0.8 at its sustain point, or round the loop's top at 1.
+        // From 0.3 s on: held at 0.8 at its sustain point, or round the loop to its last
+        // sample before its top at 1, as its peak is read.
         let held = at(&points, Some(Sustain::Point(2)));
         assert_eq!(highest_from(&held, 0.3), 0.8);
-        assert_eq!(
-            highest_from(&at(&points, Some(Sustain::Loop(1, 3))), 0.7),
-            1.0
-        );
+        let looped = highest_from(&at(&points, Some(Sustain::Loop(1, 3))), 0.7);
+        assert!((looped - 0.998).abs() < 1e-4, "{looped}");
         // A loop back at its silent start at 1 s rises again on each pass.
         let rising = [(0.0, 0.0), (0.5, 0.0), (0.75, 0.6), (1.0, 0.0), (1.1, 0.0)];
         let rising = at(&rising, Some(Sustain::Loop(1, 3)));
