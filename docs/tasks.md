@@ -667,7 +667,7 @@ Exit: a lesson can point at every Sound and Mixer control tier 3 uses and check 
 
 - [x] **T15.1 Spots and checks for sounds and mixes** (needs M14) — [#1](https://github.com/dinushkasam/tinkertone/issues/1)
   - Spots for the Sound tab's keyframes and their kind, the harmonic bars, the Morph and Pitch envelopes, the Noise bands, the Partials, the tone filter, the voice, and the name, Category and Save as…; and for the Mixer's EQ, Compressor, returns, Master strip and Limiter. A spot's own buttons and fields open with it.
-  - Check helpers that read waves, harmonics, envelopes, partials, noise, the filter, the voice, EQ, compressors, sends, returns and the limiter, each with a tolerance and a message that says what to change.
+  - Check helpers that read waves, harmonics, envelopes, partials, noise, the filter, the voice, EQ, compressors, sends, returns and the limiter, with a message that says what to change: those comparing numbers take a tolerance and say values as their controls show them; the rest find what is missing (a section switched off, a keyframe of the other kind, a track renamed, no sound saved).
   - `Seen` learns of a sound saved into My instruments.
   - Done when:
     - a lesson in the tests points at each new spot, and its checks pass and fail as they should;

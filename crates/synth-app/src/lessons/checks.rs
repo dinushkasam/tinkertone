@@ -3,10 +3,11 @@
 //! master, through the model's own fields. A plain field (a Cutoff, a send, the Limiter's
 //! Ceiling) is read as it is and compared with [`over`], [`under`] or [`near`]; the
 //! helpers here find what may be missing (a section switched off, a keyframe of the other
-//! kind, a track renamed) and read what takes working out (an envelope at a time, a
-//! harmonic's level, a wave's shape). Each that compares numbers takes a tolerance, and
-//! each `Err` says what to change, in the lessons' words: "The Cutoff is at 3.2 kHz. Turn
-//! it down under 1.0 kHz."
+//! kind, a track renamed) and read what takes working out (an envelope at a time as
+//! playback reads it, a harmonic's level, a wave's shape as it bakes). Each that compares
+//! numbers takes a tolerance and says values as their controls show them, through the
+//! controls' own formatters, and each `Err` says what to change, in the lessons' words:
+//! "The Cutoff is at 3.2 kHz. Turn it down under 1.0 kHz."
 #![cfg_attr(
     not(test),
     expect(dead_code, reason = "tier 3's later lessons (T16.2, T17) use the rest")
