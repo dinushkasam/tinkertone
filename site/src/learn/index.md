@@ -10,7 +10,9 @@ TinkerTone teaches music by doing. Its lessons run inside the app, on songs of t
 
 **Making sounds** is a chapter of twelve more, in the Sound tab: waves and harmonics, envelopes, the tone filter, noise, partials and unison. It ends with a sound of your own, playing in a loop.
 
-To start a lesson, open the **Learn** tab in TinkerTone, beside the Library. It lists the lessons under **First music**, **Songwriting** and **Making sounds**, each with how far you got. The start screen and the **Help** menu list them too.
+**Mixing** is a chapter of seven more, in the Mixer: faders, pan, EQ, compression, reverb and delay, and loudness. It ends with a finished song, exported as a file to share.
+
+To start a lesson, open the **Learn** tab in TinkerTone, beside the Library. It lists the lessons under **First music**, **Songwriting**, **Making sounds** and **Mixing**, each with how far you got. The start screen and the **Help** menu list them too.
 
 A lesson works like this:
 
@@ -23,7 +25,7 @@ If you don't have TinkerTone yet, [download it](../download/index.md).
 
 ## Pages for each lesson
 
-Each page explains the ideas of one lesson, with TinkerTone's own recordings of the lesson's examples to listen to. They're the same notes on the same instruments, with a little of the room sound a song gets, so they may sound fuller than the Listen buttons.
+Each page explains the ideas of one lesson, with TinkerTone's own recordings of the lesson's examples to listen to. They're the same notes on the same instruments, with a little of the room sound a song gets, so they may sound fuller than the Listen buttons. Mixing's Listen buttons play each example through its own mix, as these recordings do.
 
 ### First music
 
@@ -67,6 +69,16 @@ Each page explains the ideas of one lesson, with TinkerTone's own recordings of 
 32. [Thick and wide](thick-and-wide/index.md): Unison, Detune and Spread.
 33. [Keep your sound](keep-your-sound/index.md): saving a sound into My instruments.
 34. [A sound for your song](a-sound-for-your-song/index.md): a lead, a pad or a bass of your own, in a loop.
+
+### Mixing
+
+35. [Balance](balance/index.md): mixing, the faders and the Limiter.
+36. [Left and right](left-and-right/index.md): pan, and the bass and the kick in the middle.
+37. [EQ: room for each sound](eq-room-for-each-sound/index.md): Low cut, and the Peak.
+38. [Compression](compression/index.md): Threshold, Ratio and gain reduction.
+39. [Space](space/index.md): reverb, delay, sends and returns.
+40. [Loudness](loudness/index.md): LUFS, the Ceiling, and about −14 LUFS.
+41. [Finish and share](finish-and-share/index.md): a whole mix, exported as a file to share.
 
 ## Words
 
