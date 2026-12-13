@@ -1060,8 +1060,9 @@ fn hisses(now: &Seen) -> Said {
         50.0,
         BAND_HZ,
     )?;
-    let low = (checks::noise(now)?.bands().iter()).position(|band| {
-        band.gain > 0.0
+    let noise = checks::noise(now)?;
+    let low = (noise.bands().iter()).position(|band| {
+        checks::band_sounds(noise, band)
             && (band.filter.mode == FilterMode::LowPass || band.filter.cutoff_hz < 5_950.0)
     });
     if let Some(i) = low {
@@ -2542,10 +2543,35 @@ mod tests {
         // Band-pass band that sounds.
         let mut floored = high(9_000.0);
         floored.noise.as_mut().unwrap().bands_mut()[0].gain = 0.0;
-        let quiet = "The High-pass band is silent. Drag it up off the floor.";
+        let quiet = "The High-pass band is silent. Drag it up off the floor, and the levels \
+                     under the bands up.";
         assert_eq!(hisses(&with(floored.clone())).unwrap_err(), quiet);
         let beside = plus_band(floored, noise_band(FilterMode::BandPass, 9_000.0));
         assert_eq!(hisses(&with(beside)).unwrap_err(), quiet);
+        // So is one whose own level, or the whole noise's level, is drawn down to nothing,
+        // as the engine scales each band by both.
+        let nothing = || {
+            envelope(
+                &[(0.0, 0.0), (0.1, 0.0), (0.2, 0.0)],
+                Some(Sustain::Point(1)),
+            )
+        };
+        let mut own_muted = high(9_000.0);
+        own_muted.noise.as_mut().unwrap().bands_mut()[0].level = Some(nothing());
+        assert_eq!(hisses(&with(own_muted)).unwrap_err(), quiet);
+        let mut all_muted = high(9_000.0);
+        all_muted.noise.as_mut().unwrap().level = nothing();
+        assert_eq!(hisses(&with(all_muted)).unwrap_err(), quiet);
+        // A low band muted by its own level lets nothing through under 6 kHz; one whose
+        // own level rises later in the note does.
+        let mut low_muted = plus_band(high(9_000.0), noise_band(FilterMode::BandPass, 1_000.0));
+        low_muted.noise.as_mut().unwrap().bands_mut()[1].level = Some(nothing());
+        assert_eq!(hisses(&with(low_muted.clone())), Ok(()));
+        low_muted.noise.as_mut().unwrap().bands_mut()[1].level = Some(envelope(
+            &[(0.0, 0.0), (0.1, 0.0), (0.15, 0.5), (0.2, 0.0)],
+            None,
+        ));
+        assert_eq!(hisses(&with(low_muted)).unwrap_err(), lows);
         let low_pass = noise_band(FilterMode::LowPass, 12_000.0);
         assert_eq!(
             hisses(&with(plus_band(high(9_000.0), low_pass))).unwrap_err(),

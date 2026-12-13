@@ -27,6 +27,7 @@ use synth_core::wave::{Harmonics, MAX_HARMONICS, Wave};
 use crate::mixer::{db_text, hz_text, nearest_note, signed};
 use crate::sound::{mode_name, octaves, two_decimals};
 use crate::tours::Seen;
+use crate::widgets::noise_bands::FLOOR_DB as NOISE_FLOOR_DB;
 use crate::widgets::partials_editor::field_text;
 
 /// What a check says: done, or what to change.
@@ -485,18 +486,41 @@ pub fn noise<'s>(seen: &'s Seen) -> Result<&'s NoiseLayer, Cow<'static, str>> {
     (sound(seen).noise.as_ref()).ok_or_else(|| "Noise is off. Switch Noise on.".into())
 }
 
-/// Of the noise's sounding bands of `mode` (over the plot's floor), the one highest in
+/// Whether `band` of `noise` sounds while a key is held, as the engine scales it: its gain
+/// times the noise's level and its own level, if it has one, each read as [`value_at`]
+/// reads it, rises over the Noise plot's floor at some millisecond.
+pub fn band_sounds(noise: &NoiseLayer, band: &NoiseBand) -> bool {
+    let floor = 10.0_f32.powf(NOISE_FLOOR_DB / 20.0);
+    let end = |envelope: &Envelope| envelope.curve().points().last().map_or(0.0, |p| p.x);
+    let own = band.level.as_ref();
+    // Twice the longer level's length: past both curves' ends, and round each loop at
+    // least once, so a held level or loop is read at every value it takes.
+    let span = 2.0 * own.map_or(0.0, end).max(end(&noise.level));
+    (0..=(span * 1_000.0).ceil() as usize).any(|ms| {
+        let t = ms as f32 / 1_000.0;
+        let own = own.map_or(1.0, |level| value_at(level, t));
+        band.gain * value_at(&noise.level, t) * own > floor
+    })
+}
+
+/// Of the noise's bands of `mode` sounding ([`band_sounds`]), the one highest in
 /// frequency.
 pub fn band<'s>(seen: &'s Seen, mode: FilterMode) -> Result<&'s NoiseBand, Cow<'static, str>> {
-    let bands = noise(seen)?.bands();
-    let of_mode = || (bands.iter()).filter(|band| band.filter.mode == mode);
+    let noise = noise(seen)?;
+    let of_mode = || (noise.bands().iter()).filter(|band| band.filter.mode == mode);
     let name = mode_name(mode);
     if of_mode().next().is_none() {
         return Err(format!("No noise band is {name}. Right-click a band and pick {name}.").into());
     }
-    (of_mode().filter(|band| band.gain > 0.0))
+    (of_mode().filter(|band| band_sounds(noise, band)))
         .max_by(|a, b| a.filter.cutoff_hz.total_cmp(&b.filter.cutoff_hz))
-        .ok_or_else(|| format!("The {name} band is silent. Drag it up off the floor.").into())
+        .ok_or_else(|| {
+            format!(
+                "The {name} band is silent. Drag it up off the floor, and the levels under \
+                 the bands up."
+            )
+            .into()
+        })
 }
 
 /// The selected track's tone filter, or what to switch on.
@@ -1104,7 +1128,8 @@ mod tests {
         );
         assert_eq!(
             said(band(&now, FilterMode::BandPass).map(|_| ())),
-            "The Band-pass band is silent. Drag it up off the floor."
+            "The Band-pass band is silent. Drag it up off the floor, and the levels under the \
+             bands up."
         );
         let mut low = Sound::init();
         let level = low.amp.clone();
