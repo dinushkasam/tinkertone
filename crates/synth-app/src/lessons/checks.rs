@@ -210,27 +210,34 @@ pub fn segments(curve: &Curve, kind: InterpKind) -> usize {
 const SHAPE_POINTS: usize = 2 * MAX_HARMONICS + 1;
 
 /// Whether waves `a` and `b` differ in shape anywhere in their cycle by more than
-/// `tolerance`, each scaled to a peak of 1 as a bake scales it, so one only louder doesn't
-/// count.
+/// `tolerance`, as each bakes: without a DC offset or harmonics past [`MAX_HARMONICS`],
+/// scaled to a peak of 1, so one only louder or shifted up or down doesn't count.
 pub fn differ(a: &Wave, b: &Wave, tolerance: f32) -> bool {
     let (a, b) = (shape(a), shape(b));
     a.iter().zip(&b).any(|(a, b)| (a - b).abs() > tolerance)
 }
 
-/// `wave`'s cycle at [`SHAPE_POINTS`] even phases, scaled to a peak of 1.
+/// `wave` as the harmonics its bake keeps: a curve's first [`MAX_HARMONICS`], its DC
+/// offset dropped.
+fn baked_harmonics(wave: &Wave) -> Cow<'_, Harmonics> {
+    match wave {
+        Wave::Harmonics(harmonics) => Cow::Borrowed(harmonics),
+        Wave::Curve(curve) => Cow::Owned(Baker::new().curve_to_harmonics(curve)),
+    }
+}
+
+/// `wave`'s baked cycle at [`SHAPE_POINTS`] even phases, scaled to a peak of 1.
 fn shape(wave: &Wave) -> Vec<f32> {
-    let values = match wave {
-        Wave::Curve(curve) => curve.sample(SHAPE_POINTS),
-        Wave::Harmonics(harmonics) => (0..SHAPE_POINTS)
-            .map(|i| {
-                let x = i as f32 / SHAPE_POINTS as f32;
-                (harmonics.amps().iter().zip(harmonics.phases()))
-                    .enumerate()
-                    .map(|(k, (a, ph))| a * (std::f32::consts::TAU * (k + 1) as f32 * x + ph).sin())
-                    .sum()
-            })
-            .collect(),
-    };
+    let harmonics = baked_harmonics(wave);
+    let values: Vec<f32> = (0..SHAPE_POINTS)
+        .map(|i| {
+            let x = i as f32 / SHAPE_POINTS as f32;
+            (harmonics.amps().iter().zip(harmonics.phases()))
+                .enumerate()
+                .map(|(k, (a, ph))| a * (std::f32::consts::TAU * (k + 1) as f32 * x + ph).sin())
+                .sum()
+        })
+        .collect();
     let peak = values.iter().fold(0.0_f32, |m, v| m.max(v.abs()));
     let scale = if peak > 0.0 { 1.0 / peak } else { 0.0 };
     values.into_iter().map(|v| v * scale).collect()
@@ -241,16 +248,9 @@ fn shape(wave: &Wave) -> Vec<f32> {
 /// a square's is near 3, a saw's near 4. A curve is read as Harmonics over the wave would
 /// make it; a silent wave's is 0.
 pub fn brightness(wave: &Wave) -> f32 {
-    let converted;
-    let amps = match wave {
-        Wave::Harmonics(harmonics) => harmonics.amps(),
-        Wave::Curve(curve) => {
-            converted = Baker::new().curve_to_harmonics(curve);
-            converted.amps()
-        }
-    };
+    let harmonics = baked_harmonics(wave);
     let (mut weighted, mut energy) = (0.0, 0.0);
-    for (n, a) in (1..).zip(amps) {
+    for (n, a) in (1..).zip(harmonics.amps()) {
         weighted += n as f32 * a * a;
         energy += a * a;
     }
@@ -732,6 +732,13 @@ mod tests {
         assert!(!differ(&curve, &harmonic, 0.05));
         let square = Wave::Curve(Curve::square());
         assert!(differ(&curve, &square, 0.05));
+        // Shifted up, a curve bakes as it did, its DC offset dropped: no change.
+        let Wave::Curve(sine) = &curve else {
+            unreachable!()
+        };
+        let raised = sine.points().iter().map(|p| Point::new(p.x, p.y + 0.3));
+        let raised = Curve::new(raised.collect(), sine.segs().to_vec()).unwrap();
+        assert!(!differ(&Wave::Curve(raised), &curve, 0.05));
         // A high harmonic added, at zero phase, changes the shape too, up to the last.
         for n in [64, MAX_HARMONICS] {
             let mut amps = vec![0.0; n];
