@@ -30,7 +30,8 @@ pub const PREVIEW_SLOT: usize = MAX_TRACKS;
 pub const SLOTS: usize = MAX_TRACKS + 1;
 /// Voices for each track's song notes.
 pub const TRACK_VOICES: usize = 32;
-/// Voices for playing notes from the computer keyboard, MIDI keyboards and previews.
+/// Voices for playing notes from the computer keyboard, MIDI keyboards and previews
+/// without a mix of their own; a mixed preview has a track's [`TRACK_VOICES`] of its own.
 pub const AUDITION_VOICES: usize = 16;
 /// Voices where stolen notes fade out.
 pub const TAIL_VOICES: usize = 8;
@@ -814,11 +815,13 @@ impl Engine {
             self.advance_preview(len as u64);
             done += len;
         }
+        let mut mixed = (self.preview_mixer.voices.iter()).chain(self.preview_mixer.tails.iter());
         let active = self
             .audition
             .iter()
             .chain(self.tracks.iter().flatten())
             .chain(self.tails.iter())
+            .chain(mixed.clone())
             .filter(|v| !v.is_off())
             .count();
         self.shared
@@ -828,7 +831,8 @@ impl Engine {
         self.shared.playing.store(self.playing, Ordering::Relaxed);
         let previewing = self.phrase_left()
             || (self.audition.iter().chain(self.tails.iter()))
-                .any(|v| v.slot == PREVIEW_SLOT && !v.song && !v.is_off());
+                .any(|v| v.slot == PREVIEW_SLOT && !v.song && !v.is_off())
+            || mixed.any(|v| !v.is_off());
         self.shared.previewing.store(previewing, Ordering::Relaxed);
         for (shared, peaks) in self.shared.track_peaks.iter().zip(&mut self.peaks) {
             store_pair(shared, std::mem::take(peaks));
@@ -863,8 +867,8 @@ impl Engine {
     }
 
     /// Renders one block of every voice into `left` and `right`: audition notes at the
-    /// centre, but for a preview with a mix of its own; each track's notes, with their
-    /// fading tails, through its channel, which also feeds the returns; then the returns.
+    /// centre; each track's notes, with their fading tails, through its channel, which
+    /// also feeds the returns; then the returns.
     fn mix_block(&mut self, len: usize) {
         let (left, right) = (&mut self.left[..len], &mut self.right[..len]);
         left.fill(0.0);
@@ -876,10 +880,8 @@ impl Engine {
 
         let audition = self.audition.iter_mut();
         let audition_tails = self.tails.iter_mut().filter(|v| !v.song);
-        let mixed = self.preview_mixer.on;
-        let centred = |v: &&mut Voice| !v.is_off() && !(mixed && v.slot == PREVIEW_SLOT);
         let mut sounding = false;
-        for voice in audition.chain(audition_tails).filter(centred) {
+        for voice in audition.chain(audition_tails).filter(|v| !v.is_off()) {
             if !sounding {
                 bus_l.fill(0.0);
                 bus_r.fill(0.0);
@@ -947,24 +949,22 @@ impl Engine {
 
     /// Renders one block of a preview through its own mix into the preview mixer's `left`
     /// and `right`, as a track's notes go through theirs: its channel, then its returns
-    /// and master. Returns whether it did: once the mixer rests, with nothing coming into
+    /// and master. Its voices play through it to their end, even once a preview without a
+    /// mix follows. Returns whether it did: once the mixer rests, with nothing coming into
     /// it, it is left out, its gains gliding on.
     fn preview_block(&mut self, len: usize) -> bool {
         let mixer = &mut self.preview_mixer;
         let (bus_l, bus_r) = (&mut self.bus_l[..len], &mut self.bus_r[..len]);
         let mut sounding = false;
-        if mixer.on {
-            let inst = self.slots[PREVIEW_SLOT].as_deref();
-            let tails = self.tails.iter_mut().filter(|v| !v.song);
-            let voices = self.audition.iter_mut().chain(tails);
-            for voice in voices.filter(|v| v.slot == PREVIEW_SLOT && !v.is_off()) {
-                if !sounding {
-                    bus_l.fill(0.0);
-                    bus_r.fill(0.0);
-                    sounding = true;
-                }
-                voice.render(inst, self.sample_rate, bus_l, bus_r);
+        let inst = self.slots[PREVIEW_SLOT].as_deref();
+        let voices = mixer.voices.iter_mut().chain(mixer.tails.iter_mut());
+        for voice in voices.filter(|v| !v.is_off()) {
+            if !sounding {
+                bus_l.fill(0.0);
+                bus_r.fill(0.0);
+                sounding = true;
             }
+            voice.render(inst, self.sample_rate, bus_l, bus_r);
         }
         // No automation: the level's lines stay at 1.
         let line = [[1.0; 2]; 2];
@@ -1289,10 +1289,9 @@ impl Engine {
     /// if there is one: through `mix`, or else at the centre.
     fn preview(&mut self, phrase: Option<Arc<[Event]>>, mix: Option<&PreviewMix>) {
         let inst = self.slots[PREVIEW_SLOT].as_deref();
-        for voice in self.audition.iter_mut() {
-            if voice.slot == PREVIEW_SLOT {
-                voice.release(inst);
-            }
+        let audition = self.audition.iter_mut().filter(|v| v.slot == PREVIEW_SLOT);
+        for voice in audition.chain(self.preview_mixer.voices.iter_mut()) {
+            voice.release(inst);
         }
         if phrase.is_some() {
             match mix {
@@ -1313,9 +1312,10 @@ impl Engine {
         (self.phrase.as_deref()).is_some_and(|phrase| self.phrase_cursor < phrase.len())
     }
 
-    /// Starts every note of the preview due now on the audition voices, with the
-    /// instrument in the preview slot, each letting go of its key after its hold and
-    /// choking its groups among the preview's notes.
+    /// Starts every note of the preview due now, with the instrument in the preview slot,
+    /// each letting go of its key after its hold and choking its groups among the
+    /// preview's notes: on the audition voices or, through a mix of its own, on the
+    /// mixer's, as its export plays them on a track's.
     fn start_due_preview_notes(&mut self) {
         let Some(phrase) = &self.phrase else {
             return;
@@ -1328,10 +1328,16 @@ impl Engine {
                 continue;
             };
             // A mixed preview plays as its export: on track 0 of an engine of its own.
-            let seed = (self.preview_mixer.on).then_some((0, &mut self.phrase_notes));
+            let mixer = &mut self.preview_mixer;
+            let (pool, tails, seed): (&mut [Voice], &mut [Voice], _) = if mixer.on {
+                let seed = Some((0, &mut self.phrase_notes));
+                (&mut *mixer.voices, &mut *mixer.tails, seed)
+            } else {
+                (&mut *self.audition, &mut *self.tails, None)
+            };
             if let Some(voice) = start_note(
-                &mut *self.audition,
-                &mut *self.tails,
+                pool,
+                tails,
                 inst,
                 (PREVIEW_SLOT, event.key, event.vel),
                 false,
@@ -1340,13 +1346,7 @@ impl Engine {
             ) {
                 voice.let_go_after(event.hold);
                 let (note, groups) = (voice.started, voice.choke_groups(inst));
-                choke(
-                    &mut [],
-                    &mut *self.audition,
-                    inst,
-                    (PREVIEW_SLOT, note),
-                    groups,
-                );
+                choke(&mut [], pool, inst, (PREVIEW_SLOT, note), groups);
             }
         }
     }
@@ -1359,10 +1359,9 @@ impl Engine {
         }
         self.phrase_at = self.phrase_at.saturating_add(len);
         let inst = self.slots[PREVIEW_SLOT].as_deref();
-        for voice in self.audition.iter_mut() {
-            if voice.slot == PREVIEW_SLOT {
-                voice.count_down(len, inst);
-            }
+        let audition = self.audition.iter_mut().filter(|v| v.slot == PREVIEW_SLOT);
+        for voice in audition.chain(self.preview_mixer.voices.iter_mut()) {
+            voice.count_down(len, inst);
         }
     }
 
@@ -2096,15 +2095,19 @@ impl Master {
     }
 }
 
-/// The preview's own mix (T15.2): a channel for the preview slot, then returns and a
-/// master apart from the song's, all built for the engine's rate.
+/// The preview's own mix (T15.2): voices for the preview slot, then a channel, returns
+/// and a master apart from the song's, all built for the engine's rate.
 #[derive(Clone, Debug)]
 struct PreviewMixer {
+    /// A mixed preview's notes, as many as a track's, so it steals as its export does,
+    /// and the stolen ones fading out; the keyboards' notes never take them.
+    voices: Box<[Voice; TRACK_VOICES]>,
+    tails: Box<[Voice; TAIL_VOICES]>,
     channel: Channel,
     returns: [Return; RETURNS],
     master: Master,
-    /// Whether the preview's notes go through it; otherwise they play at the centre, into
-    /// the song's master.
+    /// Whether the preview's next notes go through it; otherwise they play at the centre,
+    /// into the song's master.
     on: bool,
     /// Samples since anything last came into its master, up to `rest`.
     quiet: u32,
@@ -2120,6 +2123,8 @@ impl PreviewMixer {
         let returns = Returns::default().params(DEFAULT_BPM, sample_rate);
         let rest = (PREVIEW_REST_SECONDS * sample_rate).round() as u32;
         Self {
+            voices: boxed(Voice::OFF),
+            tails: boxed(Voice::OFF),
             channel: Channel::new(sample_rate),
             returns: returns.map(|params| Return::new(&params, sample_rate)),
             master: Master::new(&MasterParams::new(1.0, sample_rate), sample_rate),
@@ -4266,6 +4271,92 @@ mod tests {
         let retired = std::iter::from_fn(|| rx.pop().ok());
         let mixes = retired.filter(|r| matches!(r, Retired::Mix(_))).count();
         assert_eq!(mixes, 2, "both mixes came back");
+    }
+
+    #[test]
+    fn a_mixed_preview_of_more_notes_than_auditions_plays_as_its_export_over_the_keyboards() {
+        let rate = 48_000.0;
+        // 28 saw notes, one every 100 samples, each held 3,000: all 28 sound at once, more
+        // than the auditions' 16 and, with the keyboards' 8, than a track's 32.
+        let mut project = Project::default();
+        let track = project.track_mut(0).unwrap();
+        for i in 0..28 {
+            track.add_note(Note::new(4 * i, 120, 40 + i as u8)).unwrap();
+        }
+        let song = Arc::new(project.compile(rate));
+        let mix = mix_on();
+        // Its export: track 0 of an engine of its own, through the same mix.
+        let (mut export, mut export_tx, _rx) = Engine::with_queues(rate, Arc::default());
+        let [reverb, delay] = mix.returns;
+        for command in [
+            Command::SetInstrument {
+                slot: 0,
+                inst: saw(),
+            },
+            Command::SetStrip {
+                track: 0,
+                strip: mix.strip,
+            },
+            Command::SetReturn {
+                bus: REVERB_BUS,
+                params: reverb,
+            },
+            Command::SetReturn {
+                bus: DELAY_BUS,
+                params: delay,
+            },
+            Command::SetMaster { params: mix.master },
+            Command::SetSong(Arc::clone(&song)),
+            Command::Play,
+        ] {
+            export_tx.push(command).unwrap();
+        }
+        let mut expected = vec![0.0; 2 * 48_000];
+        export.process(&mut expected);
+
+        // The preview, while the computer keyboard and a MIDI keyboard hold notes on
+        // track 0 from 1,000 samples in. Its instrument is silent, so only the voices its
+        // notes take could change what is heard.
+        let (mut engine, mut tx, _rx) = Engine::with_queues(rate, Arc::default());
+        let mut midi = engine.midi_queue();
+        let silent = Baker::new().bake_samples(&[0.0; crate::bake::TABLE_LEN]);
+        for command in [
+            Command::SetInstrument {
+                slot: 0,
+                inst: Arc::new(BakedInstrument::from_wave(silent)),
+            },
+            Command::SetInstrument {
+                slot: PREVIEW_SLOT,
+                inst: saw(),
+            },
+            Command::MixedPreview {
+                phrase: song.events(0).into(),
+                mix: Arc::new(mix),
+            },
+        ] {
+            tx.push(command).unwrap();
+        }
+        let mut heard = vec![0.0; 2 * 48_000];
+        let (before, after) = heard.split_at_mut(2 * 1_000);
+        engine.process(before);
+        for key in 60..64 {
+            tx.push(Command::NoteOn {
+                slot: 0,
+                key,
+                vel: 1.0,
+            })
+            .unwrap();
+            midi.push(MidiEvent::NoteOn {
+                key: key + 10,
+                vel: 1.0,
+            })
+            .unwrap();
+        }
+        engine.process(after);
+        assert!(expected.iter().any(|&s| s.abs() > 0.1));
+        assert!(heard == expected, "it plays what its export renders");
+        let held = (engine.audition.iter()).filter(|v| v.slot == 0 && v.is_held());
+        assert_eq!(held.count(), 8, "the keyboards' notes sound");
     }
 
     #[test]
