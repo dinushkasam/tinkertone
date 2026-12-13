@@ -41,6 +41,21 @@ The site's navigation comes from this list (design §12, Site):
 - [Building energy](learn/building-energy/index.md)
 - [A whole song](learn/a-whole-song/index.md)
 
+# Making sounds
+
+- [What makes a sound](learn/what-makes-a-sound/index.md)
+- [Draw a wave](learn/draw-a-wave/index.md)
+- [Harmonics](learn/harmonics/index.md)
+- [Loud and soft over time](learn/loud-and-soft-over-time/index.md)
+- [A sound that changes](learn/a-sound-that-changes/index.md)
+- [Brightness: the tone filter](learn/brightness-the-tone-filter/index.md)
+- [Pitch on the move](learn/pitch-on-the-move/index.md)
+- [Noise: air and hats](learn/noise-air-and-hats/index.md)
+- [Bells and metal](learn/bells-and-metal/index.md)
+- [Thick and wide](learn/thick-and-wide/index.md)
+- [Keep your sound](learn/keep-your-sound/index.md)
+- [A sound for your song](learn/a-sound-for-your-song/index.md)
+
 # Words
 
 - [Glossary](learn/glossary.md)

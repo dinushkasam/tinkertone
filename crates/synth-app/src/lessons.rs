@@ -145,15 +145,14 @@ pub struct Answer {
     pub why: &'static str,
 }
 
-/// The lessons the Learn tab lists, in order, each First music and Songwriting lesson
-/// linking its Learn page. Making sounds' link none until their pages are written (T16.3).
+/// The lessons the Learn tab lists, in order, each linking its Learn page.
 pub fn lessons() -> Vec<Lesson> {
     let mut lessons = first_music::lessons();
     lessons.extend(songwriting::lessons());
+    lessons.extend(making_sounds::lessons());
     for lesson in &mut lessons {
         lesson.page = Some(address(lesson.slug));
     }
-    lessons.extend(making_sounds::lessons());
     lessons
 }
 
@@ -721,7 +720,7 @@ pub mod tests {
     }
 
     #[test]
-    fn every_lesson_links_its_learn_page_once_written_and_tiers_1_and_2s_all_are() {
+    fn every_lesson_links_its_learn_page() {
         let lessons = lessons();
         let mut slugs: Vec<&str> = lessons.iter().map(|l| l.slug).collect();
         slugs.sort_unstable();
@@ -730,11 +729,6 @@ pub mod tests {
         for lesson in &lessons {
             let slug = lesson.slug;
             let page = learn_pages().join(slug).join("index.md");
-            // A page not written yet (Making sounds', until T16.3 writes them) isn't linked.
-            if !page.exists() && lesson.chapter == making_sounds::CHAPTER {
-                assert_eq!(lesson.page, None, "{}: no page to link yet", lesson.name);
-                continue;
-            }
             let text = std::fs::read_to_string(&page)
                 .unwrap_or_else(|e| panic!("{}: no page at {}: {e}", lesson.name, page.display()));
             assert!(
