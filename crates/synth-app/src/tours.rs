@@ -235,8 +235,7 @@ pub fn report(ctx: &Context, target: Target, rect: Rect, shown: Rect) -> bool {
 /// taller than the view, so its header and switch show.
 pub fn spot(ui: &Ui, spot: Spot, rect: Rect) {
     let (target, clip) = (Target::Spot(spot), ui.clip_rect());
-    let shown = rect.intersect(clip);
-    report(ui.ctx(), target, rect, shown);
+    report(ui.ctx(), target, rect, sighted(rect, clip));
     if rect.is_positive() && !in_sight(rect, clip) && wanted(ui.ctx(), target) {
         let tall = rect.height() > clip.height();
         ui.scroll_to_rect(rect, Some(if tall { Align::Min } else { Align::Center }));
@@ -251,6 +250,17 @@ fn in_sight(rect: Rect, clip: Rect) -> bool {
         shown == rect
     } else {
         shown.is_positive()
+    }
+}
+
+/// What of `rect` a spot reports as shown in a view showing `clip`: what is in sight of
+/// it, or nothing if it isn't [`in_sight`], so neither the spotlight nor the gate goes to
+/// a control cut off at the view's edge.
+fn sighted(rect: Rect, clip: Rect) -> Rect {
+    if in_sight(rect, clip) {
+        rect.intersect(clip)
+    } else {
+        Rect::NOTHING
     }
 }
 
@@ -269,7 +279,7 @@ pub fn spots(ui: &Ui, spot: Spot, rects: impl IntoIterator<Item = Rect>) {
     let mut any = false;
     for rect in rects {
         first.get_or_insert(rect);
-        report(ui.ctx(), target, rect, rect.intersect(clip));
+        report(ui.ctx(), target, rect, sighted(rect, clip));
         any |= in_sight(rect, clip);
     }
     if let Some(first) = first.filter(|rect| rect.is_positive() && !any)
