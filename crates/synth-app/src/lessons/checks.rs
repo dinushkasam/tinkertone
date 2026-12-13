@@ -321,7 +321,12 @@ fn baked_harmonics(wave: &Wave) -> Cow<'_, Harmonics> {
     }
 }
 
-/// `wave`'s baked cycle at [`SHAPE_POINTS`] even phases, scaled to a peak of 1.
+/// The peak under which the bake counts a wave flat, and plays it silent (its
+/// `SILENT_PEAK`).
+const SILENT_PEAK: f32 = 1e-6;
+
+/// `wave`'s baked cycle at [`SHAPE_POINTS`] even phases, scaled to a peak of 1 as the bake
+/// scales it: all 0 for a wave it counts silent.
 fn shape(wave: &Wave) -> Vec<f32> {
     let harmonics = baked_harmonics(wave);
     let values: Vec<f32> = (0..SHAPE_POINTS)
@@ -334,8 +339,37 @@ fn shape(wave: &Wave) -> Vec<f32> {
         })
         .collect();
     let peak = values.iter().fold(0.0_f32, |m, v| m.max(v.abs()));
-    let scale = if peak > 0.0 { 1.0 / peak } else { 0.0 };
+    let scale = if peak > SILENT_PEAK { 1.0 / peak } else { 0.0 };
     values.into_iter().map(|v| v * scale).collect()
+}
+
+/// The highest peak the keyframes play at, as `sound`'s Morph envelope blends them with
+/// its key held (see [`held`]), each at the peak of 1 its bake gives it: 0 if every blend
+/// it reaches is silent, a keyframe it never reaches left out. As playback does, a Morph
+/// position between two keyframes blends their cycles in a line from one to the other.
+pub fn morphed_peak(sound: &Sound) -> f32 {
+    let shapes: Vec<Vec<f32>> = sound.waves().iter().map(shape).collect();
+    let last = shapes.len() - 1;
+    let (low, high) = (held(&sound.morph, 0.0).into_iter())
+        .fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), p| {
+            (lo.min(p.y), hi.max(p.y))
+        });
+    let reach = |morph: f32| morph.clamp(0.0, 1.0) * last as f32;
+    let (low, high) = (reach(low), reach(high));
+    let blend = |at: f32| {
+        let k = (at as usize).min(last.saturating_sub(1));
+        let (a, b) = (&shapes[k], &shapes[(k + 1).min(last)]);
+        let t = at - k as f32;
+        (a.iter().zip(b)).fold(0.0_f32, |m, (a, b)| m.max((a + t * (b - a)).abs()))
+    };
+    // The held Morph reaches every place from its lowest to its highest, and between two
+    // keyframes a blend's peak is highest at an end of the stretch it covers: where the
+    // Morph turns, or at a keyframe.
+    let keyframes = (low.floor() as usize + 1..).map(|k| k as f32);
+    (std::iter::once(low).chain(keyframes.take_while(|&k| k < high)))
+        .chain(std::iter::once(high))
+        .map(blend)
+        .fold(0.0, f32::max)
 }
 
 /// How bright `wave` is: where its energy centres among its harmonics, as a harmonic
@@ -350,12 +384,6 @@ pub fn brightness(wave: &Wave) -> f32 {
         energy += a * a;
     }
     if energy > 0.0 { weighted / energy } else { 0.0 }
-}
-
-/// The level of `wave`'s strongest harmonic, as it bakes: 1 for a sine at full level, 0
-/// for a silent wave.
-pub fn loudest(wave: &Wave) -> f32 {
-    (baked_harmonics(wave).amps().iter()).fold(0.0, |m, a| m.max(a.abs()))
 }
 
 /// Harmonic `n`'s level (1 first) in dB against the strongest, as its bar shows it:
