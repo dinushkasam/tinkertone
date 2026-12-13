@@ -233,6 +233,11 @@ pub struct Audio {
     pub loudness: Tracker,
     /// The engine is to reset the loudness queue, with the next song.
     pending_reset: bool,
+    /// The song's revision to tell the engine, once every snapshot waiting has gone
+    /// ahead of it ([`Command::Revision`]).
+    pending_revision: Option<u64>,
+    /// The revision told last, unless the song's sound was sent since.
+    told: Option<u64>,
 }
 
 impl Audio {
@@ -316,6 +321,8 @@ impl Audio {
             metered: connection.metered,
             loudness: Tracker::default(),
             pending_reset: false,
+            pending_revision: None,
+            told: None,
             pending: std::array::from_fn(|_| None),
             pending_strips: [None; MAX_TRACKS],
             pending_song: None,
@@ -366,6 +373,8 @@ impl Audio {
             metered,
             loudness: Tracker::default(),
             pending_reset: false,
+            pending_revision: None,
+            told: None,
             pending: std::array::from_fn(|_| None),
             pending_strips: [None; MAX_TRACKS],
             pending_song: None,
@@ -392,6 +401,9 @@ impl Audio {
     /// command queue is full, it waits for [`Audio::pump`], replacing any older
     /// instrument waiting for the same slot.
     pub fn set_instrument(&mut self, slot: usize, inst: Arc<BakedInstrument>) {
+        if slot < MAX_TRACKS {
+            self.sound_changed();
+        }
         if let Some(entry) = self.pending.get_mut(slot) {
             *entry = Some(inst);
             self.pump();
@@ -411,6 +423,7 @@ impl Audio {
         strips: &[Strip],
         retime: bool,
     ) {
+        self.sound_changed();
         self.pending_song = Some(song);
         // A song waiting, never sent, leaves the engine on a tempo older still.
         self.pending_retime |= retime;
@@ -431,6 +444,7 @@ impl Audio {
     /// Sets track `track`'s mixer strip; if the queue is full, the newest waits for
     /// [`Audio::pump`].
     pub fn set_strip(&mut self, track: usize, strip: Strip) {
+        self.sound_changed();
         if let Some(entry) = self.pending_strips.get_mut(track) {
             *entry = Some(strip);
             self.pump();
@@ -440,6 +454,7 @@ impl Audio {
     /// Sets return `bus`'s settings; if the queue is full, the newest waits for
     /// [`Audio::pump`].
     pub fn set_return(&mut self, bus: usize, params: ReturnParams) {
+        self.sound_changed();
         if let Some(entry) = self.pending_returns.get_mut(bus) {
             *entry = Some(params);
             self.pump();
@@ -449,6 +464,7 @@ impl Audio {
     /// Sets the master's settings; if the queue is full, the newest waits for
     /// [`Audio::pump`].
     pub fn set_master(&mut self, params: MasterParams) {
+        self.sound_changed();
         self.pending_master = Some(params);
         self.pump();
     }
@@ -460,6 +476,7 @@ impl Audio {
         if track >= MAX_TRACKS || !self.push(Command::RemoveTrack { track, song }) {
             return false;
         }
+        self.sound_changed();
         self.pending[track..MAX_TRACKS].rotate_left(1);
         self.pending_strips[track..].rotate_left(1);
         self.pending[MAX_TRACKS - 1] = None;
@@ -485,6 +502,7 @@ impl Audio {
         {
             return false;
         }
+        self.sound_changed();
         if from < to {
             self.pending[from..=to].rotate_left(1);
             self.pending_strips[from..=to].rotate_left(1);
@@ -649,6 +667,40 @@ impl Audio {
         {
             self.pending_preview = Some(preview);
         }
+        // The revision goes after every change it is of.
+        let waiting = (self.pending[..MAX_TRACKS].iter().any(Option::is_some))
+            || self.pending_song.is_some()
+            || self.pending_loop.is_some()
+            || self.pending_strips.iter().any(Option::is_some)
+            || self.pending_returns.iter().any(Option::is_some)
+            || self.pending_master.is_some();
+        if !waiting
+            && let Some(revision) = self.pending_revision
+            && self.commands.push(Command::Revision(revision)).is_ok()
+        {
+            self.pending_revision = None;
+        }
+    }
+
+    /// Tells the engine the song's revision ([`Command::Revision`]), after every change
+    /// sent so far, even those still waiting for room in the queue.
+    pub fn set_revision(&mut self, revision: u64) {
+        self.told = Some(revision);
+        self.pending_revision = Some(revision);
+        self.pump();
+    }
+
+    /// The revision told last ([`Audio::set_revision`]), unless the song's sound was sent
+    /// since, which leaves the engine at none until told again.
+    pub fn told(&self) -> Option<u64> {
+        self.told
+    }
+
+    /// The song's sound is being sent: the revision told is no longer what it plays, nor
+    /// one still waiting to go.
+    fn sound_changed(&mut self) {
+        self.told = None;
+        self.pending_revision = None;
     }
 
     /// Queues `command`; returns `false` if the queue is full.
