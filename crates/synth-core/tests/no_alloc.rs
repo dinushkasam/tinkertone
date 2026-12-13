@@ -11,7 +11,7 @@ use synth_core::effects::{
     DelayTime, Eq, EqCoefficients, EqParams, Limiter, LimiterCoefficients, LimiterParams, LowCut,
     Peak, Reverb, ReverbCoefficients, ReverbParams,
 };
-use synth_core::engine::{Command, Engine, MidiEvent, PREVIEW_SLOT, Retired, Strip};
+use synth_core::engine::{Command, Engine, MidiEvent, PREVIEW_SLOT, PreviewMix, Retired, Strip};
 use synth_core::envelope::{Envelope, Sustain};
 use synth_core::instrument::{
     BakedInstrument, FilterMode, Instrument, InstrumentBaker, NoiseBand, NoiseFilter, NoiseLayer,
@@ -291,6 +291,16 @@ fn applying_commands_and_rendering_do_not_allocate() {
         tx.push(command).unwrap();
     }
     let (changed_strip, changed) = effects_on(&mut project, 1.0);
+    // A preview's own mixes, every part of them on.
+    let mix = |strip| {
+        Arc::new(PreviewMix {
+            strip,
+            returns: project.return_params(48_000.0),
+            master: project.master_params(48_000.0),
+        })
+    };
+    let (first_mix, second_mix) = (mix(strip), mix(changed_strip));
+    let (first_mixed, second_mixed) = (phrase(72), phrase(36));
     // 20 notes on 16 voices: four steals.
     for key in 40..60 {
         tx.push(Command::NoteOn {
@@ -363,6 +373,22 @@ fn applying_commands_and_rendering_do_not_allocate() {
         engine.process(&mut out);
         tx.push(Command::Preview(None)).unwrap();
         engine.process(&mut out);
+        // A preview through a mix of its own, another taking over as it glides, and a
+        // stop, its tail ringing on.
+        tx.push(Command::MixedPreview {
+            phrase: first_mixed,
+            mix: first_mix,
+        })
+        .unwrap();
+        engine.process(&mut out);
+        tx.push(Command::MixedPreview {
+            phrase: second_mixed,
+            mix: second_mix,
+        })
+        .unwrap();
+        engine.process(&mut out);
+        tx.push(Command::Preview(None)).unwrap();
+        engine.process(&mut out);
         // Gains, sends and every effect gliding and fading to new settings.
         tx.push(Command::SetStrip {
             track: 0,
@@ -404,7 +430,9 @@ fn applying_commands_and_rendering_do_not_allocate() {
     let retired: Vec<Retired> = std::iter::from_fn(|| rx.pop().ok()).collect();
     assert!(matches!(retired[0], Retired::Instrument(_)));
     let phrases = retired.iter().filter(|r| matches!(r, Retired::Phrase(_)));
-    assert_eq!(phrases.count(), 2, "both phrases came back");
+    assert_eq!(phrases.count(), 4, "every phrase came back");
+    let mixes = retired.iter().filter(|r| matches!(r, Retired::Mix(_)));
+    assert_eq!(mixes.count(), 2, "both mixes came back");
     assert!(retired.iter().any(|r| matches!(r, Retired::Song(_))));
     assert!(out.iter().any(|&s| s != 0.0));
 }

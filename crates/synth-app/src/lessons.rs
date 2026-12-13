@@ -125,10 +125,15 @@ pub enum Kind {
 
 /// A Listen button's example: a small song, played from the engine's preview slot with
 /// its first track's instrument, past the song open (design §9's *Lessons*).
+#[derive(Clone, Copy)]
 pub struct Example {
     /// What the button says after "Listen: ".
     pub label: &'static str,
     pub song: fn() -> Project,
+    /// Whether it plays through its song's mix, as its export renders it: its track's
+    /// gain, pan, EQ, compressor and sends, then the song's returns and master. Otherwise
+    /// its notes play at the centre at 0 dB, through the master of the song open.
+    pub mixed: bool,
 }
 
 /// An answer to a question.
@@ -316,10 +321,12 @@ pub mod tests {
                     kind: Kind::Explain {
                         examples: vec![
                             Example {
+                                mixed: false,
                                 label: "C major",
                                 song: major,
                             },
                             Example {
+                                mixed: false,
                                 label: "C minor",
                                 song: minor,
                             },
@@ -332,10 +339,12 @@ pub mod tests {
                     kind: Kind::Question {
                         examples: vec![
                             Example {
+                                mixed: false,
                                 label: "first",
                                 song: major,
                             },
                             Example {
+                                mixed: false,
                                 label: "second",
                                 song: minor,
                             },

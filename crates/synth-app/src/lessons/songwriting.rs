@@ -449,6 +449,7 @@ fn minor_keys_and_mood() -> Lesson {
                 kind: Kind::Explain {
                     examples: vec![
                         Example {
+                            mixed: false,
                             label: "A major, going up",
                             song: || {
                                 let up = [0, 2, 4, 5, 7, 9, 11, 12].map(|s| (A3 + s, Q));
@@ -456,6 +457,7 @@ fn minor_keys_and_mood() -> Lesson {
                             },
                         },
                         Example {
+                            mixed: false,
                             label: "A minor, going up",
                             song: || {
                                 let up = [0, 2, 3, 5, 7, 8, 10, 12].map(|s| (A3 + s, Q));
@@ -473,6 +475,7 @@ fn minor_keys_and_mood() -> Lesson {
                 kind: Kind::Question {
                     examples: vec![
                         Example {
+                            mixed: false,
                             label: "first",
                             song: || {
                                 let notes = [C4, EB4, G4, EB4, F4, D4].map(|k| (k, Q));
@@ -480,6 +483,7 @@ fn minor_keys_and_mood() -> Lesson {
                             },
                         },
                         Example {
+                            mixed: false,
                             label: "second",
                             song: || {
                                 let notes = [C4, E4, G4, E4, F4, D4].map(|k| (k, Q));
@@ -514,10 +518,12 @@ fn minor_keys_and_mood() -> Lesson {
                 kind: Kind::Explain {
                     examples: vec![
                         Example {
+                            mixed: false,
                             label: "the melody in A major",
                             song: || piano(2, tune(&MAJOR_TUNE)),
                         },
                         Example {
+                            mixed: false,
                             label: "the melody in A minor",
                             song: || {
                                 let notes = MAJOR_TUNE.map(|(key, len)| match key {
@@ -617,10 +623,12 @@ fn major_and_minor_chords() -> Lesson {
                 kind: Kind::Explain {
                     examples: vec![
                         Example {
+                            mixed: false,
                             label: "C major: C, E and G",
                             song: || chord_song(&[[C4, E4, G4]]),
                         },
                         Example {
+                            mixed: false,
                             label: "C minor: C, Eb and G",
                             song: || chord_song(&[[C4, EB4, G4]]),
                         },
@@ -632,6 +640,7 @@ fn major_and_minor_chords() -> Lesson {
                 text: "Listen: is this chord major or minor?".to_owned(),
                 kind: Kind::Question {
                     examples: vec![Example {
+                        mixed: false,
                         label: "a chord",
                         song: || chord_song(&[[A3, C4, E4]]),
                     }],
@@ -659,6 +668,7 @@ fn major_and_minor_chords() -> Lesson {
                     .to_owned(),
                 kind: Kind::Explain {
                     examples: vec![Example {
+                        mixed: false,
                         label: "C, F, G and Am",
                         song: || chord_song(&BUILT),
                     }],
@@ -738,6 +748,7 @@ fn the_chords_of_a_key() -> Lesson {
                     .to_owned(),
                 kind: Kind::Explain {
                     examples: vec![Example {
+                        mixed: false,
                         label: "the chords of C major, I to vii°",
                         song: || {
                             let chords: Vec<[u8; 3]> = (theory::key_chords(C_MAJOR, false))
@@ -760,10 +771,12 @@ fn the_chords_of_a_key() -> Lesson {
                 kind: Kind::Question {
                     examples: vec![
                         Example {
+                            mixed: false,
                             label: "first",
                             song: || chord_song(&[[C4, F4, A4], [B3, D4, G4], [C4, E4, G4]]),
                         },
                         Example {
+                            mixed: false,
                             label: "second",
                             song: || chord_song(&[[C4, F4, A4], [B3, D4, G4], [C4, E4, A4]]),
                         },
@@ -857,6 +870,7 @@ fn progressions() -> Lesson {
                     .to_owned(),
                 kind: Kind::Explain {
                     examples: vec![Example {
+                        mixed: false,
                         label: "I–V–vi–IV in C major",
                         song: || chord_song(&SMOOTH),
                     }],
@@ -868,6 +882,7 @@ fn progressions() -> Lesson {
                 kind: Kind::Question {
                     examples: vec![
                         Example {
+                            mixed: false,
                             label: "first",
                             song: || {
                                 let i_iv_v_i =
@@ -876,6 +891,7 @@ fn progressions() -> Lesson {
                             },
                         },
                         Example {
+                            mixed: false,
                             label: "second",
                             song: || chord_song(&SMOOTH),
                         },
@@ -952,6 +968,7 @@ fn smooth_chords() -> Lesson {
                     .to_owned(),
                 kind: Kind::Explain {
                     examples: vec![Example {
+                        mixed: false,
                         label: "C, then its two inversions",
                         song: || chord_song(&[[C4, E4, G4], [E4, G4, C5], [G4, C5, E5]]),
                     }],
@@ -967,10 +984,12 @@ fn smooth_chords() -> Lesson {
                 kind: Kind::Explain {
                     examples: vec![
                         Example {
+                            mixed: false,
                             label: "leaping, all in root position",
                             song: || chord_song(&LEAPING),
                         },
                         Example {
+                            mixed: false,
                             label: "smooth, with inversions",
                             song: || chord_song(&SMOOTH),
                         },
@@ -983,6 +1002,7 @@ fn smooth_chords() -> Lesson {
                 kind: Kind::Question {
                     examples: vec![
                         Example {
+                            mixed: false,
                             label: "first",
                             song: || {
                                 chord_song(&[
@@ -994,6 +1014,7 @@ fn smooth_chords() -> Lesson {
                             },
                         },
                         Example {
+                            mixed: false,
                             label: "second",
                             song: || {
                                 chord_song(&[
@@ -1116,10 +1137,12 @@ fn melody_over_chords() -> Lesson {
                 kind: Kind::Explain {
                     examples: vec![
                         Example {
+                            mixed: false,
                             label: "chord notes on the strong beats",
                             song: || over_chords(true),
                         },
                         Example {
+                            mixed: false,
                             label: "other notes on the strong beats",
                             song: || over_chords(false),
                         },
@@ -1132,10 +1155,12 @@ fn melody_over_chords() -> Lesson {
                 kind: Kind::Question {
                     examples: vec![
                         Example {
+                            mixed: false,
                             label: "first",
                             song: || over_chords(false),
                         },
                         Example {
+                            mixed: false,
                             label: "second",
                             song: || over_chords(true),
                         },
@@ -1790,6 +1815,7 @@ fn bass_lines() -> Lesson {
                     .to_owned(),
                 kind: Kind::Explain {
                     examples: vec![Example {
+                        mixed: false,
                         label: "roots under I–V–vi–IV",
                         song: || {
                             let mut notes = chords(&SMOOTH);
@@ -1805,6 +1831,7 @@ fn bass_lines() -> Lesson {
                 kind: Kind::Question {
                     examples: vec![
                         Example {
+                            mixed: false,
                             label: "first",
                             song: || {
                                 let mut notes = chords(&SMOOTH);
@@ -1813,6 +1840,7 @@ fn bass_lines() -> Lesson {
                             },
                         },
                         Example {
+                            mixed: false,
                             label: "second",
                             song: || {
                                 let mut notes = chords(&SMOOTH);
@@ -1861,6 +1889,7 @@ fn bass_lines() -> Lesson {
                     .to_owned(),
                 kind: Kind::Explain {
                     examples: vec![Example {
+                        mixed: false,
                         label: "roots, fifths and passing notes",
                         song: || {
                             let mut notes = chords(&SMOOTH);
@@ -1977,10 +2006,12 @@ fn drums_that_fit() -> Lesson {
                 kind: Kind::Explain {
                     examples: vec![
                         Example {
+                            mixed: false,
                             label: "a beat, then a fill",
                             song: || into_the_next(true),
                         },
                         Example {
+                            mixed: false,
                             label: "the same beat, no fill",
                             song: || into_the_next(false),
                         },
@@ -1993,10 +2024,12 @@ fn drums_that_fit() -> Lesson {
                 kind: Kind::Question {
                     examples: vec![
                         Example {
+                            mixed: false,
                             label: "first",
                             song: || into_the_next(false),
                         },
                         Example {
+                            mixed: false,
                             label: "second",
                             song: || into_the_next(true),
                         },
@@ -2146,6 +2179,7 @@ fn verse_and_chorus() -> Lesson {
                     .to_owned(),
                 kind: Kind::Explain {
                     examples: vec![Example {
+                        mixed: false,
                         label: "a verse, then a chorus that lifts",
                         song: || verse_then_chorus(true),
                     }],
@@ -2158,10 +2192,12 @@ fn verse_and_chorus() -> Lesson {
                 kind: Kind::Question {
                     examples: vec![
                         Example {
+                            mixed: false,
                             label: "first",
                             song: || verse_then_chorus(false),
                         },
                         Example {
+                            mixed: false,
                             label: "second",
                             song: || verse_then_chorus(true),
                         },
@@ -2256,14 +2292,17 @@ fn who_plays_what() -> Lesson {
                 kind: Kind::Explain {
                     examples: vec![
                         Example {
+                            mixed: false,
                             label: "rhythm",
                             song: || drums(BPM, 2, groove(2)),
                         },
                         Example {
+                            mixed: false,
                             label: "harmony",
                             song: || chord_song(&LOOP_CHORDS),
                         },
                         Example {
+                            mixed: false,
                             label: "bass",
                             song: || {
                                 let line = [C3, G2, C3, G2, F2, C3, F2, C3];
@@ -2271,6 +2310,7 @@ fn who_plays_what() -> Lesson {
                             },
                         },
                         Example {
+                            mixed: false,
                             label: "melody",
                             song: || {
                                 let notes = [(G4, Q), (E4, Q), (G4, Q), (C5, Q), (A4, H), (G4, H)];
@@ -2286,6 +2326,7 @@ fn who_plays_what() -> Lesson {
                 kind: Kind::Question {
                     examples: vec![
                         Example {
+                            mixed: false,
                             label: "first",
                             song: || {
                                 let line = [C3, G2, C3, G2, F2, C3, F2, C3];
@@ -2293,6 +2334,7 @@ fn who_plays_what() -> Lesson {
                             },
                         },
                         Example {
+                            mixed: false,
                             label: "second",
                             song: || chord_song(&LOOP_CHORDS),
                         },
@@ -2445,10 +2487,12 @@ fn building_energy() -> Lesson {
                 kind: Kind::Explain {
                     examples: vec![
                         Example {
+                            mixed: false,
                             label: "flat",
                             song: || energy(0.5),
                         },
                         Example {
+                            mixed: false,
                             label: "building into the chorus",
                             song: || energy(0.95),
                         },
@@ -2461,10 +2505,12 @@ fn building_energy() -> Lesson {
                 kind: Kind::Question {
                     examples: vec![
                         Example {
+                            mixed: false,
                             label: "first",
                             song: || energy(0.95),
                         },
                         Example {
+                            mixed: false,
                             label: "second",
                             song: || energy(0.5),
                         },

@@ -11,7 +11,7 @@ use eframe::egui::text::LayoutJob;
 use eframe::egui::{self, Color32, FontId, RichText, Role, Stroke, TextFormat, WidgetInfo};
 use egui_dock::{DockArea, DockState, TabViewer};
 use synth_core::automation::Param;
-use synth_core::engine::{MidiEvent, PREVIEW_SLOT, Played};
+use synth_core::engine::{MidiEvent, PREVIEW_SLOT, Played, PreviewMix};
 use synth_core::instrument::{BakedInstrument, DEFAULT_MAX_RATE, Instrument, InstrumentBaker};
 use synth_core::loudness::FullPlay;
 use synth_core::meter::SignatureChange;
@@ -1827,15 +1827,22 @@ impl App {
                 vel,
             })
             .collect();
-        self.start_preview(who, baked, library::events(&notes, rate));
+        self.start_preview(who, baked, library::events(&notes, rate), None);
     }
 
-    /// Plays `events` on `baked` from the engine's preview slot, for `who`: whatever played
-    /// there stops, and is no longer its owner's to stop or show.
-    fn start_preview(&mut self, who: Previewer, baked: Arc<BakedInstrument>, events: Arc<[Event]>) {
+    /// Plays `events` on `baked` from the engine's preview slot, through `mix` if it has
+    /// one, for `who`: whatever played there stops, and is no longer its owner's to stop
+    /// or show.
+    fn start_preview(
+        &mut self,
+        who: Previewer,
+        baked: Arc<BakedInstrument>,
+        events: Arc<[Event]>,
+        mix: Option<Arc<PreviewMix>>,
+    ) {
         if let Ok(audio) = &mut self.audio {
             audio.set_instrument(PREVIEW_SLOT, baked);
-            audio.preview(Some(events));
+            audio.preview(Some(events), mix);
             self.previewer = Some(who);
         }
     }
@@ -1845,7 +1852,7 @@ impl App {
         if self.previewer == Some(who)
             && let Ok(audio) = &mut self.audio
         {
-            audio.preview(None);
+            audio.preview(None, None);
             self.previewer = None;
         }
     }
@@ -2209,7 +2216,7 @@ impl App {
                 baked
             }
         };
-        self.start_preview(Previewer::Library, baked, phrase);
+        self.start_preview(Previewer::Library, baked, phrase, None);
     }
 
     /// Gives track `track` its own copy of the Library's entry `entry`, as one undo step
@@ -2460,7 +2467,7 @@ impl App {
             dock::open(&mut self.dock, tab);
         }
         if let Some(example) = shown.listen {
-            self.listen(&example());
+            self.listen(&example);
         }
         if shown.hush {
             self.stop_preview(Previewer::Listen);
@@ -2490,16 +2497,26 @@ impl App {
         self.roll.chord_helper || self.tours.lesson().is_some_and(|l| l.view.chord_helper)
     }
 
-    /// Plays a lesson's example `song` from the engine's preview slot, as the Library's
-    /// previews play: its first track's notes, timed by its tempo, with that track's
-    /// instrument, past every track of the song open.
+    /// Plays a lesson's example from the engine's preview slot, as the Library's previews
+    /// play: its song's first track's notes, timed by its tempo, with that track's
+    /// instrument, past every track of the song open; a mixed example through that track's
+    /// strip and its song's returns and master.
     // shortcut: one instrument per example, the preview slot's; an example needing a band
     // needs more preview slots in the engine.
-    fn listen(&mut self, song: &Project) {
+    fn listen(&mut self, example: &lessons::Example) {
         let Ok(audio) = &self.audio else {
             return;
         };
-        let events = song.compile(audio.sample_rate as f32).events(0).into();
+        let song = (example.song)();
+        let rate = audio.sample_rate as f32;
+        let events = song.compile(rate).events(0).into();
+        let mix = example.mixed.then(|| {
+            Arc::new(PreviewMix {
+                strip: song.tracks()[0].strip(song.any_solo(), rate),
+                returns: song.return_params(rate),
+                master: song.master_params(rate),
+            })
+        });
         // The examples share their instruments with the lesson's song, so the bake sent for
         // its tracks is usually there.
         let instrument = &song.tracks()[0].instrument;
@@ -2507,7 +2524,7 @@ impl App {
             Some(baked) => Arc::clone(baked),
             None => Arc::new(self.baker.bake(instrument)),
         };
-        self.start_preview(Previewer::Listen, baked, events);
+        self.start_preview(Previewer::Listen, baked, events, mix);
     }
 
     /// The Learn tab (beta design §6.2): a lesson clicked starts on its own song, asking
@@ -9832,6 +9849,141 @@ mod tests {
     fn previewing(h: &Harness<'_, App>) -> bool {
         let audio = h.state().audio.as_ref().expect("an offline output");
         audio.shared.is_previewing()
+    }
+
+    /// An example's song with its whole mix away from the defaults: notes on Init through
+    /// a gain, a pan, a low cut and a peak, a compressor working and both sends; a longer
+    /// reverb and a dotted-eighth delay with feedback, each back at its own level; and a
+    /// master turned up through its own EQ and compressor into a low limiter. Its sound
+    /// has noise and varies from note to note, so each note's seed is heard.
+    fn mixed_song() -> Project {
+        use synth_core::effects::{CompressorParams, LimiterParams, Peak};
+        use synth_core::mix::{CompressorSettings, MasterBus, Returns};
+        let mut song = Project::default();
+        let track = song.track_mut(0).unwrap();
+        let mut sound = Sound::init();
+        let filter = NoiseFilter {
+            mode: FilterMode::BandPass,
+            cutoff_hz: 2_000.0,
+            q: 1.0,
+        };
+        sound.noise = Some(NoiseLayer::single(sound.amp.clone(), filter));
+        let mut breathy = Instrument::new("Breathy", sound);
+        breathy.voice.variation = 0.8;
+        track.instrument = Arc::new(breathy);
+        for (i, key) in [60, 64, 67, 72].into_iter().enumerate() {
+            track.add_note(Note::new(i as u32 * PPQ, PPQ / 2, key));
+        }
+        (track.gain_db, track.pan) = (3.0, -0.4);
+        track.eq.low_cut = LowCut {
+            on: true,
+            freq_hz: 200.0,
+        };
+        track.eq.peak = Peak {
+            freq_hz: 1_200.0,
+            gain_db: 8.0,
+            q: 3.0,
+        };
+        let compressor = CompressorSettings {
+            on: true,
+            params: CompressorParams {
+                threshold_db: -24.0,
+                ratio: 6.0,
+                ..CompressorParams::default()
+            },
+        };
+        track.compressor = compressor;
+        track.sends_db = [-4.0, -8.0];
+        let mut returns = Returns::default();
+        returns.reverb.params.decay_s = 2.5;
+        returns.reverb.level_db = -2.0;
+        returns.delay.params.time = DelayTime::Note(0.1875);
+        returns.delay.params.feedback = 0.4;
+        returns.delay.level_db = -5.0;
+        assert!(song.set_returns(returns));
+        let mut master = MasterBus {
+            compressor,
+            limiter: LimiterParams { ceiling_db: -4.0 },
+            ..MasterBus::default()
+        };
+        master.eq.high_shelf.gain_db = -6.0;
+        assert!(song.set_master_bus(master));
+        song.set_master_gain_db(6.0);
+        song
+    }
+
+    /// The example `mixed_song`, mixed or not.
+    fn mixed_example(mixed: bool) -> lessons::Example {
+        lessons::Example {
+            label: "mixed",
+            song: mixed_song,
+            mixed,
+        }
+    }
+
+    /// Three seconds of `engine`, by when `mixed_song`'s notes and their release are over.
+    fn whole_phrase(app: &App, engine: &mut Engine) -> Vec<f32> {
+        let heard = render(engine, 3 * 48_000);
+        let audio = app.audio.as_ref().expect("an offline output");
+        assert!(!audio.shared.is_previewing(), "the phrase is over");
+        heard
+    }
+
+    #[test]
+    fn a_mixed_example_plays_as_its_export_renders_it() {
+        let mut app = offline_app(None);
+        let mut engine = last_engine();
+        render(&mut engine, 4800);
+        // Notes played before it don't change its noise or variation.
+        app.listen(&mixed_example(false));
+        whole_phrase(&app, &mut engine);
+        app.listen(&mixed_example(true));
+        let mut file = std::io::Cursor::new(Vec::new());
+        crate::export::render(&mixed_song(), &mut file, Format::Wav, &Default::default()).unwrap();
+        let exported = hound::WavReader::new(file.get_ref().as_slice()).unwrap();
+        let exported: Vec<f32> = (exported.into_samples::<f32>())
+            .map(Result::unwrap)
+            .collect();
+        // The export runs until its reverb and echoes have died away.
+        assert!(
+            exported.len() > 2 * 3 * 48_000,
+            "{} samples",
+            exported.len()
+        );
+        assert!(exported.iter().any(|&s| s.abs() > 0.1), "it sounds");
+        let late = 2 * engine.latency();
+        let heard = render(&mut engine, (late + exported.len()) / 2);
+        assert!(heard[..late].iter().all(|&s| s == 0.0));
+        assert!(
+            heard[late..] == exported,
+            "it plays what its export renders"
+        );
+    }
+
+    #[test]
+    fn an_example_not_mixed_plays_at_the_centre_as_before_whatever_its_mix() {
+        let mut app = offline_app(None);
+        let mut engine = last_engine();
+        render(&mut engine, 4800);
+        app.listen(&mixed_example(false));
+        let heard = whole_phrase(&app, &mut engine);
+        // Its notes alone from the preview slot, at the centre through a plain master.
+        let song = mixed_song();
+        let (mut alone, mut tx, _retired) = Engine::with_queues(48_000.0, Arc::default());
+        let inst = Arc::new(InstrumentBaker::new().bake(&song.tracks()[0].instrument));
+        let events = song.compile(48_000.0).events(0).into();
+        for command in [
+            Command::SetInstrument {
+                slot: PREVIEW_SLOT,
+                inst,
+            },
+            Command::Preview(Some(events)),
+        ] {
+            tx.push(command).unwrap();
+        }
+        let expected = render(&mut alone, 3 * 48_000);
+        assert!(expected.iter().any(|&s| s.abs() > 0.1));
+        assert!(heard == expected, "bit for bit");
     }
 
     #[test]
