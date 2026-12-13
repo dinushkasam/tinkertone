@@ -6,7 +6,7 @@
 <component type="desktop-application">
   <id>io.github.dinushkasam.TinkerTone</id>
   <name>TinkerTone</name>
-  <summary>Make music with instruments you shape yourself</summary>
+  <summary>Make music with sounds you shape</summary>
   <developer id="io.github.dinushkasam">
     <name>Dinushka Samaranayake</name>
   </developer>
