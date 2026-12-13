@@ -146,16 +146,15 @@ pub struct Answer {
     pub why: &'static str,
 }
 
-/// The lessons the Learn tab lists, in order, each First music and Songwriting lesson
-/// linking its Learn page. Making sounds' and Mixing's link none until their pages are
-/// written (T16.3, T17.2).
+/// The lessons the Learn tab lists, in order, each linking its Learn page but Mixing's,
+/// which link none until their pages are written (T17.2).
 pub fn lessons() -> Vec<Lesson> {
     let mut lessons = first_music::lessons();
     lessons.extend(songwriting::lessons());
+    lessons.extend(making_sounds::lessons());
     for lesson in &mut lessons {
         lesson.page = Some(address(lesson.slug));
     }
-    lessons.extend(making_sounds::lessons());
     lessons.extend(mixing::lessons());
     lessons
 }
@@ -718,7 +717,7 @@ pub mod tests {
     }
 
     #[test]
-    fn every_lesson_links_its_learn_page_once_written_and_tiers_1_and_2s_all_are() {
+    fn every_lesson_links_its_learn_page() {
         let lessons = lessons();
         let mut slugs: Vec<&str> = lessons.iter().map(|l| l.slug).collect();
         slugs.sort_unstable();
@@ -727,10 +726,9 @@ pub mod tests {
         for lesson in &lessons {
             let slug = lesson.slug;
             let page = learn_pages().join(slug).join("index.md");
-            // A page not written yet (Making sounds' and Mixing's, until T16.3 and T17.2
-            // write them) isn't linked.
-            let tier_3 = [making_sounds::CHAPTER, mixing::CHAPTER];
-            if !page.exists() && tier_3.contains(&lesson.chapter) {
+            // Chapter 4, Mixing, is let off until T17.2 writes its pages: a lesson whose
+            // page isn't there links none; once written, it's held to the rest.
+            if lesson.chapter == mixing::CHAPTER && !page.exists() {
                 assert_eq!(lesson.page, None, "{}: no page to link yet", lesson.name);
                 continue;
             }

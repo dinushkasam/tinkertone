@@ -685,12 +685,12 @@ Exit: a lesson can point at every Sound and Mixer control tier 3 uses and check 
 
 Exit: chapter 3's twelve lessons and their pages are in, and you approve them.
 
-- [ ] **T16.1 Lessons 23–28** (needs T15.1) — [#4](https://github.com/dinushkasam/tinkertone/issues/4)
+- [x] **T16.1 Lessons 23–28** (needs T15.1) — [#4](https://github.com/dinushkasam/tinkertone/issues/4)
   - What makes a sound, Draw a wave, Harmonics, Loud and soft over time, A sound that changes, and Brightness: the tone filter (v0.3-design §4).
   - Done when:
     - a test drives each lesson to its end;
     - you approve each lesson.
-- [ ] **T16.2 Lessons 29–34** (needs T16.1) — [#5](https://github.com/dinushkasam/tinkertone/issues/5)
+- [x] **T16.2 Lessons 29–34** (needs T16.1) — [#5](https://github.com/dinushkasam/tinkertone/issues/5)
   - Pitch on the move, Noise: air and hats, Bells and metal, Thick and wide, Keep your sound, and A sound for your song.
   - Done when:
     - a test drives each lesson to its end;
