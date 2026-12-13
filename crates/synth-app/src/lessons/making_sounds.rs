@@ -532,23 +532,17 @@ fn harmonics() -> Lesson {
 // ---------------------------------------------------------------------------------------
 // 26, Loud and soft over time
 
-/// The Amp's value at its peak, and when it gets there.
-fn amp_peak(now: &Seen) -> (f32, f32) {
-    let amp = &checks::sound(now).amp;
-    let at = checks::peak_time(amp);
-    (checks::value_at(amp, at), at)
-}
-
 /// The Amp, its key held, peaks after 0.3 s.
 fn swells(now: &Seen) -> Said {
-    checks::over("Amp's peak", amp_peak(now).1, 0.3, 0.0, SECONDS)
+    let at = checks::peak(&checks::sound(now).amp).x;
+    checks::over("Amp's peak", at, 0.3, 0.0, SECONDS)
 }
 
 /// The Amp peaks loud, within 0.05 s, and stays silent from 1 s on with the key held.
 fn plucks(now: &Seen) -> Said {
-    let (level, at) = amp_peak(now);
-    checks::over("Amp's peak", level, 0.8, 0.0, LEVEL)?;
-    checks::under("Amp's peak", at, 0.05, 0.0, SECONDS)?;
+    let top = checks::peak(&checks::sound(now).amp);
+    checks::over("Amp's peak", top.y, 0.8, 0.0, LEVEL)?;
+    checks::under("Amp's peak", top.x, 0.05, 0.0, SECONDS)?;
     let after = checks::highest_from(&checks::sound(now).amp, 1.0);
     checks::under("Amp after 1 s", after, 0.01, 0.0, LEVEL)
 }
@@ -653,7 +647,7 @@ fn morphs(now: &Seen) -> Said {
     let sound = checks::sound(now);
     // Morph runs from 0 at keyframe 1 to 1 at the last; keyframe 2 is a step along.
     let second = 1.0 / (sound.waves().len() - 1) as f32;
-    let top = checks::value_at(&sound.morph, checks::peak_time(&sound.morph));
+    let top = checks::peak(&sound.morph).y;
     if top >= second - 0.01 {
         return Ok(());
     }
@@ -1117,6 +1111,43 @@ mod tests {
             Some(Sustain::Point(2)),
         );
         assert_eq!(plucks(&tail), Ok(()));
+
+        // What the clock holds, not what the curve jumps to (`checks::peak`): an Amp
+        // silent while held is no pad, whether a release point sits at its sustain point's
+        // own time, or its loop ends in a Hold up to full level, which the clock wraps from
+        // before reading.
+        let with_holds = |points: &[(f32, f32)], hold: usize, sustain| {
+            let segs = (0..points.len() - 1)
+                .map(|i| {
+                    if i == hold {
+                        Interp::Hold
+                    } else {
+                        Interp::Linear
+                    }
+                })
+                .collect();
+            let points = points.iter().map(|&(x, y)| Point::new(x, y)).collect();
+            let amp = Envelope::new(Curve::new(points, segs).unwrap(), sustain).unwrap();
+            with(shaped(plain(), amp))
+        };
+        let silent = "The Amp's peak is at 0 s. Move it later than 0.3 s.";
+        let jump = &[(0.0, 0.0), (0.5, 0.0), (0.5, 1.0), (0.6, 0.0)];
+        let jump = with_holds(jump, usize::MAX, Some(Sustain::Point(1)));
+        assert_eq!(swells(&jump).unwrap_err(), silent);
+        let hold = &[(0.0, 0.0), (0.5, 0.0), (1.0, 1.0), (1.2, 0.0)];
+        let hold = with_holds(hold, 1, Some(Sustain::Loop(1, 2)));
+        assert_eq!(swells(&hold).unwrap_err(), silent);
+        // And a pluck whose silent loop ends so is still one.
+        let pluck = &[
+            (0.0, 0.0),
+            (0.005, 1.0),
+            (0.5, 0.0),
+            (0.9, 0.0),
+            (1.0, 1.0),
+            (1.1, 0.0),
+        ];
+        let pluck = with_holds(pluck, 3, Some(Sustain::Loop(2, 4)));
+        assert_eq!(plucks(&pluck), Ok(()));
     }
 
     #[test]

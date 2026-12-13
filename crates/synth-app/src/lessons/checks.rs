@@ -280,13 +280,15 @@ pub fn sounding(harmonics: &Harmonics, on: &[usize], off: &[usize], floor: f32) 
     Ok(())
 }
 
-/// `envelope`'s value `t` seconds into a note held down: at a sustain point it waits, and
-/// round a loop it goes again.
+/// `envelope`'s value `t` seconds into a note held down, as `EnvelopeClock` reads it: at a
+/// sustain point it waits, holding that point's own value, and round a loop it goes
+/// again.
 pub fn value_at(envelope: &Envelope, t: f32) -> f32 {
     let curve = envelope.curve();
     let x = |i: usize| curve.points()[i].x;
     let t = match envelope.sustain() {
-        Some(Sustain::Point(i)) => t.min(x(i)),
+        // Not a later point's at the same time, which the curve jumps to.
+        Some(Sustain::Point(i)) if t >= x(i) => return curve.points()[i].y,
         // As playback does: at the loop's end it is back at its start, and a loop of no
         // length holds there.
         Some(Sustain::Loop(a, b)) if t >= x(b) => {
@@ -298,55 +300,98 @@ pub fn value_at(envelope: &Envelope, t: f32) -> f32 {
     curve.eval(t)
 }
 
-/// How far along `envelope` a note held down goes, in seconds: to its sustain point, to
-/// its loop's end, or else to its end. What lies past that plays only once the key is let
-/// go.
-fn held_end(envelope: &Envelope) -> f32 {
-    let points = envelope.curve().points();
-    let i = match envelope.sustain() {
-        Some(Sustain::Point(i) | Sustain::Loop(_, i)) => i,
-        None => points.len() - 1,
-    };
-    points[i].x
+/// Where `envelope`, its key held down, first reaches the highest value it reaches: its
+/// time in seconds, and that value. Only what `EnvelopeClock` reads while the key is held
+/// counts (see [`held`]).
+pub fn peak(envelope: &Envelope) -> Point {
+    let read = held(envelope, 0.0);
+    let top = (read.iter()).fold(f32::NEG_INFINITY, |m, p| m.max(p.y));
+    (read.into_iter())
+        .find(|p| p.y == top)
+        .expect("a held key reads something")
 }
 
-/// When `envelope`, its key held down, first reaches the highest value it reaches then, in
-/// seconds: at a point, or at the top or bottom of a Bézier segment's bend. Points past
-/// its sustain point or its loop, which only a key let go reaches, don't count.
-pub fn peak_time(envelope: &Envelope) -> f32 {
-    let end = held_end(envelope);
-    let places: Vec<Point> = (places(envelope.curve()).into_iter())
-        .filter(|p| p.x <= end)
-        .collect();
-    let top = (places.iter()).fold(f32::NEG_INFINITY, |m, p| m.max(p.y));
-    places.iter().find(|p| p.y == top).map_or(0.0, |p| p.x)
-}
-
-/// The highest value `envelope` takes from `t` seconds on, its key held down: up to its
-/// sustain point and there on, round its loop again and again, or to its end and there
-/// on.
+/// The highest value `envelope` takes from `t` seconds on, its key held down (see
+/// [`held`]).
 pub fn highest_from(envelope: &Envelope, t: f32) -> f32 {
+    (held(envelope, t).into_iter()).fold(f32::NEG_INFINITY, |m, p| m.max(p.y))
+}
+
+/// Each place where what a key held down reads of `envelope`, from `t` seconds on, can top
+/// out or bottom out, at its time, in time order, as `EnvelopeClock` reads it:
+/// - up to a sustain point, then that point's own value, never a later point's at the
+///   same time, which the curve jumps to;
+/// - round a loop, wrapping to its start as it reaches its end, so its end point is only
+///   arrived at, as the segment into it runs (a Hold segment arrives at its own value);
+///   from the loop's end on, the whole loop again;
+/// - without a sustain, to the end and there on.
+///
+/// At a point the curve jumps at, both the value arriving and the value from there on
+/// count; at a Bézier bend, its top or bottom.
+fn held(envelope: &Envelope, t: f32) -> Vec<Point> {
     let curve = envelope.curve();
-    let x = |i: usize| curve.points()[i].x;
-    // The stretch of the curve played from t on: after a loop's end, the whole loop.
-    let (from, to) = match envelope.sustain() {
-        Some(Sustain::Point(i)) => (t.min(x(i)), x(i)),
-        Some(Sustain::Loop(a, b)) => (t.min(x(a)), x(b)),
+    let points = curve.points();
+    let x = |i: usize| points[i].x;
+    // From `lo` up to `hi` the curve is read, `hi` only as it is arrived at; then the
+    // clock stops at `stop`, if anywhere.
+    let (lo, hi, stop) = match envelope.sustain() {
+        Some(Sustain::Point(i)) => (t.min(x(i)), x(i), Some(points[i])),
+        Some(Sustain::Loop(a, b)) if x(b) > x(a) => (t.min(x(a)), x(b), None),
+        // A loop of no length holds at its start.
+        Some(Sustain::Loop(a, _)) => {
+            let at = Point::new(x(a), curve.eval(x(a)));
+            (t.min(x(a)), x(a), Some(at))
+        }
         None => {
-            let end = x(curve.points().len() - 1);
-            (t.min(end), end)
+            let end = x(points.len() - 1);
+            (t.min(end), end, Some(Point::new(end, curve.eval(end))))
         }
     };
-    (places(curve).into_iter())
-        .filter(|p| from < p.x && p.x < to)
-        .fold(curve.eval(from).max(curve.eval(to)), |m, p| m.max(p.y))
+    let mut read = Vec::new();
+    if lo < hi {
+        read.push(Point::new(lo, curve.eval(lo)));
+    }
+    for (place, point) in places(curve) {
+        if !(lo < place.x && place.x <= hi) {
+            continue;
+        }
+        if point {
+            read.push(Point::new(place.x, arriving(curve, place.x)));
+        }
+        if place.x < hi {
+            read.push(if point {
+                Point::new(place.x, curve.eval(place.x))
+            } else {
+                place
+            });
+        }
+    }
+    read.extend(stop);
+    read
+}
+
+/// The value `curve` arrives at `x` with, from the left: at a jump, the earlier side's; at
+/// the end of a Hold segment, its start's.
+fn arriving(curve: &Curve, x: f32) -> f32 {
+    let points = curve.points();
+    let j = points.partition_point(|p| p.x < x);
+    if j == 0 || j == points.len() {
+        return curve.eval(x);
+    }
+    // The segment from the last point left of x runs on to x or past it.
+    let i = j - 1;
+    match curve.segs()[i].kind() {
+        InterpKind::Hold => points[i].y,
+        _ if points[j].x == x => points[j].y,
+        _ => curve.eval(x),
+    }
 }
 
 /// Every place along `curve` its highest or lowest value can be, in time order: each
-/// point, and the top or bottom of each Bézier segment's bend.
-fn places(curve: &Curve) -> Vec<Point> {
+/// point (`true`), and the top or bottom of each Bézier segment's bend.
+fn places(curve: &Curve) -> Vec<(Point, bool)> {
     let points = curve.points();
-    let mut places = vec![points[0]];
+    let mut places = vec![(points[0], true)];
     for (seg, end) in points[1..].iter().enumerate() {
         if let Some([h1, h2]) = curve.handle_points(seg) {
             let p0 = points[seg];
@@ -358,9 +403,9 @@ fn places(curve: &Curve) -> Vec<Point> {
             };
             let mut turns = turns(p0.y, h1.y, h2.y, end.y);
             turns.sort_by(f32::total_cmp);
-            places.extend(turns.into_iter().map(at));
+            places.extend(turns.into_iter().map(|s| (at(s), false)));
         }
-        places.push(*end);
+        places.push((*end, true));
     }
     places
 }
@@ -724,7 +769,7 @@ mod tests {
         let free = Envelope::new(swell.clone(), None).unwrap();
         assert!((value_at(&free, 0.2) - 0.5).abs() < 1e-6);
         assert_eq!(value_at(&free, 3.0), 0.0, "past its end");
-        assert_eq!(peak_time(&free), 0.4);
+        assert_eq!(peak(&free), Point::new(0.4, 1.0));
         // Held at its third point, it waits there.
         let held = Envelope::new(swell.clone(), Some(Sustain::Point(2))).unwrap();
         assert_eq!(value_at(&held, 1.8), 0.5);
@@ -735,7 +780,7 @@ mod tests {
         assert_eq!(value_at(&looped, 1.0), 1.0);
         // The first of two equal tops.
         let plateau = line(&[(0.0, 0.0), (0.1, 1.0), (0.6, 1.0), (1.0, 0.0)]).unwrap();
-        assert_eq!(peak_time(&Envelope::new(plateau, None).unwrap()), 0.1);
+        assert_eq!(peak(&Envelope::new(plateau, None).unwrap()).x, 0.1);
         // A Bézier bend peaking inside its segment, at s = 1/3: 4/9 high, 0.3148 s in,
         // past 0.3 s, where a drawing's straight pieces would put it at 0.29 s.
         let handle = |t, dy| synth_core::curve::Handle { t, dy };
@@ -745,26 +790,51 @@ mod tests {
         };
         let swell = Curve::new(points(&[(0.0, 0.0), (1.0, 0.0)]), vec![bend]).unwrap();
         let swell = Envelope::new(swell, None).unwrap();
-        let peak = peak_time(&swell);
-        assert!((peak - 17.0 / 54.0).abs() < 1e-5, "peaks at {peak}");
-        assert!((value_at(&swell, peak) - 4.0 / 9.0).abs() < 1e-4);
-        assert_eq!(over("Amp's peak", peak, 0.3, 0.0, SECONDS), Ok(()));
+        let top = peak(&swell);
+        assert!((top.x - 17.0 / 54.0).abs() < 1e-5, "peaks at {top:?}");
+        assert!((top.y - 4.0 / 9.0).abs() < 1e-4);
+        assert!((value_at(&swell, top.x) - 4.0 / 9.0).abs() < 1e-4);
+        assert_eq!(over("Amp's peak", top.x, 0.3, 0.0, SECONDS), Ok(()));
+    }
+
+    /// An envelope through `points`, every segment linear but those `holds` names (by the
+    /// point each starts at), which are Hold.
+    fn drawn(points: &[(f32, f32)], holds: &[usize], sustain: Option<Sustain>) -> Envelope {
+        let segs = (0..points.len() - 1)
+            .map(|i| match holds.contains(&i) {
+                true => Interp::Hold,
+                false => Interp::Linear,
+            })
+            .collect();
+        let points = points.iter().map(|&(x, y)| Point::new(x, y)).collect();
+        Envelope::new(Curve::new(points, segs).unwrap(), sustain).unwrap()
+    }
+
+    /// What playback's own clock reads of `envelope` with its key held, every 1 ms for
+    /// `seconds`: each read's time since the key went down, and its value.
+    fn clocked(envelope: &Envelope, seconds: f32) -> Vec<Point> {
+        use synth_core::envelope::{BakedEnvelope, EnvelopeClock};
+        let baked = BakedEnvelope::bake(envelope);
+        let mut clock = EnvelopeClock::START;
+        (0..=(seconds * 1_000.0).round() as usize)
+            .map(|ms| {
+                let read = Point::new(ms as f32 / 1_000.0, clock.value(&baked));
+                clock.advance(&baked, 0.001);
+                read
+            })
+            .collect()
     }
 
     #[test]
     fn a_held_key_peaks_and_stays_only_along_the_envelope_it_plays() {
-        let at = |points: &[(f32, f32)], sustain| {
-            let segs = vec![Interp::Linear; points.len() - 1];
-            let points = points.iter().map(|&(x, y)| Point::new(x, y)).collect();
-            Envelope::new(Curve::new(points, segs).unwrap(), sustain).unwrap()
-        };
+        let at = |points: &[(f32, f32)], sustain| drawn(points, &[], sustain);
         // The top after the sustain point plays only once the key is let go.
         let points = [(0.0, 0.0), (0.1, 0.8), (0.5, 0.8), (0.6, 1.0), (0.8, 0.0)];
-        assert_eq!(peak_time(&at(&points, None)), 0.6);
-        assert_eq!(peak_time(&at(&points, Some(Sustain::Point(2)))), 0.1);
+        assert_eq!(peak(&at(&points, None)).x, 0.6);
+        assert_eq!(peak(&at(&points, Some(Sustain::Point(2)))).x, 0.1);
         // So does a top past a loop's end; one inside it counts.
-        assert_eq!(peak_time(&at(&points, Some(Sustain::Loop(1, 2)))), 0.1);
-        assert_eq!(peak_time(&at(&points, Some(Sustain::Loop(1, 3)))), 0.6);
+        assert_eq!(peak(&at(&points, Some(Sustain::Loop(1, 2)))).x, 0.1);
+        assert_eq!(peak(&at(&points, Some(Sustain::Loop(1, 3)))).x, 0.6);
 
         // From 0.3 s on: held at 0.8 at its sustain point, or round the loop's top at 1.
         let held = at(&points, Some(Sustain::Point(2)));
@@ -791,6 +861,87 @@ mod tests {
         let points = vec![Point::new(0.0, 0.0), Point::new(1.0, 0.0)];
         let swell = Envelope::new(Curve::new(points, vec![bend]).unwrap(), None).unwrap();
         assert!((highest_from(&swell, 0.1) - 4.0 / 9.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn a_held_key_reads_the_sustain_points_own_value_and_wraps_before_a_loops_end() {
+        // A release point at the sustain point's own time, higher: the curve jumps to it,
+        // but the clock holds the sustain point's value.
+        let jump = drawn(
+            &[(0.0, 0.0), (0.005, 0.4), (1.0, 0.4), (1.0, 1.0), (1.1, 0.0)],
+            &[],
+            Some(Sustain::Point(2)),
+        );
+        assert_eq!(jump.curve().eval(1.0), 1.0, "the curve itself jumps");
+        assert_eq!(value_at(&jump, 1.0), 0.4);
+        assert_eq!(peak(&jump), Point::new(0.005, 0.4));
+        assert_eq!(highest_from(&jump, 1.0), 0.4);
+        // A silent loop ending in a Hold segment up to 1: it jumps only at its end, which
+        // the clock wraps from before reading. Silent all along.
+        let silent = drawn(
+            &[(0.0, 0.0), (0.5, 0.0), (1.0, 1.0), (1.2, 0.0)],
+            &[1],
+            Some(Sustain::Loop(1, 2)),
+        );
+        assert_eq!(peak(&silent).y, 0.0);
+        assert_eq!(highest_from(&silent, 0.2), 0.0);
+        // The same with a pluck's start: silent from 1 s on.
+        let pluck = drawn(
+            &[
+                (0.0, 0.0),
+                (0.005, 1.0),
+                (0.5, 0.0),
+                (0.9, 0.0),
+                (1.0, 1.0),
+                (1.1, 0.0),
+            ],
+            &[3],
+            Some(Sustain::Loop(2, 4)),
+        );
+        assert_eq!(highest_from(&pluck, 1.0), 0.0);
+        // A linear segment into the loop's end is arrived at: it rises to 1.
+        let ramp = drawn(
+            &[(0.0, 0.0), (0.5, 0.0), (1.0, 1.0), (1.2, 0.0)],
+            &[],
+            Some(Sustain::Loop(1, 2)),
+        );
+        assert_eq!(highest_from(&ramp, 0.2), 1.0);
+
+        // Each, and the envelopes above, as playback's clock reads them: the same highest
+        // value from 1 s on, and the same peak, first read within 0.01 of its top within
+        // 10 ms of the time said (the clock reads a ramp to a loop's end only up to 1 ms
+        // before it).
+        let others = [
+            (
+                &[(0.0, 0.0), (0.1, 0.8), (0.5, 0.8), (0.6, 1.0), (0.8, 0.0)][..],
+                Some(Sustain::Point(2)),
+            ),
+            (
+                &[(0.0, 0.0), (0.5, 0.0), (0.75, 0.6), (1.0, 0.0), (1.1, 0.0)],
+                Some(Sustain::Loop(1, 3)),
+            ),
+            (&[(0.0, 0.0), (0.5, 1.0), (2.0, 0.0)], None),
+        ];
+        let others = others.map(|(points, sustain)| drawn(points, &[], sustain));
+        for envelope in [jump, silent, pluck, ramp].iter().chain(&others) {
+            let read = clocked(envelope, 3.0);
+            let after = (read.iter())
+                .filter(|p| p.x >= 1.0)
+                .fold(f32::NEG_INFINITY, |m, p| m.max(p.y));
+            let want = highest_from(envelope, 1.0);
+            assert!(
+                (after - want).abs() < 0.01,
+                "{after} read, {want} said: {envelope:?}"
+            );
+            let top = (read.iter()).fold(f32::NEG_INFINITY, |m, p| m.max(p.y));
+            let first = read.iter().find(|p| p.y >= top - 0.01).unwrap();
+            let said = peak(envelope);
+            assert!((top - said.y).abs() < 0.01, "{top} read, {said:?} said");
+            assert!(
+                (first.x - said.x).abs() <= 0.01,
+                "{first:?} read, {said:?} said"
+            );
+        }
     }
 
     #[test]
