@@ -131,7 +131,13 @@ fn balance_turns_the_drums_and_bass_down_and_the_lead_up_until_the_limiter_rests
     assert!(last_play(&h).limiter_db > 1.0, "too loud");
     done(&mut h, 1);
     // 3: the Lead up 12 dB by the keyboard comes through, but the Limiter still works.
+    // Every strip is in sight in Mix, so the card says nothing of scrolling to them.
     clear_of_the_spotlight(&h);
+    h.get_by_label(
+        "Drag the Drums and the Bass faders down and the Lead's up, until you hear all three \
+         and the Limiter takes off under 1 dB. Keep the song playing: each time it goes round, \
+         this card says how much it took off.",
+    );
     says(
         &h,
         2,
@@ -152,23 +158,7 @@ fn balance_turns_the_drums_and_bass_down_and_the_lead_up_until_the_limiter_rests
             crate::mixer::signed(took, 1, false)
         ),
     );
-    // The Drums and the Bass down by the mouse: room to spare. The last step showed the
-    // Master strip, at the Mixer's right: the wheel over the
-    // Lead's fader brings the Drums' and the Bass's back into sight.
-    let lead = h.get_by_role_and_label(Role::Slider, "Lead gain").rect();
-    h.hover_at(lead.center());
-    h.run();
-    h.event(egui::Event::MouseWheel {
-        unit: egui::MouseWheelUnit::Point,
-        delta: vec2(200.0, 0.0),
-        phase: egui::TouchPhase::Move,
-        source: egui::MouseWheelSource::Unknown,
-        modifiers: Modifiers::NONE,
-    });
-    for _ in 0..8 {
-        h.step();
-    }
-    h.run();
+    // The Drums and the Bass down by the mouse: room to spare.
     drag_fader(&mut h, "Drums gain", 30.0);
     drag_fader(&mut h, "Bass gain", 30.0);
     assert!(track(&h, "Drums").gain_db < 0.0 && track(&h, "Bass").gain_db < 0.0);
