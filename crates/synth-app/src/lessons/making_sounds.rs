@@ -1711,24 +1711,30 @@ fn changes(inst: &Instrument) -> (Vec<&'static str>, Vec<&'static str>) {
     (pick(true), pick(false))
 }
 
-/// The Synth track's sound can be heard, its waves and its Amp, and differs from the plain
-/// sound's in two parts or more.
+/// The Synth track's sound can be heard, its waves as playback plays them and its Amp, and
+/// differs from the plain sound's in two parts or more.
 fn own_sound(now: &Seen) -> Said {
     let inst = &checks::track(now, "Synth")?.instrument;
     let sound = &inst.zones()[0].sound;
     checks::over("Waves level", sound.tone_gain, 0.01, 0.005, PERCENT)?;
-    // A wave sounds once a harmonic of it rises over the bars' floor.
-    let floor = 10_f32.powf(FLOOR_DB / 20.0);
-    if sound
-        .waves()
-        .iter()
-        .all(|wave| checks::loudest(wave) <= floor)
-    {
-        return Err(
-            "The Synth's wave is silent. Draw a wave, or drag a harmonic's bar up, so it \
-             sounds."
-                .into(),
-        );
+    if let Some(level) = &sound.tone_level {
+        let top = checks::peak(level).y;
+        checks::over("Keyframes level's peak", top, 0.01, 0.0, LEVEL)?;
+    }
+    // The keyframes the Morph plays sound over the bars' floor, against the peak of 1
+    // each bakes to.
+    if checks::morphed_peak(sound) <= 10_f32.powf(FLOOR_DB / 20.0) {
+        return Err(match sound.waves().len() {
+            1 => {
+                "The Synth's wave is silent. Draw a wave, or drag a harmonic's bar up, so it \
+                  sounds."
+            }
+            _ => {
+                "The keyframes the Morph envelope plays are silent. Draw a wave in them, or \
+                  drag a harmonic's bar up, so they sound."
+            }
+        }
+        .into());
     }
     checks::over("Amp's peak", checks::peak(&sound.amp).y, 0.01, 0.0, LEVEL)?;
     let (changed, same) = changes(inst);
@@ -2978,6 +2984,40 @@ mod tests {
         assert_eq!(
             silent(|s| s.tone_gain = 0.0),
             "The Waves level is at 0 %. Turn it up over 1 %."
+        );
+        assert_eq!(
+            silent(|s| s.tone_level = Some(envelope(&[(0.0, 0.0), (1.0, 0.0)], None))),
+            "The Keyframes level's peak is at 0 %. Draw it up over 1 %."
+        );
+        // Only the keyframes the Morph plays count: a silent keyframe 1 with the Morph at
+        // 0, beside a keyframe 2 it never reaches, is silence.
+        let unplayed = "The keyframes the Morph envelope plays are silent. Draw a wave in \
+                        them, or drag a harmonic's bar up, so they sound.";
+        let quiet_first = |s: &mut Sound| {
+            *s.wave_mut(0).unwrap() = of_harmonics(&[0.0; 8]).waves()[0].clone();
+            s.push_wave(Curve::sine()).unwrap();
+        };
+        assert_eq!(silent(quiet_first), unplayed);
+        let mut inst = Instrument::new("Sine", plain());
+        inst.filter = filtered(500.0, 0.0, None).filter;
+        let sound = &mut inst.zone_mut(0).unwrap().sound;
+        quiet_first(sound);
+        sound.morph = envelope(&[(0.0, 0.0), (1.0, 1.0)], None);
+        assert_eq!(
+            own_sound(&seen(inst)),
+            Ok(()),
+            "the Morph reaching keyframe 2"
+        );
+        // Halfway between a wave and its upside-down copy, as playback blends them, the
+        // two cancel.
+        assert_eq!(
+            silent(|s| {
+                let half = |phase| Harmonics::new(vec![1.0], vec![phase]).unwrap();
+                *s.wave_mut(0).unwrap() = half(0.0).into();
+                s.push_wave(half(std::f32::consts::PI)).unwrap();
+                s.morph = envelope(&[(0.0, 0.5), (1.0, 0.5)], None);
+            }),
+            unplayed
         );
     }
 }
