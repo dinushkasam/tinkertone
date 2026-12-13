@@ -464,6 +464,7 @@ pub enum Command {
     Record { count_in: bool },                               // Stop ends it
     Preview(Option<Arc<[Event]>>),                           // the Library's phrase, from PREVIEW_SLOT
     MixedPreview { phrase: Arc<[Event]>, mix: Arc<PreviewMix> }, // a lesson's example, through its own mix
+    ResetLoudness,                                           // another song: Metered::Reset after what came before
 }
 pub enum Retired { Instrument(Arc<BakedInstrument>), Song(Arc<CompiledSong>), Phrase(Arc<[Event]>), Mix(Arc<PreviewMix>) }
 ```
