@@ -87,7 +87,7 @@ Partner Center asks why the package needs it:
 
 ## Age ratings
 
-Your part, in the questionnaire: the app has no user-generated content others see, no chat, no purchases and no ads. Feedback you write goes to the developer alone.
+Your part, in the questionnaire: the app has no user-generated content others see, no chat, no purchases and no ads. Feedback you write goes to the developer, never to other users.
 
 ## Screenshots
 
