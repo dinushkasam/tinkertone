@@ -490,6 +490,116 @@ fn the_loudness_meter_does_not_allocate() {
 }
 
 #[test]
+fn a_full_loudness_queue_does_not_allocate() {
+    let rate = 48_000.0;
+    let (mut engine, mut tx, _rx) = Engine::with_queues(rate, Arc::default());
+    let saw = Arc::new(BakedInstrument::from_wave(
+        Baker::new().bake_curve(&Curve::saw()),
+    ));
+    tx.push(Command::SetInstrument { slot: 0, inst: saw })
+        .unwrap();
+    // A bar, 2 s at 120 BPM (20 steps of 4,800 samples), looped.
+    let mut project = Project::default();
+    let track = project.track_mut(0).unwrap();
+    track.add_note(Note::new(0, BAR, 60)).unwrap();
+    assert!(project.set_length(BAR));
+    assert!(project.set_loop_range(Some((0, BAR))));
+    tx.push(Command::SetSong(Arc::new(project.compile(rate))))
+        .unwrap();
+    tx.push(Command::SetLoop(project.loop_samples(rate)))
+        .unwrap();
+    // A queue of 4, which a play fills in 0.3 s.
+    let mut metered = engine.loudness_queue_of(4);
+    let mut out = vec![0.0_f32; 2 * 93_600];
+    let mut drained: [Vec<Metered>; 4] = std::array::from_fn(|_| Vec::with_capacity(8));
+
+    assert_no_alloc(|| {
+        let mut render =
+            |engine: &mut Engine, frames: usize| engine.process(&mut out[..2 * frames]);
+        tx.push(Command::Play).unwrap();
+        // To 1.95 s: the start and three steps fit, the rest are lost.
+        render(&mut engine, 93_600);
+        drained[0].extend(std::iter::from_fn(|| metered.pop().ok()));
+        // Past the loop's end: its last step, and the pass broken, not ended.
+        render(&mut engine, 4_800);
+        drained[1].extend(std::iter::from_fn(|| metered.pop().ok()));
+        // The next pass fills the queue again, and a reset waits for room.
+        render(&mut engine, 48_000);
+        tx.push(Command::ResetLoudness).unwrap();
+        render(&mut engine, 32);
+        drained[2].extend(std::iter::from_fn(|| metered.pop().ok()));
+        // With room, it goes first, at the next step.
+        render(&mut engine, 4_800);
+        drained[3].extend(std::iter::from_fn(|| metered.pop().ok()));
+    });
+
+    let kinds = |events: &[Metered]| -> Vec<&'static str> {
+        (events.iter())
+            .map(|m| match m {
+                Metered::Step { .. } => "step",
+                Metered::Start => "start",
+                Metered::End { .. } => "end",
+                Metered::Broken => "broken",
+                Metered::Reset => "reset",
+            })
+            .collect()
+    };
+    assert_eq!(kinds(&drained[0]), ["start", "step", "step", "step"]);
+    assert_eq!(kinds(&drained[1]), ["step", "broken", "start"]);
+    assert_eq!(kinds(&drained[2]), ["step"; 4]);
+    assert_eq!(kinds(&drained[3]), ["reset", "step"]);
+}
+
+#[test]
+fn a_mixed_preview_coming_to_rest_does_not_allocate() {
+    let rate = 48_000.0;
+    let (mut engine, mut tx, _rx) = Engine::with_queues(rate, Arc::default());
+    let saw = Arc::new(BakedInstrument::from_wave(
+        Baker::new().bake_curve(&Curve::saw()),
+    ));
+    tx.push(Command::SetInstrument {
+        slot: PREVIEW_SLOT,
+        inst: saw,
+    })
+    .unwrap();
+    let mut project = Project::default();
+    let (strip, _) = effects_on(&mut project, 0.0);
+    let mix = Arc::new(PreviewMix {
+        strip,
+        returns: project.return_params(rate),
+        master: project.master_params(rate),
+    });
+    let phrase: Arc<[Event]> = Arc::from([Event {
+        at: 0,
+        hold: 4_800,
+        key: 60,
+        vel: 0.8,
+    }]);
+    let mut out = vec![0.0_f32; 2 * 4_800];
+    // Its tails ring out until 4 s come out silent: longer than the delay's longest time
+    // and the mix's second of rest, so by then it rests.
+    let (mut silent, mut chunks) = (0, 0);
+
+    assert_no_alloc(|| {
+        tx.push(Command::MixedPreview { phrase, mix }).unwrap();
+        while silent < 40 && chunks < 1_200 {
+            engine.process(&mut out);
+            chunks += 1;
+            silent = if out.iter().all(|&s| s == 0.0) {
+                silent + 1
+            } else {
+                0
+            };
+        }
+        // Resting, it is left out.
+        engine.process(&mut out);
+    });
+
+    assert_eq!(silent, 40, "it came to rest in {chunks} tenths of a second");
+    assert!(chunks > 50, "it rang on");
+}
+
+#[test]
 fn effects_do_not_allocate_as_they_process_or_change() {
     let sr = 48_000.0;
     let eq_params = |gain_db| EqParams {
