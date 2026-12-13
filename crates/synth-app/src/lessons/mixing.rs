@@ -557,7 +557,7 @@ fn eq_room_for_each_sound() -> Lesson {
                 "EQ",
                 "EQ, short for equaliser, turns parts of a sound up or down by pitch: its \
                  lows, its middle or its highs. Click a track's EQ curve in the Mixer to set \
-                 it. Low cut takes out everything under its frequency: the pad and the lead \
+                 it. Low cut turns down everything under its frequency: the pad and the lead \
                  don't need their lows, where they only muddy the bass and the kick. The \
                  Peak turns one band up or down: dip it where two sounds clash, to make \
                  room for one of them.",
@@ -618,11 +618,13 @@ fn uneven_drums_track() -> (&'static str, &'static Arc<Instrument>, Vec<Note>) {
     ("Drums", &KIT, uneven_drums())
 }
 
-/// The Drums' compressor on, its Threshold at −15 dB or under and its Ratio 4:1 or over.
+/// The Drums' compressor on, its Threshold at −15 dB or under and its Ratio 4:1 or over,
+/// its Make-up gain left at 0 dB, so it can't turn the hits back up past what it took off.
 fn squeezed(now: &Seen) -> Said {
     let drums = checks::compressor(checks::track(now, "Drums")?)?;
     checks::under("Drums' Threshold", drums.threshold_db, -15.0, 0.05, DB)?;
-    checks::over("Drums' Ratio", drums.ratio, 4.0, 0.05, RATIO)
+    checks::over("Drums' Ratio", drums.ratio, 4.0, 0.05, RATIO)?;
+    checks::near("Drums' Make-up gain", drums.makeup_db, 0.0, 0.05, DB)
 }
 
 fn compression() -> Lesson {
@@ -673,7 +675,8 @@ fn compression() -> Lesson {
             mixer_step(
                 "Set it",
                 "Click the Drums compressor's GR row to open its settings. Set Threshold to \
-                 −15 dB or under, and Ratio to 4:1 or over.",
+                 −15 dB or under, and Ratio to 4:1 or over. Leave Make-up gain at 0 dB, so \
+                 you hear what it takes off.",
                 Spot::Compressor,
                 |now, _| squeezed(now),
             ),
@@ -705,20 +708,33 @@ fn short_lead_track() -> (&'static str, &'static Arc<Instrument>, Vec<Note>) {
     ("Lead", &LEAD, short_melody())
 }
 
-/// The Lead's Reverb and Delay sends at −20 dB or over.
-fn sent(now: &Seen) -> Said {
-    let sends = checks::track(now, "Lead")?.sends_db;
-    for (send, name) in sends.into_iter().zip(["Reverb", "Delay"]) {
-        checks::over(&format!("Lead's {name} send"), send, -20.0, 0.5, SEND)?;
-    }
-    Ok(())
+/// The returns, as their strips name them: the Reverb, then the Delay.
+const RETURNS: [&str; 2] = ["Reverb", "Delay"];
+
+/// The Lead's send to return `bus` (0 the Reverb, 1 the Delay) at −20 dB or over, as its
+/// knob shows it, into that return's level at −20 dB or over, as its fader shows it.
+fn sends_to(now: &Seen, bus: usize) -> Said {
+    let send = checks::track(now, "Lead")?.sends_db[bus];
+    let name = RETURNS[bus];
+    checks::over(&format!("Lead's {name} send"), send, -20.0, 0.5, SEND)?;
+    let returns = now.project.returns();
+    let level = [returns.reverb.level_db, returns.delay.level_db][bus];
+    checks::over(&format!("{name}'s level"), level, -20.0, 0.05, DB)
 }
 
-/// [`sent`], and the Delay at a dotted 1/8, its Feedback under 50 %.
+/// The Lead heard, sent to the Reverb and the Delay, both heard ([`sends_to`]).
+fn sent(now: &Seen) -> Said {
+    checks::audible(&now.project, checks::track(now, "Lead")?)?;
+    (0..RETURNS.len()).try_for_each(|bus| sends_to(now, bus))
+}
+
+/// [`sent`], and the Delay at a dotted 1/8, its Feedback over 0 and at 50 % or under, as
+/// its knob shows it, so each repeat comes back quieter.
 fn timed(now: &Seen) -> Said {
     sent(now)?;
     checks::delay_note(now, DOTTED_EIGHTH, 1e-4)?;
     let feedback = now.project.returns().delay.params.feedback;
+    checks::over("Delay's Feedback", feedback, 0.01, 0.005, PERCENT)?;
     checks::under("Delay's Feedback", feedback, 0.5, 0.005, PERCENT)
 }
 
@@ -767,7 +783,8 @@ fn space() -> Lesson {
                 "Time the delay",
                 "A delay sounds best in time with the beat. Pick the dotted 1/8, shown as \
                  1/8., from the Delay's Time menu: each repeat comes three 16ths later. \
-                 Then turn its Feedback down under 50 %, so the repeats die away soon.",
+                 Then turn its Feedback down to 50 % or under, but not to 0 %, so each \
+                 repeat comes back quieter than the last.",
                 Spot::Delay,
                 |now, _| timed(now),
             ),
@@ -860,13 +877,19 @@ fn loudness() -> Lesson {
 // ---------------------------------------------------------------------------------------
 // 41, Finish and share
 
-/// A send on the Lead at −20 dB or over, the Reverb's or the Delay's.
+/// The Lead heard, and sent to the Reverb or the Delay, that return heard ([`sends_to`]):
+/// else what keeps a send turned up from being heard, or what to turn up.
 fn spaced(now: &Seen) -> Said {
-    let sends = checks::track(now, "Lead")?.sends_db;
-    if sends.iter().any(|&db| db >= -20.0 - 0.5) {
+    let lead = checks::track(now, "Lead")?;
+    checks::audible(&now.project, lead)?;
+    let tried: Vec<Said> = (0..RETURNS.len()).map(|bus| sends_to(now, bus)).collect();
+    if tried.iter().any(Result::is_ok) {
         return Ok(());
     }
-    Err("Turn the Lead's Reverb or Delay send up over −20 dB.".into())
+    match (0..RETURNS.len()).find(|&bus| lead.sends_db[bus] >= -20.5) {
+        Some(bus) => tried[bus].clone(),
+        None => Err("Turn the Lead's Reverb or Delay send up over −20 dB.".into()),
+    }
 }
 
 /// Lesson 41's checklist up to its export: balance, EQ, space, and the Ceiling.
@@ -1479,8 +1502,17 @@ mod tests {
             said(set(&now, &now)),
             "The Drums' Ratio is at 2.0:1. Turn it up over 4.0:1."
         );
-        let now = seen(with(lower, "Drums", |t| t.compressor.params.ratio = 3.96));
+        let squeezed = with(lower, "Drums", |t| t.compressor.params.ratio = 3.96);
+        let now = seen(squeezed.clone());
         assert_eq!(set(&now, &now), Ok(()), "4.0:1, as the slider shows it");
+        // Make-up turned up hands back what it took off, and more.
+        let now = seen(with(squeezed, "Drums", |t| {
+            t.compressor.params.makeup_db = 24.0
+        }));
+        assert_eq!(
+            said(set(&now, &now)),
+            "The Drums' Make-up gain is at +24.0 dB. Set it to 0.0 dB."
+        );
 
         let lesson = "Space";
         let start = song_of(lesson);
@@ -1499,6 +1531,22 @@ mod tests {
         let sent = with(reverb, "Lead", |t| t.sends_db[1] = -12.0);
         let now = seen(sent.clone());
         assert_eq!(send(&now, &now), Ok(()), "−20 dB, as the knob shows it");
+        // A send into a return turned all the way down isn't heard, nor a muted Lead's.
+        let mut silent = sent.clone();
+        let mut returns = *silent.returns();
+        returns.delay.level_db = -60.0;
+        assert!(silent.set_returns(returns));
+        let now = seen(silent);
+        assert_eq!(
+            said(send(&now, &now)),
+            "The Delay's level is at −60.0 dB. Turn it up over −20.0 dB."
+        );
+        let now = seen(with(sent.clone(), "Lead", |t| t.mute = true));
+        assert_eq!(
+            said(send(&now, &now)),
+            "The Lead track is muted. Click its M to hear it."
+        );
+        let now = seen(sent.clone());
         let time = check(lesson, "Time the delay");
         assert_eq!(
             said(time(&now, &now)),
@@ -1524,6 +1572,12 @@ mod tests {
         );
         let now = delay(DelayTime::Note(DOTTED_EIGHTH), 0.5);
         assert_eq!(time(&now, &now), Ok(()));
+        // No Feedback: one repeat, none getting quieter.
+        let now = delay(DelayTime::Note(DOTTED_EIGHTH), 0.0);
+        assert_eq!(
+            said(time(&now, &now)),
+            "The Delay's Feedback is at 0 %. Turn it up over 1 %."
+        );
     }
 
     #[test]
@@ -1601,6 +1655,15 @@ mod tests {
         let mut mixed = with(mixed, "Lead", |t| t.sends_db[1] = -20.0);
         let now = seen(mixed.clone());
         assert_eq!(space(&now, &now), Ok(()), "the Delay alone will do");
+        let mut unheard = mixed.clone();
+        let mut returns = *unheard.returns();
+        returns.delay.level_db = -60.0;
+        assert!(unheard.set_returns(returns));
+        let now = seen(unheard);
+        assert_eq!(
+            said(space(&now, &now)),
+            "The Delay's level is at −60.0 dB. Turn it up over −20.0 dB."
+        );
         let mut master = *mixed.master_bus();
         master.limiter.ceiling_db = -1.0;
         assert!(mixed.set_master_bus(master));

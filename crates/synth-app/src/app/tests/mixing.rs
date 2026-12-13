@@ -109,22 +109,7 @@ fn mixings_examples_play_as_their_exports_render_them() {
     let mut count = 0;
     for example in examples {
         assert!(example.mixed, "{}", example.label);
-        app.listen(example);
-        let mut file = std::io::Cursor::new(Vec::new());
-        let song = (example.song)();
-        crate::export::render(&song, &mut file, Format::Wav, &Default::default()).unwrap();
-        let exported: Vec<f32> = (hound::WavReader::new(file.get_ref().as_slice()).unwrap())
-            .into_samples::<f32>()
-            .map(Result::unwrap)
-            .collect();
-        let late = 2 * engine.latency();
-        let heard = render(&mut engine, (late + exported.len()) / 2);
-        // shortcut: within −60 dBFS, not bit for bit: Compression's uneven drums differ by
-        // up to −70 dBFS (T15.2's engine, reported); exact once that's found.
-        let most = (heard[late..].iter().zip(&exported))
-            .map(|(a, b)| (a - b).abs())
-            .fold(0.0, f32::max);
-        assert!(most < 1e-3, "{}: {most}", example.label);
+        listen_as_exported(&mut app, &mut engine, example);
         // Silent for a second: died away.
         render(&mut engine, 48_000);
         count += 1;

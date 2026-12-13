@@ -13,7 +13,7 @@ use egui_dock::{DockArea, DockState, TabViewer};
 use synth_core::automation::Param;
 use synth_core::engine::{MidiEvent, PREVIEW_SLOT, Played, PreviewMix};
 use synth_core::instrument::{BakedInstrument, DEFAULT_MAX_RATE, Instrument, InstrumentBaker};
-use synth_core::loudness::FullPlay;
+use synth_core::loudness::{FullPlay, Metered};
 use synth_core::meter::SignatureChange;
 use synth_core::song::{Event, GAIN_DB_RANGE, NEW_NOTE_VEL, Note, Project, Track, moved_place};
 use synth_core::tempo::TempoChange;
@@ -190,8 +190,8 @@ pub struct App {
     /// and lessons see done.
     heard: Heard,
     plays: u64,
-    /// The full plays measured so far (`Tracker::plays`), and the song as the last of
-    /// them ended: the lessons count its measure only while the song stays so.
+    /// The song as it last changed, and the full plays measured by then
+    /// (`Tracker::plays`): the lessons count a full play only if one has ended since.
     measured: (u64, Project),
     /// The names of the instruments saved into My instruments so far, oldest first.
     saved: Vec<String>,
@@ -343,19 +343,26 @@ impl App {
         self.audio.as_ref().is_ok_and(|a| a.shared.is_playing())
     }
 
-    /// The last full play's loudness and the limiter's largest reduction during it.
+    /// The last full play's loudness and the limiter's largest reduction during it, as
+    /// the Master strip shows it.
+    #[cfg(test)]
     fn last_play(&self) -> Option<FullPlay> {
         self.audio.as_ref().ok().and_then(|a| a.loudness.last())
     }
 
-    /// [`App::last_play`], while the song is as it was when that play ended: what the
-    /// lessons measure by, so a change since needs another play (v0.3 design §8).
+    /// [`App::last_play`], if it played the whole of the song as it is now: what the
+    /// lessons measure by, so a change needs another play (v0.3 design §8). A change
+    /// breaks the play under way, which heard the song both ways, so the next to count
+    /// begins after it.
     fn current_play(&mut self) -> Option<FullPlay> {
-        let plays = self.audio.as_ref().ok()?.loudness.plays();
-        if self.measured.0 != plays {
-            self.measured = (plays, self.project.clone());
+        let loudness = &mut self.audio.as_mut().ok()?.loudness;
+        if self.measured.1 != self.project {
+            loudness.take(Metered::Broken);
+            self.measured = (loudness.plays(), self.project.clone());
         }
-        self.last_play().filter(|_| self.measured.1 == self.project)
+        (loudness.plays() > self.measured.0)
+            .then(|| loudness.last())
+            .flatten()
     }
 
     /// The fastest sample rate bakes serve: the output's, and at least 96 kHz, so a slower
@@ -6606,6 +6613,35 @@ mod tests {
         );
         play(&mut app, &mut engine);
         assert!(app.current_play().is_some(), "counted");
+    }
+
+    /// A pass of the loop the fader changed midway heard the song both ways: the lessons
+    /// don't count it, but the next whole pass.
+    #[test]
+    fn a_pass_changed_midway_counts_for_the_lessons_only_once_the_next_has_played() {
+        let mut app = offline_app(None);
+        let mut engine = last_engine();
+        let track = app.project.track_mut(0).unwrap();
+        track.add_note(Note::new(0, BAR, 48)).unwrap();
+        assert!(app.project.set_length(BAR));
+        assert!(app.project.set_loop_range(Some((0, BAR))));
+        app.send_everything();
+        finish_bakes(&mut app);
+        let mut frame = |app: &mut App, frames| {
+            render(&mut engine, frames);
+            app.audio.as_mut().unwrap().pump();
+            app.current_play()
+        };
+        app.audio.as_mut().unwrap().play();
+        // Halfway round the first pass, the fader moves.
+        assert_eq!(frame(&mut app, 48_000), None);
+        app.project.track_mut(0).unwrap().gain_db = -6.0;
+        app.send_mix();
+        assert_eq!(frame(&mut app, 0), None);
+        // The pass ends: changed midway, it doesn't count.
+        assert_eq!(frame(&mut app, 48_032), None);
+        // The next, all at the new level, does.
+        assert!(frame(&mut app, 96_000).is_some());
     }
 
     /// Another song forgets the old one's loudness, played or exported: a full play the
