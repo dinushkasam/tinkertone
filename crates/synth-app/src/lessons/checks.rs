@@ -23,9 +23,10 @@ use synth_core::partials::Partial;
 use synth_core::song::Track;
 use synth_core::wave::{Harmonics, MAX_HARMONICS, Wave};
 
-use crate::mixer::{db_text, hz_text, nearest_note, signed};
+use crate::mixer::{db_text, hz_text, lufs_text, nearest_note, send_text, signed};
 use crate::sound::{mode_name, octaves, two_decimals};
 use crate::tours::Seen;
+use crate::tracks::pan_label;
 
 /// What a check says: done, or what to change.
 pub type Said = Result<(), Cow<'static, str>>;
@@ -79,6 +80,15 @@ pub const OCTAVES: Unit = unit(octaves, TURN);
 pub const HUNDREDTHS: Unit = unit(two_decimals, TURN);
 /// A compressor's ratio, as its Ratio slider shows it: "4.0:1".
 pub const RATIO: Unit = unit(|r| format!("{r:.1}:1"), TURN);
+/// A pan, from −1 left to 1 right, as the pan knobs show it: "C", "L30", "R30". Its
+/// tolerance is half a percent, 0.005, so a pan shown as the one asked for passes.
+pub const PAN: Unit = unit(
+    pan_label,
+    ["Turn it right to", "Turn it left to", "Turn it to"],
+);
+/// A send's level in dB, as its knob shows it: whole dB, "−∞ dB" when off. Its tolerance
+/// is half a dB, so a send shown as the one asked for passes.
+pub const SEND: Unit = unit(send_text, TURN);
 /// A plain number, as a partial's ratio or Unison shows it: "2.76", "3".
 pub const PLAIN: Unit = unit(|v| number(v, 2), TURN);
 
@@ -131,6 +141,31 @@ fn compare(what: &str, value: f32, want: f32, met: bool, how: &str, unit: Unit) 
     }
     let show = unit.show;
     Err(format!("The {what} is at {}. {how} {}.", show(value), show(want)).into())
+}
+
+/// The `what`, a pan at `pan`, is `by` or more off the centre, left or right, give or take
+/// `tolerance`.
+pub fn panned(what: &str, pan: f32, by: f32, tolerance: f32) -> Said {
+    if pan.abs() >= by - tolerance {
+        return Ok(());
+    }
+    let (left, right) = (pan_label(-by), pan_label(by));
+    Err(format!(
+        "The {what} is at {}. Turn it left to {left} or right to {right}.",
+        pan_label(pan)
+    )
+    .into())
+}
+
+/// The `what`, a loudness at `lufs` as the Loudness readout and exports measure it, is
+/// `want`, give or take `tolerance`, all in LUFS, as they show it: "−14.2 LUFS",
+/// "−∞ LUFS" for silence.
+pub fn near_lufs(what: &str, lufs: f64, want: f64, tolerance: f64) -> Said {
+    if (lufs - want).abs() <= tolerance {
+        return Ok(());
+    }
+    let (now, want) = (lufs_text(lufs), lufs_text(want));
+    Err(format!("The {what} is at {now}. Bring it to {want}.").into())
 }
 
 /// `what`, a switch, is on.
@@ -471,6 +506,7 @@ mod tests {
     use synth_core::curve::{Interp, Point};
     use synth_core::envelope::Sustain;
     use synth_core::instrument::{Instrument, NoiseFilter};
+    use synth_core::mix::SEND_OFF_DB;
     use synth_core::partials::Partials;
     use synth_core::song::Project;
 
@@ -518,7 +554,7 @@ mod tests {
 
     #[test]
     fn each_unit_writes_a_value_as_its_control_shows_it() {
-        let cases: [(Unit, f32, &str); 20] = [
+        let cases: [(Unit, f32, &str); 26] = [
             (HZ, 800.0, "800 Hz"),
             (HZ, 1_000.0, "1.0 kHz"),
             (HZ, 3_240.0, "3.2 kHz"),
@@ -537,6 +573,12 @@ mod tests {
             (HUNDREDTHS, 0.2, "0.20"),
             (RATIO, 4.0, "4.0:1"),
             (RATIO, 2.5, "2.5:1"),
+            (PAN, 0.0, "C"),
+            (PAN, -0.3, "L30"),
+            (PAN, 0.3, "R30"),
+            (SEND, SEND_OFF_DB, "−∞ dB"),
+            (SEND, -9.2, "−9 dB"),
+            (SEND, 3.0, "+3 dB"),
             (PLAIN, 2.756, "2.76"),
             (PLAIN, 3.0, "3"),
         ];
@@ -582,6 +624,49 @@ mod tests {
             said(over("Ratio", 2.0, 4.0, 0.05, RATIO)),
             "The Ratio is at 2.0:1. Turn it up over 4.0:1."
         );
+        assert_eq!(
+            said(over("Lead's Reverb send", SEND_OFF_DB, -20.0, 0.5, SEND)),
+            "The Lead's Reverb send is at −∞ dB. Turn it up over −20 dB."
+        );
+        // Within half a dB, a send shown at −20 dB passes.
+        assert_eq!(over("Lead's Delay send", -20.4, -20.0, 0.5, SEND), Ok(()));
+        assert_eq!(
+            said(near("Bass's pan", 0.4, 0.0, 0.1, PAN)),
+            "The Bass's pan is at R40. Turn it to C."
+        );
+    }
+
+    #[test]
+    fn a_pan_off_the_centre_counts_either_way() {
+        assert_eq!(panned("Pad's pan", -0.3, 0.3, 0.005), Ok(()));
+        assert_eq!(
+            panned("Pad's pan", 0.296, 0.3, 0.005),
+            Ok(()),
+            "shown as R30"
+        );
+        assert_eq!(
+            said(panned("Pad's pan", 0.0, 0.3, 0.005)),
+            "The Pad's pan is at C. Turn it left to L30 or right to R30."
+        );
+        assert_eq!(
+            said(panned("Lead's pan", -0.2, 0.3, 0.005)),
+            "The Lead's pan is at L20. Turn it left to L30 or right to R30."
+        );
+    }
+
+    #[test]
+    fn a_loudness_is_read_in_lufs_from_its_f64() {
+        assert_eq!(near_lufs("loudness", -14.9, -14.0, 1.0), Ok(()));
+        assert_eq!(
+            said(near_lufs("loudness", -19.04, -14.0, 1.0)),
+            "The loudness is at −19.0 LUFS. Bring it to −14.0 LUFS."
+        );
+        assert_eq!(
+            said(near_lufs("loudness", f64::NEG_INFINITY, -14.0, 1.0)),
+            "The loudness is at −∞ LUFS. Bring it to −14.0 LUFS."
+        );
+        // Kept as an f64: just past the tolerance fails, where an f32 would round it in.
+        assert!(near_lufs("loudness", -15.000_000_001, -14.0, 1.0).is_err());
     }
 
     #[test]

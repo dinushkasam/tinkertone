@@ -1725,7 +1725,7 @@ pub fn lufs_text(lufs: f64) -> String {
 }
 
 /// A send's level, in whole dB, or −∞ dB when it is off.
-fn send_text(db: f32) -> String {
+pub(crate) fn send_text(db: f32) -> String {
     if db <= SEND_OFF_DB {
         "−∞ dB".to_owned()
     } else {
