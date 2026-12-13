@@ -235,9 +235,10 @@ pub struct App {
     /// The song's revisions, what it sounds like numbered, so a full play counts for the
     /// lessons only if it played all of the song as it is now.
     revisions: Revisions,
-    /// The instruments saved into My instruments so far, as the Library reads them back,
-    /// oldest first.
-    saved: Vec<Arc<Instrument>>,
+    /// Instruments saved into My instruments so far, and the one saved last, as the
+    /// Library reads it back: all the lessons' checks read.
+    saves: u64,
+    saved: Option<Arc<Instrument>>,
     /// Whether a newer version is out (beta design §5.3).
     update: UpdateCheck,
     /// The store this build is made for, if any: Settings and About say so.
@@ -356,7 +357,8 @@ impl App {
             heard: Heard::default(),
             plays: 0,
             revisions: Revisions::default(),
-            saved: Vec::new(),
+            saves: 0,
+            saved: None,
             update: UpdateCheck::default(),
             store: update::STORE,
             reports,
@@ -2241,7 +2243,8 @@ impl App {
         if let Some(path) = out.saved {
             self.library.refresh();
             if let Some(saved) = self.library.saved(&path) {
-                self.saved.push(Arc::clone(saved));
+                self.saves += 1;
+                self.saved = Some(Arc::clone(saved));
             }
         }
     }
@@ -2539,7 +2542,8 @@ impl App {
             last_play,
             unsaved: self.files.unsaved(&self.project),
             keyboards: self.midi.open().count(),
-            saved: Cow::Borrowed(&self.saved),
+            saves: self.saves,
+            saved: self.saved.clone(),
         };
         let asking = self.files.availability(Action::New, false).is_err();
         let shown = self.tours.show(ctx, &seen, asking, settled);
@@ -2583,6 +2587,7 @@ impl App {
             self.roll.zoom = before.zoom;
             self.roll.note_len = before.note_len;
             self.transport.snap = before.snap;
+            // `save` keeps the same dock while the lesson runs.
             if let Some((dock, arranged)) = before.dock
                 && dock::arrangement(&self.dock) == arranged
             {
@@ -2905,10 +2910,18 @@ impl eframe::App for App {
 
     /// Keeps the settings, the dock's layout, the recent songs, the export format chosen
     /// last, the Library's favourites and the tours' and lessons' progress; eframe keeps
-    /// egui's memory (panel sizes, theme and zoom).
+    /// egui's memory (panel sizes, theme and zoom). The lesson under way doesn't survive a
+    /// restart, so the dock kept is the one it would put back (`App::lesson_ended`).
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         eframe::set_value(storage, settings::STORAGE_KEY, &self.settings);
-        eframe::set_value(storage, dock::STORAGE_KEY, &self.dock);
+        let dock = match &self.before_lesson {
+            Some(BeforeLesson {
+                dock: Some((dock, arranged)),
+                ..
+            }) if dock::arrangement(&self.dock) == *arranged => dock,
+            _ => &self.dock,
+        };
+        eframe::set_value(storage, dock::STORAGE_KEY, dock);
         eframe::set_value(storage, file_menu::STORAGE_KEY, &self.files.recent());
         eframe::set_value(storage, file_menu::FORMAT_KEY, &self.files.format());
         eframe::set_value(storage, library::STORAGE_KEY, self.library.favourites());
@@ -8928,6 +8941,11 @@ mod tests {
         presets::save(&folder.join("warm.json"), &warm).unwrap();
         std::fs::write(folder.join("broken.json"), "{}").unwrap();
         let app = App::new(no_output, NO_PORTS, None, Some(data.clone()));
+        // A file that doesn't open gives no instrument; one that does gives its own.
+        let library = &app.library;
+        assert!(library.saved(&folder.join("broken.json")).is_none());
+        let warm_read = library.saved(&folder.join("warm.json"));
+        assert_eq!(warm_read.map(|i| &**i), Some(&warm));
         let mut h = window(app);
         h.get_by_role_and_label(Role::Button, "My instruments");
         let entry = entry_at(&mut h, "Warm bass");
@@ -9751,6 +9769,39 @@ mod tests {
         assert_eq!(tour_at(&h), None);
         assert!(dir.join("canon.ogg").exists());
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_card_resized_by_a_step_passing_unprompted_asks_for_a_frame_to_place_it_again() {
+        plug(&[]);
+        let mut app = App::new(offline_output, TEST_PORTS, None, None);
+        let _engine = last_engine();
+        finish_bakes(&mut app);
+        let mut h = window(app);
+        start_tour(&mut h, "Play in from a MIDI keyboard");
+        let card = tours::Tours::shown(&h.ctx).0.expect("the card shows");
+        // A keyboard plugged in is found in a frame painted for the load readout alone,
+        // with nothing else to repaint for: the step passes, and the card, resized, is
+        // drawn where its old size put it.
+        plug(&["Keys:Keys MIDI 1"]);
+        let ctx = h.ctx.clone();
+        let later = Instant::now() + Duration::from_secs(2);
+        h.state_mut().midi.refresh(&MidiInput::All, &ctx, later);
+        h.step();
+        assert_eq!(h.state().tours.step_done(), Some(tours::DONE));
+        let resized = tours::Tours::shown(&h.ctx).0.unwrap();
+        assert_ne!(resized.size(), card.size());
+        // It asks for another frame at once, which places it by its new size, clear of
+        // the spotlight, where it stays.
+        let repaint = h.output().viewport_output[&egui::ViewportId::ROOT].repaint_delay;
+        assert_eq!(repaint, Duration::ZERO, "it asks for a frame");
+        h.step();
+        let (placed, hole) = tours::Tours::shown(&h.ctx);
+        let (placed, hole) = (placed.unwrap(), hole.expect("a spotlight"));
+        assert_eq!(placed.size(), resized.size());
+        assert!(!placed.intersects(hole), "{placed:?} clear of {hole:?}");
+        h.run();
+        assert_eq!(tours::Tours::shown(&h.ctx).0, Some(placed));
     }
 
     #[test]
@@ -10982,7 +11033,7 @@ mod tests {
         let mine = data.join(library::MY_INSTRUMENTS);
         crate::file_menu::tests::pick_in_dialog(Some(mine.join("Plain.json")));
         h.run();
-        assert_eq!(h.state().saved[0].name, "Plain");
+        assert_eq!(h.state().saved.as_ref().unwrap().name, "Plain");
         done(&mut h);
 
         // 10, each strip's EQ: the Mixer comes forward; outside the step a click does

@@ -14,12 +14,13 @@
 )]
 
 use std::borrow::Cow;
-use std::sync::Arc;
 
 use synth_core::bake::Baker;
 use synth_core::curve::{Curve, InterpKind, Point};
 use synth_core::effects::{CompressorParams, DelayTime, EqParams};
-use synth_core::envelope::{BakedEnvelope, BakedSustain, ENVELOPE_RATE, Envelope, EnvelopeClock};
+use synth_core::envelope::{
+    BakedEnvelope, BakedSustain, ENVELOPE_RATE, Envelope, EnvelopeClock, Sustain,
+};
 use synth_core::instrument::{FilterMode, Instrument, NoiseBand, NoiseLayer, Sound, ToneFilter};
 use synth_core::loudness::FullPlay;
 use synth_core::partials::Partial;
@@ -322,21 +323,116 @@ fn baked_harmonics(wave: &Wave) -> Cow<'_, Harmonics> {
     }
 }
 
-/// `wave`'s baked cycle at [`SHAPE_POINTS`] even phases, scaled to a peak of 1.
+/// The peak under which the bake counts a curve's cycle flat, and plays it silent (its
+/// `SILENT_PEAK`).
+const SILENT_PEAK: f32 = 1e-6;
+
+/// `wave`'s baked cycle at [`SHAPE_POINTS`] even phases, scaled to a peak of 1 as the bake
+/// scales it: all 0 for a wave it plays silent. As the bake does, Harmonics are taken
+/// against their strongest first, so any harmonic above 0, however small, sounds; a
+/// curve's cycle is silent under [`SILENT_PEAK`].
 fn shape(wave: &Wave) -> Vec<f32> {
     let harmonics = baked_harmonics(wave);
+    let strongest = harmonics.amps().iter().fold(0.0_f32, |m, &a| m.max(a));
+    if strongest == 0.0 {
+        return vec![0.0; SHAPE_POINTS];
+    }
     let values: Vec<f32> = (0..SHAPE_POINTS)
         .map(|i| {
             let x = i as f32 / SHAPE_POINTS as f32;
             (harmonics.amps().iter().zip(harmonics.phases()))
                 .enumerate()
-                .map(|(k, (a, ph))| a * (std::f32::consts::TAU * (k + 1) as f32 * x + ph).sin())
+                .map(|(k, (a, ph))| {
+                    a / strongest * (std::f32::consts::TAU * (k + 1) as f32 * x + ph).sin()
+                })
                 .sum()
         })
         .collect();
     let peak = values.iter().fold(0.0_f32, |m, v| m.max(v.abs()));
-    let scale = if peak > 0.0 { 1.0 / peak } else { 0.0 };
+    let silent = match wave {
+        Wave::Harmonics(_) => peak == 0.0,
+        Wave::Curve(_) => peak * strongest <= SILENT_PEAK,
+    };
+    let scale = if silent { 0.0 } else { 1.0 / peak };
     values.into_iter().map(|v| v * scale).collect()
+}
+
+/// The stretches of values a held key reads of `envelope` without a jump, each its lowest
+/// and highest: up to its sustain point and then that point's own value, or up to its
+/// loop's end and then round the loop, or to its end and then its last value. Along a
+/// stretch the values are the curve's at the bake's samples, and at its ends the value
+/// after the jump it starts with and before the one it ends with. A jump (a Hold's step,
+/// points at one time, the clock's to a sustain point or round a loop) reads no value
+/// between its two: the bake leaves it a ramp of one sample, which plays it for a block at
+/// most.
+fn held_stretches(envelope: &Envelope) -> Vec<(f32, f32)> {
+    let curve = envelope.curve();
+    let x = |i: usize| curve.points()[i].x;
+    let end = x(curve.points().len() - 1);
+    let (spans, landing) = match envelope.sustain() {
+        Some(Sustain::Point(i)) => (vec![(0.0, x(i))], curve.points()[i].y),
+        Some(Sustain::Loop(a, b)) if x(b) > x(a) => {
+            (vec![(0.0, x(b)), (x(a), x(b))], curve.eval(x(a)))
+        }
+        Some(Sustain::Loop(a, _)) => (vec![(0.0, x(a))], curve.eval(x(a))),
+        None => (vec![(0.0, end)], curve.eval(end)),
+    };
+    // Each time once, though points at one time each find its jump.
+    let mut jumps: Vec<f32> = (curve.points().iter())
+        .map(|p| p.x)
+        .filter(|&t| curve.arriving(t) != curve.eval(t))
+        .collect();
+    jumps.dedup();
+    let mut stretches = vec![(landing, landing)];
+    for (from, to) in spans {
+        let cuts = jumps.iter().copied().filter(|&t| t > from && t < to);
+        let starts = std::iter::once(from).chain(cuts.clone());
+        let ends = cuts.chain(std::iter::once(to));
+        for (s, e) in starts.zip(ends) {
+            let first = (s * ENVELOPE_RATE).floor() as usize + 1;
+            let inside = (first..)
+                .map(|k| k as f32 / ENVELOPE_RATE)
+                .take_while(|&t| t < e)
+                .map(|t| curve.eval(t));
+            let values = [curve.eval(s), curve.arriving(e)].into_iter().chain(inside);
+            stretches.push(
+                values.fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), v| {
+                    (lo.min(v), hi.max(v))
+                }),
+            );
+        }
+    }
+    stretches
+}
+
+/// The highest peak the keyframes play at, as `sound`'s Morph envelope blends them with
+/// its key held (see [`held_stretches`]), each at the peak of 1 its bake gives it: 0 if
+/// every blend it plays is silent, a keyframe it never reaches or only jumps past left
+/// out. As playback does, a Morph position between two keyframes blends their cycles in a
+/// line from one to the other.
+pub fn morphed_peak(sound: &Sound) -> f32 {
+    let shapes: Vec<Vec<f32>> = sound.waves().iter().map(shape).collect();
+    let last = shapes.len() - 1;
+    let reach = |morph: f32| morph.clamp(0.0, 1.0) * last as f32;
+    let blend = |at: f32| {
+        let k = (at as usize).min(last.saturating_sub(1));
+        let (a, b) = (&shapes[k], &shapes[(k + 1).min(last)]);
+        let t = at - k as f32;
+        (a.iter().zip(b)).fold(0.0_f32, |m, (a, b)| m.max((a + t * (b - a)).abs()))
+    };
+    // Between two keyframes a blend's peak is highest at an end of the stretch it covers:
+    // where the Morph turns, or at a keyframe.
+    let stretch = |(low, high): (f32, f32)| {
+        let (low, high) = (reach(low), reach(high));
+        let keyframes = (low.floor() as usize + 1..).map(|k| k as f32);
+        (std::iter::once(low).chain(keyframes.take_while(move |&k| k < high)))
+            .chain(std::iter::once(high))
+            .map(blend)
+            .fold(0.0, f32::max)
+    };
+    (held_stretches(&sound.morph).into_iter())
+        .map(stretch)
+        .fold(0.0, f32::max)
 }
 
 /// How bright `wave` is: where its energy centres among its harmonics, as a harmonic
@@ -409,6 +505,15 @@ const TIE: f32 = 1e-6;
 /// reads it (see [`held`]).
 pub fn highest_from(envelope: &Envelope, t: f32) -> f32 {
     (held(envelope, t).into_iter()).fold(f32::NEG_INFINITY, |m, p| m.max(p.y))
+}
+
+/// The highest value `envelope` takes in its first `t` seconds, its key held down, as
+/// playback reads it (see [`held`]).
+pub fn highest_until(envelope: &Envelope, t: f32) -> f32 {
+    // As in `lowest_until`: the places `held` lists, and `t`, hold its highest.
+    (held(envelope, 0.0).into_iter())
+        .filter(|p| p.x <= t)
+        .fold(value_at(envelope, t), |m, p| m.max(p.y))
 }
 
 /// The lowest value `envelope` takes in its first `t` seconds, its key held down, as
@@ -652,18 +757,18 @@ pub fn delay_note(seen: &Seen, value: f32, tolerance: f32) -> Said {
     }
 }
 
-/// The last instrument saved into My instruments since `base`.
+/// The last instrument saved into My instruments, if saved since `base`.
 pub fn saved<'s>(now: &'s Seen, base: &Seen) -> Result<&'s Instrument, Cow<'static, str>> {
-    (now.saved.get(base.saved.len()..))
-        .and_then(<[Arc<Instrument>]>::last)
-        .map(|saved| &**saved)
+    (now.saved.as_deref())
+        .filter(|_| now.saves > base.saves)
         .ok_or_else(|| "Save your sound into My instruments with Save as….".into())
 }
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use synth_core::curve::{Handle, Interp, Point};
-    use synth_core::envelope::Sustain;
     use synth_core::instrument::NoiseFilter;
     use synth_core::mix::SEND_OFF_DB;
     use synth_core::partials::Partials;
@@ -686,9 +791,8 @@ mod tests {
             last_play: None,
             unsaved: false,
             keyboards: 0,
-            saved: (saved.iter())
-                .map(|&name| Arc::new(Instrument::new(name, Sound::init())))
-                .collect(),
+            saves: saved.len() as u64,
+            saved: (saved.last()).map(|&name| Arc::new(Instrument::new(name, Sound::init()))),
         }
     }
 

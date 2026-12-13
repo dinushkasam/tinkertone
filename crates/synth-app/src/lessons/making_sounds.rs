@@ -4,7 +4,7 @@
 //! the learner changes in the Sound tab. Their Listen examples are such sounds too, and
 //! their checks read the sound through [`checks`].
 
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use synth_core::curve::{Curve, Interp, Point};
 use synth_core::envelope::{Envelope, Sustain};
@@ -24,6 +24,7 @@ use super::first_music::{BPM, E, KIT, PIANO, Q, Said, W, play, play_step, redone
 use super::{Answer, Example, Kind, Lesson, Step, View};
 use crate::actions::Action;
 use crate::dock::Tab;
+use crate::library;
 use crate::start;
 use crate::tours::{Seen, Spot, Target, keys, zoom_key};
 use crate::widgets::harmonic_bars::FLOOR_DB;
@@ -236,11 +237,14 @@ fn checklist(heading: &'static str, text: &str, check: fn(&Seen, &Seen) -> Said)
     }
 }
 
+/// The level an Amp's peak is loud at.
+const LOUD: f32 = 0.8;
+
 /// The Amp peaks loud, within 0.05 s, and stays silent from `by` seconds on with the key
 /// held.
 fn dies_away(amp: &Envelope, by: f32) -> Said {
     let top = checks::peak(amp);
-    checks::over("Amp's peak", top.y, 0.8, 0.0, LEVEL)?;
+    checks::over("Amp's peak", top.y, LOUD, 0.0, LEVEL)?;
     checks::under("Amp's peak", top.x, 0.05, 0.0, SECONDS)?;
     let after = checks::highest_from(amp, by);
     checks::under(&format!("Amp after {by} s"), after, 0.01, 0.0, LEVEL)
@@ -265,11 +269,22 @@ fn explain(heading: &'static str, text: &str, examples: Vec<Example>) -> Step {
 // ---------------------------------------------------------------------------------------
 // 23, What makes a sound
 
-/// The Synth track plays Classic synth's `name`, used from the Library.
+/// Classic synth's instruments, as the Library gives them.
+static CLASSIC: LazyLock<Vec<Instrument>> = LazyLock::new(|| library::classic_synth().collect());
+
+/// The Synth track plays Classic synth's `name`, used from the Library: that preset
+/// itself, not a sound of the same name.
 fn uses(now: &Seen, name: &str) -> Said {
     let inst = now.instrument().expect("a track is selected");
-    if inst.name == name && inst.category == Category::Synth {
-        return Ok(());
+    if inst.name == name {
+        if CLASSIC.iter().any(|preset| preset == inst) {
+            return Ok(());
+        }
+        return Err(format!(
+            "The Synth track plays another {name}, not Classic synth's. Click {name} under \
+             Classic synth in the Library, then click Use."
+        )
+        .into());
     }
     Err(format!(
         "The Synth track plays {}. Click {name} under Classic synth in the Library, then \
@@ -610,10 +625,11 @@ fn harmonics() -> Lesson {
 // ---------------------------------------------------------------------------------------
 // 26, Loud and soft over time
 
-/// The Amp, its key held, peaks after 0.3 s.
+/// The Amp, its key held, peaks loud after 0.3 s.
 fn swells(now: &Seen) -> Said {
-    let at = checks::peak(&checks::sound(now).amp).x;
-    checks::over("Amp's peak", at, 0.3, 0.0, SECONDS)
+    let top = checks::peak(&checks::sound(now).amp);
+    checks::over("Amp's peak", top.x, 0.3, 0.0, SECONDS)?;
+    checks::over("Amp's peak", top.y, LOUD, 0.0, LEVEL)
 }
 
 /// The Amp peaks loud, within 0.05 s, and stays silent from 1 s on with the key held.
@@ -717,21 +733,37 @@ fn two_keyframes(now: &Seen) -> Said {
     Ok(())
 }
 
-/// Two keyframes that differ, and the Morph envelope reaching the second.
+/// Two keyframes that differ, and the Morph envelope, its key held, starting at the first
+/// and reaching the second within 1 s, as the card says.
 fn morphs(now: &Seen) -> Said {
     two_keyframes(now)?;
     let sound = checks::sound(now);
+    let morph = &sound.morph;
     // Morph runs from 0 at keyframe 1 to 1 at the last; keyframe 2 is a step along.
     let second = 1.0 / (sound.waves().len() - 1) as f32;
-    let top = checks::peak(&sound.morph).y;
-    if top >= second - 0.01 {
-        return Ok(());
+    if checks::value_at(morph, 0.0) > 0.01 {
+        return Err(
+            "The Morph envelope doesn't start at keyframe 1. Drag its first point, on the \
+             left, down to the bottom."
+                .into(),
+        );
     }
-    Err(
-        "The Morph envelope doesn't reach keyframe 2. Drag its last point up to the line \
-         marked 2."
-            .into(),
-    )
+    if checks::peak(morph).y < second - 0.01 {
+        return Err(
+            "The Morph envelope doesn't reach keyframe 2. Drag its last point up to the line \
+             marked 2."
+                .into(),
+        );
+    }
+    // By 1 s as the readout shows it, in hundredths.
+    if checks::highest_until(morph, 1.005) < second - 0.01 {
+        return Err(
+            "The Morph envelope reaches keyframe 2 only after 1 s. Drag its last point left, \
+             to 1 s."
+                .into(),
+        );
+    }
+    Ok(())
 }
 
 fn a_sound_that_changes() -> Lesson {
@@ -1497,13 +1529,18 @@ fn categorised(now: &Seen) -> Said {
     .into())
 }
 
-/// The Chords track plays the sound saved last into My instruments, which the Save step
-/// saved, as the Library reads it back.
+/// The Chords track plays the sound saved last into My instruments, as the Library reads
+/// it back, and that is the Synth track's sound as it is now: not one saved before.
 fn uses_kept(now: &Seen) -> Said {
     let chords = &*checks::track(now, "Chords")?.instrument;
     let name = &chords.name;
-    match now.saved.last() {
-        Some(saved) if **saved == *chords => Ok(()),
+    match now.saved.as_deref() {
+        Some(saved) if *saved == *chords && *chords == *kept(now)? => Ok(()),
+        Some(saved) if *saved == *chords => Err(format!(
+            "The Chords track plays the {name} you saved before, not your sound as it is now. \
+             Save it again with Save as…, then click it under My instruments and click Use."
+        )
+        .into()),
         Some(saved) if saved.name == *name => Err(format!(
             "The Chords track plays another {name}, not the one you saved. Click the {name} \
              saved last under My instruments, then click Use."
@@ -1674,9 +1711,33 @@ fn changes(inst: &Instrument) -> (Vec<&'static str>, Vec<&'static str>) {
     (pick(true), pick(false))
 }
 
-/// The Synth track's sound differs from the plain sound's in two parts or more.
+/// The Synth track's sound can be heard, its waves as playback plays them and its Amp, and
+/// differs from the plain sound's in two parts or more.
 fn own_sound(now: &Seen) -> Said {
-    let (changed, same) = changes(&checks::track(now, "Synth")?.instrument);
+    let inst = &checks::track(now, "Synth")?.instrument;
+    let sound = &inst.zones()[0].sound;
+    checks::over("Waves level", sound.tone_gain, 0.01, 0.005, PERCENT)?;
+    if let Some(level) = &sound.tone_level {
+        let top = checks::peak(level).y;
+        checks::over("Keyframes level's peak", top, 0.01, 0.0, LEVEL)?;
+    }
+    // The keyframes the Morph plays sound over the bars' floor, against the peak of 1
+    // each bakes to.
+    if checks::morphed_peak(sound) <= 10_f32.powf(FLOOR_DB / 20.0) {
+        return Err(match sound.waves().len() {
+            1 => {
+                "The Synth's wave is silent. Draw a wave, or drag a harmonic's bar up, so it \
+                  sounds."
+            }
+            _ => {
+                "The keyframes the Morph envelope plays are silent. Draw a wave in them, or \
+                  drag a harmonic's bar up, so they sound."
+            }
+        }
+        .into());
+    }
+    checks::over("Amp's peak", checks::peak(&sound.amp).y, 0.01, 0.0, LEVEL)?;
+    let (changed, same) = changes(inst);
     match changed.as_slice() {
         [] => Err(
             "It's the plain sine. Change two of its wave, Amp envelope, Tone filter and Voice."
@@ -2090,13 +2151,28 @@ mod tests {
             last_play: None,
             unsaved: false,
             keyboards: 0,
-            saved: saved.iter().cloned().map(Arc::new).collect(),
+            saves: saved.len() as u64,
+            saved: saved.last().cloned().map(Arc::new),
         }
     }
 
     /// What a check sees of a lesson's song playing `sound`.
     fn with(sound: Sound) -> Seen<'static> {
         seen(Instrument::new("Sine", sound))
+    }
+
+    #[test]
+    fn lesson_23_wants_classic_synths_preset_not_a_sound_of_its_name() {
+        let organ = crate::library::built_in("Organ", Category::Synth);
+        assert_eq!(uses(&seen(organ), "Organ"), Ok(()));
+        // A sound of your own in My instruments, named Organ in the Synth category.
+        let mut own = Instrument::new("Organ", plain());
+        own.category = Category::Synth;
+        assert_eq!(
+            uses(&seen(own), "Organ").unwrap_err(),
+            "The Synth track plays another Organ, not Classic synth's. Click Organ under \
+             Classic synth in the Library, then click Use."
+        );
     }
 
     #[test]
@@ -2237,6 +2313,29 @@ mod tests {
             two_keyframes(&with(morphing(Curve::sine(), Curve::square()))),
             Ok(())
         );
+        // Harmonics, however quiet, play at full level: these are a sine and a saw.
+        let quiet = |amps: &[f32]| {
+            let amps = amps.iter().map(|a| a * 1e-7).collect::<Vec<_>>();
+            Harmonics::new(amps.clone(), vec![0.0; amps.len()]).unwrap()
+        };
+        let mut sound = of_harmonics(&[1.0]);
+        *sound.wave_mut(0).unwrap() = quiet(&[1.0]).into();
+        sound
+            .push_wave(quiet(&[1.0, 0.5, 1.0 / 3.0, 0.25]))
+            .unwrap();
+        assert_eq!(two_keyframes(&with(sound)), Ok(()));
+    }
+
+    #[test]
+    fn a_pad_peaks_loud_not_only_late() {
+        let faint = envelope(
+            &[(0.0, 0.0), (0.5, 0.05), (1.0, 0.05), (1.1, 0.0)],
+            Some(Sustain::Point(2)),
+        );
+        assert_eq!(
+            swells(&with(shaped(plain(), faint))).unwrap_err(),
+            "The Amp's peak is at 5 %. Draw it up over 80 %."
+        );
     }
 
     #[test]
@@ -2269,6 +2368,30 @@ mod tests {
             "The Env depth is at 1.9 oct. Turn it up over 2.0 oct."
         );
         assert_eq!(check(opens, 800.0, 0.6, Some(1.95)), Ok(()));
+    }
+
+    #[test]
+    fn the_morph_starts_at_keyframe_1_and_reaches_keyframe_2_within_a_second() {
+        let morphed = |points: &[(f32, f32)]| {
+            let mut sound = morphing(Curve::sine(), Curve::saw());
+            sound.morph = envelope(points, None);
+            morphs(&with(sound))
+        };
+        assert_eq!(morphed(&[(0.0, 0.0), (1.0, 1.0)]), Ok(()));
+        // 1.004 s shows as 1.00 s.
+        assert_eq!(morphed(&[(0.0, 0.0), (1.004, 1.0)]), Ok(()));
+        // Raised to sit on keyframe 2 from the start.
+        assert_eq!(
+            morphed(&[(0.0, 1.0), (1.0, 1.0)]).unwrap_err(),
+            "The Morph envelope doesn't start at keyframe 1. Drag its first point, on the \
+             left, down to the bottom."
+        );
+        // Reaching it seconds later.
+        assert_eq!(
+            morphed(&[(0.0, 0.0), (3.0, 1.0)]).unwrap_err(),
+            "The Morph envelope reaches keyframe 2 only after 1 s. Drag its last point left, \
+             to 1 s."
+        );
     }
 
     #[test]
@@ -2702,8 +2825,10 @@ mod tests {
             inst
         };
         let older = Instrument::new("Glow pad", plain());
+        // The Synth track playing the pad as saved, and the Chords track `inst`.
         let on_chords = |inst: &Instrument, saved: &[Instrument]| {
             let mut song = kept_song();
+            song.track_mut(0).unwrap().instrument = Arc::new(glow.clone());
             song.track_mut(1).unwrap().instrument = Arc::new(inst.clone());
             uses_kept(&seen_song(song, saved))
         };
@@ -2726,6 +2851,14 @@ mod tests {
         assert_eq!(
             on_chords(&older, std::slice::from_ref(&glow)).unwrap_err(),
             another
+        );
+        // A Glow pad saved in an earlier run of the lesson, the one saved last, isn't the
+        // Synth's sound as it is now.
+        assert_eq!(
+            on_chords(&older, std::slice::from_ref(&older)).unwrap_err(),
+            "The Chords track plays the Glow pad you saved before, not your sound as it is \
+             now. Save it again with Save as…, then click it under My instruments and click \
+             Use."
         );
 
         // 34: two of the wave, the Amp, the filter and the voice changed; a nudge isn't a
@@ -2835,5 +2968,101 @@ mod tests {
             "The Drums track has 3 of 4 hits. Select it, and add hits in the Drum grid."
         );
         assert_eq!(with_drums(&with_notes(&filled, 4)), Ok(()));
+    }
+
+    #[test]
+    fn a_sound_of_your_own_must_be_heard_before_its_changes_count() {
+        // Each with the Tone filter on, and one more change that leaves it silent.
+        let silent = |change: fn(&mut Sound)| {
+            let mut inst = Instrument::new("Sine", plain());
+            inst.filter = filtered(500.0, 0.0, None).filter;
+            change(&mut inst.zone_mut(0).unwrap().sound);
+            own_sound(&seen(inst)).unwrap_err()
+        };
+        assert_eq!(
+            silent(|s| {
+                s.amp = envelope(
+                    &[(0.0, 0.0), (1.0, 0.0), (1.1, 0.0)],
+                    Some(Sustain::Point(1)),
+                );
+            }),
+            "The Amp's peak is at 0 %. Draw it up over 1 %."
+        );
+        assert_eq!(
+            silent(|s| *s.wave_mut(0).unwrap() = of_harmonics(&[0.0; 8]).waves()[0].clone()),
+            "The Synth's wave is silent. Draw a wave, or drag a harmonic's bar up, so it sounds."
+        );
+        assert_eq!(
+            silent(|s| s.tone_gain = 0.0),
+            "The Waves level is at 0 %. Turn it up over 1 %."
+        );
+        assert_eq!(
+            silent(|s| s.tone_level = Some(envelope(&[(0.0, 0.0), (1.0, 0.0)], None))),
+            "The Keyframes level's peak is at 0 %. Draw it up over 1 %."
+        );
+        // Only the keyframes the Morph plays count: a silent keyframe 1 with the Morph at
+        // 0, beside a keyframe 2 it never reaches, is silence.
+        let unplayed = "The keyframes the Morph envelope plays are silent. Draw a wave in \
+                        them, or drag a harmonic's bar up, so they sound.";
+        let quiet_first = |s: &mut Sound| {
+            *s.wave_mut(0).unwrap() = of_harmonics(&[0.0; 8]).waves()[0].clone();
+            s.push_wave(Curve::sine()).unwrap();
+        };
+        assert_eq!(silent(quiet_first), unplayed);
+        let mut inst = Instrument::new("Sine", plain());
+        inst.filter = filtered(500.0, 0.0, None).filter;
+        let sound = &mut inst.zone_mut(0).unwrap().sound;
+        quiet_first(sound);
+        sound.morph = envelope(&[(0.0, 0.0), (1.0, 1.0)], None);
+        assert_eq!(
+            own_sound(&seen(inst)),
+            Ok(()),
+            "the Morph reaching keyframe 2"
+        );
+        // Halfway between a wave and its upside-down copy, as playback blends them, the
+        // two cancel.
+        assert_eq!(
+            silent(|s| {
+                let half = |phase| Harmonics::new(vec![1.0], vec![phase]).unwrap();
+                *s.wave_mut(0).unwrap() = half(0.0).into();
+                s.push_wave(half(std::f32::consts::PI)).unwrap();
+                s.morph = envelope(&[(0.0, 0.5), (1.0, 0.5)], None);
+            }),
+            unplayed
+        );
+        // Keyframes silent, sounding and silent: a Morph that holds at 0 and then jumps
+        // to 1 plays only the silent two, as a Morph drawn from 0 to 1 doesn't.
+        let three = |morph: Envelope| {
+            let mut inst = Instrument::new("Sine", plain());
+            inst.filter = filtered(500.0, 0.0, None).filter;
+            let sound = &mut inst.zone_mut(0).unwrap().sound;
+            *sound.wave_mut(0).unwrap() = of_harmonics(&[0.0; 8]).waves()[0].clone();
+            sound.push_wave(Curve::sine()).unwrap();
+            sound
+                .push_wave(of_harmonics(&[0.0; 8]).waves()[0].clone())
+                .unwrap();
+            sound.morph = morph;
+            own_sound(&seen(inst))
+        };
+        let points = [(0.0, 0.0), (0.5, 1.0), (1.0, 1.0)];
+        let points = points.iter().map(|&(x, y)| Point::new(x, y)).collect();
+        let jump = Curve::new(points, vec![Interp::Hold, Interp::Linear]).unwrap();
+        assert_eq!(
+            three(Envelope::new(jump, None).unwrap()).unwrap_err(),
+            unplayed
+        );
+        // So does one jumping between two points at one time.
+        let jump = envelope(&[(0.0, 0.0), (0.5, 0.0), (0.5, 1.0), (1.0, 1.0)], None);
+        assert_eq!(three(jump).unwrap_err(), unplayed);
+        assert_eq!(three(envelope(&[(0.0, 0.0), (1.0, 1.0)], None)), Ok(()));
+        // Harmonics play at full level however small, as the bake scales them.
+        let quiet = |s: &mut Sound| {
+            let harmonics = Harmonics::new(vec![1e-7, 5e-8], vec![0.0; 2]).unwrap();
+            *s.wave_mut(0).unwrap() = harmonics.into();
+        };
+        let mut inst = Instrument::new("Sine", plain());
+        inst.filter = filtered(500.0, 0.0, None).filter;
+        quiet(&mut inst.zone_mut(0).unwrap().sound);
+        assert_eq!(own_sound(&seen(inst)), Ok(()));
     }
 }
