@@ -56,6 +56,16 @@ The site's navigation comes from this list (design §12, Site):
 - [Keep your sound](learn/keep-your-sound/index.md)
 - [A sound for your song](learn/a-sound-for-your-song/index.md)
 
+# Mixing
+
+- [Balance](learn/balance/index.md)
+- [Left and right](learn/left-and-right/index.md)
+- [EQ: room for each sound](learn/eq-room-for-each-sound/index.md)
+- [Compression](learn/compression/index.md)
+- [Space](learn/space/index.md)
+- [Loudness](learn/loudness/index.md)
+- [Finish and share](learn/finish-and-share/index.md)
+
 # Words
 
 - [Glossary](learn/glossary.md)

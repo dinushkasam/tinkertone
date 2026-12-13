@@ -15,6 +15,10 @@ A line that changes a setting as the song plays, such as a track's volume, drawn
 
 The kick on beats 1 and 3 and the snare on beats 2 and 4: boom, tak, boom, tak. It's the beat under most pop and rock songs. [A first drum beat](a-first-drum-beat/index.md#the-backbeat)
 
+## Balance
+
+How loud each track is against the others, set with the faders. In a good balance you hear every part. [Balance](balance/index.md#mixing)
+
 ## Bar
 
 A group of beats, whose first beat is the strongest. Most music counts four beats a bar. [Bars and counting](bars-and-counting/index.md#bars)
@@ -30,6 +34,10 @@ The steady pulse you could tap your foot to. It goes on evenly all through a son
 ## BPM
 
 Beats per minute, how tempo is counted. At 60 BPM a beat comes every second. [Beat and tempo](beat-and-tempo/index.md#tempo)
+
+## Ceiling
+
+The highest the mix may peak: the Limiter turns peaks down to it. Set it to −1 dB for a finished song. [Loudness](loudness/index.md#the-ceiling)
 
 ## Cent
 
@@ -55,6 +63,10 @@ A note of the chord playing at that moment, also called a chord note. A melody f
 
 The high point of a song, the part everyone sings. It comes back the same each time. [Verse and chorus](verse-and-chorus/index.md#a-chorus-that-lifts)
 
+## Compressor
+
+An effect that turns a track down while it's louder than its threshold, by its ratio, so its loud and soft parts come closer together. [Compression](compression/index.md#a-compressor)
+
 ## Crash
 
 A big cymbal that often marks the first beat of a new section. [Drums that fit](drums-that-fit/index.md#fills)
@@ -67,13 +79,29 @@ The frequency where a filter starts taking a sound away. Through a Low-pass filt
 
 A wave's shape once, from start to end. A note plays it over and over: 262 times a second for C4. [Draw a wave](draw-a-wave/index.md#one-cycle)
 
+## dB
+
+Decibels: how a level, or a change of level, is counted. A fader at 0 dB plays a track as it is; under 0 turns it down. [Balance](balance/index.md#mixing)
+
+## Delay
+
+An effect that repeats a sound, each repeat quieter, like an echo. Its Time sets how long until each repeat. [Space](space/index.md#delay)
+
 ## Detune
 
 Tuning unison's copies a little apart, in cents, so they drift against each other and the note sounds thick. [Thick and wide](thick-and-wide/index.md#detune)
 
+## Dotted note
+
+A note half as long again: a dotted 1/8 lasts three 16ths. [Space](space/index.md#delay)
+
 ## Drum kit
 
 A set of drums played together by one drummer, such as the kick, the snare and the hi-hat. [A first drum beat](a-first-drum-beat/index.md#the-drum-kit)
+
+## Dry
+
+A sound with no reverb or delay, which seems right in front of you. [Space](space/index.md#dry-and-wet)
 
 ## Eighth note
 
@@ -82,6 +110,22 @@ Half a beat. A bar of four beats holds eight, counted 1 and 2 and 3 and 4 and. [
 ## Envelope
 
 How a sound changes over each note, drawn from the moment you press its key. The Amp envelope is a note's loudness over time. [Loud and soft over time](loud-and-soft-over-time/index.md#the-amp-envelope)
+
+## EQ
+
+Short for equaliser: turns parts of a sound up or down by pitch, its lows, its middle or its highs. [EQ: room for each sound](eq-room-for-each-sound/index.md#eq)
+
+## Export
+
+Saving a song as a sound file, such as an OGG or a WAV, which plays without TinkerTone. File, then Export audio…. [Finish and share](finish-and-share/index.md#export)
+
+## Fader
+
+The slider at the bottom of a strip in the Mixer, which turns the whole track up or down. [Balance](balance/index.md#mixing)
+
+## Feedback
+
+How much of each repeat a delay plays again. The higher it is, the more repeats you hear. [Space](space/index.md#delay)
 
 ## Fifth
 
@@ -98,6 +142,10 @@ Something that takes part of a sound away, such as its highs. [Brightness: the t
 ## Flat
 
 The sign b after a note's name, meaning a semitone lower: Db is the black key just below D. [High and low](high-and-low/index.md#sharps-and-flats)
+
+## Gain reduction
+
+GR: how many dB a compressor takes off as the track plays. [Compression](compression/index.md#gain-reduction-and-make-up-gain)
 
 ## Glide
 
@@ -167,17 +215,41 @@ A sound that plays a song's tune, out in front. [A sound for your song](a-sound-
 
 Playing one note at a time: a new note carries the last one on instead of starting afresh. [Pitch on the move](pitch-on-the-move/index.md#legato)
 
+## Limiter
+
+The effect on the Master strip that turns the mix down wherever it would go over its Ceiling. Working hard, it squashes the mix flat. [Balance](balance/index.md#the-master-and-its-limiter)
+
 ## Loop
 
 A few bars of music that play over and over. Lots of songs are built on one. [Your first loop](your-first-loop/index.md#loops)
+
+## Loudness
+
+How loud a song sounds: how much sound there is over time, not how high its peaks go. It's measured in LUFS. [Loudness](loudness/index.md#loudness-and-peaks)
+
+## Low cut
+
+An EQ setting that turns down everything under its frequency. Every track but the bass and the drums gets one, to keep the low end clear. [EQ: room for each sound](eq-room-for-each-sound/index.md#low-cut)
 
 ## Low-pass
 
 A filter that keeps the lows and takes off the highs above its Cutoff. [Brightness: the tone filter](brightness-the-tone-filter/index.md#low-pass-and-cutoff)
 
+## LUFS
+
+Loudness units, how a song's loudness is counted: −20 LUFS is quieter than −14. Streaming services play songs at about −14 LUFS. [Loudness](loudness/index.md#lufs)
+
 ## Major scale
 
 The scale that climbs whole, whole, half, whole, whole, whole, half. From C it gives the white keys, C major: C D E F G A B C. [Steps and the major scale](steps-and-the-major-scale/index.md#the-major-scale)
+
+## Make-up gain
+
+A compressor's setting that turns the compressed sound back up, by a set number of dB. [Compression](compression/index.md#gain-reduction-and-make-up-gain)
+
+## Master
+
+The Mixer's last strip, which sends the whole mix out to your speakers, through the Limiter. [Balance](balance/index.md#the-master-and-its-limiter)
 
 ## Melody
 
@@ -186,6 +258,10 @@ A tune: notes one after another that you could sing or whistle. [A melody from t
 ## Minor key
 
 A key whose scale climbs whole, half, whole, whole, half, whole, whole. From A it gives the white keys, A minor. It often sounds darker than major. [Minor keys and mood](minor-keys-and-mood/index.md#the-minor-scale)
+
+## Mix
+
+All the tracks played together, each set to sound right beside the others. Mixing is making them so, in the Mixer. [Balance](balance/index.md#mixing)
 
 ## Morph
 
@@ -215,6 +291,10 @@ A sine above a note that gives it its tone. A string's overtones are its harmoni
 
 A sound that swells in slowly and holds, for long chords under a song. [Loud and soft over time](loud-and-soft-over-time/index.md#pads-and-plucks)
 
+## Pan
+
+Where a track sits between the left and right speakers: L for left, R for right, C for the centre. [Left and right](left-and-right/index.md#pan)
+
 ## Parallel keys
 
 Keys with the same home note but not all the same notes, such as A major and A minor. [Minor keys and mood](minor-keys-and-mood/index.md#parallel-keys)
@@ -226,6 +306,10 @@ An overtone at any ratio to the note, dying away over its own Decay. Off the who
 ## Passing note
 
 A note that moves by a step toward the next note that matters, such as a bass line's next root. [Bass lines](bass-lines/index.md#passing-notes)
+
+## Peak
+
+A sound's loudest moment. Also, the EQ's band that turns one range of pitches up or down, around its frequency. [EQ: room for each sound](eq-room-for-each-sound/index.md#the-peak)
 
 ## Pitch
 
@@ -239,6 +323,10 @@ A sound that starts loud and dies away, like a plucked string. [Loud and soft ov
 
 A row of chords that a song goes round, such as I–V–vi–IV. [Progressions](progressions/index.md#progressions)
 
+## Ratio
+
+How hard a compressor turns the sound down: at 4:1, a hit 4 dB over the threshold comes out 1 dB over. [Compression](compression/index.md#threshold-and-ratio)
+
 ## Relative keys
 
 Keys with all the same notes but different home notes, such as C major and A minor. [Minor keys and mood](minor-keys-and-mood/index.md#relative-keys)
@@ -250,6 +338,14 @@ What makes a filter ring at its Cutoff, lifting the sound there. [Brightness: th
 ## Rest
 
 A gap where no note plays. Rests let a tune breathe. [Long and short](long-and-short/index.md#rests)
+
+## Return
+
+A strip in the Mixer, Reverb or Delay, which plays its effect on what the tracks send it back into the mix. [Space](space/index.md#sends-and-returns)
+
+## Reverb
+
+An effect that puts a sound in a room: a tail of echoes too close together to hear apart, dying away. [Space](space/index.md#reverb)
 
 ## Rhythm
 
@@ -282,6 +378,10 @@ A part of a song with its own job, such as a verse or a chorus. [Drums that fit]
 ## Semitone
 
 From any key to the very next one, black keys included: the smallest step on a piano. [High and low](high-and-low/index.md#semitones)
+
+## Send
+
+A knob on a track's strip that passes some of the track to a return, the Reverb or the Delay. [Space](space/index.md#sends-and-returns)
 
 ## Sharp
 
@@ -318,6 +418,10 @@ The point of an envelope where a note holds while its key is down. The rest play
 ## Tempo
 
 How fast the beat goes, counted in beats per minute (BPM). [Beat and tempo](beat-and-tempo/index.md#tempo)
+
+## Threshold
+
+The level over which a compressor starts turning a track down. [Compression](compression/index.md#threshold-and-ratio)
 
 ## Time signature
 

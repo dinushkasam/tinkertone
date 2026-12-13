@@ -49,7 +49,7 @@ const E5: u8 = 76;
 const G5: u8 = 79;
 const A5: u8 = 81;
 
-/// The tier's lessons, in order. None has a Learn page yet (T17.2).
+/// The tier's lessons, in order.
 pub fn lessons() -> Vec<Lesson> {
     vec![
         balance(),
