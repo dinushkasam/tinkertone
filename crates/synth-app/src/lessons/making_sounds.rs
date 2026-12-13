@@ -2313,6 +2313,17 @@ mod tests {
             two_keyframes(&with(morphing(Curve::sine(), Curve::square()))),
             Ok(())
         );
+        // Harmonics, however quiet, play at full level: these are a sine and a saw.
+        let quiet = |amps: &[f32]| {
+            let amps = amps.iter().map(|a| a * 1e-7).collect::<Vec<_>>();
+            Harmonics::new(amps.clone(), vec![0.0; amps.len()]).unwrap()
+        };
+        let mut sound = of_harmonics(&[1.0]);
+        *sound.wave_mut(0).unwrap() = quiet(&[1.0]).into();
+        sound
+            .push_wave(quiet(&[1.0, 0.5, 1.0 / 3.0, 0.25]))
+            .unwrap();
+        assert_eq!(two_keyframes(&with(sound)), Ok(()));
     }
 
     #[test]
@@ -3019,5 +3030,36 @@ mod tests {
             }),
             unplayed
         );
+        // Keyframes silent, sounding and silent: a Morph that holds at 0 and then jumps
+        // to 1 plays only the silent two, as a Morph drawn from 0 to 1 doesn't.
+        let three = |morph: Envelope| {
+            let mut inst = Instrument::new("Sine", plain());
+            inst.filter = filtered(500.0, 0.0, None).filter;
+            let sound = &mut inst.zone_mut(0).unwrap().sound;
+            *sound.wave_mut(0).unwrap() = of_harmonics(&[0.0; 8]).waves()[0].clone();
+            sound.push_wave(Curve::sine()).unwrap();
+            sound
+                .push_wave(of_harmonics(&[0.0; 8]).waves()[0].clone())
+                .unwrap();
+            sound.morph = morph;
+            own_sound(&seen(inst))
+        };
+        let points = [(0.0, 0.0), (0.5, 1.0), (1.0, 1.0)];
+        let points = points.iter().map(|&(x, y)| Point::new(x, y)).collect();
+        let jump = Curve::new(points, vec![Interp::Hold, Interp::Linear]).unwrap();
+        assert_eq!(
+            three(Envelope::new(jump, None).unwrap()).unwrap_err(),
+            unplayed
+        );
+        assert_eq!(three(envelope(&[(0.0, 0.0), (1.0, 1.0)], None)), Ok(()));
+        // Harmonics play at full level however small, as the bake scales them.
+        let quiet = |s: &mut Sound| {
+            let harmonics = Harmonics::new(vec![1e-7, 5e-8], vec![0.0; 2]).unwrap();
+            *s.wave_mut(0).unwrap() = harmonics.into();
+        };
+        let mut inst = Instrument::new("Sine", plain());
+        inst.filter = filtered(500.0, 0.0, None).filter;
+        quiet(&mut inst.zone_mut(0).unwrap().sound);
+        assert_eq!(own_sound(&seen(inst)), Ok(()));
     }
 }
