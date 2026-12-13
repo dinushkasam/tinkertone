@@ -802,16 +802,13 @@ fn sounds_name_cut_off_in_a_narrow_window_still_works_in_keep_your_sound() {
         let node = h.get_by_role_and_label(role, label);
         assert!(!node.accesskit_node().is_disabled(), "{label} works");
     }
-    // Sound's buttons cover the name this narrow, so Tab reaches it.
-    let focused = |h: &Harness<'_, App>| h.get_by_label("Instrument name").is_focused();
-    for _ in 0..40 {
-        if focused(&h) {
-            break;
-        }
-        h.key_press(Key::Tab);
-        h.run();
-    }
-    assert!(focused(&h), "Tab reaches the name");
+    // Sound's buttons wrap under it this narrow, so the mouse reaches it.
+    h.get_by_label("Instrument name").click();
+    h.run();
+    assert!(
+        h.get_by_label("Instrument name").is_focused(),
+        "a click focuses the name"
+    );
     h.key_press_modifiers(Modifiers::COMMAND, Key::A);
     h.run();
     h.get_by_label("Instrument name").type_text("Glow pad");

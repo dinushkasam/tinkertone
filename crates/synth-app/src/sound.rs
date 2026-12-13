@@ -54,6 +54,8 @@ use crate::widgets::{POINTER_ONLY, empty_hint};
 const PAD: f32 = 12.0;
 /// Height of a section card's header row.
 const CARD_HEADER: f32 = 36.0;
+/// Height of a row of the header: the name, Category and buttons.
+const HEADER_ROW: f32 = 28.0;
 /// Height of the audition key strip.
 const AUDITION_HEIGHT: f32 = 52.0;
 /// Width of the right column, the whole instrument's settings.
@@ -270,7 +272,8 @@ impl SoundView {
             .show(&mut above, |ui| {
                 let width = view.width() - 2.0 * PAD;
                 let bar = zone_map::bar_height(ui, width);
-                let fixed = PAD + 28.0 + 12.0 + bar + 8.0 + MAP_BLOCK + 12.0;
+                let header = header_height(ui, inst, width);
+                let fixed = PAD + header + 12.0 + bar + 8.0 + MAP_BLOCK + 12.0;
                 let keyframes = inst
                     .zones()
                     .get(self.zone)
@@ -311,7 +314,7 @@ impl SoundView {
             pos2(content.right() - PAD, content.bottom()),
         );
         let w = inner.width();
-        let header = Rect::from_min_size(inner.min, vec2(w, 28.0));
+        let header = Rect::from_min_size(inner.min, vec2(w, header_height(ui, inst, w)));
         let mut changed = self.header(ui, header, inst, owner);
 
         let bar = Rect::from_min_size(
@@ -470,18 +473,20 @@ impl SoundView {
     /// from Library.
     fn header(&mut self, ui: &mut Ui, rect: Rect, inst: &mut Instrument, owner: &Owner) -> bool {
         let p = theme::palette(ui.visuals());
-        let y = rect.center().y;
-        let chip = Rect::from_center_size(pos2(rect.left() + 2.0, y), vec2(4.0, 24.0));
+        let row = Rect::from_min_size(rect.min, vec2(rect.width(), HEADER_ROW));
+        let y = row.center().y;
+        let chip = Rect::from_center_size(pos2(row.left() + 2.0, y), vec2(4.0, 24.0));
         ui.painter().rect_filled(chip, CHIP_RADIUS, owner.colour);
+        // Placed for the name as it was, as `content` gave the header its height.
+        let buttons = header_buttons(ui, row, inst);
 
         // The name, edited in place.
-        let font = theme::heading_font();
         let left = chip.right() + 6.0;
-        let name_width = (canvas::text_width(ui, &inst.name, &font) + 12.0).clamp(48.0, 280.0);
+        let name_width = name_width(ui, inst);
         let field = Rect::from_min_size(pos2(left, y - 12.0), vec2(name_width, 24.0));
         let edit = TextEdit::singleline(&mut inst.name)
             .frame(egui::Frame::NONE.inner_margin(Margin::symmetric(4, 2)))
-            .font(font)
+            .font(theme::heading_font())
             .desired_width(name_width);
         let response = ui.put(field, edit);
         response.widget_info(|| WidgetInfo::labeled(Role::TextInput, true, "Instrument name"));
@@ -498,27 +503,24 @@ impl SoundView {
         } else {
             Err(DIALOG_OPEN)
         };
-        let mut right = rect.right();
-        for action in [
-            Action::PickFromLibrary,
-            Action::SaveInstrument,
-            Action::OpenInstrument,
-        ] {
-            right -= canvas::button_width(ui, action);
+        for (action, at) in buttons {
             let available = if action == Action::PickFromLibrary {
                 Ok(())
             } else {
                 idle
             };
-            if canvas::action_button(ui, pos2(right, rect.top()), action, available) {
+            if canvas::action_button(ui, at, action, available) {
                 match action {
                     Action::PickFromLibrary => self.pick = true,
                     Action::OpenInstrument => self.start_dialog(ui.ctx(), Dialog::Open, &inst.name),
                     _ => self.start_dialog(ui.ctx(), Dialog::Save, &inst.name),
                 }
             }
-            right -= 8.0;
         }
+        // The first row's room ends before its buttons.
+        let right = (buttons.iter())
+            .filter(|(_, at)| at.y == row.top())
+            .fold(row.right(), |right, (_, at)| right.min(at.x - 8.0));
 
         // What the instrument holds, cut short where the buttons need the room.
         let zones = inst.zones().len();
@@ -535,7 +537,7 @@ impl SoundView {
         let x = x_end;
 
         // The outcome of the last file operation, where there is room for it.
-        let room = Rect::from_min_max(pos2(x, rect.top()), pos2(right - 12.0, rect.bottom()));
+        let room = Rect::from_min_max(pos2(x, row.top()), pos2(right - 12.0, row.bottom()));
         if let Some(message) = &self.message
             && room.width() > 40.0
         {
@@ -562,7 +564,7 @@ impl SoundView {
         let p = theme::palette(ui.visuals());
         let font = FontId::proportional(SMALL_SIZE);
         let name = inst.category.name();
-        let width = canvas::text_width(ui, name, &font) + 16.0;
+        let width = category_width(ui, inst);
         let rect = Rect::from_min_size(left_centre - vec2(0.0, 10.0), vec2(width, 20.0));
         let response = ui.interact(rect, Id::unique("sound category"), Sense::click());
         response.widget_info(|| {
@@ -1688,6 +1690,52 @@ impl SoundView {
     }
 }
 
+/// The width of the header's name field for `inst`'s name.
+fn name_width(ui: &Ui, inst: &Instrument) -> f32 {
+    (canvas::text_width(ui, &inst.name, &theme::heading_font()) + 12.0).clamp(48.0, 280.0)
+}
+
+/// The width of the header's Category chip for `inst`'s category.
+fn category_width(ui: &Ui, inst: &Instrument) -> f32 {
+    canvas::text_width(ui, inst.category.name(), &FontId::proportional(SMALL_SIZE)) + 16.0
+}
+
+/// Where Pick from Library, Save as… and Open… go in the header whose first row is
+/// `row`: right to left after the name and Category, each that doesn't fit starting a row
+/// of its own under them, as `horizontal_wrapped` would, so none covers another control.
+fn header_buttons(ui: &Ui, row: Rect, inst: &Instrument) -> [(Action, Pos2); 3] {
+    // The track's chip and the gaps before the name and Category, as `header` has them,
+    // and the room before the caption.
+    let mut left = row.left() + 16.0 + name_width(ui, inst) + category_width(ui, inst) + 12.0;
+    let mut right = row.right();
+    let mut top = row.top();
+    [
+        Action::PickFromLibrary,
+        Action::SaveInstrument,
+        Action::OpenInstrument,
+    ]
+    .map(|action| {
+        let width = canvas::button_width(ui, action);
+        if right - width < left {
+            top += HEADER_ROW + 8.0;
+            left = row.left();
+            right = row.right();
+        }
+        right -= width;
+        let at = pos2(right, top);
+        right -= 8.0;
+        (action, at)
+    })
+}
+
+/// The header's height `width` wide for `inst`: a row, and one more for each its buttons
+/// wrap onto.
+fn header_height(ui: &Ui, inst: &Instrument, width: f32) -> f32 {
+    let row = Rect::from_min_size(Pos2::ZERO, vec2(width, HEADER_ROW));
+    let [.., (_, lowest)] = header_buttons(ui, row, inst);
+    lowest.y + HEADER_ROW
+}
+
 /// What a keyframe's menu or the add tile asked for.
 #[derive(Clone, Copy)]
 enum KeyframeCommand {
@@ -2778,6 +2826,58 @@ mod tests {
         h.get_by_label("Instrument name").type_text(" lead");
         h.run();
         assert_eq!(h.state().inst.name, "Init lead");
+    }
+
+    #[test]
+    fn in_a_narrow_pane_the_headers_buttons_wrap_rather_than_cover_the_name() {
+        // A name as wide as its field gets in a pane as narrow as lesson 33's narrow window,
+        // where the buttons take a row under it, and Init's in a narrower one, where they
+        // take two.
+        for (width, name) in [(444.0, "A warm evening string pad"), (260.0, "Init")] {
+            let mut inst = Instrument::init();
+            inst.name = name.to_owned();
+            let mut h = harness_with(inst);
+            h.state_mut().view.answer_dialogs_in_tests();
+            h.set_size(vec2(width, 900.0));
+            h.run();
+            let controls = [
+                (Role::TextInput, "Instrument name"),
+                (Role::ComboBox, "Category"),
+                (Role::Button, "Open…"),
+                (Role::Button, "Save as…"),
+                (Role::Button, "Pick from Library"),
+                // The zone bar under the header.
+                (Role::TextInput, "Keys"),
+            ];
+            let rects = controls.map(|(role, label)| h.get_by_role_and_label(role, label).rect());
+            for (i, a) in rects.iter().enumerate() {
+                let label = controls[i].1;
+                let sight = Rect::from_min_size(Pos2::ZERO, vec2(width, 900.0));
+                assert!(
+                    sight.contains_rect(*a),
+                    "{label} in sight at {width}: {a:?}"
+                );
+                for (other, b) in controls.iter().zip(&rects).skip(i + 1) {
+                    assert!(!a.intersects(*b), "{label} and {} meet at {width}", other.1);
+                }
+            }
+            // Each takes the mouse's click.
+            h.get_by_label("Instrument name").click();
+            h.run();
+            assert!(h.get_by_label("Instrument name").is_focused(), "at {width}");
+            h.get_by_label("Pick from Library").click();
+            h.run();
+            assert_eq!(h.state().picks, 1, "at {width}");
+            for (button, saving) in [("Open…", false), ("Save as…", true)] {
+                h.get_by_label(button).click();
+                h.run();
+                let dialog = h.state().view.dialog.as_ref();
+                let shown = dialog.map(|(d, _)| matches!(d, Dialog::Save));
+                assert_eq!(shown, Some(saving), "{button} at {width}");
+                file_menu::tests::pick_in_dialog(None);
+                h.run();
+            }
+        }
     }
 
     #[test]
