@@ -662,6 +662,9 @@ impl SoundView {
                 }
             },
             Dialog::Save => {
+                // My instruments lists only .json files.
+                let path = file_menu::with_extension(path, ".json");
+                let shown = path.display();
                 self.message = Some(match presets::save(&path, inst) {
                     Ok(()) => {
                         self.saved = Some(path.clone());
@@ -2404,9 +2407,9 @@ mod tests {
         opened: usize,
         events: Vec<NoteEvent>,
         velocity: f32,
-        /// Frames that asked for the Library, and saved a file.
+        /// Frames that asked for the Library, and the files saved.
         picks: usize,
-        saves: usize,
+        saved: Vec<PathBuf>,
     }
 
     fn harness_with(inst: Instrument) -> Harness<'static, State> {
@@ -2430,7 +2433,7 @@ mod tests {
                     state.events.extend(out.audition);
                     state.velocity = out.velocity;
                     state.picks += usize::from(out.pick);
-                    state.saves += usize::from(out.saved.is_some());
+                    state.saved.extend(out.saved);
                 }),
                 State {
                     view: SoundView::default(),
@@ -2441,7 +2444,7 @@ mod tests {
                     events: Vec::new(),
                     velocity: 0.0,
                     picks: 0,
-                    saves: 0,
+                    saved: Vec::new(),
                 },
             );
         harness.run();
@@ -2584,12 +2587,25 @@ mod tests {
         assert_eq!((h.state().opened, h.state().changes), (1, 0));
         choose(&mut h, Dialog::Open, None);
         assert_eq!(h.state().inst, kick);
-        assert_eq!(h.state().saves, 0);
-        choose(&mut h, Dialog::Save, Some(dir.join("copy.json")));
-        assert_eq!(presets::load(&dir.join("copy.json")).unwrap(), kick);
+        assert!(h.state().saved.is_empty());
+        // A name typed without .json gets it, so My instruments lists the file, and the
+        // path the app is told of is the one saved.
+        let mine = dir.join(crate::library::MY_INSTRUMENTS);
+        std::fs::create_dir_all(&mine).unwrap();
+        choose(&mut h, Dialog::Save, Some(mine.join("copy")));
+        let copy = mine.join("copy.json");
+        assert_eq!(presets::load(&copy).unwrap(), kick);
+        assert!(!mine.join("copy").exists());
         assert!(!h.get_by_label("Open…").accesskit_node().is_disabled());
         assert_eq!((h.state().opened, h.state().changes), (1, 0));
-        assert_eq!(h.state().saves, 1, "the Library reads My instruments again");
+        assert_eq!(
+            h.state().saved,
+            std::slice::from_ref(&copy),
+            "the Library reads My instruments again"
+        );
+        let library = crate::library::Library::new(Default::default(), Some(&dir));
+        assert_eq!(library.saved_name(&copy), Some("Kick"));
+        h.get_by_label(&format!("Saved {}", copy.display()));
         std::fs::remove_dir_all(dir).unwrap();
     }
 

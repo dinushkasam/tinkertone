@@ -6579,21 +6579,8 @@ mod tests {
         render(&mut engine, 96_032);
         audio.pump();
         assert!(app.last_play().is_some());
-        // Exported, too.
-        let dir = std::env::temp_dir().join(format!("synth-forget-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let ctx = egui::Context::default();
-        app.files.answer_dialogs_in_tests();
-        app.files.run(&ctx, Action::ExportAudio, &mut app.project);
-        crate::file_menu::tests::pick_in_dialog(Some(dir.join("song.wav")));
-        for _ in 0..2_000 {
-            app.files.poll(&ctx, &mut app.project);
-            if app.files.export_loudness().is_some() {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        assert!(app.files.export_loudness().is_some());
+        // Exported, too, as far as the File menu knows: no worker to wait for.
+        crate::file_menu::tests::exported(&mut app.files, -14.0);
         // Played to its end again, not gathered yet, as another song comes.
         let audio = app.audio.as_mut().unwrap();
         audio.play();
@@ -6606,7 +6593,6 @@ mod tests {
         render(&mut engine, 32);
         app.audio.as_mut().unwrap().pump();
         assert_eq!(app.last_play(), None);
-        std::fs::remove_dir_all(dir).unwrap();
 
         // Another song comes as the bar loops, the queue full, so its Stop and Seek are
         // dropped; then one place frees at a time, room for the reset but not for the song
@@ -9929,6 +9915,43 @@ mod tests {
         heard
     }
 
+    /// `frames` frames of `engine` from the example Listen just started, in the export's
+    /// buffers ([`crate::export::CHUNK_FRAMES`]) from its start. The engine cuts its blocks
+    /// at buffer edges too, and a voice ramps its envelopes and partials block by block, so
+    /// only in the export's buffers does an example play sample for sample as its export.
+    fn listened_as_exported(engine: &mut Engine, frames: usize) -> Vec<f32> {
+        let mut heard = Vec::with_capacity(2 * frames);
+        while heard.len() < 2 * frames {
+            let chunk = crate::export::CHUNK_FRAMES.min(frames - heard.len() / 2);
+            heard.extend(render(engine, chunk));
+        }
+        heard
+    }
+
+    /// Listens to `example` and checks that it plays, past the limiter's look-ahead and in
+    /// the export's buffers, exactly what its export renders; returns the export.
+    fn listen_as_exported(
+        app: &mut App,
+        engine: &mut Engine,
+        example: &lessons::Example,
+    ) -> Vec<f32> {
+        app.listen(example);
+        let mut file = std::io::Cursor::new(Vec::new());
+        let song = (example.song)();
+        crate::export::render(&song, &mut file, Format::Wav, &Default::default()).unwrap();
+        let exported = hound::WavReader::new(file.get_ref().as_slice()).unwrap();
+        let exported: Vec<f32> = (exported.into_samples::<f32>())
+            .map(Result::unwrap)
+            .collect();
+        assert!(exported.iter().any(|&s| s.abs() > 0.1), "it sounds");
+        let late = 2 * engine.latency();
+        let heard = listened_as_exported(engine, (late + exported.len()) / 2);
+        assert!(heard[..late].iter().all(|&s| s == 0.0));
+        let differ = (heard[late..].iter().zip(&exported)).position(|(a, b)| a != b);
+        assert_eq!(differ, None, "it plays what its export renders");
+        exported
+    }
+
     #[test]
     fn a_mixed_example_plays_as_its_export_renders_it() {
         let mut app = offline_app(None);
@@ -9937,27 +9960,60 @@ mod tests {
         // Notes played before it don't change its noise or variation.
         app.listen(&mixed_example(false));
         whole_phrase(&app, &mut engine);
-        app.listen(&mixed_example(true));
-        let mut file = std::io::Cursor::new(Vec::new());
-        crate::export::render(&mixed_song(), &mut file, Format::Wav, &Default::default()).unwrap();
-        let exported = hound::WavReader::new(file.get_ref().as_slice()).unwrap();
-        let exported: Vec<f32> = (exported.into_samples::<f32>())
-            .map(Result::unwrap)
-            .collect();
+        let exported = listen_as_exported(&mut app, &mut engine, &mixed_example(true));
         // The export runs until its reverb and echoes have died away.
         assert!(
             exported.len() > 2 * 3 * 48_000,
             "{} samples",
             exported.len()
         );
-        assert!(exported.iter().any(|&s| s.abs() > 0.1), "it sounds");
-        let late = 2 * engine.latency();
-        let heard = render(&mut engine, (late + exported.len()) / 2);
-        assert!(heard[..late].iter().all(|&s| s == 0.0));
-        assert!(
-            heard[late..] == exported,
-            "it plays what its export renders"
-        );
+    }
+
+    /// T17.1's accented groove on the Kit: 2 bars at 120 BPM, its track at −6 dB.
+    fn accented_kit() -> Project {
+        let rows = [
+            (36, "X.......X.x....."),
+            (38, "....X..x....X..x"),
+            (42, "x.x.x.x.x.x.x.x."),
+        ];
+        let mut track = crate::start::DRUMS.track(Arc::new(crate::start::DRUMS.instrument()));
+        track.gain_db = -6.0;
+        for (key, steps) in rows {
+            for (i, c) in steps.repeat(2).chars().enumerate() {
+                let vel = match c {
+                    'x' => 0.7,
+                    'X' => 0.95,
+                    _ => continue,
+                };
+                let start = i as u32 * (PPQ / 4);
+                let len = PPQ / 4;
+                track
+                    .add_note(Note {
+                        start,
+                        len,
+                        key,
+                        vel,
+                    })
+                    .unwrap();
+            }
+        }
+        let mut song = Project::default();
+        *song.track_mut(0).unwrap() = track;
+        assert!(song.set_tempo(0, 120.0) && song.set_length(2 * BAR));
+        song
+    }
+
+    #[test]
+    fn an_accented_groove_on_the_kit_plays_as_its_export_renders_it() {
+        let mut app = offline_app(None);
+        let mut engine = last_engine();
+        render(&mut engine, 4800);
+        let example = lessons::Example {
+            label: "accented",
+            song: accented_kit,
+            mixed: true,
+        };
+        listen_as_exported(&mut app, &mut engine, &example);
     }
 
     #[test]
@@ -10487,6 +10543,53 @@ mod tests {
         h.run();
         assert_eq!(lesson_at(&h), Some((0, 0)), "the lesson goes on");
         assert_eq!(h.state().project.tracks().len(), 2, "on its own song");
+    }
+
+    /// The Master strip's Loudness readout (T15.3) says, while the song plays, its last
+    /// 3 s's loudness and the limiter's largest reduction so far; stopped, the full play's.
+    #[test]
+    fn the_loudness_readout_follows_the_play_then_holds_the_full_ones() {
+        use egui_kittest::kittest::NodeT;
+        let mut app = offline_app(None);
+        let mut engine = last_engine();
+        // A loud bar into the limiter, then a quiet one.
+        let track = app.project.track_mut(0).unwrap();
+        track.add_note(Note::new(0, BAR, 48)).unwrap();
+        let mut quiet = Note::new(BAR, BAR, 48);
+        quiet.vel = 0.2;
+        track.add_note(quiet).unwrap();
+        assert!(app.project.set_length(2 * BAR));
+        app.project.set_master_gain_db(12.0);
+        app.send_everything();
+        finish_bakes(&mut app);
+        app.start.close();
+        let mut h = large(app);
+        h.state_mut().dock = DockState::new(vec![Tab::Mixer]);
+        h.run();
+        let readout = |h: &Harness<'_, App>| {
+            let node = h.get_by_label_contains("largest limiter reduction");
+            node.accesskit_node().value().unwrap_or_default()
+        };
+        assert_eq!(readout(&h), "Loudness —, largest limiter reduction —");
+        h.state_mut().audio.as_mut().unwrap().play();
+        // Three of its four seconds, gathered as a frame of the app does.
+        let mut frame = |h: &mut Harness<'_, App>, frames| {
+            render(&mut engine, frames);
+            h.state_mut().audio.as_mut().unwrap().pump();
+            h.run();
+        };
+        frame(&mut h, 144_000);
+        assert_eq!(
+            readout(&h),
+            "Loudness −5.6 LUFS, largest limiter reduction −2.0 dB"
+        );
+        // To its end: the whole play, the quiet bar's second included.
+        frame(&mut h, 48_032);
+        assert!(!h.state().playing());
+        assert_eq!(
+            readout(&h),
+            "Loudness −6.6 LUFS, largest limiter reduction −2.0 dB"
+        );
     }
 
     /// A step pointing at the Loudness readout spotlights its rows, inside the Master

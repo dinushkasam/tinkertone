@@ -28,7 +28,7 @@ pub const EXPORT_RATE: u32 = 48_000;
 pub const MAX_TAIL_SECONDS: u64 = 10;
 /// Frames rendered at a time: the file ends within this many frames of the tails going
 /// silent.
-const CHUNK_FRAMES: usize = 4_800;
+pub(crate) const CHUNK_FRAMES: usize = 4_800;
 /// The Ogg stream serial of every OGG export: fixed, so exports are byte-identical.
 const OGG_SERIAL: i32 = 1;
 /// A 24-bit sample's full scale.

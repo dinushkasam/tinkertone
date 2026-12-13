@@ -153,3 +153,29 @@ fn under_the_ceiling_the_output_is_the_input_delayed_by_the_latency() {
         assert_eq!(limiter.gain_reduction_db(), 0.0);
     }
 }
+
+#[test]
+fn a_blocks_deepest_reduction_is_reported_wherever_in_it_it_falls() {
+    let coefficients = LimiterCoefficients::new(LimiterParams::default(), SR);
+    // A click four times over the ceiling at sample 400: its deepest reduction comes out
+    // with it, a look-ahead later, at 496, halfway through a block of 32.
+    let mut click = vec![0.0_f32; 1_024];
+    click[400] = 4.0;
+    let mut alone = Limiter::new(SR, coefficients);
+    let deepest = (click.iter())
+        .map(|&x| {
+            alone.process(&mut [x], &mut [x]);
+            alone.gain_reduction_db()
+        })
+        .fold(0.0_f32, f32::max);
+    assert!(deepest > 12.0, "{deepest} dB");
+    let mut limiter = Limiter::new(SR, coefficients);
+    let (mut left, mut right) = (click.clone(), click);
+    let reported = (left.chunks_mut(32).zip(right.chunks_mut(32)))
+        .map(|(l, r)| {
+            limiter.process(l, r);
+            limiter.gain_reduction_db()
+        })
+        .fold(0.0_f32, f32::max);
+    assert_eq!(reported, deepest);
+}

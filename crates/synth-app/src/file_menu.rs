@@ -845,7 +845,7 @@ enum Answer {
 }
 
 /// `path` with a name ending in `extension`: file dialogs leave the name as typed.
-fn with_extension(path: PathBuf, extension: &str) -> PathBuf {
+pub(crate) fn with_extension(path: PathBuf, extension: &str) -> PathBuf {
     let named = path
         .file_name()
         .is_some_and(|name| name.to_string_lossy().ends_with(extension));
@@ -907,6 +907,20 @@ pub mod tests {
     pub fn pick_in_dialog(path: Option<PathBuf>) {
         let send = DIALOG.with(|dialog| dialog.borrow_mut().take());
         send.expect("a dialog was shown").send(path).unwrap();
+    }
+
+    /// As if `menu`'s last export of the mix measured `lufs`, without exporting.
+    pub fn exported(menu: &mut FileMenu, lufs: f64) {
+        menu.export_loudness = Some(lufs);
+    }
+
+    #[test]
+    fn another_song_forgets_the_last_exports_loudness() {
+        let mut menu = FileMenu::new(&Project::default(), Vec::new(), None);
+        exported(&mut menu, -14.0);
+        assert_eq!(menu.export_loudness(), Some(-14.0));
+        menu.song_replaced();
+        assert_eq!(menu.export_loudness(), None);
     }
 
     /// Picks `path` in the file dialog the menu showed last.
@@ -1375,8 +1389,7 @@ pub mod tests {
         let lufs = synth_core::loudness::of(frames, crate::export::EXPORT_RATE as f32);
         assert!(lufs.is_finite());
         let shown = dir.join("song.wav").display().to_string();
-        let said = crate::mixer::lufs_text(lufs);
-        h.get_by_label(&format!("Exported {shown}. {said}"));
+        h.get_by_label(&format!("Exported {shown}. −15.5 LUFS"));
         assert_eq!(h.state().menu.export_loudness(), Some(lufs));
         // Exporting doesn't save the project.
         h.get_by_label("Untitled *");
