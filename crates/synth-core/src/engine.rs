@@ -183,7 +183,17 @@ pub enum Command {
     /// Another song: the loudness queue gets [`Metered::Reset`], after everything the
     /// engine sent of the old one.
     ResetLoudness,
+    /// The song's revision, as the app numbers what it sounds like, sent once every
+    /// command that makes it so has gone ahead of it. Each command changing the song's
+    /// sound (its song, a track's instrument or strip, a return, the master) leaves the
+    /// engine at [`UNSETTLED`] until the next. A full play is of a revision only if it
+    /// played all at it ([`Metered::End`]).
+    Revision(u64),
 }
+
+/// The revision the engine plays from a change to the song's sound until it is told the
+/// next ([`Command::Revision`]): no full play is of it.
+pub const UNSETTLED: u64 = 0;
 
 /// A track's mixer strip (MVP design §4.3): the coefficients of its EQ and compressor,
 /// applied to the stereo bus its voices sum into, then the left and right gains of its
@@ -589,6 +599,15 @@ pub struct Engine {
     meter_lost: bool,
     /// A [`Metered::Reset`] is due, which didn't fit in the queue yet.
     reset_owed: bool,
+    /// The song's revision as the app last said, or [`UNSETTLED`] since a change to its
+    /// sound ([`Command::Revision`]).
+    revision: u64,
+    /// The revision the play under way has played all at, if it has: none once the
+    /// revision or the song's sound changes during it, or if it began while a change
+    /// was still gliding in.
+    pass_revision: Option<u64>,
+    /// Samples until a change to the song's sound has glided in.
+    settling: u32,
     /// Scratch for one block: a group of voices' stereo bus, then the mix.
     bus_l: [f32; BLOCK_LEN],
     bus_r: [f32; BLOCK_LEN],
@@ -659,6 +678,9 @@ impl Engine {
             step_limiter: 0.0,
             meter_lost: false,
             reset_owed: false,
+            revision: UNSETTLED,
+            pass_revision: None,
+            settling: 0,
             bus_l: [0.0; BLOCK_LEN],
             bus_r: [0.0; BLOCK_LEN],
             left: [0.0; BLOCK_LEN],
@@ -774,6 +796,7 @@ impl Engine {
             if let Some(c) = self.count_in {
                 len = len.min((c.len - c.into) as usize);
             }
+            self.settling = self.settling.saturating_sub(len as u32);
             self.mix_block(len);
             self.add_clicks(len);
             if self.master_on {
@@ -1035,6 +1058,7 @@ impl Engine {
         self.step_limiter = 0.0;
         let start = self.loop_range.map_or(0, |(start, _)| start);
         let full = self.playhead == start;
+        self.begin_pass();
         self.send_metered(if full {
             Metered::Start
         } else {
@@ -1042,11 +1066,31 @@ impl Engine {
         });
     }
 
+    /// A pass begins: at the revision playing, unless the song is changing or a change
+    /// is still gliding in.
+    fn begin_pass(&mut self) {
+        let settled = self.settling == 0 && self.revision != UNSETTLED;
+        self.pass_revision = settled.then_some(self.revision);
+    }
+
+    /// The song's sound changes: the pass under way didn't play all of one revision, the
+    /// next mustn't begin before the change has glided in, and none is of a revision
+    /// until the app says which.
+    fn unsettle(&mut self) {
+        self.revision = UNSETTLED;
+        self.pass_revision = None;
+        self.settling = self.glide_len;
+    }
+
     /// The play under way reaches its end: it takes the limiter's reduction in the step
     /// under way, which no step will carry, and the next play starts without it.
     fn end_play(&mut self) {
         let limiter_db = std::mem::take(&mut self.step_limiter);
-        self.send_metered(Metered::End { limiter_db });
+        let revision = self.pass_revision;
+        self.send_metered(Metered::End {
+            limiter_db,
+            revision,
+        });
     }
 
     /// Sends the [`Metered::Reset`] due, if one is and the queue has room; returns whether
@@ -1083,6 +1127,9 @@ impl Engine {
         while let Ok(command) = self.commands.pop() {
             match command {
                 Command::SetInstrument { slot, inst } => {
+                    if slot != PREVIEW_SLOT {
+                        self.unsettle();
+                    }
                     let replaced = match self.slots.get_mut(slot) {
                         Some(entry) => entry.replace(inst),
                         None => Some(inst),
@@ -1091,12 +1138,17 @@ impl Engine {
                         self.retire(Retired::Instrument(old));
                     }
                 }
-                Command::SetSong(song) => self.set_song(song),
+                Command::SetSong(song) => {
+                    self.unsettle();
+                    self.set_song(song);
+                }
                 Command::RemoveTrack { track, song } => {
+                    self.unsettle();
                     self.remove_track(track);
                     self.set_song(song);
                 }
                 Command::Retime(song) => {
+                    self.unsettle();
                     let at = (self.song.as_ref())
                         .map(|old| old.tempo().rescale(self.playhead, song.tempo()));
                     self.set_song(song);
@@ -1107,6 +1159,7 @@ impl Engine {
                     }
                 }
                 Command::MoveTrack { from, to, song } => {
+                    self.unsettle();
                     self.move_track(from, to);
                     self.set_song(song);
                 }
@@ -1119,16 +1172,21 @@ impl Engine {
                     self.loop_range = range;
                 }
                 Command::SetStrip { track, strip } => {
+                    self.unsettle();
                     if let Some(channel) = self.channels.get_mut(track) {
                         channel.set(&strip, self.glide_len);
                     }
                 }
                 Command::SetReturn { bus, params } => {
+                    self.unsettle();
                     if let Some(entry) = self.new_returns.get_mut(bus) {
                         *entry = Some(params);
                     }
                 }
-                Command::SetMaster { params } => self.master.set(&params, self.glide_len),
+                Command::SetMaster { params } => {
+                    self.unsettle();
+                    self.master.set(&params, self.glide_len);
+                }
                 Command::Play => {
                     // Plain playback: a count-in under way gives way to it.
                     self.count_in = None;
@@ -1189,6 +1247,12 @@ impl Engine {
                 Command::ResetLoudness => {
                     self.reset_owed = true;
                     self.send_reset();
+                }
+                Command::Revision(revision) => {
+                    if revision != self.revision {
+                        self.revision = revision;
+                        self.pass_revision = None;
+                    }
                 }
             }
         }
@@ -1483,6 +1547,7 @@ impl Engine {
             // goes with neither.
             self.end_play();
             self.meter.cut();
+            self.begin_pass();
             self.send_metered(Metered::Start);
         }
     }
@@ -3734,7 +3799,10 @@ mod tests {
         let events: Vec<Metered> = std::iter::from_fn(|| metered.pop().ok()).collect();
         assert_eq!(events.first(), Some(&Metered::Start));
         // The reduction in the last 20 ms, which no step carries, comes with the end.
-        let Some(&Metered::End { limiter_db: last }) = events.last() else {
+        let Some(&Metered::End {
+            limiter_db: last, ..
+        }) = events.last()
+        else {
             panic!("ends with {:?}", events.last());
         };
         assert!(last > 3.0, "{last} dB");
@@ -3810,7 +3878,7 @@ mod tests {
         let events: Vec<Metered> = std::iter::from_fn(|| metered.pop().ok()).collect();
         let ends: Vec<(usize, f32)> = (events.iter().enumerate())
             .filter_map(|(i, e)| match *e {
-                Metered::End { limiter_db } => Some((i, limiter_db)),
+                Metered::End { limiter_db, .. } => Some((i, limiter_db)),
                 _ => None,
             })
             .collect();
@@ -3822,6 +3890,87 @@ mod tests {
                 assert!(limiter_db < end, "{limiter_db} dB after {end} dB");
             }
         }
+    }
+
+    /// A pass of the loop ends with the song's revision only if it played all of it: a
+    /// change to the sound, or another revision, during it leaves it of none, and so does
+    /// a change still gliding in as it begins; the next pass is of the revision then.
+    #[test]
+    fn a_loop_pass_ends_with_the_revision_it_played_all_of() {
+        use crate::loudness::Metered;
+        let rate = 48_000.0;
+        let (mut engine, mut tx, _rx) = Engine::with_queues(rate, Arc::default());
+        let mut metered = engine.loudness_queue();
+        // A loop of 300 ticks, 7500 samples.
+        let mut project = Project::default();
+        let track = project.track_mut(0).unwrap();
+        track.add_note(Note::new(0, 300, 48)).unwrap();
+        assert!(project.set_loop_range(Some((0, 300))));
+        let strip = project.tracks()[0].strip(false, rate);
+        for command in [
+            Command::SetInstrument {
+                slot: 0,
+                inst: saw(),
+            },
+            Command::SetSong(Arc::new(project.compile(rate))),
+            Command::SetLoop(project.loop_samples(rate)),
+            Command::Revision(1),
+            Command::Play,
+        ] {
+            tx.push(command).unwrap();
+        }
+        // Each buffer a tenth of a pass; the ends of the passes so far.
+        let mut ends = Vec::new();
+        let mut run = |engine: &mut Engine, buffers: usize| {
+            for _ in 0..buffers {
+                engine.process(&mut [0.0; 2 * 750]);
+            }
+            while let Ok(m) = metered.pop() {
+                if let Metered::End { revision, .. } = m {
+                    ends.push(revision);
+                }
+            }
+        };
+        // The first pass began as the song came in; the second is all of revision 1.
+        run(&mut engine, 20);
+        // A strip set halfway through the third leaves the fourth of none, until revision
+        // 2 comes halfway through it; the fifth is all of 2.
+        run(&mut engine, 5);
+        tx.push(Command::SetStrip { track: 0, strip }).unwrap();
+        run(&mut engine, 10);
+        tx.push(Command::Revision(2)).unwrap();
+        run(&mut engine, 10);
+        // A strip set in the last buffer of the sixth, revision 2 told again after it,
+        // still gliding in as the seventh begins; the eighth is of 2 again.
+        run(&mut engine, 14);
+        tx.push(Command::SetStrip { track: 0, strip }).unwrap();
+        tx.push(Command::Revision(2)).unwrap();
+        run(&mut engine, 22);
+        // Revision 3 alone halfway through the ninth leaves it of none; the tenth is of 3.
+        run(&mut engine, 4);
+        tx.push(Command::Revision(3)).unwrap();
+        run(&mut engine, 20);
+        // A strip set halfway through the eleventh, and no revision told after it: the
+        // twelfth is of none either.
+        tx.push(Command::SetStrip { track: 0, strip }).unwrap();
+        run(&mut engine, 21);
+        assert_eq!(
+            ends,
+            [
+                None,
+                Some(1),
+                None,
+                None,
+                Some(2),
+                None,
+                None,
+                Some(2),
+                None,
+                Some(3),
+                None,
+                None
+            ]
+        );
     }
 
     /// 0.1 s of a saw audition note through the master set to `params`.

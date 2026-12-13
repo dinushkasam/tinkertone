@@ -1,7 +1,7 @@
 //! The app: owns the project and the audio connection, and lays out the window.
 
 use std::borrow::Cow;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, LazyLock};
@@ -75,6 +75,43 @@ struct BeforeLesson {
     zoom: f32,
     note_len: u32,
     snap: Snap,
+}
+
+/// How many of the song's latest revisions [`Revisions`] keeps.
+const KEPT_REVISIONS: usize = 16;
+
+/// The song's revisions (`Command::Revision`): what it sounds like, numbered from 1
+/// (`engine::UNSETTLED` is none), so a full play counts for the lessons only if it played
+/// all of the song as it is now. The song back as one of the latest was, by Undo or by
+/// hand, is that revision again: it sounds the same.
+#[derive(Default)]
+struct Revisions {
+    /// The latest, newest last, each with the song as it was.
+    latest: VecDeque<(u64, Project)>,
+    /// The last revision numbered.
+    last: u64,
+}
+
+impl Revisions {
+    /// The revision of `song`, numbered afresh if it isn't one of the latest.
+    fn of(&mut self, song: &Project) -> u64 {
+        if let Some((revision, _)) = self.latest.back().filter(|(_, s)| s == song) {
+            return *revision;
+        }
+        let entry = match self.latest.iter().position(|(_, s)| s == song) {
+            Some(i) => self.latest.remove(i).expect("found"),
+            None => {
+                self.last += 1;
+                if self.latest.len() == KEPT_REVISIONS {
+                    self.latest.pop_front();
+                }
+                (self.last, song.clone())
+            }
+        };
+        let revision = entry.0;
+        self.latest.push_back(entry);
+        revision
+    }
 }
 
 /// What plays from the engine's preview slot, one at a time: each stops, and shows as
@@ -190,6 +227,9 @@ pub struct App {
     /// and lessons see done.
     heard: Heard,
     plays: u64,
+    /// The song's revisions, what it sounds like numbered, so a full play counts for the
+    /// lessons only if it played all of the song as it is now.
+    revisions: Revisions,
     /// The instruments saved into My instruments so far, as the Library reads them back,
     /// oldest first.
     saved: Vec<Arc<Instrument>>,
@@ -309,6 +349,7 @@ impl App {
             tours: Tours::new(progress, lesson_progress, lessons::lessons()),
             heard: Heard::default(),
             plays: 0,
+            revisions: Revisions::default(),
             saved: Vec::new(),
             update: UpdateCheck::default(),
             store: update::STORE,
@@ -340,9 +381,33 @@ impl App {
         self.audio.as_ref().is_ok_and(|a| a.shared.is_playing())
     }
 
-    /// The last full play's loudness and the limiter's largest reduction during it.
+    /// The last full play's loudness and the limiter's largest reduction during it, as
+    /// the Master strip shows it.
+    #[cfg(test)]
     fn last_play(&self) -> Option<FullPlay> {
         self.audio.as_ref().ok().and_then(|a| a.loudness.last())
+    }
+
+    /// The last full play, if it played all of the song as it is now: what the lessons
+    /// measure by, so a change needs another play (v0.3 design §8).
+    fn current_play(&mut self) -> Option<FullPlay> {
+        let revision = self.revisions.of(&self.project);
+        self.audio.as_ref().ok()?.loudness.last_of(revision)
+    }
+
+    /// Tells the engine the song's revision once it has all of its sound: everything
+    /// sent, each track with notes holding the bake of its instrument as it is now.
+    fn tell_revision(&mut self) {
+        let revision = self.revisions.of(&self.project);
+        let baked = (self.project.tracks().iter())
+            .filter(|track| !track.notes().is_empty())
+            .all(|track| self.sent.get(&track.instrument).is_some());
+        if let Ok(audio) = &mut self.audio
+            && baked
+            && audio.told() != Some(revision)
+        {
+            audio.set_revision(revision);
+        }
     }
 
     /// The fastest sample rate bakes serve: the output's, and at least 96 kHz, so a slower
@@ -2434,6 +2499,7 @@ impl App {
             audio.set_metronome(self.settings.metronome);
         }
         self.history.record(&self.project, gesture);
+        self.tell_revision();
         focus_ring(&ctx);
     }
 
@@ -2448,6 +2514,7 @@ impl App {
             self.tours.wait(ctx);
             return;
         }
+        let last_play = self.current_play();
         let seen = Seen {
             project: Cow::Borrowed(&self.project),
             selected: self.selected,
@@ -2457,7 +2524,7 @@ impl App {
             range: self.arrange.range,
             exports: self.files.exports(),
             export_loudness: self.files.export_loudness(),
-            last_play: self.last_play(),
+            last_play,
             unsaved: self.files.unsaved(&self.project),
             keyboards: self.midi.open().count(),
             saved: Cow::Borrowed(&self.saved),
@@ -6561,6 +6628,67 @@ mod tests {
         render(&mut engine, 32);
         audio.pump();
         assert_eq!(app.last_play(), Some(play));
+    }
+
+    /// The lessons count a pass of the loop only if it played all of the song as it is
+    /// now (its revision): not one a fader changed midway, nor one already under way as
+    /// a change came in the same frame as the loop went round; the next whole pass, and
+    /// the song back as a whole pass played it, do. The Master strip shows every full
+    /// play, and its Largest is left alone by the changes.
+    #[test]
+    fn a_pass_counts_for_the_lessons_only_if_it_played_all_of_the_song_as_it_is_now() {
+        let mut app = offline_app(None);
+        let mut engine = last_engine();
+        let track = app.project.track_mut(0).unwrap();
+        track.add_note(Note::new(0, BAR, 48)).unwrap();
+        assert!(app.project.set_length(BAR));
+        assert!(app.project.set_loop_range(Some((0, BAR))));
+        // +12 dB: the limiter works.
+        app.project.set_master_gain_db(12.0);
+        app.send_everything();
+        finish_bakes(&mut app);
+        app.tell_revision();
+        render(&mut engine, 4_800);
+        // A frame: the engine renders, the app gathers what it sent, and an edit at the
+        // frame's end tells the engine the revision, as `draw` does.
+        let mut frame = |app: &mut App, frames, edit: Option<f32>| {
+            render(&mut engine, frames);
+            app.audio.as_mut().unwrap().pump();
+            if let Some(db) = edit {
+                app.project.track_mut(0).unwrap().gain_db = db;
+                app.send_mix();
+            }
+            app.tell_revision();
+            app.current_play()
+        };
+        app.audio.as_mut().unwrap().play();
+        // Halfway round the first pass, the fader moves; Largest stays.
+        assert_eq!(frame(&mut app, 48_000, None), None);
+        let largest = app.audio.as_ref().unwrap().loudness.largest();
+        assert!(largest > 1.0, "{largest}");
+        assert_eq!(frame(&mut app, 0, Some(-6.0)), None);
+        assert_eq!(app.audio.as_ref().unwrap().loudness.largest(), largest);
+        // The pass ends: changed midway, it doesn't count, though the strip shows it.
+        assert_eq!(frame(&mut app, 48_032, None), None);
+        assert!(app.last_play().is_some());
+        // The next, all at the new level, counts.
+        let second = frame(&mut app, 96_000, None).expect("a whole pass at −6 dB");
+        // The third ends, and the fourth begins, as the fader moves in the same frame:
+        // the third was of the song before it, and the fourth was under way.
+        assert_eq!(frame(&mut app, 95_968, None), Some(second));
+        assert_eq!(frame(&mut app, 32, Some(-9.0)), None);
+        assert_eq!(frame(&mut app, 96_000, None), None);
+        let fifth = frame(&mut app, 96_000, None).expect("a whole pass at −9 dB");
+        // Moved and moved back, unplayed, the song is the fifth pass's again.
+        assert_eq!(frame(&mut app, 0, Some(-12.0)), None);
+        assert_eq!(frame(&mut app, 0, Some(-9.0)), Some(fifth));
+        // The same mix sent again, as a new bake or output would: the pass under way
+        // doesn't count, and the engine is told the song's revision again, so the next
+        // does.
+        app.send_mix();
+        app.tell_revision();
+        assert_eq!(frame(&mut app, 96_000, None), None);
+        assert!(frame(&mut app, 96_000, None).is_some());
     }
 
     /// Another song forgets the old one's loudness, played or exported: a full play the
@@ -11250,8 +11378,9 @@ mod tests {
         let names: Vec<&str> = h.state().tours.lessons.iter().map(|l| l.name).collect();
         assert_eq!(
             names.len(),
-            34,
-            "First music's ten, Songwriting's twelve, then Making sounds' twelve"
+            41,
+            "First music's ten, Songwriting's twelve, Making sounds' twelve, then Mixing's \
+             seven"
         );
         assert_eq!(names.last(), Some(&LAST_LESSON));
         for name in names {
@@ -11259,6 +11388,7 @@ mod tests {
         }
         h.get_by_label("Songwriting");
         h.get_by_label("Making sounds");
+        h.get_by_label("Mixing");
         assert_eq!(h.state().tours.lesson_done(0), 1, "how far it got");
     }
 
@@ -11271,8 +11401,11 @@ mod tests {
     /// Tier 3's Making sounds lessons, each driven to its end (v0.3 design §4).
     mod making_sounds;
 
+    /// Tier 3's Mixing lessons, each driven to its end (v0.3 design §4).
+    mod mixing;
+
     /// The last lesson the Learn tab, the start screen and Help list.
-    const LAST_LESSON: &str = "A sound for your song";
+    const LAST_LESSON: &str = "Finish and share";
 
     /// The stores' screenshots, rendered into `docs/screenshots/` by hand.
     mod screenshots;
@@ -11472,7 +11605,7 @@ mod tests {
     }
 
     /// The controls with no tooltip of their own, by role and name, each with its reason.
-    const NO_TOOLTIP: [(&str, &str); 12] = [
+    const NO_TOOLTIP: [(&str, &str); 13] = [
         // egui lets you select a label's text, so a label takes clicks.
         ("Label \"\"", "text, not a control"),
         (
@@ -11518,6 +11651,7 @@ mod tests {
             "Button \"Making sounds\"",
             "Help's submenu of lessons: as Layout",
         ),
+        ("Button \"Mixing\"", "Help's submenu of lessons: as Layout"),
     ];
 
     /// Rests the pointer on each control of `scope`, as [`controls`] finds them, and
