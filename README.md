@@ -149,7 +149,9 @@ Flathub builds the app from this repository's source, offline, with `tools/flath
 
    and copy `cargo-sources.json` there with it. Open the change as a pull request in Flathub's repository: Flathub builds it, and merging it publishes the update.
 
-**The first submission** is a pull request to [flathub/flathub](https://github.com/flathub/flathub), from your GitHub account, against its `new-pr` branch, holding the manifest and `cargo-sources.json`, its source set to the first release carrying them (until then it names main's commit from before T18.4). Flathub checks that `github.com/dinushkasam/tinkertone` exists and verifies the app through your GitHub login: no domain is needed. Once accepted, Flathub makes the app's repository and gives you its write access.
+**The first submission is `v0.3.0`.** Flathub accepts a new app only into its stable repository ([Stable releases](https://docs.flathub.org/docs/for-app-authors/requirements#stable-releases)), so the 0.3 betas (`v0.3.0-beta.N`) go to the site and the Microsoft Store only; once Flathub has accepted the app, later betas can use its beta branch. At submission, a stable release must be the MetaInfo's newest `<release>`: the betas' entries carry `type="development"`, and `v0.3.0`'s doesn't.
+
+The submission is a pull request to [flathub/flathub](https://github.com/flathub/flathub), from your GitHub account, against its `new-pr` branch, holding the manifest and `cargo-sources.json`, its source set to `v0.3.0`'s tag and commit (until then it names main's commit from before T18.4). Flathub checks that `github.com/dinushkasam/tinkertone` exists and verifies the app through your GitHub login: no domain is needed. Once accepted, Flathub makes the app's repository and gives you its write access.
 
 ### The site and the downloads
 

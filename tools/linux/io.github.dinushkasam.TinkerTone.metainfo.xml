@@ -80,7 +80,7 @@
   </supports>
 
   <releases>
-    <release version="0.2.1-beta" date="2026-12-11">
+    <release version="0.2.1-beta" date="2026-12-11" type="development">
       <description>
         <p>The app is now called TinkerTone. Twelve new lessons on songwriting: keys, chords, bass lines, drums and a song's form.</p>
       </description>

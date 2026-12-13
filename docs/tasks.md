@@ -738,9 +738,10 @@ Exit: TinkerTone installs from the Microsoft Store and from Flathub, or Flathub'
 - [ ] **T18.4 Flathub** (needs T18.1, T18.2) — [#13](https://github.com/dinushkasam/tinkertone/issues/13)
   - The ID `io.github.dinushkasam.TinkerTone`, verified through your GitHub login, with no domain (v0.3-design §6.2).
   - The MetaInfo file; the ID across both Flatpaks, the desktop entry and the window; a manifest that builds from the published source; the stores' screenshots; a workflow that builds and lints it; then the submission.
+  - The submission waits for `v0.3.0`: Flathub takes a new app only as a stable release, so the 0.3 betas go to the site and the Microsoft Store only (v0.3-design §6.2).
   - Done when:
     - `flatpak-builder-lint` and a local build pass;
-    - Flathub lists it, and it installs and runs from there; or Flathub's refusal is recorded.
+    - Flathub lists `v0.3.0`, and it installs and runs from there; or Flathub's refusal is recorded.
 
 ## After 0.3
 
