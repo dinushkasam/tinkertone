@@ -8,7 +8,9 @@ TinkerTone teaches music by doing. Its lessons run inside the app, on songs of t
 
 **Songwriting** is a chapter of twelve more. It goes on from First music: keys and chords, bass lines and drums that fit, verses and choruses, and ends with a whole song of your own.
 
-To start a lesson, open the **Learn** tab in TinkerTone, beside the Library. It lists the lessons under **First music** and **Songwriting**, each with how far you got. The start screen and the **Help** menu list them too.
+**Making sounds** is a chapter of twelve more, in the Sound tab: waves and harmonics, envelopes, the tone filter, noise, partials and unison. It ends with a sound of your own, playing in a loop.
+
+To start a lesson, open the **Learn** tab in TinkerTone, beside the Library. It lists the lessons under **First music**, **Songwriting** and **Making sounds**, each with how far you got. The start screen and the **Help** menu list them too.
 
 A lesson works like this:
 
@@ -50,6 +52,21 @@ Each page explains the ideas of one lesson, with TinkerTone's own recordings of 
 20. [Who plays what](who-plays-what/index.md): the four roles: melody, harmony, bass and rhythm.
 21. [Building energy](building-energy/index.md): velocity and volume automation.
 22. [A whole song](a-whole-song/index.md): a song of your own, with all of Songwriting.
+
+### Making sounds
+
+23. [What makes a sound](what-makes-a-sound/index.md): a sound's wave, its loudness over time and its pitch.
+24. [Draw a wave](draw-a-wave/index.md): the sine, triangle, saw and square, and drawing your own.
+25. [Harmonics](harmonics/index.md): the sines a wave is built from, and a hollow sound.
+26. [Loud and soft over time](loud-and-soft-over-time/index.md): the Amp envelope, pads and plucks.
+27. [A sound that changes](a-sound-that-changes/index.md): keyframes and the Morph envelope.
+28. [Brightness: the tone filter](brightness-the-tone-filter/index.md): Low-pass, Cutoff and Resonance.
+29. [Pitch on the move](pitch-on-the-move/index.md): the Pitch envelope, Legato and Glide.
+30. [Noise: air and hats](noise-air-and-hats/index.md): noise, its bands, and a hi-hat.
+31. [Bells and metal](bells-and-metal/index.md): partials off the whole numbers.
+32. [Thick and wide](thick-and-wide/index.md): Unison, Detune and Spread.
+33. [Keep your sound](keep-your-sound/index.md): saving a sound into My instruments.
+34. [A sound for your song](a-sound-for-your-song/index.md): a lead, a pad or a bass of your own, in a loop.
 
 ## Words
 

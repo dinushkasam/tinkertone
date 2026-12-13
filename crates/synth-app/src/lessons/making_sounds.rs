@@ -41,7 +41,7 @@ const C5: u8 = 72;
 /// A tune to hear a sound by: C4, E4, G4 and C5, a beat each.
 const PHRASE: [(u8, u32); 4] = [(C4, Q), (E4, Q), (G4, Q), (C5, Q)];
 
-/// The tier's lessons, in order. None has a Learn page yet (T16.3).
+/// The tier's lessons, in order.
 pub fn lessons() -> Vec<Lesson> {
     vec![
         what_makes_a_sound(),
