@@ -845,7 +845,7 @@ enum Answer {
 }
 
 /// `path` with a name ending in `extension`: file dialogs leave the name as typed.
-fn with_extension(path: PathBuf, extension: &str) -> PathBuf {
+pub(crate) fn with_extension(path: PathBuf, extension: &str) -> PathBuf {
     let named = path
         .file_name()
         .is_some_and(|name| name.to_string_lossy().ends_with(extension));
