@@ -453,12 +453,13 @@ fn apart(now: &Seen) -> Said {
     }
 }
 
-/// [`apart`], with the bass and the drums within 10 % of the centre.
+/// [`apart`], with the bass and the drums heard, within 10 % of the centre.
 fn centred(now: &Seen) -> Said {
     apart(now)?;
     for (name, what) in LOW.into_iter().zip(LOW_PANS) {
-        let pan = checks::track(now, name)?.pan;
-        checks::near(what, pan, 0.0, 0.1 + 0.005, PAN)?;
+        let track = checks::track(now, name)?;
+        checks::audible(&now.project, track)?;
+        checks::near(what, track.pan, 0.0, 0.1 + 0.005, PAN)?;
     }
     Ok(())
 }
@@ -1447,6 +1448,17 @@ mod tests {
         );
         let now = seen(pan(&apart, "Bass", 0.104));
         assert_eq!(middle(&now, &now), Ok(()), "R10, as the knob shows it");
+        // The Keys and the Lead soloed: the Bass and the Drums, in the middle, are silent.
+        let soloed = (["Keys", "Lead"].into_iter()).fold(pan(&apart, "Bass", 0.0), |song, name| {
+            with(song, name, |t| t.solo = true)
+        });
+        let now = seen(soloed);
+        assert_eq!(spread(&now, &now), Ok(()));
+        assert_eq!(
+            said(middle(&now, &now)),
+            "The Bass track is silent while another is soloed. Click that track's S to hear \
+             them all."
+        );
     }
 
     #[test]
