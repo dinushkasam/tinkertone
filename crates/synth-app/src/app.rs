@@ -6677,6 +6677,38 @@ mod tests {
         assert_eq!(app.last_play(), Some(play));
     }
 
+    /// A song keeps its revision while it stays the same; back as one of the latest 16
+    /// were, it is that revision again; a 17th song pushes out the oldest, which comes
+    /// back numbered afresh, and no more than 16 are kept.
+    #[test]
+    fn the_latest_sixteen_revisions_are_kept_and_an_older_song_is_numbered_afresh() {
+        let at = |db: f32| {
+            let mut song = Project::default();
+            song.set_master_gain_db(db);
+            song
+        };
+        let mut revisions = Revisions::default();
+        assert_eq!(revisions.of(&at(0.0)), 1);
+        assert_eq!(
+            revisions.of(&at(0.0)),
+            1,
+            "the same song, the same revision"
+        );
+        assert_eq!(revisions.of(&at(-1.0)), 2);
+        assert_eq!(revisions.of(&at(0.0)), 1, "back as it was");
+        assert_eq!(revisions.of(&at(-1.0)), 2);
+        for i in 2..KEPT_REVISIONS {
+            assert_eq!(revisions.of(&at(-(i as f32))), i as u64 + 1);
+        }
+        assert_eq!(revisions.latest.len(), KEPT_REVISIONS);
+        // A 17th pushes out the one used longest ago: 0 dB, revision 1.
+        assert_eq!(revisions.of(&at(-30.0)), 17);
+        assert_eq!(revisions.latest.len(), KEPT_REVISIONS);
+        assert_eq!(revisions.of(&at(-1.0)), 2, "still kept");
+        assert_eq!(revisions.of(&at(0.0)), 18, "numbered afresh");
+        assert_eq!(revisions.latest.len(), KEPT_REVISIONS);
+    }
+
     /// The lessons count a pass of the loop only if it played all of the song as it is
     /// now (its revision): not one a fader changed midway, nor one already under way as
     /// a change came in the same frame as the loop went round; the next whole pass, and

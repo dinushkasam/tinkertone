@@ -710,11 +710,13 @@ Exit: the 0.3 exit criteria in v0.3-design §1 hold.
   - Done when:
     - a test drives each lesson to its end;
     - you approve each lesson.
+  - *Settled:* the checks as shipped, and the review's fixes to them, are listed under v0.3-design §4's chapter 4; the lessons run in the Mix layout.
 - [x] **T17.2 Mixing's Learn pages** (needs T17.1) — [#8](https://github.com/dinushkasam/tinkertone/issues/8)
   - A page per lesson, the new glossary terms, and the app's examples.
   - Done when:
     - the link check passes;
     - you approve the pages.
+  - *Settled:* seven pages with 15 examples and 26 glossary words (#30). After the review, the pages say that −14 LUFS is many streaming services' level and a common aim, not every one's, and that an exported file plays in any app that supports its file type; the glossary's Low cut is lesson 37's, not a rule for every mix.
 - [ ] **T17.3 0.3 exit check** (needs every other M15–M18 task) — [#9](https://github.com/dinushkasam/tinkertone/issues/9)
   - Every exit criterion of v0.3-design §1 is run: the lessons, loudness, both stores, the beta's reports, the benchmarks, the null test and the determinism check.
   - Done when: you sign off the 0.3 exit criteria.

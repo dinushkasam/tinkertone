@@ -437,6 +437,7 @@ impl Audio {
     /// Sets or clears the loop, in samples; if the queue is full, the newest waits for
     /// [`Audio::pump`].
     pub fn set_loop(&mut self, range: Option<(u64, u64)>) {
+        self.sound_changed();
         self.pending_loop = Some(range);
         self.pump();
     }
@@ -673,7 +674,8 @@ impl Audio {
             || self.pending_loop.is_some()
             || self.pending_strips.iter().any(Option::is_some)
             || self.pending_returns.iter().any(Option::is_some)
-            || self.pending_master.is_some();
+            || self.pending_master.is_some()
+            || self.pending_preview.is_some();
         if !waiting
             && let Some(revision) = self.pending_revision
             && self.commands.push(Command::Revision(revision)).is_ok()
@@ -943,6 +945,111 @@ mod tests {
             .add_note(Note::new(0, PPQ, 60))
             .unwrap();
         Arc::new(p.compile(48_000.0))
+    }
+
+    /// One pass of [`looping`]'s loop, in samples: 300 ticks at 120 BPM.
+    const PASS: usize = 7_500;
+
+    /// An output playing a song of one note on track 0 round a loop of [`PASS`] samples,
+    /// told revision 1, and its engine, two passes in: the second of revision 1.
+    fn looping() -> (Audio, Engine) {
+        let (mut audio, mut engine) = Audio::offline(48_000);
+        let mut p = Project::default();
+        p.track_mut(0)
+            .unwrap()
+            .add_note(Note::new(0, 300, 60))
+            .unwrap();
+        assert!(p.set_loop_range(Some((0, 300))));
+        let inst = Arc::new(InstrumentBaker::new().bake(&Instrument::init()));
+        audio.set_instrument(0, inst);
+        let strip = p.tracks()[0].strip(false, 48_000.0);
+        audio.set_song(
+            Arc::new(p.compile(48_000.0)),
+            p.loop_samples(48_000.0),
+            &[strip],
+            false,
+        );
+        audio.set_revision(1);
+        audio.play();
+        passes(&mut audio, &mut engine, 2);
+        assert!(audio.loudness.last_of(1).is_some());
+        (audio, engine)
+    }
+
+    /// `count` passes and a little more, gathered as a frame would.
+    fn passes(audio: &mut Audio, engine: &mut Engine, count: usize) {
+        engine.process(&mut vec![0.0; 2 * (count * PASS + 64)]);
+        audio.pump();
+    }
+
+    /// Fills the command queue but for `room` places.
+    fn fill(audio: &mut Audio, room: usize) {
+        while audio.commands.slots() > room {
+            assert!(audio.push(Command::Metronome(false)));
+        }
+    }
+
+    /// A strip and its revision told while the queue is full wait, in that order: once
+    /// the engine has taken the queue, the next settled full pass is of that revision.
+    /// A revision never overtakes a song and loop still waiting, even where there is room
+    /// for it alone.
+    #[test]
+    fn a_revision_waiting_for_a_full_queue_follows_what_it_is_of() {
+        let (mut audio, mut engine) = looping();
+        fill(&mut audio, 0);
+        let mut quieter = Project::default().tracks()[0].clone();
+        quieter.gain_db = -6.0;
+        audio.set_strip(0, quieter.strip(false, 48_000.0));
+        audio.set_revision(2);
+        assert_eq!(audio.pending_revision, Some(2), "waiting");
+        engine.process(&mut [0.0; 64]);
+        audio.pump();
+        assert_eq!(audio.pending_revision, None);
+        passes(&mut audio, &mut engine, 3);
+        assert!(audio.loudness.last_of(2).is_some());
+
+        // Room for one: the song and its loop need two, and the revision waits for them.
+        fill(&mut audio, 1);
+        let mut p = Project::default();
+        p.track_mut(0)
+            .unwrap()
+            .add_note(Note::new(0, 240, 64))
+            .unwrap();
+        audio.set_song(
+            Arc::new(p.compile(48_000.0)),
+            Some((0, PASS as u64)),
+            &[],
+            false,
+        );
+        audio.set_revision(3);
+        assert_eq!(
+            audio.pending_revision,
+            Some(3),
+            "behind the song and its loop"
+        );
+        assert_eq!(audio.commands.slots(), 1);
+        engine.process(&mut [0.0; 64]);
+        audio.pump();
+        passes(&mut audio, &mut engine, 3);
+        assert!(audio.loudness.last_of(3).is_some());
+    }
+
+    /// Another loop is a change to the song's sound: a revision told before it, still
+    /// waiting for a full queue, never goes after it, so no pass round the new loop is of
+    /// the old revision.
+    #[test]
+    fn a_new_loop_drops_a_revision_still_waiting() {
+        let (mut audio, mut engine) = looping();
+        fill(&mut audio, 0);
+        audio.set_revision(4);
+        audio.set_loop(Some((0, 6_000)));
+        assert_eq!((audio.told(), audio.pending_revision), (None, None));
+        engine.process(&mut [0.0; 64]);
+        audio.pump();
+        passes(&mut audio, &mut engine, 4);
+        assert!(audio.loudness.last().is_some(), "passes round the new loop");
+        assert_eq!(audio.loudness.last_of(4), None);
+        assert_eq!(audio.loudness.last_of(1), None);
     }
 
     #[test]
