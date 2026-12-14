@@ -1,6 +1,6 @@
 # TinkerTone in the Microsoft Store: the listing
 
-A draft to paste into Partner Center (T18.3, v0.3-design §6.1). Each heading is a field of the submission. It describes the app as it is at 0.2; once 0.3's lessons on making sounds and mixing, and the loudness meter, are released, add them to the description and the features.
+A draft to paste into Partner Center (T18.3, v0.3-design §6.1). Each heading is a field of the submission. It describes the app as it is at 0.3.
 
 Partner Center's pages, and the headings each takes ([Create an app submission](https://learn.microsoft.com/en-us/windows/apps/publish/publish-your-app/msix/create-app-submission)):
 
@@ -27,9 +27,9 @@ Make music from sounds you shape yourself: draw a wave, build an instrument from
 
 TinkerTone is a desktop app for making music, and for learning how music is made.
 
-Draw a sound wave from points and curves, shape how each note starts, holds and fades, and turn it into an instrument. Or start from recorded instruments: grand piano, electric piano, violin, cello, flute, trumpet, pipe organ, acoustic guitar, electric bass and a drum kit. Write notes on the piano roll or the drum grid, play them in from your computer's keyboard or a MIDI keyboard, and mix the tracks with volume, pan, EQ, a compressor, reverb, delay and a limiter on the master.
+Draw a sound wave from points and curves, shape how each note starts, holds and fades, and turn it into an instrument. Or start from recorded instruments: grand piano, electric piano, violin, cello, flute, trumpet, pipe organ, acoustic guitar, electric bass and a drum kit. Write notes on the piano roll or the drum grid, play them in from your computer's keyboard or a MIDI keyboard, and mix the tracks with volume, pan, EQ, a compressor, reverb, delay and a limiter on the master, which shows the song's loudness in LUFS.
 
-New to music? The Learn tab has lessons that take you from your first note to a whole song: beat and tempo, bars, drum beats, scales and melodies in First music, then keys, chords, progressions, bass lines and song sections in Songwriting. Each lesson is a few minutes long and checks your work as you go. Guided tours show the app itself, and three help levels, from Beginner to Pro, decide how much the app helps: Beginner keeps new notes in the song's key and rings ones that may sound wrong.
+New to music? The Learn tab has lessons that take you from your first note to a finished song: beat and tempo, bars, drum beats, scales and melodies in First music; keys, chords, progressions, bass lines and song sections in Songwriting; waves, harmonics, envelopes, filters and noise in Making sounds, up to an instrument of your own; then balance, pan, EQ, compression, space and loudness in Mixing, up to a song exported to share. Each lesson is a few minutes long and checks your work as you go. Guided tours show the app itself, and three help levels, from Beginner to Pro, decide how much the app helps: Beginner keeps new notes in the song's key and rings ones that may sound wrong.
 
 When a song is done, export it as WAV, FLAC, OGG or MP3, whole or as a file per track.
 
@@ -48,9 +48,10 @@ Partner Center takes up to 20, each up to 200 characters.
 - Write notes on a piano roll, and beats on a drum grid
 - Play from your computer's keyboard or a MIDI keyboard
 - Mix with volume, pan, EQ, compressor, reverb and delay, and a limiter on the master
+- A loudness meter in LUFS on the master, beside the limiter's largest reduction
 - Automate each track's volume and pan over the song
 - Tempo changes, time signatures and scales, with a chord helper
-- Lessons from a first beat to a whole song, in First music and Songwriting
+- Lessons from a first beat to a finished mix, in First music, Songwriting, Making sounds and Mixing
 - Guided tours of the app, and three help levels from Beginner to Pro
 - Import MIDI files
 - Export to WAV, FLAC, OGG or MP3, whole or a file per track
