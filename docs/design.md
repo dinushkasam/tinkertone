@@ -995,8 +995,9 @@ audio-synth-poc/
   docs/                 design.md, mvp-design.md, tasks.md, tutorial.md, analysis-spike.md,
                         mockups/ (the MVP mockups, rendered by `cargo test -p synth-app mockups -- --ignored`;
                         icon/, the four icon concepts T18.1 chose from), store-listing.md (the Microsoft Store
-                        listing's text, for Partner Center), screenshots/ (the stores' screenshots of the real
-                        app, rendered by `cargo test -p synth-app screenshots -- --ignored`)
+                        listing's text, for Partner Center), screenshots/ (the Microsoft Store's screenshots
+                        of the real app, rendered by `cargo test -p synth-app screenshots -- --ignored`;
+                        flathub/, Flathub's, real window captures, T18.5)
 ```
 
 Versions checked on crates.io on 2026-11-27:

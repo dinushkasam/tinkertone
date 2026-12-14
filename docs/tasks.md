@@ -745,7 +745,7 @@ Exit: TinkerTone installs from the Microsoft Store and from Flathub, or Flathub'
     - `flatpak-builder-lint` and a local build pass;
     - Flathub lists `v0.3.0`, and it installs and runs from there; or Flathub's refusal is recorded.
 - [x] **T18.5 Flathub screenshots as window captures** (needs T18.1, T18.2) — [#23](https://github.com/dinushkasam/tinkertone/issues/23)
-  - Flathub's screenshot guideline asks for real window captures, with the frame, rounded corners and shadow, at most 2000 × 1400, some in the light style; the MetaInfo's four are bare 2560 × 1600 renders, all dark.
+  - Flathub's screenshot guideline asks for real window captures, with the frame, rounded corners and shadow, at most 2000 × 1400, some in the light style; the MetaInfo's four were bare 2560 × 1600 renders, all dark. Since #39 it names six captures in `docs/screenshots/flathub/`, four light and two dark.
   - Capture Compose, the Sound tab, the Mixer and a lesson as real windows on Linux, some light, some dark; point the MetaInfo at them by a commit that holds them; keep the renders for the Microsoft Store.
   - Done when: `flatpak-builder-lint` passes, and the screenshots meet Flathub's guideline, before the `v0.3.0` submission.
 
