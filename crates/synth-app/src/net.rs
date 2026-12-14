@@ -132,8 +132,10 @@ pub mod stand_in {
                         }
                         let (delay, response) = answer(&request);
                         std::thread::sleep(delay);
-                        let _ = stream.write_all(response.as_bytes());
+                        // Down before the answer: once the client has it, it may send its
+                        // next request, which mustn't count as overlapping this one.
                         counted.lock().0 -= 1;
+                        let _ = stream.write_all(response.as_bytes());
                     });
                 }
             });
