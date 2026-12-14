@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/synth-core", "crates/synth-app", "crates/synth-analysis", "crates/lame"]
 
 [workspace.package]
-version = "0.2.1-beta"
+version = "0.3.0-beta.1"
 edition = "2024"
 # The oldest Rust that builds the app: Flathub's, its rust-stable extension for the 26.08
 # runtime (design §12, Repository and dependencies).
