@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- TinkerTone's AppStream MetaInfo, for Flathub (v0.3 design §6.2). The screenshots,
-     rendered by crates/synth-app/src/app/tests/screenshots.rs, are named at the pushed commit
-     that last changed them, as Flathub asks of images in a git repository; not at a release's
-     tag, which doesn't exist yet when CI builds this (README, Flathub). -->
+<!-- TinkerTone's AppStream MetaInfo, for Flathub (v0.3 design §6.2). The screenshots, real
+     window captures in docs/screenshots/flathub/, are named at the pushed commit that last
+     changed them, as Flathub asks of images in a git repository; not at a release's tag,
+     which doesn't exist yet when CI builds this (README, Flathub). -->
 <component type="desktop-application">
   <id>io.github.dinushkasam.TinkerTone</id>
   <name>TinkerTone</name>
@@ -47,20 +47,28 @@
 
   <screenshots>
     <screenshot type="default">
-      <image>https://raw.githubusercontent.com/dinushkasam/tinkertone/e04ceba57c834398d693c63f6ff73bc89d6cf001/docs/screenshots/compose-dark.png</image>
+      <image>https://raw.githubusercontent.com/dinushkasam/tinkertone/3ff426f85ade7c6e692d31c197c94dd852dca95e/docs/screenshots/flathub/compose-light.png</image>
       <caption>A demo song, explained as it plays</caption>
     </screenshot>
     <screenshot>
-      <image>https://raw.githubusercontent.com/dinushkasam/tinkertone/e04ceba57c834398d693c63f6ff73bc89d6cf001/docs/screenshots/sound-dark.png</image>
+      <image>https://raw.githubusercontent.com/dinushkasam/tinkertone/3ff426f85ade7c6e692d31c197c94dd852dca95e/docs/screenshots/flathub/sound-light.png</image>
       <caption>Shaping an instrument</caption>
     </screenshot>
     <screenshot>
-      <image>https://raw.githubusercontent.com/dinushkasam/tinkertone/e04ceba57c834398d693c63f6ff73bc89d6cf001/docs/screenshots/mixer-dark.png</image>
+      <image>https://raw.githubusercontent.com/dinushkasam/tinkertone/3ff426f85ade7c6e692d31c197c94dd852dca95e/docs/screenshots/flathub/mixer-light.png</image>
       <caption>The mixer</caption>
     </screenshot>
     <screenshot>
-      <image>https://raw.githubusercontent.com/dinushkasam/tinkertone/e04ceba57c834398d693c63f6ff73bc89d6cf001/docs/screenshots/lesson-dark.png</image>
+      <image>https://raw.githubusercontent.com/dinushkasam/tinkertone/3ff426f85ade7c6e692d31c197c94dd852dca95e/docs/screenshots/flathub/lesson-light.png</image>
       <caption>A lesson under way</caption>
+    </screenshot>
+    <screenshot>
+      <image>https://raw.githubusercontent.com/dinushkasam/tinkertone/3ff426f85ade7c6e692d31c197c94dd852dca95e/docs/screenshots/flathub/compose-dark.png</image>
+      <caption>A demo song in the dark style</caption>
+    </screenshot>
+    <screenshot>
+      <image>https://raw.githubusercontent.com/dinushkasam/tinkertone/3ff426f85ade7c6e692d31c197c94dd852dca95e/docs/screenshots/flathub/mixer-dark.png</image>
+      <caption>The mixer in the dark style</caption>
     </screenshot>
   </screenshots>
 

@@ -1,4 +1,4 @@
-//! Screenshots of the app for the stores' listings (v0.3 design §6.1, §6.2): the real
+//! Screenshots of the app for the Microsoft Store's listing (v0.3 design §6.1): the real
 //! window at 1280×800 points, rendered without one at 2 pixels a point (2560×1600, past the
 //! Microsoft Store's 1366×768) into `docs/screenshots/`, once per theme:
 //!
@@ -6,8 +6,8 @@
 //! cargo test -p synth-app screenshots -- --ignored
 //! ```
 //!
-//! Flathub's MetaInfo (`tools/linux/*.metainfo.xml`) names them at the commit that last
-//! changed them: push new renders, then point it at that commit (README, Flathub).
+//! Flathub asks for real window captures, frame and shadow included, so its MetaInfo
+//! (`tools/linux/*.metainfo.xml`) names those in `docs/screenshots/flathub/` (README, Flathub).
 
 use eframe::egui::Theme;
 
@@ -17,7 +17,7 @@ use crate::mockups::HARNESS_MARGIN;
 /// What one screenshot shows, set up in the window.
 type Shot = fn(&mut Harness<'_, App>);
 
-/// The window the screenshots show, in points: Flathub's and the Microsoft Store's 16:10.
+/// The window the screenshots show, in points: the Microsoft Store's 16:10.
 const SIZE: egui::Vec2 = egui::vec2(1280.0, 800.0);
 /// Pixels a point, as on a high-density screen.
 const SCALE: f32 = 2.0;
