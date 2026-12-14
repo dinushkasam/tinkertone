@@ -846,9 +846,10 @@ fn loudness() -> Lesson {
                 "Loudness",
                 "How loud a song sounds isn't how high its peaks go: it's how much sound \
                  there is over time. It's measured in LUFS, loudness units: −20 LUFS is \
-                 quieter than −14. Streaming services play songs at about −14 LUFS, and turn \
-                 louder ones down, so a song at −14 holds its own beside the others. \
-                 Listen: the same pad at −20 LUFS, then at −14.",
+                 quieter than −14. Many streaming services play songs at about −14 LUFS, \
+                 and turn louder ones down, though it varies by service and setting. On \
+                 those, a song at −14 holds its own beside the others. Listen: the same pad \
+                 at −20 LUFS, then at −14.",
                 vec![
                     example("at −20 LUFS", || alone(pad_track(), |t| t.gain_db = -8.0)),
                     example("at −14 LUFS", || alone(pad_track(), |t| t.gain_db = -2.0)),

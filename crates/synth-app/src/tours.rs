@@ -906,7 +906,8 @@ pub static TOURS: LazyLock<[Tour; 5]> = LazyLock::new(|| {
                     heading: "Export the song",
                     text: format!(
                         "Press {} or choose File → {}, then pick a name and a file type and \
-                         save. The song is written to a file you can play anywhere.",
+                         save. The song is written to a file that plays without TinkerTone, \
+                         in any app that supports its file type.",
                         keys(A::ExportAudio),
                         label(A::ExportAudio)
                     ),

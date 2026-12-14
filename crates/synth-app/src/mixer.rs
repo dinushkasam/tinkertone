@@ -935,7 +935,7 @@ impl MasterStrip<'_> {
             largest.clone(),
         ));
         let help = "Loudness: how loud the song sounds to the ear, in LUFS (loudness units \
-            relative to full scale; streaming services play songs at about −14). While the \
+            relative to full scale; many streaming services play songs at about −14). While the \
             song plays, its last 3 seconds; after a full play, from the song's start to its \
             end or once round the loop, that whole play. Largest: the most the limiter \
             turned the song down in it.";
