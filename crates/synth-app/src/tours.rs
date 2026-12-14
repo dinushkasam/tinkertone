@@ -466,7 +466,7 @@ pub struct Seen<'a> {
     pub playing: bool,
     /// The bars selected in Arrange.
     pub range: Option<BarRange>,
-    /// Exports finished: the mix's or the stems'.
+    /// Exports of the mix finished, as Export audio… writes them; stems' don't count.
     pub exports: u64,
     /// The last exported mix's integrated loudness, LUFS.
     pub export_loudness: Option<f64>,

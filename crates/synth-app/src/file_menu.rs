@@ -51,7 +51,7 @@ pub struct FileMenu {
     format: Format,
     /// Whether MP3 can be exported: LAME's library loaded, or why not.
     mp3: Result<(), String>,
-    /// Exports finished so far, the mix's or the stems'.
+    /// Exports of the mix finished so far, as Export audio… writes them; stems' don't count.
     exports: u64,
     /// The last exported mix's integrated loudness, LUFS.
     export_loudness: Option<f64>,
@@ -185,7 +185,7 @@ impl FileMenu {
         }
     }
 
-    /// Exports finished so far, the mix's or the stems'.
+    /// Exports of the mix finished so far, as Export audio… writes them; stems' don't count.
     pub fn exports(&self) -> u64 {
         self.exports
     }
@@ -808,10 +808,22 @@ impl FileMenu {
         let Some(result) = export.finished() else {
             return;
         };
-        let shown = export.path().display();
+        let (path, stems) = (export.path().to_owned(), export.stems());
+        self.export_ended(&path, stems, result);
+    }
+
+    /// Counts and reports the export to `path` that ended with `result`: the mix's, or
+    /// `stems` stems'.
+    fn export_ended(
+        &mut self,
+        path: &Path,
+        stems: Option<usize>,
+        result: Result<Exported, String>,
+    ) {
+        let shown = path.display();
         let counts = !std::mem::take(&mut self.export_stale);
-        self.exports += u64::from(counts && result.is_ok());
-        let (done, failed) = match export.stems() {
+        self.exports += u64::from(counts && stems.is_none() && result.is_ok());
+        let (done, failed) = match stems {
             None => (format!("{shown}"), format!("{shown}")),
             Some(stems) => (
                 format!("{stems} stems to {shown}"),
@@ -909,9 +921,32 @@ pub mod tests {
         send.expect("a dialog was shown").send(path).unwrap();
     }
 
-    /// As if `menu`'s last export of the mix measured `lufs`, without exporting.
+    /// As if `menu`'s export of the mix, measured at `lufs`, had just ended well, without
+    /// exporting.
     pub fn exported(menu: &mut FileMenu, lufs: f64) {
-        menu.export_loudness = Some(lufs);
+        export_ended(menu, Path::new("song.wav"), None, Some(lufs));
+    }
+
+    /// As if `menu`'s export to `path`, of the mix measured at `lufs` or of `stems` stems,
+    /// had just ended well, without exporting: it counts and reports as one does.
+    pub fn export_ended(menu: &mut FileMenu, path: &Path, stems: Option<usize>, lufs: Option<f64>) {
+        let exported = Exported {
+            loudness: lufs,
+            notice: None,
+        };
+        menu.export_ended(path, stems, Ok(exported));
+    }
+
+    #[test]
+    fn only_an_export_of_the_mix_counts_and_gives_its_loudness() {
+        let mut menu = FileMenu::new(&Project::default(), Vec::new(), None);
+        export_ended(&mut menu, Path::new("song"), Some(4), None);
+        assert_eq!((menu.exports(), menu.export_loudness()), (0, None));
+        exported(&mut menu, -14.0);
+        assert_eq!((menu.exports(), menu.export_loudness()), (1, Some(-14.0)));
+        // Stems after it leave the mix's count and loudness.
+        export_ended(&mut menu, Path::new("song"), Some(4), None);
+        assert_eq!((menu.exports(), menu.export_loudness()), (1, Some(-14.0)));
     }
 
     #[test]
