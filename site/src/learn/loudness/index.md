@@ -20,7 +20,7 @@ Loudness is measured in **LUFS**, loudness units: −20 LUFS is quieter than −
 
 ## About −14 LUFS
 
-Streaming services play songs at about −14 LUFS, and turn louder ones down, so a song at −14 holds its own beside the others. Bring a finished song there with the Master fader.
+Many streaming services play songs at about −14 LUFS, and turn louder ones down, though it varies by service and setting. On those, a song at −14 holds its own beside the others. Bring a finished song there with the Master fader.
 
 ## The Ceiling
 

@@ -18,7 +18,7 @@ The lesson takes them one at a time, and says what's still to do. Each step keep
 
 ## Export
 
-**Export audio…** saves your song as a sound file, which plays anywhere, without TinkerTone: send it to a friend, or put it online. The song plays through its whole mix as it's saved, the faders, EQ, compressors, sends and Limiter all as you set them.
+**Export audio…** saves your song as a sound file, which plays without TinkerTone, in any app that supports its file type: send it to a friend, or put it online. The song plays through its whole mix as it's saved, the faders, EQ, compressors, sends and Limiter all as you set them.
 
 In the save window, pick the kind of file: OGG, WAV, MP3 or FLAC. Once it's done, the line beside the song's name, at the top of the window, says where the file went and how loud it is. The lesson checks that loudness is between −15 and −13 LUFS.
 
@@ -31,7 +31,7 @@ The ideas from all of Mixing work together in every mix:
 - [EQ](../eq-room-for-each-sound/index.md), to clear the lows and make room where sounds clash;
 - [compression](../compression/index.md), to even a track out;
 - [reverb and delay](../space/index.md), for space;
-- [loudness](../loudness/index.md), about −14 LUFS for a finished song.
+- [loudness](../loudness/index.md), about −14 LUFS, a common aim for a finished song.
 
 At the end of the lesson, press Ctrl+S (⌘S on a Mac) to save the song too, so you can change the mix later and export it again.
 
