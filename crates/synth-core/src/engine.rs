@@ -12,7 +12,7 @@ use rtrb::{Consumer, Producer, PushError, RingBuffer};
 use crate::bake::level_for;
 use crate::effects::{
     Compressor, CompressorCoefficients, Delay, DelayCoefficients, Eq, EqCoefficients, EqParams,
-    Limiter, LimiterCoefficients, LimiterParams, Reverb, ReverbCoefficients,
+    Limiter, LimiterCoefficients, LimiterParams, QUIET_LEVEL, Reverb, ReverbCoefficients,
 };
 use crate::instrument::{BakedInstrument, ZoneChoice};
 use crate::loudness::{Meter, Metered};
@@ -924,8 +924,16 @@ impl Engine {
         if sounding {
             add_at(CENTRE, bus_l, bus_r, left, right);
             // A key played or a plain preview goes through the song's master, its limiter
-            // and the loudness meter: the pass under way is no longer the song alone.
-            self.pass_revision = None;
+            // and the loudness meter: heard, over −140 dBFS as a tail is, the pass under
+            // way is no longer the song alone. A voice held silent (an Amp sustaining at
+            // 0) leaves it be.
+            if bus_l
+                .iter()
+                .chain(bus_r.iter())
+                .any(|s| s.abs() > QUIET_LEVEL)
+            {
+                self.pass_revision = None;
+            }
         }
 
         let mut fed = [false; RETURNS];
@@ -3962,6 +3970,74 @@ mod tests {
         let ends = run(&mut engine, 24);
         assert_eq!(ends.first(), Some(&None), "{ends:?}");
         assert_eq!(ends.last(), Some(&Some(2)), "{ends:?}");
+    }
+
+    /// A key held on a sound whose Amp sustains at 0 spoils only the pass its attack and
+    /// decay are heard in: held silent, it adds nothing to the passes after, which are of
+    /// the revision again.
+    #[test]
+    fn a_key_held_silent_spoils_only_the_pass_it_was_heard_in() {
+        use crate::curve::{Curve, Interp, Point};
+        use crate::envelope::{Envelope, Sustain};
+        use crate::instrument::{Instrument, InstrumentBaker, Sound};
+        use crate::loudness::Metered;
+        let rate = 48_000.0;
+        let (mut engine, mut tx, _rx) = Engine::with_queues(rate, Arc::default());
+        let mut metered = engine.loudness_queue();
+        // Full level 5 ms in, nothing from 40 ms, sustained there while the key is held.
+        let points = [(0.0, 0.0), (0.005, 1.0), (0.04, 0.0), (0.2, 0.0)];
+        let curve = Curve::new(
+            points.iter().map(|&(x, y)| Point::new(x, y)).collect(),
+            vec![Interp::Linear; 3],
+        )
+        .unwrap();
+        let mut sound = Sound::init();
+        sound.amp = Envelope::new(curve, Some(Sustain::Point(2))).unwrap();
+        let pluck = Arc::new(InstrumentBaker::new().bake(&Instrument::new("Pluck", sound)));
+        // A loop of 300 ticks, 7500 samples.
+        let mut project = Project::default();
+        let track = project.track_mut(0).unwrap();
+        track.add_note(Note::new(0, 300, 48)).unwrap();
+        assert!(project.set_loop_range(Some((0, 300))));
+        for command in [
+            Command::SetInstrument {
+                slot: 0,
+                inst: saw(),
+            },
+            Command::SetInstrument {
+                slot: 1,
+                inst: pluck,
+            },
+            Command::SetSong(Arc::new(project.compile(rate))),
+            Command::SetLoop(project.loop_samples(rate)),
+            Command::Revision(1),
+            Command::Play,
+        ] {
+            tx.push(command).unwrap();
+        }
+        let mut run = |engine: &mut Engine, buffers: usize| {
+            for _ in 0..buffers {
+                engine.process(&mut [0.0; 2 * 750]);
+            }
+            let mut ends = Vec::new();
+            while let Ok(m) = metered.pop() {
+                if let Metered::End { revision, .. } = m {
+                    ends.push(revision);
+                }
+            }
+            ends
+        };
+        assert_eq!(run(&mut engine, 25), [None, Some(1)]);
+        // Struck halfway through the third pass, and held.
+        tx.push(Command::NoteOn {
+            slot: 1,
+            key: 60,
+            vel: 1.0,
+        })
+        .unwrap();
+        assert_eq!(run(&mut engine, 30), [None, Some(1), Some(1)]);
+        let held = (engine.audition.iter()).filter(|v| v.slot == 1 && !v.is_off());
+        assert_eq!(held.count(), 1, "still held");
     }
 
     /// A pass of the loop ends with the song's revision only if it played all of it: a
