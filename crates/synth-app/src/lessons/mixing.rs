@@ -10,7 +10,7 @@ use std::sync::{Arc, LazyLock};
 use synth_core::effects::DelayTime;
 use synth_core::instrument::{Category, Instrument};
 use synth_core::mix::RETURN_DB_RANGE;
-use synth_core::song::{BAR, Note, Project, Track};
+use synth_core::song::{BAR, GAIN_DB_RANGE, Note, Project, Track};
 
 use super::checks::{self, DB, HZ, PAN, PERCENT, RATIO, SEND};
 use super::first_music::{
@@ -261,13 +261,20 @@ fn hear_step(text: &str, check: fn(&Seen, &Seen) -> Said) -> Step {
 /// How far under the loudest fader a track's may be, and still come through.
 const SPREAD_DB: f32 = 12.0;
 
-/// Every track is heard, its fader no more than [`SPREAD_DB`] under the loudest's, as the
-/// faders show them, to a tenth of a dB each.
+/// Every track is heard, its fader up off the bottom and no more than [`SPREAD_DB`] under
+/// the loudest's, as the faders show them, to a tenth of a dB each.
 fn balanced(now: &Seen) -> Said {
     let song = &now.project;
     let tracks = song.tracks();
     for track in tracks {
         checks::audible(song, track)?;
+        if track.gain_db <= GAIN_DB_RANGE.start() + 0.05 {
+            let name = &track.name;
+            return Err(format!(
+                "The {name} track's fader is all the way down. Turn the {name} up."
+            )
+            .into());
+        }
     }
     // The first of the loudest, as the Mixer lists them.
     let loudest = (tracks.iter())
@@ -446,12 +453,13 @@ fn apart(now: &Seen) -> Said {
     }
 }
 
-/// [`apart`], with the bass and the drums within 10 % of the centre.
+/// [`apart`], with the bass and the drums heard, within 10 % of the centre.
 fn centred(now: &Seen) -> Said {
     apart(now)?;
     for (name, what) in LOW.into_iter().zip(LOW_PANS) {
-        let pan = checks::track(now, name)?.pan;
-        checks::near(what, pan, 0.0, 0.1 + 0.005, PAN)?;
+        let track = checks::track(now, name)?;
+        checks::audible(&now.project, track)?;
+        checks::near(what, track.pan, 0.0, 0.1 + 0.005, PAN)?;
     }
     Ok(())
 }
@@ -838,9 +846,10 @@ fn loudness() -> Lesson {
                 "Loudness",
                 "How loud a song sounds isn't how high its peaks go: it's how much sound \
                  there is over time. It's measured in LUFS, loudness units: −20 LUFS is \
-                 quieter than −14. Streaming services play songs at about −14 LUFS, and turn \
-                 louder ones down, so a song at −14 holds its own beside the others. \
-                 Listen: the same pad at −20 LUFS, then at −14.",
+                 quieter than −14. Many streaming services play songs at about −14 LUFS, \
+                 and turn louder ones down, though it varies by service and setting. On \
+                 those, a song at −14 holds its own beside the others. Listen: the same pad \
+                 at −20 LUFS, then at −14.",
                 vec![
                     example("at −20 LUFS", || alone(pad_track(), |t| t.gain_db = -8.0)),
                     example("at −14 LUFS", || alone(pad_track(), |t| t.gain_db = -2.0)),
@@ -1365,12 +1374,23 @@ mod tests {
             "The Lead track is 24.0 dB under the Drums track. Turn the Lead up, or the \
              Drums down."
         );
-        // The Drums turned all the way down drop out instead.
+        // The Drums turned all the way down drop out instead; so do all three, though
+        // none is under another and the Limiter rests.
         let lost = with(start.clone(), "Drums", |t| t.gain_db = -60.0);
         let now = played(lost, -20.0, 0.0);
+        let down = "The Drums track's fader is all the way down. Turn the Drums up.";
+        assert_eq!(said(set(&now, &now)), down);
+        let silent = (["Drums", "Bass", "Lead"].into_iter()).fold(start.clone(), |song, name| {
+            with(song, name, |t| t.gain_db = -60.0)
+        });
+        let now = played(silent, -70.0, 0.0);
+        assert_eq!(said(set(&now, &now)), down);
+        // A little up off the bottom, as the fader shows it, is up.
+        let lifted = with(start.clone(), "Lead", |t| t.gain_db = -59.94);
+        let now = played(lifted, -20.0, 0.0);
         assert_eq!(
             said(set(&now, &now)),
-            "The Drums track is 64.0 dB under the Bass track. Turn the Drums up, or the Bass \
+            "The Lead track is 65.9 dB under the Drums track. Turn the Lead up, or the Drums \
              down."
         );
         // 12 dB under, as the faders show it, comes through; the mix is measured again.
@@ -1429,6 +1449,17 @@ mod tests {
         );
         let now = seen(pan(&apart, "Bass", 0.104));
         assert_eq!(middle(&now, &now), Ok(()), "R10, as the knob shows it");
+        // The Keys and the Lead soloed: the Bass and the Drums, in the middle, are silent.
+        let soloed = (["Keys", "Lead"].into_iter()).fold(pan(&apart, "Bass", 0.0), |song, name| {
+            with(song, name, |t| t.solo = true)
+        });
+        let now = seen(soloed);
+        assert_eq!(spread(&now, &now), Ok(()));
+        assert_eq!(
+            said(middle(&now, &now)),
+            "The Bass track is silent while another is soloed. Click that track's S to hear \
+             them all."
+        );
     }
 
     #[test]

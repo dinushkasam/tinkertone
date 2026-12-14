@@ -466,7 +466,7 @@ pub struct Seen<'a> {
     pub playing: bool,
     /// The bars selected in Arrange.
     pub range: Option<BarRange>,
-    /// Exports finished: the mix's or the stems'.
+    /// Exports of the mix finished, as Export audio… writes them; stems' don't count.
     pub exports: u64,
     /// The last exported mix's integrated loudness, LUFS.
     pub export_loudness: Option<f64>,
@@ -906,7 +906,8 @@ pub static TOURS: LazyLock<[Tour; 5]> = LazyLock::new(|| {
                     heading: "Export the song",
                     text: format!(
                         "Press {} or choose File → {}, then pick a name and a file type and \
-                         save. The song is written to a file you can play anywhere.",
+                         save. The song is written to a file that plays without TinkerTone, \
+                         in any app that supports its file type.",
                         keys(A::ExportAudio),
                         label(A::ExportAudio)
                     ),

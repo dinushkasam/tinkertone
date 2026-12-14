@@ -443,8 +443,6 @@ fn loudness_sets_the_ceiling_then_brings_the_song_to_about_minus_14_lufs() {
 
 #[test]
 fn finish_and_share_mixes_the_band_then_exports_it_at_about_minus_14_lufs() {
-    let dir = std::env::temp_dir().join(format!("synth-finish-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
     let (mut h, mut engine) = lesson_after(Assist::Standard, "Finish and share", |app| {
         app.files.answer_dialogs_in_tests();
     });
@@ -521,54 +519,41 @@ fn finish_and_share_mixes_the_band_then_exports_it_at_about_minus_14_lufs() {
     h.run();
     says(&h, 4, "Let it play to the end to measure it.");
     go_round(&mut h, &mut engine);
-    done(&mut h, 4);
-    // 5: stopped, and exported: first with the Master turned down by the keyboard, too
-    // quiet; then back up, at about −14 LUFS.
-    h.key_press(Key::Space);
-    h.run();
-    says(
-        &h,
-        5,
-        "Click File, then Export audio…, to save your song as a sound file.",
-    );
-    let export = |h: &mut Harness<'_, App>, name: &str| {
+    // Each export ends as the File menu counts it, without its worker (`export`'s tests
+    // render them). One of the mix at about −14 LUFS, before the export step begins,
+    // doesn't count for it.
+    let file = std::path::Path::new("song.wav");
+    let export = |h: &mut Harness<'_, App>, command: &str, stems, lufs| {
         h.get_by_label("File").click();
         h.run();
-        h.get_by_label("Export audio…").click();
+        h.get_by_label(command).click();
         h.run();
-        crate::file_menu::tests::pick_in_dialog(Some(dir.join(name)));
-        let exports = h.state().files.exports();
-        for _ in 0..2_000 {
-            h.run();
-            if h.state().files.exports() > exports {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(10));
-        }
+        crate::file_menu::tests::pick_in_dialog(None);
         h.run();
-        h.state().files.export_loudness().expect("exported")
+        crate::file_menu::tests::export_ended(&mut h.state_mut().files, file, stems, lufs);
+        h.run();
     };
-    press(&mut h, "Master gain", Key::ArrowDown, 10);
-    let quiet = export(&mut h, "quiet");
+    export(&mut h, "Export audio…", None, Some(-14.2));
+    done(&mut h, 4);
+    // 5: stopped, and exported: stems first, which aren't the song's mix, though the mix
+    // exported last is at about −14 LUFS; then the mix, too quiet; then at about −14.
+    h.key_press(Key::Space);
+    h.run();
+    let unexported = "Click File, then Export audio…, to save your song as a sound file.";
+    says(&h, 5, unexported);
+    export(&mut h, "Export stems…", Some(4), None);
+    says(&h, 5, unexported);
+    export(&mut h, "Export audio…", None, Some(-19.2));
     says(
         &h,
         5,
-        &format!(
-            "The export is at {}. Bring it to −14.0 LUFS. Then export it again.",
-            crate::mixer::lufs_text(quiet)
-        ),
+        "The export is at −19.2 LUFS. Bring it to −14.0 LUFS. Then export it again.",
     );
-    press(&mut h, "Master gain", Key::ArrowUp, 10);
-    let lufs = export(&mut h, "song");
-    assert!((-15.0..-13.0).contains(&lufs), "{lufs}");
-    let shown = dir.join("song.wav").display().to_string();
-    h.get_by_label(&format!(
-        "Exported {shown}. {}",
-        crate::mixer::lufs_text(lufs)
-    ));
+    export(&mut h, "Export audio…", None, Some(-14.2));
+    let shown = file.display();
+    h.get_by_label(&format!("Exported {shown}. −14.2 LUFS"));
     done(&mut h, 5);
     finish(&mut h, 6);
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
