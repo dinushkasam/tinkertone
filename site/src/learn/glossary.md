@@ -229,7 +229,7 @@ How loud a song sounds: how much sound there is over time, not how high its peak
 
 ## Low cut
 
-An EQ setting that turns down everything under its frequency. Every track but the bass and the drums gets one, to keep the low end clear. [EQ: room for each sound](eq-room-for-each-sound/index.md#low-cut)
+An EQ setting that turns down everything under its frequency. In lesson 37, the Pad and the Lead get one, leaving the low end to the bass and the drums. [EQ: room for each sound](eq-room-for-each-sound/index.md#low-cut)
 
 ## Low-pass
 
@@ -237,7 +237,7 @@ A filter that keeps the lows and takes off the highs above its Cutoff. [Brightne
 
 ## LUFS
 
-Loudness units, how a song's loudness is counted: −20 LUFS is quieter than −14. Streaming services play songs at about −14 LUFS. [Loudness](loudness/index.md#lufs)
+Loudness units, how a song's loudness is counted: −20 LUFS is quieter than −14. Many streaming services play songs at about −14 LUFS, though it varies by service and setting. [Loudness](loudness/index.md#lufs)
 
 ## Major scale
 
