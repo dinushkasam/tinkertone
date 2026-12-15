@@ -113,3 +113,10 @@ The questionnaire's answers, true to the app and to the MetaInfo's content ratin
 ## Screenshots
 
 Don't take them by hand: `cargo test -p synth-app screenshots -- --ignored` renders the app's screenshots into `docs/screenshots/` (Flathub's are real window captures instead, in `docs/screenshots/flathub/`), 2560 × 1600 each, in a dark and a light copy: `compose` (the band demo, explained), `sound` (the instrument editor), `mixer` (the band demo playing) and `lesson` (a lesson under way). Upload them for the Desktop device family, at least one and up to ten, 1366 × 768 or larger. A good set: a song in the piano roll with the mixer, the instrument editor drawing a wave, a lesson under way in the Learn tab, and the start screen. Partner Center's own caption for each is optional.
+
+## Store logos
+
+The package carries its own logos (`tools/windows/Assets/`, design §10, The icon): the Start tile, the taskbar's and Explorer's icons, and `StoreLogo`. Partner Center's Store logos are uploaded apart from them:
+
+- **1:1 app tile icon:** `tools/windows/StoreListing/AppTileIcon-300.png`, and the 150 and 71 px ones beside it where Partner Center asks for them. Microsoft strongly recommends it: the Store shows it in place of the package's logo ([Store logos](https://learn.microsoft.com/en-us/windows/apps/publish/publish-your-app/msix/screenshots-and-images#store-logos)). `tools/render-icon.py` renders them from the icon's master, the icon whole, as `StoreLogo` is; the Start tile's 300 px image has a margin and would look small in the Store.
+- **2:3 poster art and 1:1 box art:** leave them empty. Microsoft says they apply to games, not apps.
