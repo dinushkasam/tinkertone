@@ -11524,7 +11524,7 @@ mod tests {
     /// The last lesson the Learn tab, the start screen and Help list.
     const LAST_LESSON: &str = "Finish and share";
 
-    /// The stores' screenshots, rendered into `docs/screenshots/` by hand.
+    /// The Microsoft Store's screenshots, rendered into `docs/screenshots/` by hand.
     mod screenshots;
 
     // -----------------------------------------------------------------------------------
