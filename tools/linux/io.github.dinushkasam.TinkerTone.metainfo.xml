@@ -21,12 +21,14 @@
     <p>
       Its instruments are yours to change: recorded ones, such as a grand piano, a violin and
       a drum kit, and synthesized ones, built from waveforms and envelopes you draw. Each track
-      has an EQ and a compressor, and sends to a reverb and a delay.
+      has an EQ and a compressor, and sends to a reverb and a delay, and the master's limiter
+      shows the song's loudness in LUFS.
     </p>
     <p>
       Lessons inside the app teach the music as you make it: beats and tempo, rhythm, melody
-      and scales, then keys, chords and a song's form. Each step asks you to do something, and
-      says what to try when it isn't right yet.
+      and scales; keys, chords and a song's form; your own sounds from waves, envelopes,
+      filters and noise; then mixing, up to a finished song. Each step asks you to do
+      something, and says what to try when it isn't right yet.
     </p>
     <ul>
       <li>Play notes from the computer keyboard or a MIDI keyboard</li>
