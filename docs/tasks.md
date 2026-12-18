@@ -705,7 +705,7 @@ Exit: chapter 3's twelve lessons and their pages are in, and you approve them.
 
 Exit: the 0.3 exit criteria in v0.3-design §1 hold.
 
-Closed on 2026-12-18. You signed off the 0.3 exit criteria with v0.3.0 ([#9](https://github.com/dinushkasam/tinkertone/issues/9#issuecomment-7840299790)): the app installed from the Microsoft Store played, saved and sent a report, the Linux packages reported their crashes, and Flathub's submission was deferred (T18.4).
+Closed on 2026-12-18. You signed off the 0.3 exit criteria with v0.3.0 ([#9](https://github.com/dinushkasam/tinkertone/issues/9#issuecomment-7840299790)): 0.3.0-beta.1, installed from the Microsoft Store, played, saved and sent a report; the Linux packages' crash reports were checked again for v0.3.0; and Flathub's submission was deferred (T18.4).
 
 - [x] **T17.1 Lessons 35–41** (needs M15) — [#7](https://github.com/dinushkasam/tinkertone/issues/7)
   - Balance, Left and right, EQ: room for each sound, Compression, Space, Loudness, and Finish and share (v0.3-design §4).
