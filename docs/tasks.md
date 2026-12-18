@@ -723,7 +723,7 @@ Exit: the 0.3 exit criteria in v0.3-design §1 hold.
 
 ## M18 — Stores
 
-Exit: TinkerTone installs from the Microsoft Store and from Flathub, or Flathub's refusal is recorded.
+Exit: TinkerTone installs from the Microsoft Store and from Flathub, or Flathub's refusal is recorded. Flathub's submission was deferred on 2026-12-18 (T18.4), and for 0.3 that recorded deferral meets this exit's Flathub part.
 
 - [ ] **T18.1 The icon** (needs nothing) — [#10](https://github.com/dinushkasam/tinkertone/issues/10)
   - A few options drawn; you pick one. It goes on the window, the desktop file and the exe, and into both stores' assets.
@@ -741,9 +741,11 @@ Exit: TinkerTone installs from the Microsoft Store and from Flathub, or Flathub'
   - The ID `io.github.dinushkasam.TinkerTone`, verified after Flathub accepts it, through your GitHub login, with no domain (v0.3-design §6.2).
   - The MetaInfo file; the ID across both Flatpaks, the desktop entry and the window; a manifest that builds from the published source; the stores' screenshots; a workflow that builds and lints it; then the submission.
   - The submission waits for `v0.3.0`: Flathub takes a new app only as a stable release, so the 0.3 betas go to the site and the Microsoft Store only (v0.3-design §6.2). It waits for T18.5's screenshots too.
+  - *Deferred* (2026-12-18): not submitted for 0.3, because of Flathub's Generative AI policy and its development-history requirement (v0.3-design §6.2). The packaging, the screenshots and the Flathub workflow stay.
   - Done when:
     - `flatpak-builder-lint` and a local build pass;
-    - Flathub lists `v0.3.0`, and it installs and runs from there; or Flathub's refusal is recorded.
+    - Flathub lists `v0.3.0`, and it installs and runs from there; or Flathub's refusal is recorded;
+    - for 0.3, the recorded deferral above stands in for the listing or the refusal, so T17.3 doesn't wait on Flathub.
 - [x] **T18.5 Flathub screenshots as window captures** (needs T18.1, T18.2) — [#23](https://github.com/dinushkasam/tinkertone/issues/23)
   - Flathub's screenshot guideline asks for real window captures, with the frame, rounded corners and shadow, at most 2000 × 1400, some in the light style; the MetaInfo's four were bare 2560 × 1600 renders, all dark. Since #39 it names six captures in `docs/screenshots/flathub/`, four light and two dark.
   - Capture Compose, the Sound tab, the Mixer and a lesson as real windows on Linux, some light, some dark; point the MetaInfo at them by a commit that holds them; keep the renders for the Microsoft Store.
