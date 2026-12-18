@@ -705,6 +705,8 @@ Exit: chapter 3's twelve lessons and their pages are in, and you approve them.
 
 Exit: the 0.3 exit criteria in v0.3-design §1 hold.
 
+Closed on 2026-12-18. You signed off the 0.3 exit criteria with v0.3.0 ([#9](https://github.com/dinushkasam/tinkertone/issues/9#issuecomment-7840299790)): the app installed from the Microsoft Store played, saved and sent a report, the Linux packages reported their crashes, and Flathub's submission was deferred (T18.4).
+
 - [x] **T17.1 Lessons 35–41** (needs M15) — [#7](https://github.com/dinushkasam/tinkertone/issues/7)
   - Balance, Left and right, EQ: room for each sound, Compression, Space, Loudness, and Finish and share (v0.3-design §4).
   - Done when:
@@ -717,26 +719,31 @@ Exit: the 0.3 exit criteria in v0.3-design §1 hold.
     - the link check passes;
     - you approve the pages.
   - *Settled:* seven pages with 15 examples and 26 glossary words (#30). After the review, the pages say that −14 LUFS is many streaming services' level and a common aim, not every one's, and that an exported file plays in any app that supports its file type; the glossary's Low cut is lesson 37's, not a rule for every mix.
-- [ ] **T17.3 0.3 exit check** (needs every other M15–M18 task) — [#9](https://github.com/dinushkasam/tinkertone/issues/9)
+- [x] **T17.3 0.3 exit check** (needs every other M15–M18 task) — [#9](https://github.com/dinushkasam/tinkertone/issues/9)
   - Every exit criterion of v0.3-design §1 is run: the lessons, loudness, both stores, the beta's reports, the benchmarks, the null test and the determinism check.
   - Done when: you sign off the 0.3 exit criteria.
+  - Done on 2026-12-18. You signed off the 0.3 exit criteria with v0.3.0. The evidence is on [#9](https://github.com/dinushkasam/tinkertone/issues/9#issuecomment-7840299790).
 
 ## M18 — Stores
 
 Exit: TinkerTone installs from the Microsoft Store and from Flathub, or Flathub's refusal is recorded. Flathub's submission was deferred on 2026-12-18 (T18.4), and for 0.3 that recorded deferral meets this exit's Flathub part.
 
-- [ ] **T18.1 The icon** (needs nothing) — [#10](https://github.com/dinushkasam/tinkertone/issues/10)
+Closed on 2026-12-18, with T18.4 deferred.
+
+- [x] **T18.1 The icon** (needs nothing) — [#10](https://github.com/dinushkasam/tinkertone/issues/10)
   - A few options drawn; you pick one. It goes on the window, the desktop file and the exe, and into both stores' assets.
   - Done when: you approve it, and it shows on each platform.
+  - Done with the 0.3 sign-off (2026-12-18). macOS's icon wasn't checked, as no Mac was at hand.
 - [x] **T18.2 Store builds** (needs nothing) — [#11](https://github.com/dinushkasam/tinkertone/issues/11)
   - A build made for a store knows it, from how it was built: it skips the update check, and its About says where it came from (v0.3-design §6.4).
   - Done when: tests show that a store build never checks for updates, and other builds still do.
-- [ ] **T18.3 The Microsoft Store** (needs T18.1, T18.2) — [#12](https://github.com/dinushkasam/tinkertone/issues/12)
+- [x] **T18.3 The Microsoft Store** (needs T18.1, T18.2) — [#12](https://github.com/dinushkasam/tinkertone/issues/12)
   - Needs your Partner Center account, the name TinkerTone reserved, and the package identity it gives.
   - The release run makes the MSIX beside the zip; each tag maps to a Store version; the listing (v0.3-design §6.1).
   - Done when:
     - the test-signed MSIX installs and runs on your Windows;
     - the Store certifies it, and it installs, plays, saves and sends a report from there.
+  - Done on 2026-12-18: the Store certified 0.3.0-beta.1, and the app installed from it played, saved and sent a report. v0.3.0's submission is under way.
 - [ ] **T18.4 Flathub** (needs T18.1, T18.2) — [#13](https://github.com/dinushkasam/tinkertone/issues/13)
   - The ID `io.github.dinushkasam.TinkerTone`, verified after Flathub accepts it, through your GitHub login, with no domain (v0.3-design §6.2).
   - The MetaInfo file; the ID across both Flatpaks, the desktop entry and the window; a manifest that builds from the published source; the stores' screenshots; a workflow that builds and lints it; then the submission.
