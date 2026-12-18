@@ -723,7 +723,7 @@ Exit: the 0.3 exit criteria in v0.3-design §1 hold.
 
 ## M18 — Stores
 
-Exit: TinkerTone installs from the Microsoft Store and from Flathub, or Flathub's refusal is recorded.
+Exit: TinkerTone installs from the Microsoft Store and from Flathub, or Flathub's refusal is recorded. Flathub's submission was deferred on 2026-12-18 (T18.4).
 
 - [ ] **T18.1 The icon** (needs nothing) — [#10](https://github.com/dinushkasam/tinkertone/issues/10)
   - A few options drawn; you pick one. It goes on the window, the desktop file and the exe, and into both stores' assets.
@@ -741,6 +741,7 @@ Exit: TinkerTone installs from the Microsoft Store and from Flathub, or Flathub'
   - The ID `io.github.dinushkasam.TinkerTone`, verified after Flathub accepts it, through your GitHub login, with no domain (v0.3-design §6.2).
   - The MetaInfo file; the ID across both Flatpaks, the desktop entry and the window; a manifest that builds from the published source; the stores' screenshots; a workflow that builds and lints it; then the submission.
   - The submission waits for `v0.3.0`: Flathub takes a new app only as a stable release, so the 0.3 betas go to the site and the Microsoft Store only (v0.3-design §6.2). It waits for T18.5's screenshots too.
+  - *Deferred* (2026-12-18): not submitted for 0.3, because of Flathub's Generative AI policy and its development-history requirement (v0.3-design §6.2). The packaging, the screenshots and the Flathub workflow stay.
   - Done when:
     - `flatpak-builder-lint` and a local build pass;
     - Flathub lists `v0.3.0`, and it installs and runs from there; or Flathub's refusal is recorded.
