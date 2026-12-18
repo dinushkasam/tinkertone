@@ -131,7 +131,7 @@ Flathub builds the app from this repository's source, offline, with `tools/flath
 
 **Each release,** beside the release's own steps below:
 
-1. Before tagging, add the release to the MetaInfo's `<releases>`, newest first: `<release version="0.3.0" date="2027-01-15">` with a line or two on what changed; its screenshots stay at the commit that holds them (above). Then regenerate the crates' list, with Python's `aiohttp` and `tomlkit`:
+1. Before tagging, add the release to the MetaInfo's `<releases>`, newest first: `<release version="0.3.0" date="2027-01-15">` with a line or two on what changed; its screenshots stay at the commit that holds them (above). At a stable release, remove that version's betas: AppStream ranks `0.3.0-beta.1` above `0.3.0`, so the lint fails while both are listed. Then regenerate the crates' list, with Python's `aiohttp` and `tomlkit`:
 
    ```sh
    curl -fsSLO https://raw.githubusercontent.com/flatpak/flatpak-builder-tools/41c20aa10819cdb2a4f3ca171758a96d1955c018/cargo/flatpak-cargo-generator.py
