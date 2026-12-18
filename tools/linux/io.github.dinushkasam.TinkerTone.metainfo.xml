@@ -96,11 +96,6 @@
         <p>Nineteen new lessons: making your own sounds, and mixing a song into a finished file. The Master strip now shows the song's loudness in LUFS.</p>
       </description>
     </release>
-    <release version="0.3.0-beta.1" date="2026-12-14" type="development">
-      <description>
-        <p>Nineteen new lessons: making your own sounds, and mixing a song into a finished file. The Master strip now shows the song's loudness in LUFS.</p>
-      </description>
-    </release>
     <release version="0.2.1-beta" date="2026-12-11" type="development">
       <description>
         <p>The app is now called TinkerTone. Twelve new lessons on songwriting: keys, chords, bass lines, drums and a song's form.</p>
