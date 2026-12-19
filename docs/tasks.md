@@ -775,7 +775,7 @@ Exit: each zone's noise is held to its instrument's level, and you approve the r
   - proptest 1.12's float sampler can trip its own debug assertion on ranges like `0.2..3.0` ([proptest#683](https://github.com/proptest-rs/proptest/issues/683)), and the project round-trip test samples 13 of that shape. Debug assertions go off in proptest alone until a release carries the fix.
   - Done when: the test passes, and the workaround names the proptest issue it waits on.
 - [ ] **T19.4 Spike: one model per instrument** (needs T19.1) — [#48](https://github.com/dinushkasam/tinkertone/issues/48)
-  - The violin and flute modelled from all their recordings: the body's resonances, the player's overtones by string or register and dynamic, and noise, onset and vibrato as smooth curves over the keys. Compared with today's zones after T19.1, as B (the model at today's zones) and C (on every key), by unseen notes, evenness, cost and your blind listening. All in `synth-analyze`; the results in `docs/model-spike.md`.
+  - The violin and flute modelled from all their recordings: the body's resonances, the player's overtones by string or register and dynamic, noise and attack time as smooth curves over the keys, and the median vibrato rate and depth for each dynamic. Compared with today's zones after T19.1, as B (the model at today's zones) and C (on every key), by unseen notes, evenness, cost and your blind listening. All in `synth-analyze`; the results in `docs/model-spike.md`.
   - Done when: you've listened and chosen B, C or stop.
 
 ## After 0.3
