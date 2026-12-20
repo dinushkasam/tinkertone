@@ -294,7 +294,7 @@ pub fn build(manifest_path: &Path, recordings: &Path) -> Result<Built, String> {
         })
         .collect::<Result<Vec<f32>, String>>()?;
     let designed = design(&manifest, dir, levels.gain)?;
-    zones.extend(designed.iter().map(|d| d.zone.clone()));
+    add_designed(&mut zones, &manifest, &designed)?;
     let mut instrument =
         Instrument::from_zones(manifest.name.clone(), zones).map_err(|e| e.to_string())?;
     instrument.voice = manifest.voice;
@@ -762,12 +762,12 @@ fn db(x: f32) -> f32 {
 
 /// Plays `sound` `scale` times as loud: under amp 1 its amp is scaled, and its noise with
 /// it where the noise has a level of its own; past amp 1 the whole sound is boosted
-/// instead, to the most ([`MAX_BOOST`]).
+/// instead, on top of any boost it has, to the most ([`MAX_BOOST`]).
 fn scale_sound(sound: &mut Sound, scale: f32) -> Result<(), String> {
     if scale > 1.0 {
         // Past amp 1: the whole sound is boosted, its amp and noise left as they are.
         // Within the most even where dB to gain and back rounds over it.
-        sound.boost = scale.min(MAX_BOOST);
+        sound.boost = (sound.boost * scale).min(MAX_BOOST);
     } else {
         sound.amp = envelopes::scaled(&sound.amp, scale)?;
         // Noise at its own level is not scaled by the amp, so it is scaled with it.
@@ -816,6 +816,26 @@ pub fn design(manifest: &Manifest, dir: &Path, gain: f32) -> Result<Vec<Designed
         pieces.push(DesignedPiece { zone, peak_dbfs });
     }
     Ok(pieces)
+}
+
+/// Adds each designed piece's zone to `zones`, refusing one on a key another zone plays:
+/// a recorded zone there over the same velocities would crossfade into it as a layer.
+fn add_designed(
+    zones: &mut Vec<Zone>,
+    manifest: &Manifest,
+    designed: &[DesignedPiece],
+) -> Result<(), String> {
+    for (d, piece) in manifest.designed.iter().zip(designed) {
+        let key = piece.zone.root;
+        if zones.iter().any(|z| (z.keys.0..=z.keys.1).contains(&key)) {
+            return Err(format!(
+                "`{}` is on {}, which another zone plays",
+                d.sound, d.key
+            ));
+        }
+        zones.push(piece.zone.clone());
+    }
+    Ok(())
 }
 
 /// Holds each zone's noise to its layer's (#46). Each zone's noise and tone are rendered
@@ -2760,19 +2780,20 @@ mod tests {
         let dir =
             std::env::temp_dir().join(format!("synth-analysis-designed-{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
-        // A sine whose amp peaks at `amp`, for half a second.
-        let sine = |amp: f32| {
+        // A sine whose amp peaks at `amp`, for half a second, boosted by `boost`.
+        let sine = |amp: f32, boost: f32| {
             let flat = r#"{ "curve": { "points": [{ "x": 0.0, "y": 0.0 }, { "x": 0.5, "y": 0.0 }],
                 "segs": ["Linear"] }, "sustain": null }"#;
             format!(
-                r#"{{ "waves": [{{ "amps": [1.0], "phases": [0.0] }}], "tone_gain": 1.0, "morph": {flat},
+                r#"{{ "waves": [{{ "amps": [1.0], "phases": [0.0] }}], "tone_gain": 1.0,
+                "boost": {boost}, "morph": {flat},
                 "pitch": {flat}, "amp": {{ "curve": {{ "points": [{{ "x": 0.0, "y": 0.0 }},
                 {{ "x": 0.002, "y": {amp} }}, {{ "x": 0.5, "y": 0.0 }}],
                 "segs": ["Linear", "Linear"] }}, "sustain": null }} }}"#
             )
         };
-        fs::write(dir.join("loud.json"), sine(1.0)).unwrap();
-        fs::write(dir.join("quiet.json"), sine(0.5)).unwrap();
+        fs::write(dir.join("loud.json"), sine(1.0, 1.0)).unwrap();
+        fs::write(dir.join("quiet.json"), sine(0.35, 1.5)).unwrap();
         let manifest: Manifest = serde_json::from_str(
             r#"{
                 "name": "Kit",
@@ -2801,7 +2822,7 @@ mod tests {
         );
         assert_eq!((quiet.keys, quiet.root, quiet.choke), ((25, 25), 25, None));
         // Each peaks at its level as played, at the instrument's gain: the loud sine
-        // scaled under amp 1, the quiet one boosted past it.
+        // scaled under amp 1, the quiet one boosted further past it.
         for (piece, level_db) in pieces.iter().zip([-4.0, 0.0]) {
             let played = check::peak_db(&piece.zone, manifest.voice, REFERENCE_VELOCITY).unwrap();
             let played = played + db(gain);
@@ -2812,6 +2833,12 @@ mod tests {
             assert!((piece.peak_dbfs - played).abs() < 1e-3);
         }
         assert_eq!(loud.sound.boost, 1.0);
-        assert!(quiet.sound.boost > 1.0 && quiet.sound.boost < MAX_BOOST);
+        assert!(quiet.sound.boost > 1.5 && quiet.sound.boost < MAX_BOOST);
+        // Each takes a key of its own: none another zone plays, recorded or designed.
+        let mut zones = Vec::new();
+        add_designed(&mut zones, &manifest, &pieces).unwrap();
+        assert_eq!(zones, [loud.clone(), quiet.clone()]);
+        let mut zones = vec![quiet.clone()];
+        assert!(add_designed(&mut zones, &manifest, &pieces).is_err());
     }
 }
