@@ -278,8 +278,8 @@ pub fn compare(recording: &Note, render: &Note) -> Measures {
 /// Noise levels by octave band, compared: each band's lower edge, the recording's density
 /// and the render's (dB per Hz, the render's with `gain_db` added), over the bands from
 /// `from_hz` up ([`crate::noise::noise_from_hz`]) where either is within
-/// [`NOISE_RANGE_DB`] of the recording's loudest. Where only the render's is, the
-/// recording's counts as that floor, so noise the render adds where the recording has
+/// [`NOISE_RANGE_DB`] of the recording's loudest of those. Where only the render's is,
+/// the recording's counts as that floor, so noise the render adds where the recording has
 /// little (hiss up high) is an error.
 pub fn noise_bands_compared(
     recording: &[Option<f32>],
@@ -287,16 +287,14 @@ pub fn noise_bands_compared(
     gain_db: f32,
     from_hz: f32,
 ) -> Vec<(f32, f32, f32)> {
-    let loudest = recording
-        .iter()
-        .flatten()
-        .copied()
+    // The noise left out sets no floor: louder than all the rest, it would leave none.
+    let compared =
+        || (OCTAVES.iter().zip(recording.iter().zip(render))).filter(|&(&lo, _)| lo >= from_hz);
+    let loudest = compared()
+        .filter_map(|(_, (a, _))| *a)
         .fold(f32::NEG_INFINITY, f32::max);
     let floor = loudest - NOISE_RANGE_DB;
-    OCTAVES
-        .iter()
-        .zip(recording.iter().zip(render))
-        .filter(|&(&lo, _)| lo >= from_hz)
+    compared()
         .filter_map(|(&lo, (a, b))| Some((lo, (*a)?, (*b)? + gain_db)))
         .filter(|&(_, a, b)| a >= floor || b >= floor)
         .map(|(lo, a, b)| (lo, a.max(floor), b))
@@ -394,6 +392,26 @@ mod tests {
         // Hiss under the floor isn't compared.
         let quiet = [-50.0, -40.0, -45.0, -60.0, -75.0, -80.0, -80.0, -80.0].map(Some);
         assert_eq!(noise_bands_compared(&recording, &quiet, 0.0, 0.0).len(), 4);
+    }
+
+    #[test]
+    fn noise_left_out_under_the_pitch_sets_no_floor_for_the_rest() {
+        // A 2 kHz pitch: loud in the four octaves starting under 1.5 kHz, 40 dB quieter
+        // from 2 kHz up, where the render plays one octave 6 dB short.
+        let recording = [-40.0, -40.0, -40.0, -40.0, -80.0, -85.0, -90.0, -95.0].map(Some);
+        let mut render = recording;
+        render[5] = Some(-91.0);
+        let compared = noise_bands_compared(&recording, &render, 0.0, 1500.0);
+        let errors: Vec<(f32, f32)> = compared.iter().map(|&(lo, a, b)| (lo, b - a)).collect();
+        assert_eq!(
+            errors,
+            [
+                (2000.0, 0.0),
+                (4000.0, -6.0),
+                (8000.0, 0.0),
+                (16_000.0, 0.0)
+            ]
+        );
     }
 
     #[test]
