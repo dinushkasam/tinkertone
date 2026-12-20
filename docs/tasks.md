@@ -768,8 +768,8 @@ Exit: each zone's noise is held to its instrument's level, and you approve the r
   - A zone whose recording is noisier than the others of its layer plays its noise at the layer's median level, overall and above 2 kHz, and a held note's noise never leads its tone as it starts. You heard this fix the violin's E5 and F5 and the flute's G5 and A5 (2026-12-19).
   - The checks follow: a zone's noise is checked against the level the build chose, and a new check compares noise and tone as each note starts. The report lists every zone lowered.
   - Done when: the violin and flute are rebuilt, the other pitched instruments are measured and those with outliers rebuilt, and you approve each rebuilt instrument by ear.
-- [ ] **T19.2 The report tests' port** (needs nothing) — [#45](https://github.com/dinushkasam/tinkertone/issues/45)
-  - Two feedback tests and a report test send to a port just freed, which the system can meanwhile give another test's stand-in site. They send to a fixed port below 1024 instead.
+- [x] **T19.2 The report tests' port** (needs nothing) — [#45](https://github.com/dinushkasam/tinkertone/issues/45)
+  - Two feedback tests and a report test send to a port just freed, which the system can meanwhile give another test's stand-in site. They send to a fixed port below 1024 instead. The update check's test for no site had the same race, and now sends there too.
   - Done when: the three tests send where no stand-in can listen, and pass.
 - [x] **T19.3 The project test's float ranges** (needs nothing) — [#47](https://github.com/dinushkasam/tinkertone/issues/47)
   - proptest 1.12's float sampler can trip its own debug assertion on ranges like `0.2..3.0` ([proptest#683](https://github.com/proptest-rs/proptest/issues/683)), and the project round-trip test samples many of that shape. Debug assertions go off in proptest alone until a release carries the fix.

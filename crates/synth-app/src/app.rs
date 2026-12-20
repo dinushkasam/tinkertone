@@ -2992,7 +2992,7 @@ mod tests {
     use crate::export::Format;
     use crate::midi::MidiInput;
     use crate::midi::tests::{NO_PORTS, TEST_PORTS, plug, send};
-    use crate::net::stand_in::StandIn;
+    use crate::net::stand_in::{NOWHERE, StandIn};
     use crate::presets;
     use crate::report::{self, tests as report_tests};
     use crate::theme::Accent;
@@ -3581,8 +3581,7 @@ mod tests {
         let data = report_tests::folder("app-kept");
         let mut app = reporting(&data, None, None);
         // Nothing listens there.
-        let port = report_tests::free_port();
-        app.reports.endpoint = Some(format!("http://127.0.0.1:{port}/api/report"));
+        app.reports.endpoint = Some(format!("{NOWHERE}/api/report"));
         let mut h = window(app);
         open_feedback(&mut h);
         write_in(
@@ -3616,8 +3615,7 @@ mod tests {
                 .unwrap();
         }
         let mut app = reporting(&data, None, None);
-        let port = report_tests::free_port();
-        app.reports.endpoint = Some(format!("http://127.0.0.1:{port}/api/report"));
+        app.reports.endpoint = Some(format!("{NOWHERE}/api/report"));
         let mut h = window(app);
         open_feedback(&mut h);
         write_in(&mut h, Role::MultilineTextInput, "Message", "One more");

@@ -156,11 +156,10 @@ fn is_newer(theirs: &str, ours: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use std::net::TcpListener;
     use std::time::Instant;
 
     use super::*;
-    use crate::net::stand_in::StandIn;
+    use crate::net::stand_in::{NOWHERE, StandIn};
 
     const OURS: &str = env!("CARGO_PKG_VERSION");
 
@@ -354,13 +353,7 @@ mod tests {
 
     #[test]
     fn no_site_finds_nothing() {
-        // Nothing listens on a port just freed.
-        let port = TcpListener::bind("127.0.0.1:0")
-            .and_then(|listener| listener.local_addr())
-            .expect("a free port")
-            .port();
-        let site = format!("http://127.0.0.1:{port}");
-        assert_eq!(check(&site, &mut Settings::default()), None);
+        assert_eq!(check(NOWHERE, &mut Settings::default()), None);
     }
 
     #[test]

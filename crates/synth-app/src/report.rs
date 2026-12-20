@@ -400,7 +400,7 @@ pub mod tests {
     use std::sync::{Arc, Barrier};
 
     use super::*;
-    use crate::net::stand_in::{Request, StandIn, response};
+    use crate::net::stand_in::{NOWHERE, Request, StandIn, response};
 
     /// What the stand-in sites say when they refuse a report.
     pub const REASON: &str = "The stand-in refuses it.";
@@ -541,11 +541,10 @@ pub mod tests {
     #[test]
     fn a_report_not_sent_now_is_kept() {
         // Too many reports, the site failing, or nothing listening.
-        let refused = free_port();
         for endpoint in [
             site("429 Too Many Requests").site.clone() + "/api/report",
             site("503 Service Unavailable").site.clone() + "/api/report",
-            format!("http://127.0.0.1:{refused}/api/report"),
+            format!("{NOWHERE}/api/report"),
         ] {
             let outbox = Outbox::new(Some(&folder("kept")));
             let (path, _) = outbox.keep(&Report::feedback("Hello", "")).unwrap();
@@ -556,7 +555,7 @@ pub mod tests {
             assert_eq!(outbox.waiting(), vec![path], "{endpoint}");
         }
         // Without a file to keep it in, it is lost, and says so.
-        let endpoint = format!("http://127.0.0.1:{refused}/api/report");
+        let endpoint = format!("{NOWHERE}/api/report");
         let json = Report::feedback("Hello", "").json();
         assert_eq!(deliver(Some(&endpoint), &Parcel::Json(json)), Outcome::Lost);
     }
@@ -708,13 +707,5 @@ pub mod tests {
         let (path, _) = outbox.keep(&Report::feedback("Hello", "")).unwrap();
         assert_eq!(deliver(None, &Parcel::File(path.clone())), Outcome::Kept);
         assert_eq!(outbox.waiting(), vec![path]);
-    }
-
-    /// A port nothing listens on: one just freed.
-    pub fn free_port() -> u16 {
-        std::net::TcpListener::bind("127.0.0.1:0")
-            .and_then(|listener| listener.local_addr())
-            .expect("a free port")
-            .port()
     }
 }
