@@ -6,22 +6,58 @@
 //! dynamic (the manifest's layer) and string or register. Any key's overtones follow from
 //! the two. Every recording the zones don't use tests both: today's zone at its key, and
 //! the model built without it.
+//!
+//! With `--kit`, it also makes the model into instruments, B (today's zones, each one's
+//! overtones moved to the model's at its root) and C (a zone on every key, each moved to
+//! the model's at its key), and renders blind listening sets of A, B and C. Only the
+//! overtones move: the noise, vibrato and onsets stay today's.
 
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Instant;
 
 use synth_analysis::analysis::{RANGE_DB, analyse_harmonic, key_name};
-use synth_analysis::build::{self, Recorded};
+use synth_analysis::audio::write_wav;
+use synth_analysis::build::{self, Planned, Recorded};
 use synth_analysis::manifest::Manifest;
 use synth_analysis::measure::{mean, mean_spectrum_db, spectrum_difference_db};
-use synth_core::engine::key_freq;
+use synth_core::engine::{Command, key_freq};
+use synth_core::instrument::{Instrument, InstrumentBaker, MAX_ZONES, Sound, Zone};
+use synth_core::offline::Offline;
+use synth_core::wave::{Harmonics, Wave};
+use synth_core::{file, loudness};
 
 pub struct Options {
     pub manifests: Vec<PathBuf>,
     pub recordings: PathBuf,
     pub out: PathBuf,
+    /// Where the listening kit goes, if one is wanted.
+    pub kit: Option<PathBuf>,
 }
+
+/// How far each zone's overtones move from its recording's to the model's (#48's dial):
+/// 1, all the way.
+const DIAL: f32 = 1.0;
+/// The most an overtone moves, dB.
+const MOST_DB: f32 = 20.0;
+/// The listening files' sample rate.
+const RATE: f32 = 48_000.0;
+/// The six orders three versions can take as X, Y and Z.
+const ORDERS: [[usize; 3]; 6] = [
+    [0, 1, 2],
+    [0, 2, 1],
+    [1, 0, 2],
+    [1, 2, 0],
+    [2, 0, 1],
+    [2, 1, 0],
+];
+const VERSIONS: [&str; 3] = [
+    "A, today's zones",
+    "B, the model at today's zones",
+    "C, the model on every key",
+];
 
 /// The body's lowest level's centre, Hz, and the step between levels, octaves.
 const BODY_LOW_HZ: f32 = 100.0;
@@ -91,22 +127,22 @@ impl Groups {
         Groups(ranges)
     }
 
+    /// The group `key` is in: the first below every range, the last above.
     fn of_key(&self, key: u8) -> usize {
         (self.0.iter())
             .position(|&(lo, hi)| (lo..=hi).contains(&key))
-            .unwrap_or(self.0.len() - 1)
-    }
-
-    fn name(&self, group: usize) -> String {
-        let (lo, hi) = self.0[group];
-        format!("{}–{}", key_name(lo.max(55)), key_name(hi.min(103)))
+            .unwrap_or(if key < self.0[0].0 {
+                0
+            } else {
+                self.0.len() - 1
+            })
     }
 }
 
 pub fn run(options: &Options) -> Result<(), String> {
     fs::create_dir_all(&options.out).map_err(|e| format!("{}: {e}", options.out.display()))?;
     for path in &options.manifests {
-        let report = study(path, &options.recordings)?;
+        let report = study(path, &options.recordings, options.kit.as_deref())?;
         let name = path.file_stem().and_then(|s| s.to_str()).unwrap_or("model");
         let file = options.out.join(format!("model-{name}.md"));
         fs::write(&file, &report).map_err(|e| format!("{}: {e}", file.display()))?;
@@ -115,7 +151,7 @@ pub fn run(options: &Options) -> Result<(), String> {
     Ok(())
 }
 
-fn study(path: &Path, recordings: &Path) -> Result<String, String> {
+fn study(path: &Path, recordings: &Path, kit: Option<&Path>) -> Result<String, String> {
     let manifest = Manifest::read(path)?;
     let mut notes_left = Vec::new();
     let recorded = build::gather(&manifest, recordings, &mut notes_left)?;
@@ -213,8 +249,14 @@ fn study(path: &Path, recordings: &Path) -> Result<String, String> {
             ),
         );
     };
+    // Each group by the keys its notes were measured at.
+    let group_name = |group: usize| {
+        let keys = notes.iter().filter(|n| n.group == group).map(|n| n.key);
+        let (lo, hi) = keys.fold((u8::MAX, 0), |(lo, hi), k| (lo.min(k), hi.max(k)));
+        format!("{}–{}", key_name(lo), key_name(hi))
+    };
     for (&(layer, group), v) in &rows {
-        row(w, &layer_names[layer], &groups.name(group), v);
+        row(w, &layer_names[layer], &group_name(group), v);
     }
     let all: Vec<Errors> = rows.values().flatten().copied().collect();
     row(w, "**All**", "", &all);
@@ -307,7 +349,397 @@ fn study(path: &Path, recordings: &Path) -> Result<String, String> {
     for (b, db) in model.body.iter().enumerate() {
         line(w, &format!("| {:.0} | {db:+.1} |", bin_hz(b)));
     }
+    line(w, "");
+    if let Some(kit) = kit {
+        let made = Made {
+            manifest: &manifest,
+            planned: &planned,
+            notes: &notes,
+            model: &model,
+            groups: &groups,
+        };
+        listening(
+            path,
+            &made,
+            (lo, hi),
+            &kit.join(manifest.name.to_lowercase()),
+            w,
+        )?;
+    }
     Ok(r)
+}
+
+/// What the versions are made from.
+struct Made<'a> {
+    manifest: &'a Manifest,
+    planned: &'a [Planned],
+    notes: &'a [Measured],
+    model: &'a Model,
+    groups: &'a Groups,
+}
+
+/// Makes B and C from today's instrument beside the manifest at `path`, reports their
+/// cost, and writes the blind listening sets to `dir`, their answers apart.
+fn listening(
+    path: &Path,
+    made: &Made,
+    (lo, hi): (u8, u8),
+    dir: &Path,
+    w: &mut String,
+) -> Result<(), String> {
+    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("model");
+    let file_path = path.with_file_name(format!("{stem}.instrument.json"));
+    let text =
+        fs::read_to_string(&file_path).map_err(|e| format!("{}: {e}", file_path.display()))?;
+    let today = file::instrument_from_json(&text)?;
+    // Today's zones are the build's plan, in its order.
+    let planned = made.planned;
+    let matches = today.zones().len() == planned.len()
+        && (today.zones().iter().zip(planned))
+            .all(|(z, p)| z.keys == p.keys && z.velocities == p.velocities);
+    if !matches {
+        return Err(format!(
+            "{}: its zones aren't its manifest's plan",
+            file_path.display()
+        ));
+    }
+    // Every move made, over the overtones each recording counts, for the report.
+    let mut moves: [Vec<f32>; 2] = [Vec::new(), Vec::new()];
+    let mut moved = |version: usize, from: &Measured, delta: &[f32]| {
+        let counted = from.counted().filter_map(|(h, _)| delta.get(h).copied());
+        moves[version].extend(counted);
+    };
+    let mut zones = today.zones().to_vec();
+    for (zone, p) in zones.iter_mut().zip(planned) {
+        let group = made.groups.of_key(zone.root);
+        if let Some(m) = made
+            .model
+            .predict(p.layer, group, key_freq(zone.root) as f32)
+        {
+            let from = &made.notes[p.recorded];
+            let d = delta(&from.spectrum, &m);
+            moved(0, from, &d);
+            retimbre(&mut zone.sound, &d)?;
+        }
+    }
+    let b = like(&today, zones)?;
+    let layers = made.manifest.layers.len();
+    let c: Vec<Instrument> = (0..layers)
+        .map(|layer| {
+            let mut zones = Vec::new();
+            for key in lo..=hi {
+                let Some(i) = (planned.iter())
+                    .position(|p| p.layer == layer && (p.keys.0..=p.keys.1).contains(&key))
+                else {
+                    continue;
+                };
+                let mut zone = today.zones()[i].clone();
+                zone.keys = (key, key);
+                zone.velocities = (0.0, 1.0);
+                let group = made.groups.of_key(key);
+                if let Some(m) = made.model.predict(layer, group, key_freq(key) as f32) {
+                    let from = &made.notes[planned[i].recorded];
+                    let d = delta(&from.spectrum, &m);
+                    moved(1, from, &d);
+                    retimbre(&mut zone.sound, &d)?;
+                }
+                zones.push(zone);
+            }
+            like(&today, zones)
+        })
+        .collect::<Result<_, _>>()?;
+    line(w, "## Moves");
+    line(w, "");
+    line(
+        w,
+        &format!(
+            "How far the overtones each recording counts moved, dB: the median and the most \
+             either way, and how many reached the most allowed, {MOST_DB} dB."
+        ),
+    );
+    line(w, "");
+    line(w, "| Version | Median | Most | At the most |");
+    line(w, "|---|---|---|---|");
+    for (name, m) in ["B", "C"].iter().zip(&moves) {
+        let size: Vec<f32> = m.iter().map(|d| d.abs()).collect();
+        let most = size.iter().copied().fold(0.0_f32, f32::max);
+        let at_most = size.iter().filter(|&&d| d >= MOST_DB - 1e-3).count();
+        line(
+            w,
+            &format!(
+                "| {name} | {:.1} | {most:.1} | {at_most} of {} |",
+                median(size.clone()),
+                size.len()
+            ),
+        );
+    }
+    line(w, "");
+
+    // Cost: zones, the file as the app embeds it, and a bake.
+    line(w, "## Cost");
+    line(w, "");
+    line(w, "| Version | Zones | File | Bake |");
+    line(w, "|---|---|---|---|");
+    let cost = |instruments: &[&Instrument]| {
+        let zones: usize = instruments.iter().map(|i| i.zones().len()).sum();
+        let bytes: usize = instruments
+            .iter()
+            .map(|i| file::instrument_to_json(i).len())
+            .sum();
+        let start = Instant::now();
+        for i in instruments {
+            let _ = InstrumentBaker::new().bake(i);
+        }
+        (zones, bytes, start.elapsed().as_secs_f32() * 1000.0)
+    };
+    let c_refs: Vec<&Instrument> = c.iter().collect();
+    for (name, instruments) in [("A", vec![&today]), ("B", vec![&b]), ("C", c_refs)] {
+        let (zones, bytes, ms) = cost(&instruments);
+        let over = if zones > MAX_ZONES {
+            format!(", over the {MAX_ZONES} allowed")
+        } else {
+            String::new()
+        };
+        line(
+            w,
+            &format!(
+                "| {name} | {zones}{over} | {:.2} MB | {ms:.0} ms |",
+                bytes as f32 / 1e6
+            ),
+        );
+    }
+    line(w, "");
+
+    // The sets: a scale at each layer's velocity and a melody at the middle one's.
+    let velocity = |layer: usize| made.manifest.layers[layer].check_velocity();
+    let mut sets: Vec<(String, [Vec<f32>; 3])> = Vec::new();
+    let scale: Vec<(f32, u8, f32)> = (lo..=hi)
+        .enumerate()
+        .map(|(i, k)| (i as f32 * 0.4, k, 0.3))
+        .collect();
+    // Up an octave's arpeggio and down the scale, crossing zones: 0.5 s a note.
+    let tune: Vec<(f32, u8, f32)> = [0, 4, 7, 12, 11, 9, 7, 5, 4, 2, 0]
+        .iter()
+        .enumerate()
+        .map(|(i, &s)| {
+            (
+                i as f32 * 0.5,
+                lo + 14 + s,
+                if i == 10 { 1.2 } else { 0.45 },
+            )
+        })
+        .collect();
+    line(w, "## Evenness as played");
+    line(w, "");
+    line(
+        w,
+        &format!(
+            "Each scale's notes as rendered, measured against the next key's: the median and \
+             the most, dB, and the steps over {JUMP_DB} dB away from a string or register \
+             change. Short notes (0.3 s, as in the listening scales) are mostly their onsets; \
+             held notes (1.2 s) are measured over their sustain, from 0.4 s on."
+        ),
+    );
+    line(w, "");
+    line(w, "| Layer | Notes | A | B | C |");
+    line(w, "|---|---|---|---|---|");
+    let held: Vec<(f32, u8, f32)> = (lo..=hi)
+        .enumerate()
+        .map(|(i, k)| (i as f32 * 1.4, k, 1.2))
+        .collect();
+    let evenness = |s: Vec<Vec<f32>>| -> String {
+        let steps: Vec<(u8, f32)> = (0..s.len() - 1)
+            .map(|i| (lo + i as u8, spectrum_difference_db(&s[i], &s[i + 1])))
+            .collect();
+        let most = steps.iter().map(|x| x.1).fold(0.0_f32, f32::max);
+        let uneven = (steps.iter())
+            .filter(|&&(k, d)| d > JUMP_DB && made.groups.of_key(k) == made.groups.of_key(k + 1))
+            .count();
+        format!(
+            "{:.1}, {most:.1}; {uneven} over",
+            median(steps.iter().map(|x| x.1).collect())
+        )
+    };
+    for (layer, l) in made.manifest.layers.iter().enumerate() {
+        let versions = [&today, &b, &c[layer]];
+        let short = with_velocity(&scale, velocity(layer));
+        let renders = versions.map(|v| play(v, &short));
+        let cells: Vec<String> = (renders.iter())
+            .map(|r| evenness(played_spectra(r, lo, hi, 0.4, (0.0, 0.3))))
+            .collect();
+        line(
+            w,
+            &format!("| {} | short | {} |", l.name, cells.join(" | ")),
+        );
+        let long = with_velocity(&held, velocity(layer));
+        let cells: Vec<String> = (versions.iter())
+            .map(|v| evenness(played_spectra(&play(v, &long), lo, hi, 1.4, (0.4, 1.2))))
+            .collect();
+        line(w, &format!("| {} | held | {} |", l.name, cells.join(" | ")));
+        sets.push((format!("scale-{}", l.name), renders));
+    }
+    line(w, "");
+    let mid = layers / 2;
+    // An octave from the melody's first key, held: the sustain, across zones.
+    let octave: Vec<(f32, u8, f32)> = (0..=12_u8)
+        .map(|i| (f32::from(i) * 1.4, lo + 14 + i, 1.2))
+        .collect();
+    let notes = with_velocity(&octave, velocity(mid));
+    let name = format!("held-{}", made.manifest.layers[mid].name);
+    sets.push((name, [&today, &b, &c[mid]].map(|v| play(v, &notes))));
+    let notes = with_velocity(&tune, velocity(mid));
+    let name = format!("melody-{}", made.manifest.layers[mid].name);
+    sets.push((
+        name,
+        [
+            play(&today, &notes),
+            play(&b, &notes),
+            play(&c[mid], &notes),
+        ],
+    ));
+
+    fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let mut answers = format!("# {}: which is which\n\n", made.manifest.name);
+    line(w, "## Listening");
+    line(w, "");
+    line(
+        w,
+        &format!(
+            "In `{}`, each set as X, Y and Z, each matched in loudness: A, B and C in an \
+             order of its own, given in `answers.md`. Only the overtones differ: the noise, \
+             vibrato and onsets are today's. The dial is at {DIAL}.",
+            dir.display()
+        ),
+    );
+    line(w, "");
+    for (name, renders) in &sets {
+        let order = order_for(&format!("{}{name}", made.manifest.name));
+        let lufs: Vec<f64> = renders.iter().map(|s| lufs(s)).collect();
+        let target = lufs.iter().sum::<f64>() / 3.0;
+        let matched: Vec<Vec<f32>> = (renders.iter().zip(&lufs))
+            .map(|(s, l)| {
+                let g = 10f64.powf((target - l) / 20.0) as f32;
+                s.iter().map(|x| x * g).collect()
+            })
+            .collect();
+        let peak = matched
+            .iter()
+            .flatten()
+            .fold(0.0_f32, |m, x| m.max(x.abs()));
+        let g = 10.0_f32.powf(-1.0 / 20.0) / peak.max(1e-9);
+        for (letter, &version) in ["X", "Y", "Z"].iter().zip(&order) {
+            let samples: Vec<f32> = matched[version].iter().map(|x| x * g).collect();
+            let file = dir.join(format!("{name}-{letter}.wav"));
+            write_wav(&file, RATE as u32, &samples)
+                .map_err(|e| format!("{}: {e}", file.display()))?;
+        }
+        line(w, &format!("- `{name}`: X, Y and Z"));
+        answers.push_str(&format!(
+            "- `{name}`: X is {}; Y is {}; Z is {}.\n",
+            VERSIONS[order[0]], VERSIONS[order[1]], VERSIONS[order[2]]
+        ));
+    }
+    let file = dir.join("answers.md");
+    fs::write(&file, answers).map_err(|e| format!("{}: {e}", file.display()))?;
+    Ok(())
+}
+
+/// Each note of a scale's render, from `lo` to `hi`, `step` seconds apart: its overtones
+/// as played ([`mean_spectrum_db`]) between `span`'s seconds into it.
+fn played_spectra(render: &[f32], lo: u8, hi: u8, step: f32, span: (f32, f32)) -> Vec<Vec<f32>> {
+    (lo..=hi)
+        .enumerate()
+        .map(|(i, key)| {
+            let at = |s: f32| (((i as f32 * step + s) * RATE) as usize).min(render.len());
+            let part = &render[at(span.0)..at(span.1)];
+            mean_spectrum_db(&analyse_harmonic(part, RATE, key_freq(key) as f32))
+        })
+        .collect()
+}
+
+/// `notes` (start, key, length) at `velocity`.
+fn with_velocity(notes: &[(f32, u8, f32)], velocity: f32) -> Vec<(f32, u8, f32, f32)> {
+    notes
+        .iter()
+        .map(|&(t, k, len)| (t, k, velocity, len))
+        .collect()
+}
+
+/// An instrument of `zones` with `today`'s name, category, voice and gain.
+fn like(today: &Instrument, zones: Vec<Zone>) -> Result<Instrument, String> {
+    let mut i = Instrument::from_zones(today.name.clone(), zones).map_err(|e| e.to_string())?;
+    i.category = today.category;
+    i.voice = today.voice;
+    i.gain = today.gain;
+    Ok(i)
+}
+
+/// How far each overtone moves from `from` (a recording's spectrum) to `to` (the
+/// model's), dB, by the dial and within [`MOST_DB`].
+fn delta(from: &[f32], to: &[f32]) -> Vec<f32> {
+    (from.iter().zip(to))
+        .map(|(f, t)| (DIAL * (t - f)).clamp(-MOST_DB, MOST_DB))
+        .collect()
+}
+
+/// `sound`'s keyframes, each overtone `delta_db` louder (those past its end unmoved).
+/// The bake scales each keyframe to the same peak, so the zone keeps its peak.
+fn retimbre(sound: &mut Sound, delta_db: &[f32]) -> Result<(), String> {
+    for i in 0..sound.waves().len() {
+        if let Some(Wave::Harmonics(h)) = sound.wave_mut(i) {
+            let amps: Vec<f32> = (h.amps().iter().enumerate())
+                .map(|(k, a)| a * 10.0_f32.powf(delta_db.get(k).copied().unwrap_or(0.0) / 20.0))
+                .collect();
+            *h = Harmonics::new(amps, h.phases().to_vec()).map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(())
+}
+
+/// Plays `notes` (start, key, velocity, length, in seconds) on `instrument`, and a second
+/// after: the left channel, 36 dB down and back up, clear of the master limiter.
+fn play(instrument: &Instrument, notes: &[(f32, u8, f32, f32)]) -> Vec<f32> {
+    const DOWN: f32 = 64.0;
+    let mut instrument = instrument.clone();
+    instrument.gain /= DOWN;
+    let mut offline = Offline::new(RATE);
+    let latency = offline.latency();
+    let inst = Arc::new(InstrumentBaker::new().bake(&instrument));
+    offline.send(Command::SetInstrument { slot: 0, inst });
+    // Each key let go before any note starting then.
+    let mut marks: Vec<(f32, bool, u8, f32)> = (notes.iter())
+        .flat_map(|&(t, key, vel, len)| [(t, true, key, vel), (t + len, false, key, 0.0)])
+        .collect();
+    marks.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+    let (mut stereo, mut at) = (Vec::new(), 0);
+    for (t, on, key, vel) in marks {
+        let frame = (t * RATE).round() as usize;
+        stereo.extend(offline.render(frame - at));
+        at = frame;
+        offline.send(if on {
+            Command::NoteOn { slot: 0, key, vel }
+        } else {
+            Command::NoteOff { key }
+        });
+    }
+    stereo.extend(offline.render((RATE as usize) + latency));
+    stereo[2 * latency..]
+        .chunks(2)
+        .map(|f| DOWN * f[0])
+        .collect()
+}
+
+fn lufs(signal: &[f32]) -> f64 {
+    let frames: Vec<[f32; 2]> = signal.iter().map(|&s| [s, s]).collect();
+    loudness::of(&frames, RATE)
+}
+
+/// The order a set's versions play as X, Y and Z: one of six, from its name.
+fn order_for(name: &str) -> [usize; 3] {
+    let hash = (name.bytes()).fold(2_166_136_261_u32, |h, b| {
+        (h ^ u32::from(b)).wrapping_mul(16_777_619)
+    });
+    ORDERS[(hash % 6) as usize]
 }
 
 /// `recorded`, measured: its overtones' levels over its sustain.

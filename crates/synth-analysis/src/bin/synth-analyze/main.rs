@@ -9,10 +9,11 @@
 //!   writes its report, WAV files and POC presets (default `recordings/spike/`).
 //! - `check FILE`: opens a song or an instrument file, gzipped or plain, with the app's
 //!   loader and prints a summary, or the loader's message and fails.
-//! - `model MANIFEST... [--recordings DIR] [--out DIR]`: the instrument model spike,
-//!   T19.4 (#48). For each manifest it fits one model from all its recordings and
+//! - `model MANIFEST... [--recordings DIR] [--out DIR] [--kit DIR]`: the instrument model
+//!   spike, T19.4 (#48). For each manifest it fits one model from all its recordings and
 //!   tests it against today's zones, printing and writing `model-NAME.md` (default
-//!   `recordings/model/`).
+//!   `recordings/model/`); with `--kit`, it makes the model into instruments and writes
+//!   blind listening sets there.
 
 mod check;
 mod model;
@@ -24,7 +25,7 @@ use std::process::ExitCode;
 const USAGE: &str = "usage: synth-analyze build MANIFEST [--recordings DIR]\n       \
                      synth-analyze spike [--recordings DIR] [--out DIR]\n       \
                      synth-analyze check FILE\n       \
-                     synth-analyze model MANIFEST... [--recordings DIR] [--out DIR]";
+                     synth-analyze model MANIFEST... [--recordings DIR] [--out DIR] [--kit DIR]";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -101,11 +102,13 @@ fn run(args: &[String]) -> Result<(), String> {
                 manifests: manifests.iter().map(PathBuf::from).collect(),
                 recordings: PathBuf::from("recordings"),
                 out: PathBuf::from("recordings/model"),
+                kit: None,
             };
             for (flag, value) in options(flags)? {
                 match flag {
                     "--recordings" => model_options.recordings = value.into(),
                     "--out" => model_options.out = value.into(),
+                    "--kit" => model_options.kit = Some(value.into()),
                     _ => return Err(format!("unknown option {flag}\n{USAGE}")),
                 }
             }
