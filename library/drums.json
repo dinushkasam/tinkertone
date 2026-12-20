@@ -104,6 +104,12 @@
       ]
     }
   ],
+  "designed": [
+    {
+      "sound": "designed/bass-drum.json",
+      "key": "B1"
+    }
+  ],
   "voice": { "velocity_curve": 1.5, "variation": 0.75 },
   "recorded_dynamics": true
 }
