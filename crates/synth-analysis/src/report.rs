@@ -667,35 +667,9 @@ pub fn write(
     r
 }
 
-/// The model's section (T19.6): what it is, the notes the fitted zones don't play, the
-/// scales' evenness as played, and how far the overtones moved.
-fn model_section(w: &mut String, manifest: &Manifest, m: &Modelled) {
-    let (lo, hi) = (m.zones.iter()).fold((u8::MAX, 0), |(lo, hi), z| {
-        (lo.min(z.keys.0), hi.max(z.keys.1))
-    });
-    let ranges = m.groups.ranges(lo, hi);
-    let range = |g: usize| format!("{}–{}", key_name(ranges[g].0), key_name(ranges[g].1));
-    let groups: Vec<String> = (0..ranges.len()).map(range).collect();
-    line(w, "## The model");
-    line(w, "");
-    line(
-        w,
-        &format!(
-            "The instrument plays a zone on every key, {} in all (T19.6): in each layer, the \
-             fitted zone at that key, its overtones moved to one model of the instrument's, \
-             by at most {MOST_DB} dB. Each keeps its recording's noise, vibrato and onset; the \
-             tables above are the fitted zones'. The model is fitted from all {} notes the \
-             recordings give, {} of them in the fitted zones: an overtone's level is the \
-             body's at its frequency (a level every sixth of an octave, fixed in Hz), the \
-             player's for its number, layer and string or register ({}), and a level of the \
-             note's own.",
-            m.zones.len(),
-            m.notes.len(),
-            m.used.iter().filter(|&&u| u).count(),
-            groups.join(", ")
-        ),
-    );
-    line(w, "");
+/// The notes the fitted zones don't play, by layer and group (`groups`, their keys), each
+/// against the fitted zone at its key, the model, and the model fitted without it.
+fn unseen_table(w: &mut String, manifest: &Manifest, groups: &[String], m: &Modelled) {
     line(
         w,
         "Notes the fitted zones don't play, each against the fitted zone at its key, the \
@@ -732,6 +706,46 @@ fn model_section(w: &mut String, manifest: &Manifest, m: &Modelled) {
         row(w, &manifest.layers[layer].name, &groups[group], v);
     }
     row(w, "**All**", "", &m.unseen);
+}
+
+/// The model's section (T19.6): what it is, the notes the fitted zones don't play, the
+/// scales' evenness as played, and how far the overtones moved.
+fn model_section(w: &mut String, manifest: &Manifest, m: &Modelled) {
+    let (lo, hi) = (m.zones.iter()).fold((u8::MAX, 0), |(lo, hi), z| {
+        (lo.min(z.keys.0), hi.max(z.keys.1))
+    });
+    let ranges = m.groups.ranges(lo, hi);
+    let range = |g: usize| format!("{}–{}", key_name(ranges[g].0), key_name(ranges[g].1));
+    let groups: Vec<String> = (0..ranges.len()).map(range).collect();
+    line(w, "## The model");
+    line(w, "");
+    line(
+        w,
+        &format!(
+            "The instrument plays a zone on every key, {} in all (T19.6): in each layer, the \
+             fitted zone at that key, its overtones moved to one model of the instrument's, \
+             by at most {MOST_DB} dB. Each keeps its recording's noise, vibrato and onset; the \
+             tables above are the fitted zones'. The model is fitted from all {} notes the \
+             recordings give, {} of them in the fitted zones: an overtone's level is the \
+             body's at its frequency (a level every sixth of an octave, fixed in Hz), the \
+             player's for its number, layer and string or register ({}), and a level of the \
+             note's own.",
+            m.zones.len(),
+            m.notes.len(),
+            m.used.iter().filter(|&&u| u).count(),
+            groups.join(", ")
+        ),
+    );
+    line(w, "");
+    if m.unseen.is_empty() {
+        line(
+            w,
+            "The fitted zones play every note the recordings give: none is left to test the \
+             model on.",
+        );
+    } else {
+        unseen_table(w, manifest, &groups, m);
+    }
     line(w, "");
     line(
         w,

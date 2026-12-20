@@ -72,14 +72,15 @@ pub fn mean_spectrum_db(note: &Note) -> Vec<f32> {
 }
 
 /// The mean difference in dB between two spectra (as from [`mean_spectrum_db`]) over the
-/// overtones of `target` within [`RANGE_DB`] of its strongest.
+/// overtones of `target` within [`RANGE_DB`] of its strongest that `source` has a level
+/// for (a model's has none, NaN, where no note does).
 pub fn spectrum_difference_db(source: &[f32], target: &[f32]) -> f32 {
     let strongest = target.iter().copied().fold(f32::NEG_INFINITY, f32::max);
     mean(
         source
             .iter()
             .zip(target)
-            .filter(|&(_, &t)| t >= strongest - RANGE_DB)
+            .filter(|&(s, &t)| t >= strongest - RANGE_DB && !s.is_nan())
             .map(|(s, t)| (s - t).abs()),
     )
 }

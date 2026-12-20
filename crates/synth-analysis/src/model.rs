@@ -16,7 +16,7 @@ use synth_core::instrument::{Instrument, InstrumentBaker, Sound, Zone};
 use synth_core::offline::Offline;
 use synth_core::wave::{Harmonics, Wave};
 
-use crate::analysis::{RANGE_DB, analyse_harmonic};
+use crate::analysis::{RANGE_DB, analyse_harmonic, key_name};
 use crate::build::{Planned, Recorded, parallel};
 use crate::manifest::{Manifest, ModelSettings};
 use crate::measure::{mean, mean_spectrum_db, spectrum_difference_db};
@@ -167,11 +167,12 @@ impl Model {
     }
 
     /// The spectrum the model gives a note in `layer` and `group` at `f0`, dB against its
-    /// total, over the overtones the analysis would measure; none for a layer and group it
-    /// has no notes in. An overtone the layer and group have no level for takes the mean
-    /// of the layer's other groups that have one, or failing those of every layer's.
-    pub fn predict(&self, layer: usize, group: usize, f0: f32) -> Option<Vec<f32>> {
-        let own = self.player.get(&(layer, group))?;
+    /// total, over the overtones the analysis would measure. An overtone the layer and
+    /// group have no level for, as where the layer has no notes in the group, takes the
+    /// mean of the layer's other groups that have one, or failing those of every layer's;
+    /// one no note has a level for is NaN, which [`delta`] leaves where it is.
+    pub fn predict(&self, layer: usize, group: usize, f0: f32) -> Vec<f32> {
+        let own = self.player.get(&(layer, group));
         let borrowed = |h: usize, same_layer: bool| -> Option<f32> {
             let have: Vec<f32> = (self.player.iter())
                 .filter(|&(&(l, _), _)| !same_layer || l == layer)
@@ -181,28 +182,50 @@ impl Model {
         };
         let db: Vec<f32> = (0..)
             .take_while(|&h| overtone_hz(f0, h) <= self.top_hz)
-            .map_while(|h| {
-                let p = (own.get(h).copied().flatten())
+            .map(|h| {
+                (own.and_then(|p| p.get(h).copied().flatten()))
                     .or_else(|| borrowed(h, true))
-                    .or_else(|| borrowed(h, false))?;
-                Some(p + body_at(&self.body, overtone_hz(f0, h)))
+                    .or_else(|| borrowed(h, false))
+                    .map_or(f32::NAN, |p| p + body_at(&self.body, overtone_hz(f0, h)))
             })
             .collect();
-        let total: f32 = db.iter().map(|d| 10.0_f32.powf(d / 10.0)).sum();
-        Some(
-            db.iter()
-                .map(|d| d - 10.0 * total.max(1e-30).log10())
-                .collect(),
-        )
+        let total: f32 = (db.iter().filter(|d| !d.is_nan()))
+            .map(|d| 10.0_f32.powf(d / 10.0))
+            .sum();
+        db.iter()
+            .map(|d| d - 10.0 * total.max(1e-30).log10())
+            .collect()
     }
 }
 
 /// How far each overtone moves from `from` (a recording's spectrum) to `to` (the
-/// model's), dB, within [`MOST_DB`].
+/// model's), dB, within [`MOST_DB`]; not at all where the model has no level (NaN).
 pub fn delta(from: &[f32], to: &[f32]) -> Vec<f32> {
     (from.iter().zip(to))
-        .map(|(f, t)| (t - f).clamp(-MOST_DB, MOST_DB))
+        .map(|(f, t)| {
+            if t.is_nan() {
+                0.0
+            } else {
+                (t - f).clamp(-MOST_DB, MOST_DB)
+            }
+        })
         .collect()
+}
+
+/// Refuses fitted zones that play partials: the model moves the keyframes' overtones,
+/// and partials play at ratios of their own.
+fn refuse_partials(zones: &[Zone]) -> Result<(), String> {
+    match zones.iter().find(|z| z.sound.partials.is_some()) {
+        Some(z) => Err(format!(
+            "the zone on {}–{} at velocities {:.2}–{:.2} plays partials, which the model \
+             doesn't move: build the instrument without `model`",
+            key_name(z.keys.0),
+            key_name(z.keys.1),
+            z.velocities.0,
+            z.velocities.1
+        )),
+        None => Ok(()),
+    }
 }
 
 /// `sound`'s keyframes, each overtone `delta_db` louder (those past its end unmoved).
@@ -264,6 +287,7 @@ pub fn lay(
     zones: &[Zone],
     gain: f32,
 ) -> Result<Modelled, String> {
+    refuse_partials(zones)?;
     let groups = Groups::new(settings.starts()?);
     let notes: Vec<Measured> = parallel(recorded.len(), |i| measure(&recorded[i], &groups));
     let used: Vec<bool> = (0..notes.len())
@@ -284,8 +308,8 @@ pub fn lay(
             .map(|(_, m)| m)
             .collect();
         let f0 = key_freq(n.key) as f32;
-        let without = Model::fit(&others).predict(n.layer, n.group, f0)?;
-        let with = model.predict(n.layer, n.group, f0)?;
+        let without = Model::fit(&others).predict(n.layer, n.group, f0);
+        let with = model.predict(n.layer, n.group, f0);
         let near = &notes[planned[z].recorded].spectrum;
         Some((
             i,
@@ -311,12 +335,13 @@ pub fn lay(
             let mut zone = zones[z].clone();
             zone.keys = (key, key);
             let group = groups.of_key(key);
-            if let Some(m) = model.predict(layer, group, key_freq(key) as f32) {
-                let from = &notes[planned[z].recorded];
-                let d = delta(&from.spectrum, &m);
-                moves.extend(from.counted().filter_map(|(h, _)| d.get(h).copied()));
-                retimbre(&mut zone.sound, &d)?;
-            }
+            let from = &notes[planned[z].recorded];
+            let d = delta(
+                &from.spectrum,
+                &model.predict(layer, group, key_freq(key) as f32),
+            );
+            moves.extend(from.counted().filter_map(|(h, _)| d.get(h).copied()));
+            retimbre(&mut zone.sound, &d)?;
             laid.push(zone);
         }
     }
@@ -521,7 +546,7 @@ mod tests {
             })
             .collect();
         let model = Model::fit(&notes.iter().collect::<Vec<_>>());
-        let heard = model.predict(0, 0, key_freq(61) as f32).unwrap();
+        let heard = model.predict(0, 0, key_freq(61) as f32);
         let worst = (heard.iter().zip(spectrum(61)))
             .take(12)
             .map(|(p, t)| (p - t).abs())
@@ -535,5 +560,75 @@ mod tests {
             .fold(0.0, f32::max);
         // Its body, a level every sixth of an octave smoothed 1:2:1, rounds the peak a little.
         assert!(worst < 1.5 && flat_worst > 3.0, "{worst} {flat_worst}");
+    }
+
+    fn note(layer: usize, group: usize, key: u8, spectrum: Vec<f32>) -> Measured {
+        Measured {
+            name: key.to_string(),
+            key,
+            layer,
+            group,
+            f0: key_freq(key) as f32,
+            spectrum,
+            top_hz: 20_000.0,
+        }
+    }
+
+    #[test]
+    fn a_layer_with_no_notes_in_a_group_plays_its_other_groups() {
+        // Layer 1 has notes only in group 0: there, group 1's keys play its group 0.
+        let falling = |db: f32| (0..8).map(|h| -db * h as f32).collect::<Vec<f32>>();
+        let notes = [
+            note(0, 0, 60, falling(3.0)),
+            note(0, 1, 72, falling(6.0)),
+            note(1, 0, 60, falling(4.0)),
+        ];
+        let model = Model::fit(&notes.iter().collect::<Vec<_>>());
+        let f0 = key_freq(72) as f32;
+        assert_eq!(model.predict(1, 1, f0)[..8], model.predict(1, 0, f0)[..8]);
+    }
+
+    #[test]
+    fn an_overtone_no_note_has_moves_nothing_and_those_above_it_still_move() {
+        // Every note's second overtone 50 dB under its first, past the 40 dB counted.
+        let notes: Vec<Measured> = [60, 64, 67]
+            .map(|key| note(0, 0, key, vec![0.0, -50.0, -10.0, -12.0]))
+            .into();
+        let model = Model::fit(&notes.iter().collect::<Vec<_>>());
+        let m = model.predict(0, 0, key_freq(64) as f32);
+        assert!(
+            m[1].is_nan() && m[2..4].iter().all(|d| d.is_finite()),
+            "{m:?}"
+        );
+        // A recording 6 dB louder in its third overtone than the model comes down there.
+        let from = [m[0], -50.0, m[2] + 6.0, m[3]];
+        let d = delta(&from, &m);
+        assert_eq!(d[1], 0.0);
+        assert!((d[2] + 6.0).abs() < 1e-4, "{d:?}");
+    }
+
+    #[test]
+    fn a_fitted_zone_playing_partials_is_refused() {
+        use synth_core::partials::{Partial, Partials};
+        let plain = Zone::everywhere(Sound::init());
+        let mut sound = Sound::init();
+        let partial = Partial {
+            ratio: 1.0,
+            gain: 0.5,
+            attack: 0.01,
+            decay: 1.0,
+            knee: None,
+            decay2: None,
+            beat: None,
+        };
+        sound.partials = Some(Partials::new(Sound::init().amp, vec![partial]).unwrap());
+        let mut with = Zone::everywhere(sound);
+        with.keys = (60, 62);
+        assert!(refuse_partials(std::slice::from_ref(&plain)).is_ok());
+        let refused = refuse_partials(&[plain, with]).unwrap_err();
+        assert!(
+            refused.contains("C4–D4") && refused.contains("partials"),
+            "{refused}"
+        );
     }
 }
