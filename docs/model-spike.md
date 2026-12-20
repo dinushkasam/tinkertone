@@ -26,17 +26,17 @@ The spike asks whether one model per instrument, fitted from all its recordings,
 
 ### Notes the zones don't use
 
-Each note today's zones don't play, against today's zone at its key (A) and the model built without that note. Medians of the spectrum differences:
+Each note today's zones don't play, against today's zone at its key (A) and the model built without that note, predicted at its key's pitch, as B and C play it. Medians of the spectrum differences:
 
 | | Notes | A | The model | The model without it | As close as A or closer |
 |---|---|---|---|---|---|
-| Violin | 76 | 5.3 dB | 3.8 dB | 4.4 dB | 59 of 76 |
+| Violin | 76 | 5.3 dB | 3.8 dB | 4.4 dB | 60 of 76 |
 | Flute | 73 | 3.7 dB | 2.5 dB | 3.0 dB | 54 of 73 |
 
 The flute's other two notes have no zone at their key today, so they're left out.
 
 By dynamic and string or register:
-- **The model helps most** on the violin's G string (A's 5.5–6.6 dB against 3.8–5.4) and the flute's top register at pp (7.0 dB against 3.2).
+- **The model helps most** on the violin's G string (A's 5.5–6.6 dB against 3.8–5.5) and the flute's top register at pp (7.0 dB against 3.2).
 - **It helps least** on the flute's middle register at ff (3 of 8 as close) and the violin's E string at ff (2 of 5).
 
 ### Evenness, from the measured spectra
@@ -88,7 +88,7 @@ The fitted body rises 3–4 dB around 280–320 Hz, near a violin's main air res
 
 ## Findings
 
-1. **The model learns the instrument.** On notes it never saw, it comes closer than today's nearest zone for 59 of 76 violin notes and 54 of 73 flute notes.
+1. **The model learns the instrument.** On notes it never saw, it comes as close as today's nearest zone or closer for 60 of 76 violin notes and 54 of 73 flute notes.
 2. **The sustain evens out.** As played, steps over 3 dB within a string fall from 11–12 to 3–8 on the violin and from 9–11 to 2–4 on the flute with C; B gets part of the way.
 3. **Onsets are still each recording's.** Short notes, which are mostly onset, stay nearly as uneven: on the violin 12 becomes 7–11. Modelling the onset, as #48 planned (the attack time as a curve over the keys), would be the next step.
 4. **C costs three times the file.** The violin's C needs 144 zones, over the 128 allowed; B costs nothing.

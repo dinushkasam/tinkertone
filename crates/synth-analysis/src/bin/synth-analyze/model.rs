@@ -218,8 +218,11 @@ fn study(path: &Path, recordings: &Path, kit: Option<&Path>) -> Result<String, S
                 .filter(|&(j, _)| j != i)
                 .map(|(_, m)| m)
                 .collect();
-            let unseen = Model::fit(&others).predict(n.layer, n.group, n.f0)?;
-            let model = model.predict(n.layer, n.group, n.f0)?;
+            // At its key's pitch, as B and C play it: its own measured pitch would tell the
+            // model its intonation.
+            let f0 = key_freq(n.key) as f32;
+            let unseen = Model::fit(&others).predict(n.layer, n.group, f0)?;
+            let model = model.predict(n.layer, n.group, f0)?;
             Some((
                 i,
                 spectrum_difference_db(&notes[a].spectrum, &n.spectrum),
