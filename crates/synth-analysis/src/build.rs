@@ -821,6 +821,10 @@ fn hold_noise(manifest: &Manifest, recorded: &[Recorded], fits: &mut [Fit]) -> R
             )?;
             let tone = rms_every(&rendered, r.sample_rate);
             cap_onset(&mut f.fitted.sound, &looped, &tone)?;
+            // The report counts the noise level's points, which the cap resampled.
+            if let Some(noise) = &f.fitted.sound.noise {
+                f.fitted.envelope_points[3] = noise.level.curve().points().len();
+            }
         }
     }
     let played = measure(fits)?;
@@ -1783,7 +1787,11 @@ mod tests {
             .collect();
         let level = rms_every(&signal, SR);
         let expected = 0.5 / 2.0_f32.sqrt();
-        assert!((level(0.05) / expected - 1.0).abs() < 0.02, "{}", level(0.05));
+        assert!(
+            (level(0.05) / expected - 1.0).abs() < 0.02,
+            "{}",
+            level(0.05)
+        );
     }
 
     #[test]
@@ -1900,8 +1908,16 @@ mod tests {
             (measures.overtones_db, measures.noise_db),
             (fitted.overtones_db, fitted.noise_db)
         );
-        // Its noise is checked as fitted, so every zone still meets every target.
+        // Its noise is checked as fitted, so every zone still meets every target; and the
+        // report counts each noise level's points as capped.
         for fit in &built.fits {
+            let noise = fit.fitted.sound.noise.as_ref().unwrap();
+            assert_eq!(
+                fit.fitted.envelope_points[3],
+                noise.level.curve().points().len(),
+                "{}",
+                fit.name
+            );
             assert_eq!(
                 fit.check.misses(),
                 [],
