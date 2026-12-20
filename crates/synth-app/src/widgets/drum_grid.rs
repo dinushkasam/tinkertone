@@ -677,6 +677,7 @@ mod tests {
         assert_eq!(
             names(&h),
             [
+                "Bass drum",
                 "Kick",
                 "Snare",
                 "Closed hi-hat",
@@ -778,20 +779,22 @@ mod tests {
         press(&mut h, Modifiers::SHIFT, Key::Enter);
         assert_eq!(last_edit(&h), Some("Add accent"));
         assert_eq!(notes(&h)[1], hit(BAR, sixteenth, 38, ACCENT));
-        // Back to the last step of the 4/4 bar, then up to the kick and past the top.
+        // Back to the last step of the 4/4 bar, then up past the kick to the bass drum, the
+        // top row, and past it.
         press(&mut h, Modifiers::NONE, Key::ArrowLeft);
         press(&mut h, Modifiers::NONE, Key::Enter);
         assert_eq!(notes(&h)[1], hit(BAR - sixteenth, sixteenth, 38, NORMAL));
         press(&mut h, Modifiers::NONE, Key::ArrowUp);
         press(&mut h, Modifiers::NONE, Key::ArrowUp);
+        press(&mut h, Modifiers::NONE, Key::ArrowUp);
         press(&mut h, Modifiers::NONE, Key::Space);
-        assert!(h.get_by_label(&step_label("Kick", 1, 16)).is_focused());
+        assert!(h.get_by_label(&step_label("Bass drum", 1, 16)).is_focused());
         assert_eq!(
             notes(&h),
             [
                 hit(0, sixteenth, 36, NORMAL),
                 hit(BAR - sixteenth, sixteenth, 38, NORMAL),
-                hit(BAR - sixteenth, sixteenth, 36, NORMAL),
+                hit(BAR - sixteenth, sixteenth, 35, NORMAL),
                 hit(BAR, sixteenth, 38, ACCENT)
             ]
         );

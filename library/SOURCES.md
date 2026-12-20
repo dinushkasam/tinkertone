@@ -48,3 +48,7 @@ The instruments in this library are measured from these recordings (MVP design Â
 - **Terms:** Creative Commons CC0 1.0 Universal (public domain), as the repository's `license` file gives it; Karoryfer's shop page: "Open source, released under CC-0 license." <https://creativecommons.org/publicdomain/zero/1.0/>
 - **Used** (files pinned to commit 6e7d674):
   - Electric bass: "darkblack", a Washburn AB-95 played with the fingers on the neck pickup, recorded direct; single notes on every key B0â€“E4 (42 notes) at p, mp, mf and f, the first of four round robins, 168 files (`Samples/darkblack/reg/darkblack_*_{p,mp,mf,f}_rr1.wav`). Karoryfer names each note an octave above its pitch (`darkblack_a2_*` sounds A1, 55 Hz), so the lock saves each under the key it sounds at.
+
+## Designed, not recorded
+
+- The Drums' bass drum on B1 (`designed/bass-drum.json`, #49) comes from no recording: a sine falling from 147 Hz to 50 Hz, with a click of high-passed noise. It is part of TinkerTone, under its licence.
