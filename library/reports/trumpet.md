@@ -8,49 +8,51 @@ Each zone is tuned to its key (`tune`): its pitch envelope is shifted so the med
 
 ## Zones
 
-| Zone | Keys | Velocities | Recording | Holds | Onset | Keyframes | Partials | Overtones | Level | Pitch | Vibrato rate | Vibrato depth | Noise | Balance |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| pp E3 | Eb3–F3 | 0.00–0.45 (checked at 0.25) | Trumpet.novib.pp.E3B3 E3 | loop | 5 ms | 4 | 0 | 1.5 dB ✓ | 0.6 dB ✓ | +0.0 cents ✓ | no vibrato | no vibrato | 2.4 dB ✓* | +0.0 dB ✓ |
-| mf E3 | Eb3–F3 | 0.30–0.80 (checked at 0.55) | Trumpet.novib.mf.E3B3 E3 | loop | 5 ms | 4 | 0 | 0.5 dB ✓ | 0.6 dB ✓ | -0.1 cents ✓ | no vibrato | no vibrato | 2.5 dB ✓* | -0.0 dB ✓ |
-| ff E3 | Eb3–F3 | 0.65–1.00 (checked at 0.90) | Trumpet.novib.ff.E3B3 E3 | loop | 0 ms | 4 | 0 | 0.9 dB ✓ | 0.6 dB ✓ | +0.1 cents ✓ | 1 % ✓ | 50 % ✗ | 2.0 dB ✓ | +0.0 dB ✓ |
-| pp G3 | Gb3–Ab3 | 0.00–0.45 (checked at 0.25) | Trumpet.novib.pp.E3B3 G3 | loop | 5 ms | 4 | 0 | 0.9 dB ✓ | 0.3 dB ✓ | +0.1 cents ✓ | no vibrato | no vibrato | 1.9 dB ✓ | +0.0 dB ✓ |
-| mf G3 | Gb3–Ab3 | 0.30–0.80 (checked at 0.55) | Trumpet.novib.mf.E3B3 G3 | loop | 0 ms | 4 | 0 | 0.6 dB ✓ | 0.3 dB ✓ | +0.0 cents ✓ | no vibrato | no vibrato | 1.1 dB ✓ | -0.0 dB ✓ |
-| ff G3 | Gb3–Ab3 | 0.65–1.00 (checked at 0.90) | Trumpet.novib.ff.E3B3 G3 | loop | 0 ms | 4 | 0 | 0.7 dB ✓ | 0.3 dB ✓ | -0.1 cents ✓ | no vibrato | no vibrato | 1.5 dB ✓ | +0.0 dB ✓ |
-| pp Bb3 | A3–B3 | 0.00–0.45 (checked at 0.25) | Trumpet.novib.pp.E3B3 Bb3 | loop | 11 ms | 4 | 0 | 0.7 dB ✓ | 0.5 dB ✓ | +0.1 cents ✓ | no vibrato | no vibrato | 1.4 dB ✓ | +0.0 dB ✓ |
-| mf Bb3 | A3–B3 | 0.30–0.80 (checked at 0.55) | Trumpet.novib.mf.E3B3 Bb3 | loop | 6 ms | 4 | 0 | 0.5 dB ✓ | 0.5 dB ✓ | +0.2 cents ✓ | no vibrato | no vibrato | 1.6 dB ✓ | +0.0 dB ✓ |
-| ff Bb3 | A3–B3 | 0.65–1.00 (checked at 0.90) | Trumpet.novib.ff.E3B3 Bb3 | loop | 0 ms | 4 | 0 | 0.5 dB ✓ | 0.5 dB ✓ | -0.0 cents ✓ | no vibrato | no vibrato | 5.8 dB ✗* | +0.0 dB ✓ |
-| pp Db4 | C4–D4 | 0.00–0.45 (checked at 0.25) | Trumpet.novib.pp.C4B4 Db4 | loop | 3 ms | 4 | 0 | 0.9 dB ✓ | 0.4 dB ✓ | -0.1 cents ✓ | no vibrato | no vibrato | 2.3 dB ✓* | -0.0 dB ✓ |
-| mf Db4 | C4–D4 | 0.30–0.80 (checked at 0.55) | Trumpet.novib.mf.C4B4 Db4 | loop | 0 ms | 4 | 0 | 0.5 dB ✓ | 0.4 dB ✓ | -0.1 cents ✓ | no vibrato | no vibrato | 2.1 dB ✓* | -0.0 dB ✓ |
-| ff Db4 | C4–D4 | 0.65–1.00 (checked at 0.90) | Trumpet.novib.ff.C4B4 Db4 | loop | 0 ms | 4 | 0 | 0.5 dB ✓ | 0.4 dB ✓ | -0.1 cents ✓ | no vibrato | no vibrato | 2.0 dB ✓ | +0.0 dB ✓ |
-| pp E4 | Eb4–F4 | 0.00–0.45 (checked at 0.25) | Trumpet.novib.pp.C4B4 E4 | loop | 5 ms | 4 | 0 | 0.7 dB ✓ | 0.3 dB ✓ | -0.0 cents ✓ | no vibrato | no vibrato | 1.8 dB ✓ | -0.0 dB ✓ |
-| mf E4 | Eb4–F4 | 0.30–0.80 (checked at 0.55) | Trumpet.novib.mf.C4B4 E4 | loop | 2 ms | 4 | 0 | 0.5 dB ✓ | 0.4 dB ✓ | -0.0 cents ✓ | no vibrato | no vibrato | 2.6 dB ✓* | -0.0 dB ✓ |
-| ff E4 | Eb4–F4 | 0.65–1.00 (checked at 0.90) | Trumpet.novib.ff.C4B4 E4 | loop | 2 ms | 4 | 0 | 0.5 dB ✓ | 0.3 dB ✓ | -0.3 cents ✓ | no vibrato | no vibrato | 1.4 dB ✓ | -0.0 dB ✓ |
-| pp G4 | Gb4–Ab4 | 0.00–0.45 (checked at 0.25) | Trumpet.novib.pp.C4B4 G4 | loop | 0 ms | 4 | 0 | 0.7 dB ✓ | 0.2 dB ✓ | +0.1 cents ✓ | no vibrato | no vibrato | 2.0 dB ✓* | -0.0 dB ✓ |
-| mf G4 | Gb4–Ab4 | 0.30–0.80 (checked at 0.55) | Trumpet.novib.mf.C4B4 G4 | loop | 0 ms | 4 | 0 | 0.4 dB ✓ | 0.2 dB ✓ | -0.0 cents ✓ | no vibrato | no vibrato | 3.7 dB ✓* | -0.0 dB ✓ |
-| ff G4 | Gb4–Ab4 | 0.65–1.00 (checked at 0.90) | Trumpet.novib.ff.C4B4 G4 | loop | 0 ms | 4 | 0 | 0.5 dB ✓ | 0.2 dB ✓ | +0.0 cents ✓ | no vibrato | no vibrato | 1.0 dB ✓ | -0.0 dB ✓ |
-| pp Bb4 | A4–B4 | 0.00–0.45 (checked at 0.25) | Trumpet.novib.pp.C4B4 Bb4 | loop | 1 ms | 4 | 0 | 0.7 dB ✓ | 0.3 dB ✓ | -0.1 cents ✓ | no vibrato | no vibrato | 2.6 dB ✓* | +0.0 dB ✓ |
-| mf Bb4 | A4–B4 | 0.30–0.80 (checked at 0.55) | Trumpet.novib.mf.C4B4 Bb4 | loop | 0 ms | 4 | 0 | 0.6 dB ✓ | 0.2 dB ✓ | +0.1 cents ✓ | no vibrato | no vibrato | 1.9 dB ✓ | +0.0 dB ✓ |
-| ff Bb4 | A4–B4 | 0.65–1.00 (checked at 0.90) | Trumpet.novib.ff.C4B4 Bb4 | loop | 1 ms | 4 | 0 | 0.5 dB ✓ | 0.3 dB ✓ | +0.0 cents ✓ | no vibrato | no vibrato | 1.8 dB ✓ | +0.0 dB ✓ |
-| pp Db5 | C5–D5 | 0.00–0.45 (checked at 0.25) | Trumpet.novib.pp.C5B5 Db5 | loop | 5 ms | 4 | 0 | 1.4 dB ✓ | 0.2 dB ✓ | +0.0 cents ✓ | no vibrato | no vibrato | 2.2 dB ✓* | -0.0 dB ✓ |
-| mf Db5 | C5–D5 | 0.30–0.80 (checked at 0.55) | Trumpet.novib.mf.C5B5 Db5 | loop | 1 ms | 4 | 0 | 0.5 dB ✓ | 0.1 dB ✓ | +0.2 cents ✓ | no vibrato | no vibrato | 1.9 dB ✓ | +0.0 dB ✓ |
-| ff Db5 | C5–D5 | 0.65–1.00 (checked at 0.90) | Trumpet.novib.ff.C5B5 Db5 | loop | 0 ms | 4 | 0 | 0.4 dB ✓ | 0.1 dB ✓ | -0.0 cents ✓ | no vibrato | no vibrato | 1.4 dB ✓ | +0.0 dB ✓ |
-| pp E5 | Eb5–F5 | 0.00–0.45 (checked at 0.25) | Trumpet.novib.pp.C5B5 E5 | loop | 22 ms | 4 | 0 | 1.0 dB ✓ | 0.2 dB ✓ | -0.1 cents ✓ | no vibrato | no vibrato | 1.7 dB ✓ | +0.0 dB ✓ |
-| mf E5 | Eb5–F5 | 0.30–0.80 (checked at 0.55) | Trumpet.novib.mf.C5B5 E5 | loop | 0 ms | 4 | 0 | 0.3 dB ✓ | 0.1 dB ✓ | -0.1 cents ✓ | no vibrato | no vibrato | 2.9 dB ✗* | +0.0 dB ✓ |
-| ff E5 | Eb5–F5 | 0.65–1.00 (checked at 0.90) | Trumpet.novib.ff.C5B5 E5 | loop | 0 ms | 4 | 0 | 0.6 dB ✓ | 0.2 dB ✓ | -0.0 cents ✓ | no vibrato | no vibrato | 1.3 dB ✓ | -0.0 dB ✓ |
-| pp G5 | Gb5–Ab5 | 0.00–0.45 (checked at 0.25) | Trumpet.novib.pp.C5B5 G5 | loop | 4 ms | 4 | 0 | 0.9 dB ✓ | 0.2 dB ✓ | -0.1 cents ✓ | no vibrato | no vibrato | 2.1 dB ✓* | +0.0 dB ✓ |
-| mf G5 | Gb5–Ab5 | 0.30–0.80 (checked at 0.55) | Trumpet.novib.mf.C5B5 G5 | loop | 2 ms | 4 | 0 | 0.4 dB ✓ | 0.2 dB ✓ | -0.4 cents ✓ | no vibrato | no vibrato | 1.0 dB ✓ | +0.0 dB ✓ |
-| ff G5 | Gb5–Ab5 | 0.65–1.00 (checked at 0.90) | Trumpet.novib.ff.C5B5 G5 | loop | 0 ms | 4 | 0 | 0.4 dB ✓ | 0.2 dB ✓ | +0.2 cents ✓ | no vibrato | no vibrato | 0.8 dB ✓ | -0.0 dB ✓ |
-| pp Bb5 | A5–B5 | 0.00–0.45 (checked at 0.25) | Trumpet.novib.pp.C5B5 Bb5 | loop | 6 ms | 4 | 0 | 0.7 dB ✓ | 0.2 dB ✓ | +0.1 cents ✓ | no vibrato | no vibrato | 2.5 dB ✗* | +0.0 dB ✓ |
-| mf Bb5 | A5–B5 | 0.30–0.80 (checked at 0.55) | Trumpet.novib.mf.C5B5 Bb5 | loop | 5 ms | 4 | 0 | 0.3 dB ✓ | 0.2 dB ✓ | +0.3 cents ✓ | no vibrato | no vibrato | 1.7 dB ✓ | -0.0 dB ✓ |
-| ff Bb5 | A5–B5 | 0.65–1.00 (checked at 0.90) | Trumpet.novib.ff.C5B5 Bb5 | loop | 0 ms | 4 | 0 | 0.4 dB ✓ | 0.2 dB ✓ | -0.1 cents ✓ | no vibrato | no vibrato | 1.3 dB ✓ | -0.0 dB ✓ |
-| pp Db6 | C6–D6 | 0.00–0.45 (checked at 0.25) | Trumpet.novib.pp.C6Eb6 Db6 | loop | 8 ms | 4 | 0 | 0.6 dB ✓ | 0.2 dB ✓ | -0.1 cents ✓ | no vibrato | no vibrato | 1.7 dB ✓ | -0.0 dB ✓ |
-| mf Db6 | C6–D6 | 0.30–0.80 (checked at 0.55) | Trumpet.novib.mf.C6D6 Db6 | loop | 8 ms | 4 | 0 | 0.3 dB ✓ | 0.1 dB ✓ | -0.1 cents ✓ | no vibrato | no vibrato | 1.0 dB ✓ | +0.0 dB ✓ |
-| ff Db6 | C6–D6 | 0.65–1.00 (checked at 0.90) | Trumpet.novib.ff.C6Eb6 Db6 | loop | 0 ms | 4 | 0 | 0.3 dB ✓ | 0.1 dB ✓ | -0.0 cents ✓ | no vibrato | no vibrato | 1.6 dB ✓ | -0.0 dB ✓ |
-| Target | | | | | | ≤ 8 | ≤ 64 | ≤ 3 dB (3 decaying) | ≤ 1 dB | ≤ 2 cents | ≤ 10 % | ≤ 20 % | ≤ 2 dB (4 decaying) | within ±1 dB |
+| Zone | Keys | Velocities | Recording | Holds | Onset | Keyframes | Partials | Overtones | Level | Pitch | Vibrato rate | Vibrato depth | Noise | Onset noise | Balance |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| pp E3 | Eb3–F3 | 0.00–0.45 (checked at 0.25) | Trumpet.novib.pp.E3B3 E3 | loop | 11 ms | 4 | 0 | 1.5 dB ✓ | 0.6 dB ✓ | +0.1 cents ✓ | no vibrato | no vibrato | 2.4 dB ✓* | -0.7 dB ✓ | +0.0 dB ✓ |
+| mf E3 | Eb3–F3 | 0.30–0.80 (checked at 0.55) | Trumpet.novib.mf.E3B3 E3 | loop | 0 ms | 4 | 0 | 0.5 dB ✓ | 0.6 dB ✓ | -0.1 cents ✓ | no vibrato | no vibrato | 2.5 dB ✓* | -0.2 dB ✓ | -0.0 dB ✓ |
+| ff E3 | Eb3–F3 | 0.65–1.00 (checked at 0.90) | Trumpet.novib.ff.E3B3 E3 | loop | 5 ms | 4 | 0 | 0.9 dB ✓ | 0.6 dB ✓ | +0.1 cents ✓ | 1 % ✓ | 50 % ✗ | 2.0 dB ✓ | +1.4 dB ✓ | +0.0 dB ✓ |
+| pp G3 | Gb3–Ab3 | 0.00–0.45 (checked at 0.25) | Trumpet.novib.pp.E3B3 G3 | loop | 15 ms | 4 | 0 | 0.9 dB ✓ | 0.3 dB ✓ | +0.1 cents ✓ | no vibrato | no vibrato | 1.9 dB ✓ | -0.1 dB ✓ | +0.0 dB ✓ |
+| mf G3 | Gb3–Ab3 | 0.30–0.80 (checked at 0.55) | Trumpet.novib.mf.E3B3 G3 | loop | 0 ms | 4 | 0 | 0.6 dB ✓ | 0.3 dB ✓ | +0.0 cents ✓ | no vibrato | no vibrato | 1.1 dB ✓ | +0.1 dB ✓ | +0.0 dB ✓ |
+| ff G3 | Gb3–Ab3 | 0.65–1.00 (checked at 0.90) | Trumpet.novib.ff.E3B3 G3 | loop | 4 ms | 4 | 0 | 0.7 dB ✓ | 0.3 dB ✓ | -0.1 cents ✓ | no vibrato | no vibrato | 1.5 dB ✓ | +1.0 dB ✓ | +0.0 dB ✓ |
+| pp Bb3 | A3–B3 | 0.00–0.45 (checked at 0.25) | Trumpet.novib.pp.E3B3 Bb3 | loop | 13 ms | 4 | 0 | 0.7 dB ✓ | 0.5 dB ✓ | +0.1 cents ✓ | no vibrato | no vibrato | 1.4 dB ✓ | +0.8 dB ✓ | +0.0 dB ✓ |
+| mf Bb3 | A3–B3 | 0.30–0.80 (checked at 0.55) | Trumpet.novib.mf.E3B3 Bb3 | loop | 8 ms | 4 | 0 | 0.5 dB ✓ | 0.5 dB ✓ | +0.2 cents ✓ | no vibrato | no vibrato | 1.6 dB ✓ | +0.8 dB ✓ | +0.0 dB ✓ |
+| ff Bb3 | A3–B3 | 0.65–1.00 (checked at 0.90) | Trumpet.novib.ff.E3B3 Bb3 | loop | 0 ms | 4 | 0 | 0.5 dB ✓ | 0.5 dB ✓ | -0.0 cents ✓ | no vibrato | no vibrato | 5.8 dB ✗* | +1.2 dB ✓ | -0.0 dB ✓ |
+| pp Db4 | C4–D4 | 0.00–0.45 (checked at 0.25) | Trumpet.novib.pp.C4B4 Db4 | loop | 3 ms | 4 | 0 | 0.9 dB ✓ | 0.4 dB ✓ | -0.1 cents ✓ | no vibrato | no vibrato | 2.3 dB ✓* | +0.8 dB ✓ | +0.0 dB ✓ |
+| mf Db4 | C4–D4 | 0.30–0.80 (checked at 0.55) | Trumpet.novib.mf.C4B4 Db4 | loop | 0 ms | 4 | 0 | 0.5 dB ✓ | 0.4 dB ✓ | -0.1 cents ✓ | no vibrato | no vibrato | 2.1 dB ✓* | +1.5 dB ✓ | -0.0 dB ✓ |
+| ff Db4 | C4–D4 | 0.65–1.00 (checked at 0.90) | Trumpet.novib.ff.C4B4 Db4 | loop | 0 ms | 4 | 0 | 0.5 dB ✓ | 0.4 dB ✓ | -0.1 cents ✓ | no vibrato | no vibrato | 2.0 dB ✓ | +1.0 dB ✓ | +0.0 dB ✓ |
+| pp E4 | Eb4–F4 | 0.00–0.45 (checked at 0.25) | Trumpet.novib.pp.C4B4 E4 | loop | 5 ms | 4 | 0 | 0.7 dB ✓ | 0.3 dB ✓ | -0.0 cents ✓ | no vibrato | no vibrato | 1.8 dB ✓ | +1.7 dB ✓ | -0.0 dB ✓ |
+| mf E4 | Eb4–F4 | 0.30–0.80 (checked at 0.55) | Trumpet.novib.mf.C4B4 E4 | loop | 2 ms | 4 | 0 | 0.5 dB ✓ | 0.4 dB ✓ | -0.0 cents ✓ | no vibrato | no vibrato | 2.6 dB ✓* | +0.8 dB ✓ | +0.0 dB ✓ |
+| ff E4 | Eb4–F4 | 0.65–1.00 (checked at 0.90) | Trumpet.novib.ff.C4B4 E4 | loop | 2 ms | 4 | 0 | 0.5 dB ✓ | 0.3 dB ✓ | -0.3 cents ✓ | no vibrato | no vibrato | 1.4 dB ✓ | +0.8 dB ✓ | +0.0 dB ✓ |
+| pp G4 | Gb4–Ab4 | 0.00–0.45 (checked at 0.25) | Trumpet.novib.pp.C4B4 G4 | loop | 0 ms | 4 | 0 | 0.7 dB ✓ | 0.2 dB ✓ | +0.1 cents ✓ | no vibrato | no vibrato | 2.0 dB ✓* | +1.3 dB ✓ | +0.0 dB ✓ |
+| mf G4 | Gb4–Ab4 | 0.30–0.80 (checked at 0.55) | Trumpet.novib.mf.C4B4 G4 | loop | 0 ms | 4 | 0 | 0.4 dB ✓ | 0.2 dB ✓ | -0.0 cents ✓ | no vibrato | no vibrato | 3.7 dB ✓* | +0.6 dB ✓ | -0.0 dB ✓ |
+| ff G4 | Gb4–Ab4 | 0.65–1.00 (checked at 0.90) | Trumpet.novib.ff.C4B4 G4 | loop | 0 ms | 4 | 0 | 0.5 dB ✓ | 0.2 dB ✓ | +0.0 cents ✓ | no vibrato | no vibrato | 1.0 dB ✓ | -0.8 dB ✓ | -0.0 dB ✓ |
+| pp Bb4 | A4–B4 | 0.00–0.45 (checked at 0.25) | Trumpet.novib.pp.C4B4 Bb4 | loop | 1 ms | 4 | 0 | 0.7 dB ✓ | 0.3 dB ✓ | -0.1 cents ✓ | no vibrato | no vibrato | 2.6 dB ✓* | +0.0 dB ✓ | -0.0 dB ✓ |
+| mf Bb4 | A4–B4 | 0.30–0.80 (checked at 0.55) | Trumpet.novib.mf.C4B4 Bb4 | loop | 0 ms | 4 | 0 | 0.6 dB ✓ | 0.2 dB ✓ | +0.1 cents ✓ | no vibrato | no vibrato | 1.9 dB ✓ | +0.7 dB ✓ | +0.0 dB ✓ |
+| ff Bb4 | A4–B4 | 0.65–1.00 (checked at 0.90) | Trumpet.novib.ff.C4B4 Bb4 | loop | 2 ms | 4 | 0 | 0.5 dB ✓ | 0.3 dB ✓ | +0.0 cents ✓ | no vibrato | no vibrato | 1.8 dB ✓ | -1.1 dB ✓ | +0.0 dB ✓ |
+| pp Db5 | C5–D5 | 0.00–0.45 (checked at 0.25) | Trumpet.novib.pp.C5B5 Db5 | loop | 5 ms | 4 | 0 | 1.4 dB ✓ | 0.2 dB ✓ | +0.0 cents ✓ | no vibrato | no vibrato | 2.2 dB ✓* | -1.5 dB ✓ | -0.0 dB ✓ |
+| mf Db5 | C5–D5 | 0.30–0.80 (checked at 0.55) | Trumpet.novib.mf.C5B5 Db5 | loop | 1 ms | 4 | 0 | 0.5 dB ✓ | 0.1 dB ✓ | +0.2 cents ✓ | no vibrato | no vibrato | 1.9 dB ✓ | +0.5 dB ✓ | -0.0 dB ✓ |
+| ff Db5 | C5–D5 | 0.65–1.00 (checked at 0.90) | Trumpet.novib.ff.C5B5 Db5 | loop | 0 ms | 4 | 0 | 0.4 dB ✓ | 0.1 dB ✓ | +0.0 cents ✓ | no vibrato | no vibrato | 1.4 dB ✓ | -0.8 dB ✓ | -0.0 dB ✓ |
+| pp E5 | Eb5–F5 | 0.00–0.45 (checked at 0.25) | Trumpet.novib.pp.C5B5 E5 | loop | 22 ms | 4 | 0 | 1.0 dB ✓ | 0.2 dB ✓ | -0.1 cents ✓ | no vibrato | no vibrato | 1.7 dB ✓ | -0.4 dB ✓ | +0.0 dB ✓ |
+| mf E5 | Eb5–F5 | 0.30–0.80 (checked at 0.55) | Trumpet.novib.mf.C5B5 E5 | loop | 0 ms | 4 | 0 | 0.3 dB ✓ | 0.1 dB ✓ | -0.1 cents ✓ | no vibrato | no vibrato | 2.9 dB ✗* | -0.6 dB ✓ | +0.0 dB ✓ |
+| ff E5 | Eb5–F5 | 0.65–1.00 (checked at 0.90) | Trumpet.novib.ff.C5B5 E5 | loop | 0 ms | 4 | 0 | 0.6 dB ✓ | 0.2 dB ✓ | -0.0 cents ✓ | no vibrato | no vibrato | 1.3 dB ✓ | -0.4 dB ✓ | -0.0 dB ✓ |
+| pp G5 | Gb5–Ab5 | 0.00–0.45 (checked at 0.25) | Trumpet.novib.pp.C5B5 G5 | loop | 6 ms | 4 | 0 | 0.9 dB ✓ | 0.2 dB ✓ | -0.1 cents ✓ | no vibrato | no vibrato | 2.1 dB ✓* | +1.4 dB ✓ | -0.0 dB ✓ |
+| mf G5 | Gb5–Ab5 | 0.30–0.80 (checked at 0.55) | Trumpet.novib.mf.C5B5 G5 | loop | 2 ms | 4 | 0 | 0.4 dB ✓ | 0.2 dB ✓ | -0.4 cents ✓ | no vibrato | no vibrato | 1.0 dB ✓ | +0.1 dB ✓ | +0.0 dB ✓ |
+| ff G5 | Gb5–Ab5 | 0.65–1.00 (checked at 0.90) | Trumpet.novib.ff.C5B5 G5 | loop | 0 ms | 4 | 0 | 0.4 dB ✓ | 0.2 dB ✓ | +0.2 cents ✓ | no vibrato | no vibrato | 0.8 dB ✓ | -1.2 dB ✓ | -0.0 dB ✓ |
+| pp Bb5 | A5–B5 | 0.00–0.45 (checked at 0.25) | Trumpet.novib.pp.C5B5 Bb5 | loop | 10 ms | 4 | 0 | 0.7 dB ✓ | 0.2 dB ✓ | +0.1 cents ✓ | 5 % ✓ | 69 % ✗ | 2.5 dB ✗* | +1.2 dB ✓ | -0.0 dB ✓ |
+| mf Bb5 | A5–B5 | 0.30–0.80 (checked at 0.55) | Trumpet.novib.mf.C5B5 Bb5 | loop | 6 ms | 4 | 0 | 0.3 dB ✓ | 0.2 dB ✓ | +0.3 cents ✓ | no vibrato | no vibrato | 1.7 dB ✓ | +0.2 dB ✓ | -0.0 dB ✓ |
+| ff Bb5 | A5–B5 | 0.65–1.00 (checked at 0.90) | Trumpet.novib.ff.C5B5 Bb5 | loop | 0 ms | 4 | 0 | 0.4 dB ✓ | 0.2 dB ✓ | -0.1 cents ✓ | no vibrato | no vibrato | 1.3 dB ✓ | -1.1 dB ✓ | -0.0 dB ✓ |
+| pp Db6 | C6–D6 | 0.00–0.45 (checked at 0.25) | Trumpet.novib.pp.C6Eb6 Db6 | loop | 8 ms | 4 | 0 | 0.6 dB ✓ | 0.2 dB ✓ | -0.1 cents ✓ | no vibrato | no vibrato | 1.7 dB ✓ | -0.2 dB ✓ | -0.0 dB ✓ |
+| mf Db6 | C6–D6 | 0.30–0.80 (checked at 0.55) | Trumpet.novib.mf.C6D6 Db6 | loop | 10 ms | 4 | 0 | 0.3 dB ✓ | 0.1 dB ✓ | -0.1 cents ✓ | no vibrato | no vibrato | 1.0 dB ✓ | -1.7 dB ✓ | -0.0 dB ✓ |
+| ff Db6 | C6–D6 | 0.65–1.00 (checked at 0.90) | Trumpet.novib.ff.C6Eb6 Db6 | loop | 0 ms | 4 | 0 | 0.3 dB ✓ | 0.1 dB ✓ | -0.0 cents ✓ | no vibrato | no vibrato | 1.6 dB ✓ | -0.3 dB ✓ | +0.0 dB ✓ |
+| Target | | | | | | ≤ 8 | ≤ 64 | ≤ 3 dB (3 decaying) | ≤ 1 dB | ≤ 2 cents | ≤ 10 % | ≤ 20 % | ≤ 2 dB (4 decaying) | ≤ +3 dB (held notes) | within ±1 dB |
 
 Holds: *loop* sustains over a loop while the key is down and plays the recorded release after it; *ring* plays the recorded decay while the key is down and fades when it is let go; *once* plays the whole recording whatever the key does.
 
 Balance: how much louder (−) or quieter (+) a zone plays, at its velocity through the velocity curve (1), against the median zone of its layer than its recording does against theirs. The other measures match each note's overall level first, so only this one shows a zone out of step with its layer.
+
+Onset noise: for a note that loops, how much closer its noise comes to its tone as it starts than over its loop, each rendered apart (#46): the level 9 in 10 of its start's 10 ms windows stay under, against the same over its loop. Its start lasts until its tone first comes within 3 dB of its level over the loop, and at least 0.1 s. Overtones and noise are checked as fitted, before the noise was held to its instrument's level (*Noise held to the instrument*).
 
 ## Levels
 
@@ -60,6 +62,35 @@ Levels. The top layer's median zone peaks at -10.0 dBFS ✓ at velocity 0.9 (tar
 |---|---|---|
 | mf | 0.0 dB | 0.0 dB ✓ |
 | pp | 2.3 dB | 2.6 dB ✓ |
+
+## Noise held to the instrument
+
+Each zone's noise and tone are rendered apart, and the noise measured against the tone over the zone's loop (or its recording's sustain) and above 2000 Hz. A zone whose noise comes closer to its tone than its layer's median zone's, either way, has its noise lowered to that median, by the further of the two; no zone is raised (#46). A note that loops also has its noise capped as it starts, until its tone comes within 3 dB of its level over the loop and for at least 0.1 s: no louder against the tone than over 9 in 10 of the loop's moments. Hiss counts only where the tone has something above 2000 Hz within 40 dB of its whole (– where it hasn't). The Overtones and Noise columns check each zone as fitted, before its noise was held: the hold changes only the noise, which both read.
+
+| Zone | Noise against tone | Above 2 kHz | Layer's median | Above 2 kHz | Lowered by |
+|---|---|---|---|---|---|
+| pp E3 | -24.3 dB | -15.3 dB | -37.7 dB | -28.7 dB | 13.4 dB |
+| mf E3 | -31.2 dB | -28.3 dB | -37.5 dB | -34.6 dB | 6.3 dB |
+| ff E3 | -24.1 dB | -22.3 dB | -34.2 dB | -30.6 dB | 10.0 dB |
+| pp G3 | -31.5 dB | -25.4 dB | -37.7 dB | -28.7 dB | 6.2 dB |
+| mf G3 | -29.1 dB | -24.4 dB | -37.5 dB | -34.6 dB | 10.3 dB |
+| ff G3 | -28.4 dB | -26.1 dB | -34.2 dB | -30.6 dB | 5.7 dB |
+| pp Bb3 | -36.4 dB | -28.2 dB | -37.7 dB | -28.7 dB | 1.3 dB |
+| pp Db4 | -36.3 dB | -29.0 dB | -37.7 dB | -28.7 dB | 1.3 dB |
+| mf Db4 | -37.6 dB | -34.4 dB | -37.5 dB | -34.6 dB | 0.2 dB |
+| ff Db4 | -33.4 dB | -29.2 dB | -34.2 dB | -30.6 dB | 1.4 dB |
+| mf E4 | -37.2 dB | -35.7 dB | -37.5 dB | -34.6 dB | 0.2 dB |
+| pp G4 | -37.0 dB | -28.8 dB | -37.7 dB | -28.7 dB | 0.7 dB |
+| mf G4 | -37.4 dB | -34.8 dB | -37.5 dB | -34.6 dB | 0.1 dB |
+| ff G4 | -33.4 dB | -29.0 dB | -34.2 dB | -30.6 dB | 1.6 dB |
+| ff Bb4 | -34.0 dB | -30.3 dB | -34.2 dB | -30.6 dB | 0.3 dB |
+| pp Db5 | -37.1 dB | -21.2 dB | -37.7 dB | -28.7 dB | 7.6 dB |
+| mf Db5 | -38.4 dB | -34.5 dB | -37.5 dB | -34.6 dB | 0.1 dB |
+| ff Db5 | -31.8 dB | -29.0 dB | -34.2 dB | -30.6 dB | 2.4 dB |
+| pp E5 | -38.3 dB | -27.9 dB | -37.7 dB | -28.7 dB | 0.8 dB |
+| mf E5 | -36.9 dB | -34.5 dB | -37.5 dB | -34.6 dB | 0.6 dB |
+| mf Bb5 | -37.0 dB | -33.6 dB | -37.5 dB | -34.6 dB | 1.0 dB |
+| pp Db6 | -40.0 dB | -28.7 dB | -37.7 dB | -28.7 dB | 0.0 dB |
 
 ## Ceiling
 
@@ -156,6 +187,7 @@ Each loop is rendered held through three wraps. A join is seamless when no wrap 
 - **mf E5** (fits tried: 4 keyframes, 0 partials: 0.3 dB):
   - Noise bands 2.9 dB (target 2 dB, ceiling 2.6 dB): noise bands. Up to eight, with one spectrum for the whole note under one level envelope where a pitched note's noise is fitted.
 - **pp Bb5** (fits tried: 4 keyframes, 0 partials: 0.7 dB):
+  - Vibrato 3.45 Hz ±1.6 cents against the recording's 3.62 Hz ±5.1 cents (target rate within 10 %, depth within 20 %): envelope loops. A loop's ends must meet, so its last vibrato cycle is bent by the step between them, 0.2 cents here, which a vibrato this shallow shows; envelopes that crossfade across a loop's wrap, as samplers do, would keep the cycle as recorded.
   - Noise bands 2.5 dB (target 2 dB, ceiling 2.5 dB): noise bands. Up to eight, with one spectrum for the whole note under one level envelope where a pitched note's noise is fitted.
 
 ## Held to the ceiling
@@ -179,39 +211,39 @@ Gain: how far each zone's amp was scaled down to set its level (Levels), or abov
 
 | Zone | Pitch | Gain | Amp carries | Keyframes at | Noise bands | Envelope points (amp, pitch, morph, noise) |
 |---|---|---|---|---|---|---|
-| pp E3 | E3 (164.8 Hz), tuned +6.9 cents | -14.4 dB | – | 0.57, 2.54, 3.03, 3.51 s | 4, own level | 41, 91, 4, 169 |
-| mf E3 | E3 (164.8 Hz), tuned -10.6 cents | -8.1 dB | – | 0.15, 0.83, 2.91, 3.40 s | 5 | 32, 82, 5, 220 |
-| ff E3 | E3 (164.8 Hz), tuned -6.6 cents | -7.6 dB | – | 1.44, 2.60, 3.44, 3.95 s | 3, own level | 36, 97, 5, 262 |
-| pp G3 | G3 (196.0 Hz), tuned +13.5 cents | -11.0 dB | – | 0.64, 1.70, 3.03, 3.52 s | 5, own level | 38, 89, 5, 237 |
-| mf G3 | G3 (196.0 Hz), tuned +5.4 cents | -6.7 dB | – | 0.63, 1.03, 2.52, 3.01 s | 6 | 16, 60, 5, 201 |
-| ff G3 | G3 (196.0 Hz), tuned +10.7 cents | -4.1 dB | – | 0.15, 1.05, 3.57, 4.08 s | 7, own level | 25, 91, 5, 304 |
-| pp Bb3 | Bb3 (233.1 Hz), tuned +27.4 cents | -7.7 dB | – | 0.33, 1.53, 3.32, 3.83 s | 7, own level | 26, 94, 5, 283 |
-| mf Bb3 | Bb3 (233.1 Hz), tuned +21.7 cents | -4.6 dB | – | 0.91, 2.52, 3.01, 3.17 s | 7, own level | 17, 51, 4, 232 |
-| ff Bb3 | Bb3 (233.1 Hz), tuned +10.0 cents | -5.4 dB | – | 0.49, 1.65, 3.49, 4.00 s | 5 | 15, 67, 5, 282 |
-| pp Db4 | Db4 (277.2 Hz), tuned +13.8 cents | -6.9 dB | – | 0.63, 1.89, 3.44, 3.93 s | 7 | 21, 97, 5, 299 |
-| mf Db4 | Db4 (277.2 Hz), tuned +14.5 cents | -4.6 dB | – | 0.18, 0.80, 2.77, 3.28 s | 8, own level | 21, 52, 5, 260 |
-| ff Db4 | Db4 (277.2 Hz), tuned -1.0 cents | -4.2 dB | – | 1.06, 3.34, 3.83, 4.04 s | 7, own level | 18, 68, 4, 315 |
-| pp E4 | E4 (329.6 Hz), tuned +15.5 cents | -7.1 dB | – | 0.45, 1.97, 3.56, 4.07 s | 5, own level | 31, 78, 5, 321 |
-| mf E4 | E4 (329.6 Hz), tuned +9.9 cents | -4.5 dB | – | 0.70, 2.86, 3.35, 3.52 s | 4 | 17, 50, 4, 282 |
-| ff E4 | E4 (329.6 Hz), tuned +1.9 cents | -3.5 dB | – | 0.17, 0.65, 3.45, 3.96 s | 3 | 20, 66, 5, 329 |
-| pp G4 | G4 (392.0 Hz), tuned +4.3 cents | -7.8 dB | – | 0.32, 1.40, 3.36, 3.86 s | 5, own level | 24, 93, 5, 328 |
-| mf G4 | G4 (392.0 Hz), tuned +10.4 cents | -5.1 dB | – | 0.07, 0.37, 2.99, 3.49 s | 6, own level | 17, 64, 5, 288 |
-| ff G4 | G4 (392.0 Hz), tuned -7.8 cents | -4.6 dB | – | 0.03, 0.37, 3.45, 3.96 s | 6, own level | 16, 88, 5, 339 |
-| pp Bb4 | Bb4 (466.2 Hz), tuned +2.9 cents | -5.2 dB | – | 0.70, 1.28, 3.62, 4.11 s | 6, own level | 29, 66, 5, 344 |
-| mf Bb4 | Bb4 (466.2 Hz), tuned +9.3 cents | -3.0 dB | – | 0.36, 1.58, 2.91, 3.41 s | 6 | 31, 63, 5, 289 |
-| ff Bb4 | Bb4 (466.2 Hz), tuned -6.4 cents | -4.0 dB | – | 0.84, 2.96, 3.50, 3.99 s | 7 | 18, 87, 5, 347 |
-| pp Db5 | Db5 (554.4 Hz), tuned +0.5 cents | -7.2 dB | – | 1.96, 3.22, 3.70, 4.20 s | 5, own level | 38, 72, 5, 365 |
-| mf Db5 | Db5 (554.4 Hz), tuned +6.4 cents | -3.8 dB | – | 2.10, 3.05, 3.56, 3.74 s | 5 | 13, 52, 4, 308 |
-| ff Db5 | Db5 (554.4 Hz), tuned -2.4 cents | -3.8 dB | – | 0.09, 0.65, 3.45, 3.94 s | 3, own level | 18, 74, 5, 343 |
-| pp E5 | E5 (659.3 Hz), tuned -12.2 cents | -3.9 dB | – | 0.09, 1.85, 3.65, 4.14 s | 3 | 31, 63, 5, 366 |
+| pp E3 | E3 (164.8 Hz), tuned +6.9 cents | -14.3 dB | – | 0.57, 2.54, 3.03, 3.51 s | 4, own level | 41, 91, 4, 166 |
+| mf E3 | E3 (164.8 Hz), tuned -10.6 cents | -8.1 dB | – | 0.15, 0.83, 2.91, 3.40 s | 5 | 32, 82, 5, 219 |
+| ff E3 | E3 (164.8 Hz), tuned -6.6 cents | -7.6 dB | – | 1.44, 2.60, 3.44, 3.95 s | 3, own level | 36, 97, 5, 264 |
+| pp G3 | G3 (196.0 Hz), tuned +13.5 cents | -11.0 dB | – | 0.64, 1.70, 3.03, 3.52 s | 5, own level | 38, 89, 5, 238 |
+| mf G3 | G3 (196.0 Hz), tuned +5.4 cents | -6.7 dB | – | 0.63, 1.03, 2.52, 3.01 s | 6 | 16, 60, 5, 200 |
+| ff G3 | G3 (196.0 Hz), tuned +10.7 cents | -4.1 dB | – | 0.15, 1.05, 3.57, 4.08 s | 7, own level | 25, 91, 5, 307 |
+| pp Bb3 | Bb3 (233.1 Hz), tuned +27.4 cents | -7.7 dB | – | 0.33, 1.53, 3.32, 3.83 s | 7, own level | 26, 94, 5, 288 |
+| mf Bb3 | Bb3 (233.1 Hz), tuned +21.7 cents | -4.6 dB | – | 0.91, 2.52, 3.01, 3.17 s | 7, own level | 17, 51, 4, 237 |
+| ff Bb3 | Bb3 (233.1 Hz), tuned +10.0 cents | -5.3 dB | – | 0.49, 1.65, 3.49, 4.00 s | 5 | 15, 67, 5, 282 |
+| pp Db4 | Db4 (277.2 Hz), tuned +13.8 cents | -6.9 dB | – | 0.63, 1.89, 3.44, 3.93 s | 7 | 21, 97, 5, 307 |
+| mf Db4 | Db4 (277.2 Hz), tuned +14.5 cents | -4.6 dB | – | 0.18, 0.80, 2.77, 3.28 s | 8, own level | 21, 52, 5, 267 |
+| ff Db4 | Db4 (277.2 Hz), tuned -1.0 cents | -4.2 dB | – | 1.06, 3.34, 3.83, 4.04 s | 7, own level | 18, 68, 4, 321 |
+| pp E4 | E4 (329.6 Hz), tuned +15.5 cents | -7.1 dB | – | 0.45, 1.97, 3.56, 4.07 s | 5, own level | 31, 78, 5, 326 |
+| mf E4 | E4 (329.6 Hz), tuned +9.9 cents | -4.5 dB | – | 0.70, 2.86, 3.35, 3.52 s | 4 | 17, 50, 4, 287 |
+| ff E4 | E4 (329.6 Hz), tuned +1.9 cents | -3.5 dB | – | 0.17, 0.65, 3.45, 3.96 s | 3 | 20, 66, 5, 335 |
+| pp G4 | G4 (392.0 Hz), tuned +4.3 cents | -7.8 dB | – | 0.32, 1.40, 3.36, 3.86 s | 5, own level | 24, 93, 5, 329 |
+| mf G4 | G4 (392.0 Hz), tuned +10.4 cents | -5.1 dB | – | 0.07, 0.37, 2.99, 3.49 s | 6, own level | 17, 64, 5, 285 |
+| ff G4 | G4 (392.0 Hz), tuned -7.8 cents | -4.5 dB | – | 0.03, 0.37, 3.45, 3.96 s | 6, own level | 16, 88, 5, 341 |
+| pp Bb4 | Bb4 (466.2 Hz), tuned +2.9 cents | -5.2 dB | – | 0.70, 1.28, 3.62, 4.11 s | 6, own level | 29, 66, 5, 349 |
+| mf Bb4 | Bb4 (466.2 Hz), tuned +9.3 cents | -3.0 dB | – | 0.36, 1.58, 2.91, 3.41 s | 6 | 31, 63, 5, 293 |
+| ff Bb4 | Bb4 (466.2 Hz), tuned -6.4 cents | -4.0 dB | – | 0.84, 2.96, 3.50, 3.99 s | 7 | 18, 87, 5, 350 |
+| pp Db5 | Db5 (554.4 Hz), tuned +0.5 cents | -7.2 dB | – | 1.96, 3.22, 3.70, 4.20 s | 5, own level | 38, 72, 5, 367 |
+| mf Db5 | Db5 (554.4 Hz), tuned +6.4 cents | -3.8 dB | – | 2.10, 3.05, 3.56, 3.74 s | 5 | 13, 52, 4, 314 |
+| ff Db5 | Db5 (554.4 Hz), tuned -2.4 cents | -3.8 dB | – | 0.09, 0.65, 3.45, 3.94 s | 3, own level | 18, 74, 5, 345 |
+| pp E5 | E5 (659.3 Hz), tuned -12.2 cents | -3.9 dB | – | 0.09, 1.85, 3.65, 4.14 s | 3 | 31, 63, 5, 369 |
 | mf E5 | E5 (659.3 Hz), tuned -16.4 cents | -2.6 dB | – | 0.23, 0.87, 3.16, 3.67 s | 5 | 16, 46, 5, 332 |
-| ff E5 | E5 (659.3 Hz), tuned -12.7 cents | -3.0 dB | – | 0.67, 3.73, 4.23, 4.43 s | 7, own level | 18, 71, 4, 376 |
-| pp G5 | G5 (784.0 Hz), tuned -10.9 cents | -3.5 dB | – | 0.30, 1.52, 3.37, 3.87 s | 7, own level | 26, 86, 5, 340 |
-| mf G5 | G5 (784.0 Hz), tuned -13.2 cents | -1.7 dB | – | 0.12, 0.76, 3.00, 3.51 s | 7, own level | 18, 43, 5, 321 |
-| ff G5 | G5 (784.0 Hz), tuned -6.5 cents | -2.2 dB | – | 1.07, 2.23, 3.68, 4.19 s | 6 | 16, 66, 5, 372 |
-| pp Bb5 | Bb5 (932.3 Hz), tuned -12.1 cents | -3.8 dB | – | 0.35, 1.53, 3.46, 3.95 s | 7, own level | 24, 59, 5, 349 |
-| mf Bb5 | Bb5 (932.3 Hz), tuned +4.3 cents | -2.7 dB | – | 0.07, 0.53, 2.79, 3.30 s | 7 | 16, 42, 5, 294 |
-| ff Bb5 | Bb5 (932.3 Hz), tuned -2.6 cents | -2.4 dB | – | 0.53, 3.54, 4.04, 4.21 s | 7 | 26, 64, 4, 347 |
-| pp Db6 | Db6 (1108.7 Hz), tuned +10.3 cents | -2.1 dB | – | 0.22, 2.90, 3.41, 3.90 s | 7 | 30, 72, 5, 359 |
-| mf Db6 | Db6 (1108.7 Hz), tuned +21.9 cents | 0.0 dB | – | 0.18, 1.14, 3.44, 3.95 s | 7, own level | 20, 52, 5, 353 |
-| ff Db6 | Db6 (1108.7 Hz), tuned +8.4 cents | -0.6 dB | – | 0.16, 1.50, 3.70, 4.20 s | 3 | 15, 78, 5, 369 |
+| ff E5 | E5 (659.3 Hz), tuned -12.7 cents | -2.9 dB | – | 0.67, 3.73, 4.23, 4.43 s | 7, own level | 18, 71, 4, 379 |
+| pp G5 | G5 (784.0 Hz), tuned -10.9 cents | -3.5 dB | – | 0.30, 1.52, 3.37, 3.87 s | 7, own level | 26, 86, 5, 335 |
+| mf G5 | G5 (784.0 Hz), tuned -13.2 cents | -1.7 dB | – | 0.12, 0.76, 3.00, 3.51 s | 7, own level | 18, 43, 5, 323 |
+| ff G5 | G5 (784.0 Hz), tuned -6.5 cents | -2.2 dB | – | 1.07, 2.23, 3.68, 4.19 s | 6 | 16, 66, 5, 374 |
+| pp Bb5 | Bb5 (932.3 Hz), tuned -12.1 cents | -3.8 dB | – | 0.35, 1.53, 3.46, 3.95 s | 7, own level | 24, 59, 5, 351 |
+| mf Bb5 | Bb5 (932.3 Hz), tuned +4.3 cents | -2.7 dB | – | 0.07, 0.53, 2.79, 3.30 s | 7 | 16, 42, 5, 296 |
+| ff Bb5 | Bb5 (932.3 Hz), tuned -2.6 cents | -2.4 dB | – | 0.53, 3.54, 4.04, 4.21 s | 7 | 26, 64, 4, 349 |
+| pp Db6 | Db6 (1108.7 Hz), tuned +10.3 cents | -2.1 dB | – | 0.22, 2.90, 3.41, 3.90 s | 7 | 30, 72, 5, 361 |
+| mf Db6 | Db6 (1108.7 Hz), tuned +21.9 cents | 0.0 dB | – | 0.18, 1.14, 3.44, 3.95 s | 7, own level | 20, 52, 5, 355 |
+| ff Db6 | Db6 (1108.7 Hz), tuned +8.4 cents | -0.6 dB | – | 0.16, 1.50, 3.70, 4.20 s | 3 | 15, 78, 5, 370 |

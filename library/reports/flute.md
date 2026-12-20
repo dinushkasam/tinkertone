@@ -11,7 +11,7 @@ Each zone is tuned to its key (`tune`): its pitch envelope is shifted so the med
 | Zone | Keys | Velocities | Recording | Holds | Onset | Keyframes | Partials | Overtones | Level | Pitch | Vibrato rate | Vibrato depth | Noise | Onset noise | Balance |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | pp B3 | Bb3–C4 | 0.00–0.45 (checked at 0.25) | Flute.vib.pp.B3B4 B3 | loop | 0 ms | 6 | 0 | 2.6 dB ✓ | 0.2 dB ✓ | +0.1 cents ✓ | no vibrato | no vibrato | 1.0 dB ✓ | +0.9 dB ✓ | +0.0 dB ✓ |
-| mf B3 | Bb3–C4 | 0.30–0.80 (checked at 0.55) | Flute.vib.mf.B3B4 B3 | loop | 123 ms | 16 | 0 | 2.9 dB ✓ | 0.5 dB ✓ | -0.1 cents ✓ | 0 % ✓ | 5 % ✓ | 0.7 dB ✓ | +1.0 dB ✓ | +0.0 dB ✓ |
+| mf B3 | Bb3–C4 | 0.30–0.80 (checked at 0.55) | Flute.vib.mf.B3B4 B3 | loop | 123 ms | 16 | 0 | 2.9 dB ✓ | 0.5 dB ✓ | -0.1 cents ✓ | 0 % ✓ | 5 % ✓ | 0.7 dB ✓ | +0.7 dB ✓ | +0.0 dB ✓ |
 | ff B3 | Bb3–C4 | 0.65–1.00 (checked at 0.90) | Flute.vib.ff.B3B4 B3 | loop | 76 ms | 16 | 0 | 2.7 dB ✓ | 0.3 dB ✓ | -0.5 cents ✓ | no vibrato | no vibrato | 0.6 dB ✓ | +0.8 dB ✓ | +0.0 dB ✓ |
 | pp D4 | Db4–Eb4 | 0.00–0.45 (checked at 0.25) | Flute.vib.pp.B3B4 D4 | loop | 40 ms | 6 | 0 | 3.0 dB ✓ | 0.4 dB ✓ | +0.4 cents ✓ | 0 % ✓ | 2 % ✓ | 0.9 dB ✓ | +0.5 dB ✓ | -0.0 dB ✓ |
 | mf D4 | Db4–Eb4 | 0.30–0.80 (checked at 0.55) | Flute.vib.mf.B3B4 D4 | loop | 57 ms | 6 | 0 | 3.0 dB ✓ | 0.3 dB ✓ | -0.3 cents ✓ | 0 % ✓ | 3 % ✓ | 0.5 dB ✓ | +0.4 dB ✓ | +0.0 dB ✓ |
@@ -28,8 +28,8 @@ Each zone is tuned to its key (`tune`): its pitch envelope is shifted so the med
 | pp D5 | Db5–Eb5 | 0.00–0.45 (checked at 0.25) | Flute.vib.pp.C5B5 D5 | loop | 72 ms | 4 | 0 | 2.3 dB ✓ | 0.3 dB ✓ | -0.1 cents ✓ | no vibrato | no vibrato | 0.8 dB ✓ | -0.6 dB ✓ | +0.0 dB ✓ |
 | mf D5 | Db5–Eb5 | 0.30–0.80 (checked at 0.55) | Flute.vib.mf.C5B5 D5 | loop | 42 ms | 4 | 0 | 2.4 dB ✓ | 0.3 dB ✓ | +0.5 cents ✓ | 0 % ✓ | 5 % ✓ | 0.6 dB ✓ | +0.5 dB ✓ | +0.0 dB ✓ |
 | ff D5 | Db5–Eb5 | 0.65–1.00 (checked at 0.90) | Flute.vib.ff.C5B5 D5 | loop | 24 ms | 8 | 0 | 2.8 dB ✓ | 0.3 dB ✓ | -0.2 cents ✓ | 0 % ✓ | 4 % ✓ | 0.7 dB ✓ | +0.0 dB ✓ | -0.0 dB ✓ |
-| pp F5 | E5–Gb5 | 0.00–0.45 (checked at 0.25) | Flute.vib.pp.C5B5 F5 | loop | 116 ms | 4 | 0 | 2.9 dB ✓ | 0.4 dB ✓ | -0.0 cents ✓ | no vibrato | no vibrato | 0.3 dB ✓ | +1.1 dB ✓ | +0.1 dB ✓ |
-| mf F5 | E5–Gb5 | 0.30–0.80 (checked at 0.55) | Flute.vib.mf.C5B5 F5 | loop | 51 ms | 4 | 0 | 2.5 dB ✓ | 0.2 dB ✓ | -0.3 cents ✓ | 0 % ✓ | 4 % ✓ | 1.2 dB ✓ | +1.0 dB ✓ | -0.0 dB ✓ |
+| pp F5 | E5–Gb5 | 0.00–0.45 (checked at 0.25) | Flute.vib.pp.C5B5 F5 | loop | 116 ms | 4 | 0 | 2.9 dB ✓ | 0.4 dB ✓ | -0.0 cents ✓ | no vibrato | no vibrato | 0.3 dB ✓ | +0.9 dB ✓ | +0.1 dB ✓ |
+| mf F5 | E5–Gb5 | 0.30–0.80 (checked at 0.55) | Flute.vib.mf.C5B5 F5 | loop | 51 ms | 4 | 0 | 2.5 dB ✓ | 0.2 dB ✓ | -0.3 cents ✓ | 0 % ✓ | 4 % ✓ | 1.2 dB ✓ | +0.3 dB ✓ | -0.0 dB ✓ |
 | ff F5 | E5–Gb5 | 0.65–1.00 (checked at 0.90) | Flute.vib.ff.C5B5 F5 | loop | 17 ms | 4 | 0 | 2.5 dB ✓ | 0.2 dB ✓ | -0.3 cents ✓ | 0 % ✓ | 2 % ✓ | 0.4 dB ✓ | +0.3 dB ✓ | +0.0 dB ✓ |
 | pp Ab5 | G5–A5 | 0.00–0.45 (checked at 0.25) | Flute.vib.pp.C5B5 Ab5 | loop | 36 ms | 4 | 0 | 1.7 dB ✓ | 0.3 dB ✓ | +0.3 cents ✓ | 0 % ✓ | 3 % ✓ | 0.4 dB ✓ | +0.8 dB ✓ | -0.0 dB ✓ |
 | mf Ab5 | G5–A5 | 0.30–0.80 (checked at 0.55) | Flute.vib.mf.C5B5 Ab5 | loop | 21 ms | 4 | 0 | 2.8 dB ✓ | 0.3 dB ✓ | +0.5 cents ✓ | 0 % ✓ | 3 % ✓ | 0.8 dB ✓ | +1.4 dB ✓ | +0.0 dB ✓ |
@@ -45,9 +45,9 @@ Each zone is tuned to its key (`tune`): its pitch envelope is shifted so the med
 | ff F6 | E6–Gb6 | 0.65–1.00 (checked at 0.90) | Flute.vib.ff.C6B6 F6 | loop | 12 ms | 4 | 0 | 2.7 dB ✓ | 0.2 dB ✓ | +0.2 cents ✓ | 0 % ✓ | 2 % ✓ | 0.7 dB ✓ | +0.6 dB ✓ | +0.0 dB ✓ |
 | pp Ab6 | G6–A6 | 0.00–0.45 (checked at 0.25) | Flute.vib.pp.C6B6 Ab6 | loop | 121 ms | 4 | 0 | 0.7 dB ✓ | 0.1 dB ✓ | +0.2 cents ✓ | no vibrato | no vibrato | 0.5 dB ✓ | +0.4 dB ✓ | -0.0 dB ✓ |
 | mf Ab6 | G6–A6 | 0.30–0.80 (checked at 0.55) | Flute.vib.mf.C6B6 Ab6 | loop | 45 ms | 4 | 0 | 2.1 dB ✓ | 0.3 dB ✓ | +0.2 cents ✓ | 0 % ✓ | 9 % ✓ | 0.3 dB ✓ | +0.5 dB ✓ | +0.0 dB ✓ |
-| ff Ab6 | G6–A6 | 0.65–1.00 (checked at 0.90) | Flute.vib.ff.C6B6 Ab6 | loop | 17 ms | 4 | 0 | 3.0 dB ✓ | 0.6 dB ✓ | -0.2 cents ✓ | 0 % ✓ | 3 % ✓ | 0.8 dB ✓ | +0.8 dB ✓ | +0.0 dB ✓ |
+| ff Ab6 | G6–A6 | 0.65–1.00 (checked at 0.90) | Flute.vib.ff.C6B6 Ab6 | loop | 17 ms | 4 | 0 | 3.0 dB ✓ | 0.6 dB ✓ | -0.2 cents ✓ | 0 % ✓ | 3 % ✓ | 0.8 dB ✓ | +0.7 dB ✓ | +0.0 dB ✓ |
 | pp B6 | Bb6–C7 | 0.00–0.45 (checked at 0.25) | Flute.vib.pp.C6B6 B6 | loop | 7 ms | 4 | 0 | 2.1 dB ✓ | 0.2 dB ✓ | -0.0 cents ✓ | no vibrato | no vibrato | 0.6 dB ✓ | +0.8 dB ✓ | +0.0 dB ✓ |
-| mf B6 | Bb6–C7 | 0.30–0.80 (checked at 0.55) | Flute.vib.mf.C6B6 B6 | loop | 29 ms | 4 | 0 | 2.3 dB ✓ | 0.2 dB ✓ | +0.1 cents ✓ | 0 % ✓ | 3 % ✓ | 0.7 dB ✓ | +0.5 dB ✓ | -0.0 dB ✓ |
+| mf B6 | Bb6–C7 | 0.30–0.80 (checked at 0.55) | Flute.vib.mf.C6B6 B6 | loop | 29 ms | 4 | 0 | 2.3 dB ✓ | 0.2 dB ✓ | +0.1 cents ✓ | 0 % ✓ | 3 % ✓ | 0.7 dB ✓ | +0.4 dB ✓ | -0.0 dB ✓ |
 | ff B6 | Bb6–C7 | 0.65–1.00 (checked at 0.90) | Flute.vib.ff.C6B6 B6 | loop | 12 ms | 4 | 0 | 2.4 dB ✓ | 0.3 dB ✓ | +0.5 cents ✓ | 0 % ✓ | 4 % ✓ | 1.0 dB ✓ | +1.0 dB ✓ | -0.0 dB ✓ |
 | Target | | | | | | ≤ 8 | ≤ 64 | ≤ 3 dB (3 decaying) | ≤ 1 dB | ≤ 2 cents | ≤ 10 % | ≤ 20 % | ≤ 2 dB (4 decaying) | ≤ +3 dB (held notes) | within ±1 dB |
 
@@ -200,13 +200,13 @@ Gain: how far each zone's amp was scaled down to set its level (Levels), or abov
 | Zone | Pitch | Gain | Amp carries | Keyframes at | Noise bands | Envelope points (amp, pitch, morph, noise) |
 |---|---|---|---|---|---|---|
 | pp B3 | B3 (246.9 Hz), tuned +10.5 cents | -22.2 dB | – | 0.01, 0.32, 0.58, 1.00, 1.50, 1.95 s | 5, own level | 19, 52, 6, 94 |
-| mf B3 | B3 (246.9 Hz), tuned +4.1 cents | -16.8 dB | – | 0.05, 0.20, 0.34, 0.41, 0.50, 0.61, 0.68, 0.80, 0.87, 0.93, 1.68, 1.78, 1.86, 2.03, 2.10, 2.19 s | 6, own level | 48, 71, 14, 118 |
-| ff B3 | B3 (246.9 Hz), tuned -8.3 cents | -16.3 dB | – | 0.07, 0.11, 0.19, 0.33, 0.47, 0.75, 0.82, 0.97, 1.04, 1.18, 1.27, 1.66, 1.72, 1.78, 1.86, 1.99 s | 5 | 49, 63, 15, 115 |
-| pp D4 | D4 (293.7 Hz), tuned +15.1 cents | -17.4 dB | – | 0.02, 0.64, 0.72, 1.03, 1.74, 2.21 s | 6 | 27, 71, 6, 128 |
+| mf B3 | B3 (246.9 Hz), tuned +4.1 cents | -16.8 dB | – | 0.05, 0.20, 0.34, 0.41, 0.50, 0.61, 0.68, 0.80, 0.87, 0.93, 1.68, 1.78, 1.86, 2.03, 2.10, 2.19 s | 6, own level | 48, 71, 14, 117 |
+| ff B3 | B3 (246.9 Hz), tuned -8.3 cents | -16.3 dB | – | 0.07, 0.11, 0.19, 0.33, 0.47, 0.75, 0.82, 0.97, 1.04, 1.18, 1.27, 1.66, 1.72, 1.78, 1.86, 1.99 s | 5 | 49, 63, 15, 118 |
+| pp D4 | D4 (293.7 Hz), tuned +15.1 cents | -17.4 dB | – | 0.02, 0.64, 0.72, 1.03, 1.74, 2.21 s | 6 | 27, 71, 6, 129 |
 | mf D4 | D4 (293.7 Hz), tuned +8.5 cents | -14.5 dB | – | 0.13, 0.63, 0.74, 0.86, 1.79, 2.37 s | 5, own level | 41, 68, 6, 110 |
-| ff D4 | D4 (293.7 Hz), tuned +6.9 cents | -13.4 dB | – | 0.08, 0.13, 0.32, 0.39, 0.54, 0.66, 0.72, 0.79, 0.88, 0.95, 1.47, 1.63, 1.69, 1.83, 2.01, 2.29 s | 4, own level | 55, 64, 13, 121 |
-| pp F4 | F4 (349.2 Hz), tuned +7.3 cents | -16.7 dB | – | 0.39, 0.49, 1.17, 2.31 s | 3, own level | 30, 53, 4, 76 |
-| mf F4 | F4 (349.2 Hz), tuned +1.1 cents | -11.4 dB | – | 0.48, 0.83, 1.91, 2.51 s | 4, own level | 52, 80, 4, 137 |
+| ff D4 | D4 (293.7 Hz), tuned +6.9 cents | -13.4 dB | – | 0.08, 0.13, 0.32, 0.39, 0.54, 0.66, 0.72, 0.79, 0.88, 0.95, 1.47, 1.63, 1.69, 1.83, 2.01, 2.29 s | 4, own level | 55, 64, 13, 122 |
+| pp F4 | F4 (349.2 Hz), tuned +7.3 cents | -16.7 dB | – | 0.39, 0.49, 1.17, 2.31 s | 3, own level | 30, 53, 4, 75 |
+| mf F4 | F4 (349.2 Hz), tuned +1.1 cents | -11.4 dB | – | 0.48, 0.83, 1.91, 2.51 s | 4, own level | 52, 80, 4, 138 |
 | ff F4 | F4 (349.2 Hz), tuned -5.8 cents | -7.3 dB | – | 0.03, 0.41, 0.75, 1.43, 1.76, 2.26 s | 8, own level | 47, 63, 6, 127 |
 | pp Ab4 | Ab4 (415.3 Hz), tuned +8.4 cents | -13.4 dB | – | 0.33, 0.65, 1.66, 2.26 s | 6, own level | 48, 64, 4, 130 |
 | mf Ab4 | Ab4 (415.3 Hz), tuned +3.5 cents | -7.5 dB | – | 0.21, 0.40, 0.80, 1.59, 2.10, 2.34 s | 7, own level | 46, 91, 6, 156 |
@@ -218,23 +218,23 @@ Gain: how far each zone's amp was scaled down to set its level (Levels), or abov
 | mf D5 | D5 (587.3 Hz), tuned -5.7 cents | -8.7 dB | – | 0.19, 0.56, 0.85, 1.84 s | 5, own level | 54, 63, 5, 128 |
 | ff D5 | D5 (587.3 Hz), tuned -13.3 cents | -7.5 dB | – | 0.17, 0.30, 0.75, 0.82, 1.02, 1.71, 1.91, 2.00 s | 7, own level | 48, 70, 8, 155 |
 | pp F5 | F5 (698.5 Hz), tuned +9.9 cents | -15.9 dB | – | 0.44, 1.57, 2.06, 2.42 s | 7, own level | 55, 56, 4, 168 |
-| mf F5 | F5 (698.5 Hz), tuned -0.9 cents | -8.5 dB | – | 0.42, 0.65, 1.00, 1.82 s | 6 | 47, 67, 5, 146 |
+| mf F5 | F5 (698.5 Hz), tuned -0.9 cents | -8.5 dB | – | 0.42, 0.65, 1.00, 1.82 s | 6 | 47, 67, 5, 145 |
 | ff F5 | F5 (698.5 Hz), tuned -13.0 cents | -9.7 dB | – | 0.30, 0.85, 1.85, 2.18 s | 6 | 50, 72, 4, 168 |
 | pp Ab5 | Ab5 (830.6 Hz), tuned +14.9 cents | -2.9 dB | – | 0.34, 0.85, 1.63, 1.91 s | 4 | 44, 53, 5, 145 |
 | mf Ab5 | Ab5 (830.6 Hz), tuned +6.6 cents | -6.0 dB | – | 0.14, 0.96, 1.45, 2.02 s | 5 | 46, 76, 5, 85 |
 | ff Ab5 | Ab5 (830.6 Hz), tuned -18.0 cents | -7.4 dB | – | 0.41, 0.92, 0.99, 2.03 s | 4 | 43, 104, 5, 171 |
-| pp B5 | B5 (987.8 Hz), tuned +7.3 cents | -2.8 dB | – | 0.34, 1.29, 1.78, 1.89 s | 5, own level | 42, 40, 4, 156 |
+| pp B5 | B5 (987.8 Hz), tuned +7.3 cents | -2.8 dB | – | 0.34, 1.29, 1.78, 1.89 s | 5, own level | 42, 40, 4, 157 |
 | mf B5 | B5 (987.8 Hz), tuned -12.9 cents | -3.8 dB | – | 0.47, 0.93, 1.84, 2.10 s | 6, own level | 50, 96, 5, 190 |
 | ff B5 | B5 (987.8 Hz), tuned -29.9 cents | -6.1 dB | – | 0.25, 0.70, 1.68, 1.82 s | 7 | 46, 107, 5, 166 |
 | pp D6 | D6 (1174.7 Hz), tuned +6.9 cents | -12.3 dB | – | 0.17, 1.42, 1.91, 2.16 s | 3, own level | 48, 42, 4, 168 |
 | mf D6 | D6 (1174.7 Hz), tuned -11.2 cents | -7.3 dB | – | 0.40, 0.89, 1.62, 1.92 s | 5, own level | 56, 73, 5, 171 |
 | ff D6 | D6 (1174.7 Hz), tuned -29.6 cents | -3.7 dB | – | 0.66, 1.05, 1.28, 2.04 s | 3 | 50, 98, 5, 181 |
 | pp F6 | F6 (1396.9 Hz), tuned -3.3 cents | -4.1 dB | – | 0.88, 1.24, 1.75, 2.16 s | 5 | 45, 40, 4, 138 |
-| mf F6 | F6 (1396.9 Hz), tuned -22.5 cents | -7.9 dB | – | 0.20, 0.74, 0.79, 1.66 s | 5 | 53, 61, 5, 148 |
+| mf F6 | F6 (1396.9 Hz), tuned -22.5 cents | -7.9 dB | – | 0.20, 0.74, 0.79, 1.66 s | 5 | 53, 61, 5, 149 |
 | ff F6 | F6 (1396.9 Hz), tuned -46.1 cents | -4.2 dB | – | 0.19, 0.68, 1.00, 2.01 s | 5, own level | 61, 87, 5, 173 |
-| pp Ab6 | Ab6 (1661.2 Hz), tuned -16.5 cents | 0.1 dB | – | 1.07, 1.14, 1.57, 1.71 s | 5, own level | 34, 26, 4, 120 |
+| pp Ab6 | Ab6 (1661.2 Hz), tuned -16.5 cents | 0.1 dB | – | 1.07, 1.14, 1.57, 1.71 s | 5, own level | 34, 26, 4, 121 |
 | mf Ab6 | Ab6 (1661.2 Hz), tuned -21.4 cents | -5.9 dB | – | 0.18, 0.83, 1.85, 1.98 s | 4, own level | 41, 71, 4, 158 |
-| ff Ab6 | Ab6 (1661.2 Hz), tuned -44.8 cents | 3.2 dB | – | 0.47, 0.94, 1.74, 2.13 s | 5 | 56, 89, 5, 181 |
-| pp B6 | B6 (1975.5 Hz), tuned -8.6 cents | -3.5 dB | – | 0.04, 0.73, 1.24, 1.38 s | 3, own level | 27, 16, 4, 93 |
-| mf B6 | B6 (1975.5 Hz), tuned -41.3 cents | 7.9 dB | – | 0.04, 0.37, 0.94, 2.02 s | 4, own level | 55, 72, 5, 169 |
+| ff Ab6 | Ab6 (1661.2 Hz), tuned -44.8 cents | 3.2 dB | – | 0.47, 0.94, 1.74, 2.13 s | 5 | 56, 89, 5, 180 |
+| pp B6 | B6 (1975.5 Hz), tuned -8.6 cents | -3.5 dB | – | 0.04, 0.73, 1.24, 1.38 s | 3, own level | 27, 16, 4, 94 |
+| mf B6 | B6 (1975.5 Hz), tuned -41.3 cents | 7.9 dB | – | 0.04, 0.37, 0.94, 2.02 s | 4, own level | 55, 72, 5, 168 |
 | ff B6 | B6 (1975.5 Hz), tuned -39.1 cents | 8.2 dB | – | 0.76, 0.96, 1.46, 1.97 s | 3, own level | 63, 74, 5, 178 |
