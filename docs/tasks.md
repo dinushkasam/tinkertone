@@ -771,8 +771,8 @@ Exit: each zone's noise is held to its instrument's level, and you approve the r
 - [x] **T19.2 The report tests' port** (needs nothing) — [#45](https://github.com/dinushkasam/tinkertone/issues/45)
   - Two feedback tests and a report test send to a port just freed, which the system can meanwhile give another test's stand-in site. They send to a fixed port below 1024 instead. The update check's test for no site had the same race, and now sends there too.
   - Done when: the three tests send where no stand-in can listen, and pass.
-- [ ] **T19.3 The project test's float ranges** (needs nothing) — [#47](https://github.com/dinushkasam/tinkertone/issues/47)
-  - proptest 1.12's float sampler can trip its own debug assertion on ranges like `0.2..3.0` ([proptest#683](https://github.com/proptest-rs/proptest/issues/683)), and the project round-trip test samples 13 of that shape. Debug assertions go off in proptest alone until a release carries the fix.
+- [x] **T19.3 The project test's float ranges** (needs nothing) — [#47](https://github.com/dinushkasam/tinkertone/issues/47)
+  - proptest 1.12's float sampler can trip its own debug assertion on ranges like `0.2..3.0` ([proptest#683](https://github.com/proptest-rs/proptest/issues/683)), and the project round-trip test samples many of that shape. Debug assertions go off in proptest alone until a release carries the fix.
   - Done when: the test passes, and the workaround names the proptest issue it waits on.
 - [ ] **T19.4 Spike: one model per instrument** (needs T19.1) — [#48](https://github.com/dinushkasam/tinkertone/issues/48)
   - The violin and flute modelled from all their recordings: the body's resonances, the player's overtones by string or register and dynamic, noise and attack time as smooth curves over the keys, and the median vibrato rate and depth for each dynamic. Compared with today's zones after T19.1, as B (the model at today's zones) and C (on every key), by unseen notes, evenness, cost and your blind listening. All in `synth-analyze`; the results in `docs/model-spike.md`.
