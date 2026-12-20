@@ -760,7 +760,7 @@ Closed on 2026-12-18, with T18.4 deferred.
 
 ## M19 — Cleaner sounds
 
-Exit: each zone's noise is held to its instrument's level, and you approve the rebuilt instruments by ear (T19.1); the two known flaky tests are fixed (T19.2, T19.3); the instrument model's spike is done, and you've chosen B, C or stop (T19.4); the Drums have a bass drum you approve by ear (T19.5).
+Exit: each zone's noise is held to its instrument's level, and you approve the rebuilt instruments by ear (T19.1); the two known flaky tests are fixed (T19.2, T19.3); the instrument model's spike is done, and you've chosen B, C or stop (T19.4); the Drums have a bass drum you approve by ear (T19.5); the violin and the flute build with the model, and you approve them by ear (T19.6).
 
 0.4's first tasks, agreed on 2026-12-19 and 2026-12-20. The rest of 0.4 isn't planned yet.
 
@@ -774,12 +774,16 @@ Exit: each zone's noise is held to its instrument's level, and you approve the r
 - [x] **T19.3 The project test's float ranges** (needs nothing) — [#47](https://github.com/dinushkasam/tinkertone/issues/47)
   - proptest 1.12's float sampler can trip its own debug assertion on ranges like `0.2..3.0` ([proptest#683](https://github.com/proptest-rs/proptest/issues/683)), and the project round-trip test samples many of that shape. Debug assertions go off in proptest alone until a release carries the fix.
   - Done when: the test passes, and the workaround names the proptest issue it waits on.
-- [ ] **T19.4 Spike: one model per instrument** (needs T19.1) — [#48](https://github.com/dinushkasam/tinkertone/issues/48)
-  - The violin and flute modelled from all their recordings: the body's resonances, the player's overtones by string or register and dynamic, noise and attack time as smooth curves over the keys, and the median vibrato rate and depth for each dynamic. Compared with today's zones after T19.1, as B (the model at today's zones) and C (on every key), by unseen notes, evenness, cost and your blind listening. All in `synth-analyze`; the results in `docs/model-spike.md`.
-  - Done when: you've listened and chosen B, C or stop.
+- [x] **T19.4 Spike: one model per instrument** (needs T19.1) — [#48](https://github.com/dinushkasam/tinkertone/issues/48)
+  - The violin's and the flute's overtones modelled from all their recordings: the body's resonances, fixed in Hz, and the player's overtones by string or register and dynamic. Compared with today's zones after T19.1, as B (the model at today's zones) and C (on every key), by unseen notes, evenness, cost and your blind listening. Their noise, vibrato and onsets stayed today's. All in `synth-analyze model`; the results in `docs/model-spike.md`.
+  - Done when: you've listened and chosen B, C or stop. You chose C (2026-12-20).
 - [x] **T19.5 A bass drum** (needs nothing) — [#49](https://github.com/dinushkasam/tinkertone/issues/49)
   - A deeper second kick, the "dobb" you chose of five tried (2026-12-20): a sine falling from 147 Hz to 50 Hz, with a click, on B1 (General MIDI's Acoustic Bass Drum) beside today's kick on C2. A kit's manifest may now list pieces designed rather than recorded, each a sound file played over every velocity and levelled as a recorded piece is.
   - Done when: the Drums have it, and you approve it by ear.
+- [ ] **T19.6 The model in the build** (needs T19.4) — [#56](https://github.com/dinushkasam/tinkertone/issues/56)
+  - An opt-in per instrument: its build fits the spike's model from every note its recordings give and lays a zone on every key, each today's zone there moved to the model's overtones (C). The violin and the flute first.
+  - First to decide: the zone limit. C's violin needs 144 zones, over the 128 allowed.
+  - Done when: the violin and the flute build with the model, their reports show it, and you approve them by ear.
 
 ## After 0.3
 
