@@ -74,6 +74,14 @@ opt-level = 1
 [profile.dev.package."*"]
 opt-level = 3
 
+# proptest 1.12's float sampler trips its own debug assertion, now and then, on a range
+# whose lower end has the smaller magnitude, such as 0.2..3.0 (proptest#683, #47); the
+# project round-trip test samples many such ranges, each partial's ratio and decays among
+# them. Off in proptest alone until a release carries its fix (proptest#684); our own crates
+# keep their debug assertions.
+[profile.dev.package.proptest]
+debug-assertions = false
+
 # Release builds keep line tables for our own crates, so a crash report's backtrace names
 # their files and lines (beta design §5.2); the libraries' frames keep their names. Line tables
 # for every library would make the Linux app 239 MB rather than 75. macOS keeps them in a

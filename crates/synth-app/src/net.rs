@@ -90,6 +90,11 @@ pub mod stand_in {
 
     use parking_lot::Mutex;
 
+    /// A site nothing listens at: port 1, which no stand-in can be given, as a system hands
+    /// out a free port only from its ephemeral range (#45). A port just freed could be
+    /// given to another test's stand-in meanwhile, which then took the request.
+    pub const NOWHERE: &str = "http://127.0.0.1:1";
+
     /// A request the stand-in had: its head, lower-cased, and its body.
     #[derive(Clone, Debug)]
     pub struct Request {
