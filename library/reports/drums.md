@@ -6,39 +6,39 @@ Written by `synth-analyze build library/drums.json` from the recordings that `to
 
 ## Zones
 
-| Zone | Keys | Velocities | Recording | Holds | Keyframes | Partials | Overtones | Level | Pitch | Vibrato rate | Vibrato depth | Noise | Balance |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| v2 C2 | C2 | 0.00–0.30 (checked at 0.15) | BDrumNew_hit_v2_rr1_Sum | once | 1 | 4 | 3.3 dB ✓ | 0.7 dB ✓ | – | no vibrato | no vibrato | 1.6 dB ✓ | +0.0 dB ✓ |
-| v3 C2 | C2 | 0.20–0.55 (checked at 0.38) | BDrumNew_hit_v3_rr1_Sum | once | 1 | 5 | 2.8 dB ✓ | 0.7 dB ✓ | – | no vibrato | no vibrato | 1.0 dB ✓ | +0.0 dB ✓ |
-| v5 C2 | C2 | 0.45–0.80 (checked at 0.62) | BDrumNew_hit_v5_rr1_Sum | once | 1 | 13 | 2.4 dB ✓ | 0.7 dB ✓ | – | no vibrato | no vibrato | 0.7 dB ✓ | +0.0 dB ✓ |
-| v7 C2 | C2 | 0.70–1.00 (checked at 0.85) | BDrumNew_hit_v7_rr1_Sum | once | 1 | 13 | 2.5 dB ✓ | 0.5 dB ✓ | – | no vibrato | no vibrato | 1.4 dB ✓ | +0.0 dB ✓ |
-| v3 D2 | D2 | 0.00–0.25 (checked at 0.12) | Snare2_HitSN_v3_rr1_Mid | once | 1 | 11 | 2.6 dB ✓ | 0.5 dB ✓ | – | no vibrato | no vibrato | 2.0 dB ✗ | +0.0 dB ✓ |
-| v5 D2 | D2 | 0.15–0.45 (checked at 0.30) | Snare2_HitSN_v5_rr1_Mid | once | 1 | 9 | 2.4 dB ✓ | 0.4 dB ✓ | – | no vibrato | no vibrato | 1.3 dB ✓ | +0.0 dB ✓ |
-| v6 D2 | D2 | 0.35–0.65 (checked at 0.50) | Snare2_HitSN_v6_rr1_Mid | once | 1 | 14 | 2.9 dB ✓ | 0.8 dB ✓ | – | no vibrato | no vibrato | 0.9 dB ✓ | +0.0 dB ✓ |
-| v7 D2 | D2 | 0.55–0.85 (checked at 0.70) | Snare2_HitSN_v7_rr1_Mid | once | 1 | 9 | 3.0 dB ✓ | 0.4 dB ✓ | – | no vibrato | no vibrato | 1.5 dB ✓ | +0.0 dB ✓ |
-| v9 D2 | D2 | 0.75–1.00 (checked at 0.88) | Snare2_HitSN_v9_rr1_Mid | once | 1 | 10 | 2.5 dB ✓ | 0.4 dB ✓ | – | no vibrato | no vibrato | 0.9 dB ✓ | +0.0 dB ✓ |
-| v1 Gb2 | Gb2 | 0.00–0.30 (checked at 0.15) | HiHat_HitC_v1_rr1_Mid | once | 1 | 9 | 2.8 dB ✓ | 0.4 dB ✓ | – | no vibrato | no vibrato | 2.6 dB ✓* | +0.0 dB ✓ |
-| v2 Gb2 | Gb2 | 0.20–0.55 (checked at 0.38) | HiHat_HitC_v2_rr1_Mid | once | 1 | 9 | 5.0 dB ✗* | 0.5 dB ✓ | – | no vibrato | no vibrato | 1.3 dB ✓ | +0.0 dB ✓ |
-| v3 Gb2 | Gb2 | 0.45–0.80 (checked at 0.62) | HiHat_HitC_v3_rr1_Mid | once | 1 | 12 | 4.4 dB ✗ | 0.8 dB ✓ | – | no vibrato | no vibrato | 2.3 dB ✓* | +0.0 dB ✓ |
-| v4 Gb2 | Gb2 | 0.70–1.00 (checked at 0.85) | HiHat_HitC_v4_rr1_Mid | once | 1 | 15 | 5.7 dB ✗ | 0.5 dB ✓ | – | no vibrato | no vibrato | 1.3 dB ✓ | +0.0 dB ✓ |
-| pedal Ab2 | Ab2 | 0.00–1.00 (checked at 0.50) | HiHat_Close_rr1_Mid | once | 1 | 13 | 2.1 dB ✓ | 0.4 dB ✓ | – | no vibrato | no vibrato | 0.6 dB ✓ | +0.0 dB ✓ |
-| v2 A2 | A2 | 0.00–0.38 (checked at 0.19) | TomL_HitS_v2_rr1_Mid | once | 1 | 14 | 2.0 dB ✓ | 0.3 dB ✓ | – | no vibrato | no vibrato | 1.3 dB ✓ | +0.0 dB ✓ |
-| v3 A2 | A2 | 0.28–0.72 (checked at 0.50) | TomL_HitS_v3_rr1_Mid | once | 1 | 16 | 2.6 dB ✓ | 0.3 dB ✓ | – | no vibrato | no vibrato | 0.3 dB ✓ | +0.0 dB ✓ |
-| v4 A2 | A2 | 0.62–1.00 (checked at 0.81) | TomL_HitS_v4_rr1_Mid | once | 1 | 15 | 2.9 dB ✓ | 0.4 dB ✓ | – | no vibrato | no vibrato | 0.4 dB ✓ | +0.0 dB ✓ |
-| open Bb2 | Bb2 | 0.00–1.00 (checked at 0.50) | HiHat_HitO_rr1_Mid | once | 1 | 16 | 4.1 dB ✗ | 0.2 dB ✓ | – | no vibrato | no vibrato | 0.6 dB ✓ | +0.0 dB ✓ |
-| v2 C3 | C3 | 0.00–0.38 (checked at 0.19) | TomH_HitS_v2_rr1_Mid | once | 1 | 14 | 1.9 dB ✓ | 0.4 dB ✓ | – | no vibrato | no vibrato | 0.6 dB ✓ | +0.0 dB ✓ |
-| v3 C3 | C3 | 0.28–0.72 (checked at 0.50) | TomH_HitS_v3_rr1_Mid | once | 1 | 14 | 2.8 dB ✓ | 0.4 dB ✓ | – | no vibrato | no vibrato | 0.4 dB ✓ | +0.0 dB ✓ |
-| v4 C3 | C3 | 0.62–1.00 (checked at 0.81) | TomH_HitS_v4_rr1_Mid | once | 1 | 13 | 3.1 dB ✓ | 0.4 dB ✓ | – | no vibrato | no vibrato | 0.5 dB ✓ | +0.0 dB ✓ |
-| pp Db3 | Db3 | 0.00–0.38 (checked at 0.19) | susCymb2_hit_stick_pp1 | once | 1 | 16 | 3.5 dB ✓ | 0.2 dB ✓ | – | no vibrato | no vibrato | 2.0 dB ✓ | +0.0 dB ✓ |
-| mp Db3 | Db3 | 0.28–0.72 (checked at 0.50) | susCymb2_hit_stick_mp1 | once | 1 | 14 | 4.8 dB ✗* | 0.4 dB ✓ | – | no vibrato | no vibrato | 1.9 dB ✓ | +0.0 dB ✓ |
-| mf Db3 | Db3 | 0.62–1.00 (checked at 0.81) | susCymb2_hit_stick_mf1 | once | 1 | 16 | 5.2 dB ✗* | 0.5 dB ✓ | – | no vibrato | no vibrato | 0.6 dB ✓ | +0.0 dB ✓ |
-| pp Eb3 | Eb3 | 0.00–0.38 (checked at 0.19) | susCymb1_hit_stick_pp1 | once | 1 | 16 | 1.5 dB ✓ | 0.3 dB ✓ | – | no vibrato | no vibrato | 1.1 dB ✓ | +0.0 dB ✓ |
-| mp Eb3 | Eb3 | 0.28–0.72 (checked at 0.50) | susCymb1_hit_stick_mp1 | once | 1 | 16 | 2.3 dB ✓ | 0.3 dB ✓ | – | no vibrato | no vibrato | 0.7 dB ✓ | +0.0 dB ✓ |
-| f Eb3 | Eb3 | 0.62–1.00 (checked at 0.81) | susCymb1_hit_stick_f1 | once | 1 | 15 | 1.9 dB ✓ | 0.3 dB ✓ | – | no vibrato | no vibrato | 1.3 dB ✓ | +0.0 dB ✓ |
-| pp F3 | F3 | 0.00–0.38 (checked at 0.19) | susCymb1_hit_bell_pp1 | once | 1 | 16 | 3.1 dB ✓ | 0.4 dB ✓ | – | no vibrato | no vibrato | 2.2 dB ✓* | +0.0 dB ✓ |
-| mf F3 | F3 | 0.28–0.72 (checked at 0.50) | susCymb1_hit_bell_mf1 | once | 1 | 16 | 2.7 dB ✓ | 0.3 dB ✓ | – | no vibrato | no vibrato | 1.9 dB ✓ | +0.0 dB ✓ |
-| fff F3 | F3 | 0.62–1.00 (checked at 0.81) | susCymb1_hit_bell_fff1 | once | 1 | 16 | 3.3 dB ✓ | 0.3 dB ✓ | – | no vibrato | no vibrato | 1.4 dB ✓ | +0.0 dB ✓ |
-| Target | | | | | ≤ 8 | ≤ 64 | ≤ 4 dB | ≤ 1 dB | – | – | – | ≤ 2 dB | within ±1 dB |
+| Zone | Keys | Velocities | Recording | Holds | Onset | Keyframes | Partials | Overtones | Level | Pitch | Vibrato rate | Vibrato depth | Noise | Onset noise | Balance |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| v2 C2 | C2 | 0.00–0.30 (checked at 0.15) | BDrumNew_hit_v2_rr1_Sum | once | 0 ms | 1 | 4 | 3.3 dB ✓ | 0.7 dB ✓ | – | no vibrato | no vibrato | 1.6 dB ✓ | – | +0.0 dB ✓ |
+| v3 C2 | C2 | 0.20–0.55 (checked at 0.38) | BDrumNew_hit_v3_rr1_Sum | once | 0 ms | 1 | 5 | 2.8 dB ✓ | 0.7 dB ✓ | – | no vibrato | no vibrato | 1.0 dB ✓ | – | +0.0 dB ✓ |
+| v5 C2 | C2 | 0.45–0.80 (checked at 0.62) | BDrumNew_hit_v5_rr1_Sum | once | 0 ms | 1 | 13 | 2.4 dB ✓ | 0.7 dB ✓ | – | no vibrato | no vibrato | 0.7 dB ✓ | – | +0.0 dB ✓ |
+| v7 C2 | C2 | 0.70–1.00 (checked at 0.85) | BDrumNew_hit_v7_rr1_Sum | once | 0 ms | 1 | 13 | 2.5 dB ✓ | 0.5 dB ✓ | – | no vibrato | no vibrato | 1.4 dB ✓ | – | +0.0 dB ✓ |
+| v3 D2 | D2 | 0.00–0.25 (checked at 0.12) | Snare2_HitSN_v3_rr1_Mid | once | 0 ms | 1 | 11 | 2.6 dB ✓ | 0.5 dB ✓ | – | no vibrato | no vibrato | 2.0 dB ✗ | – | +0.0 dB ✓ |
+| v5 D2 | D2 | 0.15–0.45 (checked at 0.30) | Snare2_HitSN_v5_rr1_Mid | once | 0 ms | 1 | 9 | 2.4 dB ✓ | 0.4 dB ✓ | – | no vibrato | no vibrato | 1.3 dB ✓ | – | +0.0 dB ✓ |
+| v6 D2 | D2 | 0.35–0.65 (checked at 0.50) | Snare2_HitSN_v6_rr1_Mid | once | 0 ms | 1 | 14 | 2.9 dB ✓ | 0.8 dB ✓ | – | no vibrato | no vibrato | 0.9 dB ✓ | – | +0.0 dB ✓ |
+| v7 D2 | D2 | 0.55–0.85 (checked at 0.70) | Snare2_HitSN_v7_rr1_Mid | once | 0 ms | 1 | 9 | 3.0 dB ✓ | 0.4 dB ✓ | – | no vibrato | no vibrato | 1.5 dB ✓ | – | +0.0 dB ✓ |
+| v9 D2 | D2 | 0.75–1.00 (checked at 0.88) | Snare2_HitSN_v9_rr1_Mid | once | 0 ms | 1 | 10 | 2.5 dB ✓ | 0.4 dB ✓ | – | no vibrato | no vibrato | 0.9 dB ✓ | – | +0.0 dB ✓ |
+| v1 Gb2 | Gb2 | 0.00–0.30 (checked at 0.15) | HiHat_HitC_v1_rr1_Mid | once | 0 ms | 1 | 9 | 2.8 dB ✓ | 0.4 dB ✓ | – | no vibrato | no vibrato | 2.6 dB ✓* | – | +0.0 dB ✓ |
+| v2 Gb2 | Gb2 | 0.20–0.55 (checked at 0.38) | HiHat_HitC_v2_rr1_Mid | once | 0 ms | 1 | 9 | 5.0 dB ✗* | 0.5 dB ✓ | – | no vibrato | no vibrato | 1.3 dB ✓ | – | +0.0 dB ✓ |
+| v3 Gb2 | Gb2 | 0.45–0.80 (checked at 0.62) | HiHat_HitC_v3_rr1_Mid | once | 0 ms | 1 | 12 | 4.4 dB ✗ | 0.8 dB ✓ | – | no vibrato | no vibrato | 2.3 dB ✓* | – | +0.0 dB ✓ |
+| v4 Gb2 | Gb2 | 0.70–1.00 (checked at 0.85) | HiHat_HitC_v4_rr1_Mid | once | 0 ms | 1 | 15 | 5.7 dB ✗ | 0.5 dB ✓ | – | no vibrato | no vibrato | 1.3 dB ✓ | – | +0.0 dB ✓ |
+| pedal Ab2 | Ab2 | 0.00–1.00 (checked at 0.50) | HiHat_Close_rr1_Mid | once | 0 ms | 1 | 13 | 2.1 dB ✓ | 0.4 dB ✓ | – | no vibrato | no vibrato | 0.6 dB ✓ | – | +0.0 dB ✓ |
+| v2 A2 | A2 | 0.00–0.38 (checked at 0.19) | TomL_HitS_v2_rr1_Mid | once | 0 ms | 1 | 14 | 2.0 dB ✓ | 0.3 dB ✓ | – | no vibrato | no vibrato | 1.3 dB ✓ | – | +0.0 dB ✓ |
+| v3 A2 | A2 | 0.28–0.72 (checked at 0.50) | TomL_HitS_v3_rr1_Mid | once | 0 ms | 1 | 16 | 2.6 dB ✓ | 0.3 dB ✓ | – | no vibrato | no vibrato | 0.3 dB ✓ | – | +0.0 dB ✓ |
+| v4 A2 | A2 | 0.62–1.00 (checked at 0.81) | TomL_HitS_v4_rr1_Mid | once | 0 ms | 1 | 15 | 2.9 dB ✓ | 0.4 dB ✓ | – | no vibrato | no vibrato | 0.4 dB ✓ | – | +0.0 dB ✓ |
+| open Bb2 | Bb2 | 0.00–1.00 (checked at 0.50) | HiHat_HitO_rr1_Mid | once | 1 ms | 1 | 16 | 4.1 dB ✗ | 0.2 dB ✓ | – | no vibrato | no vibrato | 0.6 dB ✓ | – | +0.0 dB ✓ |
+| v2 C3 | C3 | 0.00–0.38 (checked at 0.19) | TomH_HitS_v2_rr1_Mid | once | 0 ms | 1 | 14 | 1.9 dB ✓ | 0.4 dB ✓ | – | no vibrato | no vibrato | 0.6 dB ✓ | – | +0.0 dB ✓ |
+| v3 C3 | C3 | 0.28–0.72 (checked at 0.50) | TomH_HitS_v3_rr1_Mid | once | 0 ms | 1 | 14 | 2.8 dB ✓ | 0.4 dB ✓ | – | no vibrato | no vibrato | 0.4 dB ✓ | – | +0.0 dB ✓ |
+| v4 C3 | C3 | 0.62–1.00 (checked at 0.81) | TomH_HitS_v4_rr1_Mid | once | 0 ms | 1 | 13 | 3.1 dB ✓ | 0.4 dB ✓ | – | no vibrato | no vibrato | 0.5 dB ✓ | – | +0.0 dB ✓ |
+| pp Db3 | Db3 | 0.00–0.38 (checked at 0.19) | susCymb2_hit_stick_pp1 | once | 0 ms | 1 | 16 | 3.5 dB ✓ | 0.2 dB ✓ | – | no vibrato | no vibrato | 2.0 dB ✓ | – | +0.0 dB ✓ |
+| mp Db3 | Db3 | 0.28–0.72 (checked at 0.50) | susCymb2_hit_stick_mp1 | once | 0 ms | 1 | 14 | 4.8 dB ✗* | 0.4 dB ✓ | – | no vibrato | no vibrato | 1.9 dB ✓ | – | +0.0 dB ✓ |
+| mf Db3 | Db3 | 0.62–1.00 (checked at 0.81) | susCymb2_hit_stick_mf1 | once | 0 ms | 1 | 16 | 5.2 dB ✗* | 0.5 dB ✓ | – | no vibrato | no vibrato | 0.6 dB ✓ | – | +0.0 dB ✓ |
+| pp Eb3 | Eb3 | 0.00–0.38 (checked at 0.19) | susCymb1_hit_stick_pp1 | once | 0 ms | 1 | 16 | 1.5 dB ✓ | 0.3 dB ✓ | – | no vibrato | no vibrato | 1.1 dB ✓ | – | +0.0 dB ✓ |
+| mp Eb3 | Eb3 | 0.28–0.72 (checked at 0.50) | susCymb1_hit_stick_mp1 | once | 0 ms | 1 | 16 | 2.3 dB ✓ | 0.3 dB ✓ | – | no vibrato | no vibrato | 0.7 dB ✓ | – | +0.0 dB ✓ |
+| f Eb3 | Eb3 | 0.62–1.00 (checked at 0.81) | susCymb1_hit_stick_f1 | once | 0 ms | 1 | 15 | 1.9 dB ✓ | 0.3 dB ✓ | – | no vibrato | no vibrato | 1.3 dB ✓ | – | +0.0 dB ✓ |
+| pp F3 | F3 | 0.00–0.38 (checked at 0.19) | susCymb1_hit_bell_pp1 | once | 0 ms | 1 | 16 | 3.1 dB ✓ | 0.4 dB ✓ | – | no vibrato | no vibrato | 2.2 dB ✓* | – | +0.0 dB ✓ |
+| mf F3 | F3 | 0.28–0.72 (checked at 0.50) | susCymb1_hit_bell_mf1 | once | 0 ms | 1 | 16 | 2.7 dB ✓ | 0.3 dB ✓ | – | no vibrato | no vibrato | 1.9 dB ✓ | – | +0.0 dB ✓ |
+| fff F3 | F3 | 0.62–1.00 (checked at 0.81) | susCymb1_hit_bell_fff1 | once | 0 ms | 1 | 16 | 3.3 dB ✓ | 0.3 dB ✓ | – | no vibrato | no vibrato | 1.4 dB ✓ | – | +0.0 dB ✓ |
+| Target | | | | | | ≤ 8 | ≤ 64 | ≤ 4 dB | ≤ 1 dB | – | – | – | ≤ 2 dB | – | within ±1 dB |
 
 Holds: *loop* sustains over a loop while the key is down and plays the recorded release after it; *ring* plays the recorded decay while the key is down and fades when it is let go; *once* plays the whole recording whatever the key does.
 
@@ -54,6 +54,14 @@ Levels. The top layer's median zone peaks at -10.0 dBFS ✓ at velocity 0.9 (tar
 | 2 under the loudest | 0.0 dB | 0.0 dB ✓ |
 | 3 under the loudest | 0.0 dB | 0.0 dB ✓ |
 | v3 | 0.0 dB | 0.0 dB ✓ |
+
+## Designed
+
+Pieces designed rather than recorded (`designed`). Each plays its sound on its key over every velocity, which the velocity curve scales, and peaks at velocity 0.9 at the instrument's gain against -10 dBFS plus its `level_db` (within ±1 dB).
+
+| Sound | Key | Target | Peak |
+|---|---|---|---|
+| `designed/bass-drum.json` | B1 | -10.0 dBFS | -10.0 dBFS ✓ |
 
 ## Ceiling
 

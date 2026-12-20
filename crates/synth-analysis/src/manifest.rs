@@ -24,6 +24,10 @@ pub struct Manifest {
     /// The recordings, in order of preference: where two give the same key and layer,
     /// the first is used.
     pub sources: Vec<Source>,
+    /// Pieces designed rather than recorded, for an unpitched manifest, each on a key of
+    /// its own. Default none.
+    #[serde(default)]
+    pub designed: Vec<Designed>,
     /// The velocity layers, softest first. Default: one layer over every velocity. A
     /// source may have its own instead ([`Source::layers`]).
     #[serde(default = "Manifest::one_layer")]
@@ -119,6 +123,25 @@ pub struct Source {
     /// reference level, dB: a kit's mix, its pieces having been recorded apart. Default 0.
     #[serde(default)]
     pub level_db: f32,
+}
+
+/// A kit piece designed rather than recorded, such as a kick from a sine (#49): its sound,
+/// made by hand, plays on its key over every velocity, which the velocity curve scales.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Designed {
+    /// Its sound's file, a [`synth_core::instrument::Sound`] in JSON, from the manifest's
+    /// folder.
+    pub sound: String,
+    /// Its key, such as `B1`.
+    pub key: String,
+    /// Where it peaks against the instrument's reference level, dB, as a source's
+    /// [`Source::level_db`]. Default 0.
+    #[serde(default)]
+    pub level_db: f32,
+    /// The choke group of its zones, as a source's [`Source::choke`].
+    #[serde(default)]
+    pub choke: Option<u8>,
 }
 
 /// A velocity layer.
@@ -245,6 +268,21 @@ impl Manifest {
                 return Err(format!(
                     "`{}`'s level must be -{MAX_LAYER_STEP_DB} to 0 dB",
                     source.files
+                ));
+            }
+        }
+        for designed in &self.designed {
+            if !self.unpitched {
+                return Err(format!(
+                    "`{}` is designed, which only an unpitched manifest's pieces may be",
+                    designed.sound
+                ));
+            }
+            parse_key(&designed.key).ok_or_else(|| format!("{} is not a key", designed.key))?;
+            if !(-MAX_LAYER_STEP_DB..=0.0).contains(&designed.level_db) {
+                return Err(format!(
+                    "`{}`'s level must be -{MAX_LAYER_STEP_DB} to 0 dB",
+                    designed.sound
                 ));
             }
         }
@@ -599,5 +637,28 @@ mod tests {
         mixed.sources[0].layers = None;
         mixed.unpitched = false;
         assert!(mixed.check().is_err());
+    }
+
+    #[test]
+    fn only_a_kit_has_designed_pieces_each_on_a_key_and_under_its_reference() {
+        let kit: Manifest = serde_json::from_str(
+            r#"{
+                "name": "Kit",
+                "unpitched": true,
+                "sources": [{ "files": "kit/Kick.wav", "key": "C2" }],
+                "designed": [{ "sound": "designed/boom.json", "key": "B1", "level_db": -3 }]
+            }"#,
+        )
+        .unwrap();
+        assert!(kit.check().is_ok());
+        let mut bad = kit.clone();
+        bad.designed[0].key = "H1".to_owned();
+        assert!(bad.check().is_err());
+        let mut bad = kit.clone();
+        bad.designed[0].level_db = 1.0;
+        assert!(bad.check().is_err());
+        let mut pitched = kit.clone();
+        pitched.unpitched = false;
+        assert!(pitched.check().is_err());
     }
 }

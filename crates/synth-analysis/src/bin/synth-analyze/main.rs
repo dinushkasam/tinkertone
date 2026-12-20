@@ -60,8 +60,12 @@ fn run(args: &[String]) -> Result<(), String> {
                 .iter()
                 .filter(|f| f.check.misses_against(&f.ceiling).is_empty())
                 .count();
+            let designed = match built.instrument.zones().len() - built.fits.len() {
+                0 => String::new(),
+                n => format!(", and {n} designed"),
+            };
             eprintln!(
-                "Wrote {} ({} zones, {met} meeting every target) and {}.",
+                "Wrote {} ({} zones, {met} meeting every target{designed}) and {}.",
                 built.instrument_path.display(),
                 built.fits.len(),
                 built.report_path.display()

@@ -272,7 +272,7 @@ pub fn build(manifest_path: &Path, recordings: &Path) -> Result<Built, String> {
         }
     }
 
-    let zones: Vec<Zone> = fits
+    let mut zones: Vec<Zone> = fits
         .iter()
         .map(|f| Zone {
             keys: f.planned.keys,
@@ -293,6 +293,8 @@ pub fn build(manifest_path: &Path, recordings: &Path) -> Result<Built, String> {
             Ok(check::onset_ms(&rendered, rate))
         })
         .collect::<Result<Vec<f32>, String>>()?;
+    let designed = design(&manifest, dir, levels.gain)?;
+    add_designed(&mut zones, &manifest, &designed)?;
     let mut instrument =
         Instrument::from_zones(manifest.name.clone(), zones).map_err(|e| e.to_string())?;
     instrument.voice = manifest.voice;
@@ -302,7 +304,15 @@ pub fn build(manifest_path: &Path, recordings: &Path) -> Result<Built, String> {
 
     let instrument_path = dir.join(format!("{stem}.instrument.json"));
     let report_path = dir.join("reports").join(format!("{stem}.md"));
-    let report = report::write(&manifest, manifest_path, &fits, &onsets, &levels, &notes);
+    let report = report::write(
+        &manifest,
+        manifest_path,
+        &fits,
+        &onsets,
+        &levels,
+        &designed,
+        &notes,
+    );
     // Plain JSON on one line, as the app embeds it (design §9).
     fs::write(
         &instrument_path,
@@ -704,18 +714,7 @@ fn set_levels(
     let rechecked = parallel(shared.len(), |i| {
         let f = &shared[i];
         let mut fitted = f.fitted.clone();
-        let scale = 10.0_f32.powf(gains[i] / 20.0);
-        if scale > 1.0 {
-            // Past amp 1: the whole sound is boosted, its amp and noise left as they are.
-            // Within the most even where dB to gain and back rounds over it.
-            fitted.sound.boost = scale.min(MAX_BOOST);
-        } else {
-            fitted.sound.amp = envelopes::scaled(&fitted.sound.amp, scale)?;
-            // Noise at its own level is not scaled by the amp, so it is scaled with it.
-            if let Some(noise) = fitted.sound.noise.as_mut().filter(|n| !n.follows_amp) {
-                noise.level = envelopes::scaled(&noise.level, scale)?;
-            }
-        }
+        scale_sound(&mut fitted.sound, 10.0_f32.powf(gains[i] / 20.0))?;
         let r = &recorded[f.planned.recorded];
         let check = check_fit(manifest, r, &f.planned, &f.note, &fitted, f.velocity)?;
         Ok::<_, String>((fitted, check))
@@ -759,6 +758,84 @@ fn set_levels(
 /// `x` in dB.
 fn db(x: f32) -> f32 {
     20.0 * x.max(1e-9).log10()
+}
+
+/// Plays `sound` `scale` times as loud: under amp 1 its amp is scaled, and its noise with
+/// it where the noise has a level of its own; past amp 1 the whole sound is boosted
+/// instead, on top of any boost it has, to the most ([`MAX_BOOST`]).
+fn scale_sound(sound: &mut Sound, scale: f32) -> Result<(), String> {
+    if scale > 1.0 {
+        // Past amp 1: the whole sound is boosted, its amp and noise left as they are.
+        // Within the most even where dB to gain and back rounds over it.
+        sound.boost = (sound.boost * scale).min(MAX_BOOST);
+    } else {
+        sound.amp = envelopes::scaled(&sound.amp, scale)?;
+        // Noise at its own level is not scaled by the amp, so it is scaled with it.
+        if let Some(noise) = sound.noise.as_mut().filter(|n| !n.follows_amp) {
+            noise.level = envelopes::scaled(&noise.level, scale)?;
+        }
+    }
+    Ok(())
+}
+
+/// A designed piece made into a zone ([`design`]), and its peak as played, at
+/// [`REFERENCE_VELOCITY`] and the instrument's gain, dBFS.
+#[derive(Clone, Debug)]
+pub struct DesignedPiece {
+    pub zone: Zone,
+    pub peak_dbfs: f32,
+}
+
+/// Makes each of the manifest's designed pieces ([`Manifest::designed`]) into a zone, its
+/// sound read from its file in `dir`: its sound on its key at fixed pitch over every
+/// velocity, levelled as a recorded piece's top layer is ([`set_levels`]), peaking at
+/// [`PEAK_DBFS`] plus its `level_db` at [`REFERENCE_VELOCITY`] and the instrument's
+/// `gain`. The velocity curve alone scales it: a kit's recorded layers step little under
+/// each other where their dynamics are recorded (the Drums' 0 to 1.9 dB).
+pub fn design(manifest: &Manifest, dir: &Path, gain: f32) -> Result<Vec<DesignedPiece>, String> {
+    let mut pieces = Vec::new();
+    for d in &manifest.designed {
+        let path = dir.join(&d.sound);
+        let text = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let sound: Sound =
+            serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+        let key = parse_key(&d.key).expect("checked with the manifest");
+        let mut zone = Zone {
+            keys: (key, key),
+            velocities: (0.0, 1.0),
+            root: key,
+            fixed_pitch: true,
+            choke: d.choke,
+            sound,
+        };
+        let voice = manifest.voice;
+        let as_designed = check::peak_db(&zone, voice, REFERENCE_VELOCITY)?;
+        let wanted_db = PEAK_DBFS + d.level_db - db(gain) - as_designed;
+        scale_sound(&mut zone.sound, 10.0_f32.powf(wanted_db / 20.0))?;
+        let peak_dbfs = check::peak_db(&zone, voice, REFERENCE_VELOCITY)? + db(gain);
+        pieces.push(DesignedPiece { zone, peak_dbfs });
+    }
+    Ok(pieces)
+}
+
+/// Adds each designed piece's zone to `zones`, refusing one on a key another zone plays:
+/// a recorded zone there over the same velocities would crossfade into it as a layer.
+fn add_designed(
+    zones: &mut Vec<Zone>,
+    manifest: &Manifest,
+    designed: &[DesignedPiece],
+) -> Result<(), String> {
+    for (d, piece) in manifest.designed.iter().zip(designed) {
+        let key = piece.zone.root;
+        if zones.iter().any(|z| (z.keys.0..=z.keys.1).contains(&key)) {
+            return Err(format!(
+                "`{}` is on {}, which another zone plays",
+                d.sound, d.key
+            ));
+        }
+        zones.push(piece.zone.clone());
+    }
+    Ok(())
 }
 
 /// Holds each zone's noise to its layer's (#46). Each zone's noise and tone are rendered
@@ -2696,5 +2773,72 @@ mod tests {
             ]
         );
         fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_designed_piece_plays_on_its_key_at_its_level() {
+        let dir =
+            std::env::temp_dir().join(format!("synth-analysis-designed-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        // A sine whose amp peaks at `amp`, for half a second, boosted by `boost`.
+        let sine = |amp: f32, boost: f32| {
+            let flat = r#"{ "curve": { "points": [{ "x": 0.0, "y": 0.0 }, { "x": 0.5, "y": 0.0 }],
+                "segs": ["Linear"] }, "sustain": null }"#;
+            format!(
+                r#"{{ "waves": [{{ "amps": [1.0], "phases": [0.0] }}], "tone_gain": 1.0,
+                "boost": {boost}, "morph": {flat},
+                "pitch": {flat}, "amp": {{ "curve": {{ "points": [{{ "x": 0.0, "y": 0.0 }},
+                {{ "x": 0.002, "y": {amp} }}, {{ "x": 0.5, "y": 0.0 }}],
+                "segs": ["Linear", "Linear"] }}, "sustain": null }} }}"#
+            )
+        };
+        fs::write(dir.join("loud.json"), sine(1.0, 1.0)).unwrap();
+        fs::write(dir.join("quiet.json"), sine(0.35, 1.5)).unwrap();
+        let manifest: Manifest = serde_json::from_str(
+            r#"{
+                "name": "Kit",
+                "unpitched": true,
+                "sources": [{ "files": "kit/Kick.wav", "key": "C2" }],
+                "designed": [
+                    { "sound": "loud.json", "key": "B1", "level_db": -4, "choke": 2 },
+                    { "sound": "quiet.json", "key": "C#1" }
+                ]
+            }"#,
+        )
+        .unwrap();
+        let gain = 0.5;
+        let pieces = design(&manifest, &dir, gain).unwrap();
+        fs::remove_dir_all(&dir).unwrap();
+        let (loud, quiet) = (&pieces[0].zone, &pieces[1].zone);
+        assert_eq!(
+            (
+                loud.keys,
+                loud.root,
+                loud.velocities,
+                loud.fixed_pitch,
+                loud.choke
+            ),
+            ((35, 35), 35, (0.0, 1.0), true, Some(2))
+        );
+        assert_eq!((quiet.keys, quiet.root, quiet.choke), ((25, 25), 25, None));
+        // Each peaks at its level as played, at the instrument's gain: the loud sine
+        // scaled under amp 1, the quiet one boosted further past it.
+        for (piece, level_db) in pieces.iter().zip([-4.0, 0.0]) {
+            let played = check::peak_db(&piece.zone, manifest.voice, REFERENCE_VELOCITY).unwrap();
+            let played = played + db(gain);
+            assert!(
+                (played - (PEAK_DBFS + level_db)).abs() < 0.1,
+                "{played} dBFS"
+            );
+            assert!((piece.peak_dbfs - played).abs() < 1e-3);
+        }
+        assert_eq!(loud.sound.boost, 1.0);
+        assert!(quiet.sound.boost > 1.5 && quiet.sound.boost < MAX_BOOST);
+        // Each takes a key of its own: none another zone plays, recorded or designed.
+        let mut zones = Vec::new();
+        add_designed(&mut zones, &manifest, &pieces).unwrap();
+        assert_eq!(zones, [loud.clone(), quiet.clone()]);
+        let mut zones = vec![quiet.clone()];
+        assert!(add_designed(&mut zones, &manifest, &pieces).is_err());
     }
 }

@@ -10,7 +10,7 @@ use synth_core::instrument::MAX_BOOST;
 use synth_core::partials::MAX_PARTIALS;
 
 use crate::analysis::{Tracking, key_name};
-use crate::build::{Fit, Levels, PEAK_DBFS, REFERENCE_VELOCITY};
+use crate::build::{DesignedPiece, Fit, Levels, PEAK_DBFS, REFERENCE_VELOCITY};
 use crate::check::{
     self, BALANCE_DB, Change, HISS_HZ, LEVEL_DB, LEVELS_DB, Measure, NOISE_DB, ONSET_NOISE_DB,
     ONSET_SECONDS, OVERTONES_DB, PITCH_CENTS, SETTLED_DB, UNPITCHED_OVERTONES_DB, VIBRATO_DEPTH,
@@ -23,14 +23,16 @@ use crate::sound::{Carrier, Hold, PARTIAL_CENTS, PARTIAL_SECONDS};
 use crate::spectrum::{REFINE_HARMONICS, overtone_freq};
 
 /// The report for an instrument built from `manifest` (read from `manifest_path`) with
-/// `fits`, one per zone, each zone's onset as played (`onsets`, ms), its `levels`, and
-/// `notes` on what was left out.
+/// `fits`, one per recorded zone, each zone's onset as played (`onsets`, ms), its
+/// `levels`, its `designed` pieces, one per [`Manifest::designed`], and `notes` on what
+/// was left out.
 pub fn write(
     manifest: &Manifest,
     manifest_path: &Path,
     fits: &[Fit],
     onsets: &[f32],
     levels: &Levels,
+    designed: &[DesignedPiece],
     notes: &[String],
 ) -> String {
     let mut r = String::new();
@@ -300,6 +302,39 @@ pub fn write(
                     zone_name(&fits[c.zone]),
                     c.ceiling_dbfs,
                     c.short_db
+                ),
+            );
+        }
+        line(w, "");
+    }
+
+    if !designed.is_empty() {
+        line(w, "## Designed");
+        line(w, "");
+        line(
+            w,
+            &format!(
+                "Pieces designed rather than recorded (`designed`). Each plays its sound on its \
+                 key over every velocity, which the velocity curve scales, and peaks at velocity \
+                 {REFERENCE_VELOCITY} at the instrument's gain against {PEAK_DBFS} dBFS plus its \
+                 `level_db` (within ±{LEVELS_DB} dB)."
+            ),
+        );
+        line(w, "");
+        line(w, "| Sound | Key | Target | Peak |");
+        line(w, "|---|---|---|---|");
+        for (d, piece) in manifest.designed.iter().zip(designed) {
+            let target = PEAK_DBFS + d.level_db;
+            line(
+                w,
+                &format!(
+                    "| `{}` | {} | {target:.1} dBFS | {} |",
+                    d.sound,
+                    d.key,
+                    mark((piece.peak_dbfs - target).abs(), LEVELS_DB, |_| format!(
+                        "{:.1} dBFS",
+                        piece.peak_dbfs
+                    ))
                 ),
             );
         }
