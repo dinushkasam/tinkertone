@@ -3,6 +3,7 @@
 //! recording by the measures and targets of §5.3, and measuring how seamlessly a sustain
 //! loop joins.
 
+use std::ops::Range;
 use std::sync::Arc;
 
 use synth_core::engine::Command;
@@ -10,6 +11,7 @@ use synth_core::instrument::{Instrument, InstrumentBaker, VoiceSettings, Zone};
 use synth_core::offline::Offline;
 
 use crate::analysis::{Note, RANGE_DB, median};
+use crate::audio;
 use crate::fit::unit;
 use crate::measure::Measures;
 use crate::pitch;
@@ -44,6 +46,26 @@ pub const LEVELS_DB: f32 = 1.0;
 /// A zone's peak is taken over its note's first 2 s: a bowed or blown note can swell for
 /// over a second (the Iowa flute's ff G4 peaks at 1.3 s).
 pub const PEAK_SECONDS: f32 = 2.0;
+/// Onset noise: how much closer a held note's noise may come to its tone as it starts
+/// than over its held part, dB (#46).
+pub const ONSET_NOISE_DB: f32 = 3.0;
+/// Hiss is measured from here up, Hz (#46): where the ear is keenest and a high note's
+/// tone is thin.
+pub const HISS_HZ: f32 = 2000.0;
+/// A held note has settled once its tone comes within this of its level over its held
+/// part, dB (#46).
+pub const SETTLED_DB: f32 = 3.0;
+/// A held note's start lasts until it has settled, and at least this long, seconds (#46):
+/// a flute's breath can burst just as its tone arrives (the ff F6's noise 10 dB closer to
+/// its tone than over its loop at 25–45 ms, its tone within 3 dB of its level by 30 ms).
+pub const ONSET_SECONDS: f32 = 0.1;
+/// A note's start, and its held part, are each judged by the level this share of their
+/// windows' noise against tone stays under (#46): 9 in 10, as a bow's or a breath's own
+/// bursts set the rest (the violin's ff E5: over its loop, 1 window in 10 stands over
+/// +4.5 dB against the loop's mean, and its closest +10 dB).
+pub const NOISE_SHARE: f32 = 0.9;
+/// The windows a note's start and its held part are measured in, seconds (#46).
+const NOISE_WINDOW_SECONDS: f32 = 0.01;
 
 /// What a render at `velocity` (through velocity¹, as the check plays it) needs added to
 /// sound as loud as its recording ([`Measures::gain_db`]), once played at
@@ -172,6 +194,93 @@ pub fn onset_ms(rendered: &[f32], sample_rate: f32) -> f32 {
         .position(|b| b.iter().any(|s| s.abs() >= 0.1 * peak))
         .unwrap_or(0);
     1000.0 * (first * block) as f32 / sample_rate
+}
+
+/// A zone's noise against its tone, each rendered alone (#46): the noise's RMS over the
+/// tone's, dB.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct NoiseAgainstTone {
+    /// Over the held part.
+    pub held_db: f32,
+    /// Over the held part, both above [`HISS_HZ`]: NaN where the tone has nothing there
+    /// within [`RANGE_DB`] of its whole, which would leave the noise against nothing.
+    pub hiss_db: f32,
+    /// What [`NOISE_SHARE`] of the note's start's [`NOISE_WINDOW_SECONDS`] windows stay
+    /// under, counting each window where the tone or the noise is within [`RANGE_DB`] of
+    /// the tone's held level; its start lasting until its tone first comes within
+    /// [`SETTLED_DB`] of that level, and at least [`ONSET_SECONDS`]. NaN with no window.
+    pub onset_db: f32,
+    /// The same over the held part's windows.
+    pub held_windows_db: f32,
+}
+
+impl NoiseAgainstTone {
+    /// How much closer the noise comes to the tone as the note starts than while held, dB.
+    pub fn onset_over_held_db(&self) -> f32 {
+        self.onset_db - self.held_windows_db
+    }
+}
+
+/// [`NoiseAgainstTone`] of `zone`, played as [`render`] plays it, over its held part, the
+/// samples `held_part`: none if it has no noise. The noise plays without the keyframes and
+/// the partials, the tone without the noise.
+pub fn noise_against_tone(
+    zone: &Zone,
+    key: u8,
+    velocity: f32,
+    sample_rate: f32,
+    held: Option<f32>,
+    len: usize,
+    held_part: Range<usize>,
+) -> Result<Option<NoiseAgainstTone>, String> {
+    if zone.sound.noise.is_none() {
+        return Ok(None);
+    }
+    let mut noise = zone.clone();
+    noise.sound.tone_gain = 0.0;
+    noise.sound.partials = None;
+    let mut tone = zone.clone();
+    tone.sound.noise = None;
+    let noise = render(&noise, key, velocity, sample_rate, held, len)?;
+    let tone = render(&tone, key, velocity, sample_rate, held, len)?;
+    let part = held_part.start.min(len)..held_part.end.min(len);
+    let rms = |s: &[f32]| (s.iter().map(|x| x * x).sum::<f32>() / s.len().max(1) as f32).sqrt();
+    let against = |n: &[f32], t: &[f32]| 20.0 * (rms(n).max(1e-12) / rms(t).max(1e-12)).log10();
+    let high = |s: &[f32]| audio::high_pass(s, sample_rate, HISS_HZ);
+    let (high_noise, high_tone) = (high(&noise), high(&tone));
+    let level = rms(&tone[part.clone()]);
+    let hiss_db = if rms(&high_tone[part.clone()]) >= level * 10.0_f32.powf(-RANGE_DB / 20.0) {
+        against(&high_noise[part.clone()], &high_tone[part.clone()])
+    } else {
+        f32::NAN
+    };
+    let settled = level * 10.0_f32.powf(-SETTLED_DB / 20.0);
+    let heard = level * 10.0_f32.powf(-RANGE_DB / 20.0);
+    let window = ((NOISE_WINDOW_SECONDS * sample_rate) as usize).max(1);
+    // What NOISE_SHARE of the windows from `from` to `to` stay under.
+    let windows = |from: usize, to: usize| {
+        let mut ratios: Vec<f32> = (from..to.saturating_sub(window - 1))
+            .step_by(window)
+            .map(|s| (&noise[s..s + window], &tone[s..s + window]))
+            .filter(|(n, t)| rms(n).max(rms(t)) >= heard)
+            .map(|(n, t)| against(n, t))
+            .collect();
+        ratios.sort_by(f32::total_cmp);
+        let share = (ratios.len().max(1) - 1) as f32 * NOISE_SHARE;
+        ratios.get(share as usize).copied().unwrap_or(f32::NAN)
+    };
+    let settled_at = (tone.chunks(window))
+        .position(|t| rms(t) >= settled)
+        .map_or(len, |w| w * window);
+    let start_ends = settled_at
+        .max((ONSET_SECONDS * sample_rate) as usize)
+        .min(len);
+    Ok(Some(NoiseAgainstTone {
+        held_db: against(&noise[part.clone()], &tone[part.clone()]),
+        hiss_db,
+        onset_db: windows(0, start_ends),
+        held_windows_db: windows(part.start, part.end),
+    }))
 }
 
 /// A measure of §5.3.
@@ -467,7 +576,89 @@ fn shape_change(a: &[f32], b: &[f32]) -> f32 {
 
 #[cfg(test)]
 mod tests {
+    use synth_core::envelope::Sustain;
+    use synth_core::instrument::{FilterMode, NoiseBand, NoiseFilter, NoiseLayer, Sound};
+
     use super::*;
+    use crate::envelopes;
+
+    /// A4 held from 0.05 s, looping over 0.4–0.9 s and let go there, its noise following
+    /// the amp at `level` through one band, `mode` at `cutoff_hz`, at `gain`.
+    fn held_note(level: &[(f32, f32)], mode: FilterMode, cutoff_hz: f32, gain: f32) -> Zone {
+        let mut sound = Sound::init();
+        let amp = [(0.0, 0.0), (0.05, 1.0), (0.4, 1.0), (0.9, 1.0), (1.2, 0.0)];
+        sound.amp = envelopes::envelope(&amp, Some(Sustain::Loop(2, 3))).unwrap();
+        let filter = NoiseFilter {
+            mode,
+            cutoff_hz,
+            q: 0.707,
+        };
+        let level = envelopes::envelope(level, None).unwrap();
+        sound.noise = Some(NoiseLayer::new(level, vec![NoiseBand::new(filter, gain)]).unwrap());
+        let mut zone = Zone::everywhere(sound);
+        zone.root = 69;
+        zone
+    }
+
+    #[test]
+    fn a_zones_noise_is_measured_against_its_tone_rendered_apart() {
+        let rate = 44_100.0;
+        let len = (1.3 * rate) as usize;
+        let measure = |level: &[(f32, f32)], mode, cutoff_hz, gain| {
+            let zone = held_note(level, mode, cutoff_hz, gain);
+            let part = (0.4 * rate) as usize..(0.9 * rate) as usize;
+            noise_against_tone(&zone, 69, 0.8, rate, Some(0.9), len, part)
+                .unwrap()
+                .unwrap()
+        };
+        let steady = [(0.0, 0.1), (1.2, 0.1)];
+        let low = measure(&steady, FilterMode::LowPass, 500.0, 1.0);
+        // Twice the noise stands 6 dB closer to the tone.
+        let twice = measure(&steady, FilterMode::LowPass, 500.0, 2.0);
+        assert!(
+            (twice.held_db - low.held_db - 6.02).abs() < 0.1,
+            "{low:?} {twice:?}"
+        );
+        // Hiss is what lies above 2 kHz: noise up there stands far closer to the tone there
+        // than over all, and noise under 500 Hz far less close.
+        let high = measure(&steady, FilterMode::HighPass, 5000.0, 1.0);
+        assert!(
+            (high.hiss_db - high.held_db) - (low.hiss_db - low.held_db) > 20.0,
+            "{low:?} {high:?}"
+        );
+        // An E2's triangle has nothing above 2 kHz within 40 dB of its whole: no hiss to
+        // measure against it.
+        let zone = held_note(&steady, FilterMode::HighPass, 5000.0, 1.0);
+        let part = (0.4 * rate) as usize..(0.9 * rate) as usize;
+        let e2 = noise_against_tone(&zone, 40, 0.8, rate, Some(0.9), len, part);
+        let e2 = e2.unwrap().unwrap();
+        assert!(e2.hiss_db.is_nan() && !e2.held_db.is_nan(), "{e2:?}");
+        // Noise following the tone in is no closer to it as the note starts; noise ahead of
+        // it, at ten times its held level for 30 ms of its first 100, is.
+        assert!(high.onset_over_held_db().abs() < 1.5, "{high:?}");
+        let burst = [(0.0, 1.0), (0.03, 1.0), (0.04, 0.1), (1.2, 0.1)];
+        let ahead = measure(&burst, FilterMode::HighPass, 5000.0, 1.0);
+        assert!(ahead.onset_over_held_db() > 15.0, "{ahead:?}");
+        // A burst just after the tone has come within 3 dB of its level, at 35 ms, still
+        // counts: the start lasts at least 100 ms.
+        let late = [
+            (0.0, 0.1),
+            (0.04, 0.1),
+            (0.05, 1.0),
+            (0.07, 1.0),
+            (0.08, 0.1),
+            (1.2, 0.1),
+        ];
+        let late = measure(&late, FilterMode::HighPass, 5000.0, 1.0);
+        assert!(late.onset_over_held_db() > 15.0, "{late:?}");
+        // A zone without noise has none to measure.
+        let mut quiet = held_note(&steady, FilterMode::LowPass, 500.0, 1.0);
+        quiet.sound.noise = None;
+        assert_eq!(
+            noise_against_tone(&quiet, 69, 0.8, rate, Some(0.9), len, 0..len).unwrap(),
+            None
+        );
+    }
 
     #[test]
     fn decaying_pitched_notes_are_held_to_their_own_noise_target() {

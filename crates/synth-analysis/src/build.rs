@@ -7,12 +7,14 @@
 
 use std::collections::BTreeMap;
 use std::fs;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use synth_core::bake::{level_in, top_harmonic_in};
 use synth_core::engine::key_freq;
-use synth_core::instrument::{Instrument, MAX_BOOST, MAX_KEYFRAMES, MAX_NOISE_GAIN, Zone};
+use synth_core::envelope::Sustain;
+use synth_core::instrument::{Instrument, MAX_BOOST, MAX_KEYFRAMES, MAX_NOISE_GAIN, Sound, Zone};
 use synth_core::partials::MAX_PARTIALS;
 
 use crate::analysis::{
@@ -20,11 +22,12 @@ use crate::analysis::{
     median, onset, split_notes,
 };
 use crate::audio;
-use crate::check::{self, Check, Join, LEVEL_DB};
+use crate::check::{self, Check, Join, LEVEL_DB, NoiseAgainstTone};
 use crate::envelopes;
+use crate::fit::{LEVEL_FLOOR, LEVEL_TOLERANCE_DB};
 use crate::manifest::{Layer, Manifest, layer_named, parse_key};
 use crate::measure::{Measures, compare};
-use crate::sound::{Carrier, FEWEST_NOISE_BANDS, Fitted, Hold, Settings, fit_sound};
+use crate::sound::{Carrier, FEWEST_NOISE_BANDS, Fitted, Hold, Loop, Settings, fit_sound};
 use crate::{report, resynth};
 
 /// A sustain loop's join is measured over this many wraps.
@@ -114,6 +117,64 @@ pub struct Fit {
     pub gain_db: f32,
     /// Its recorded note, as measured.
     pub note: Note,
+    /// How its noise was held to its layer's ([`hold_noise`]): none for a drum's, or a
+    /// zone without noise.
+    pub noise: Option<HeldNoise>,
+}
+
+impl Fit {
+    /// How much closer its noise comes to its tone as a held note starts than over its
+    /// loop, as built, dB (#46): none for a note that doesn't loop, has no noise, or no
+    /// start to measure.
+    pub fn onset_noise_db(&self) -> Option<f32> {
+        self.fitted.looped?;
+        let closer = self.noise.as_ref()?.played.onset_over_held_db();
+        (!closer.is_nan()).then_some(closer)
+    }
+
+    /// Whether its onset noise meets [`check::ONSET_NOISE_DB`], or isn't measured.
+    pub fn onset_noise_met(&self) -> bool {
+        self.onset_noise_db()
+            .is_none_or(|closer| closer <= check::ONSET_NOISE_DB)
+    }
+}
+
+/// How a zone's noise was held to its layer's (#46, [`hold_noise`]).
+#[derive(Clone, Debug, PartialEq)]
+pub struct HeldNoise {
+    /// Its noise against its tone as fitted.
+    pub fitted: NoiseAgainstTone,
+    /// Its measures as fitted, before the hold, whose overtone and noise measures the
+    /// zone keeps ([`HeldNoise::keep_fitted`]).
+    pub measures: Measures,
+    /// Its layer's median noise against tone, held and above [`check::HISS_HZ`], dB.
+    pub layer_held_db: f32,
+    pub layer_hiss_db: f32,
+    /// How far its noise was lowered, dB: 0 or less.
+    pub lowered_db: f32,
+    /// Its noise against its tone as built.
+    pub played: NoiseAgainstTone,
+}
+
+impl HeldNoise {
+    /// Puts its overtone and noise measures as fitted into `measures`: they check how
+    /// closely the fit plays its recording, and the hold changes only the noise, which
+    /// both read. The gaps between the overtones hold the recording's noise, and so do a
+    /// weak overtone's bins and the frames where its noise led its tone. Lowered, the
+    /// noise measure would not follow the bands where the tone's own spill sets it (a
+    /// synthetic breath 12 dB over its neighbours', lowered to theirs, measured 6–12 dB
+    /// over its recording lowered alike in the octaves from 125 Hz to 1 kHz), and capped
+    /// as it starts, the flute's pp F4 read its overtones 0.1 dB further off, past their
+    /// target. The hold is checked by its noise against its tone.
+    fn keep_fitted(&self, measures: &mut Measures) {
+        let m = &self.measures;
+        (measures.overtones_db, measures.overtones_in_tables_db) =
+            (m.overtones_db, m.overtones_in_tables_db);
+        measures.tables_top = m.tables_top;
+        measures.overtone_errors.clone_from(&m.overtone_errors);
+        (measures.noise_db, measures.noise_short_db) = (m.noise_db, m.noise_short_db);
+        measures.noise_bands.clone_from(&m.noise_bands);
+    }
 }
 
 /// A zone fitted with one of the [`CARRIERS`]: its sound, its check, and its peak at amp
@@ -201,7 +262,15 @@ pub fn build(manifest_path: &Path, recordings: &Path) -> Result<Built, String> {
     );
     let mut fits = fit_all(&manifest, &recorded, &planned)?;
     choose_carriers(&manifest, &recorded, &mut fits)?;
+    if !manifest.unpitched {
+        hold_noise(&manifest, &recorded, &mut fits)?;
+    }
     let levels = set_levels(&manifest, &recorded, &mut fits)?;
+    for f in &mut fits {
+        if let Some(held) = &f.noise {
+            held.keep_fitted(&mut f.check.measures);
+        }
+    }
 
     let zones: Vec<Zone> = fits
         .iter()
@@ -690,6 +759,226 @@ fn set_levels(
 /// `x` in dB.
 fn db(x: f32) -> f32 {
     20.0 * x.max(1e-9).log10()
+}
+
+/// Holds each zone's noise to its layer's (#46). Each zone's noise and tone are rendered
+/// apart ([`check::noise_against_tone`]); where its noise comes closer to its tone than its
+/// layer's median zone's does, over its held part or above [`check::HISS_HZ`], its noise
+/// bands are lowered by the further of the two. No zone is raised. A held note's noise is
+/// then capped as it starts ([`cap_onset`]). The zone keeps its overtone and noise
+/// measures as fitted ([`HeldNoise::keep_fitted`]). Recordings of one layer stand alike before
+/// the room and the microphone, so a zone much noisier than its layer's carries its
+/// recording's noise, not its instrument's: the violin's ff E5, its noise 3 dB over its
+/// tone for its first 60 ms, and the flute's ff A♭5, its hiss over 2 kHz 8 dB closer to
+/// its tone than the median's.
+fn hold_noise(manifest: &Manifest, recorded: &[Recorded], fits: &mut [Fit]) -> Result<(), String> {
+    let measure = |fits: &[Fit]| -> Result<Vec<Option<NoiseAgainstTone>>, String> {
+        parallel(fits.len(), |i| {
+            let f = &fits[i];
+            let r = &recorded[f.planned.recorded];
+            let zone = zone_for(manifest, r, &f.planned, &f.fitted);
+            let len = r.signal.len();
+            check::noise_against_tone(
+                &zone,
+                f.root,
+                f.velocity,
+                r.sample_rate,
+                f.fitted.held,
+                len,
+                held_part(f),
+            )
+        })
+        .into_iter()
+        .collect()
+    };
+    let fitted = measure(fits)?;
+    let layers: Vec<&str> = fits.iter().map(|f| f.layer.as_str()).collect();
+    let held = held_to_layers(&layers, &fitted);
+    for (f, held) in fits.iter_mut().zip(&held) {
+        let Some((_, _, lowered_db)) = *held else {
+            continue;
+        };
+        let noise = f
+            .fitted
+            .sound
+            .noise
+            .as_mut()
+            .expect("measured, so it has noise");
+        let gain = 10.0_f32.powf(lowered_db / 20.0);
+        noise.bands_mut().iter_mut().for_each(|b| b.gain *= gain);
+        if let Some(looped) = f.fitted.looped {
+            let r = &recorded[f.planned.recorded];
+            let mut alone = zone_for(manifest, r, &f.planned, &f.fitted);
+            alone.sound.noise = None;
+            let len = r.signal.len();
+            let rendered = check::render(
+                &alone,
+                f.root,
+                f.velocity,
+                r.sample_rate,
+                f.fitted.held,
+                len,
+            )?;
+            let tone = rms_every(&rendered, r.sample_rate);
+            cap_onset(&mut f.fitted.sound, &looped, &tone)?;
+            // The report counts the noise level's points, which the cap resampled.
+            if let Some(noise) = &f.fitted.sound.noise {
+                f.fitted.envelope_points[3] = noise.level.curve().points().len();
+            }
+        }
+    }
+    let played = measure(fits)?;
+    for (((f, fitted), held), played) in fits.iter_mut().zip(fitted).zip(held).zip(played) {
+        if let (Some(fitted), Some((layer_held_db, layer_hiss_db, lowered_db)), Some(played)) =
+            (fitted, held, played)
+        {
+            f.noise = Some(HeldNoise {
+                fitted,
+                measures: f.check.measures.clone(),
+                layer_held_db,
+                layer_hiss_db,
+                lowered_db,
+                played,
+            });
+        }
+    }
+    Ok(())
+}
+
+/// The samples a zone's noise is held over ([`hold_noise`]): its loop, or its recording's
+/// sustain for a note that doesn't loop.
+fn held_part(f: &Fit) -> Range<usize> {
+    let rate = f.note.sample_rate;
+    match f.fitted.looped {
+        Some(l) => (l.start * rate) as usize..(l.end * rate) as usize,
+        None => {
+            let sustain = f.note.sustain();
+            sustain.start * f.note.hop..sustain.end * f.note.hop
+        }
+    }
+}
+
+/// For each zone with noise, from each zone's layer (`layers`) and noise against tone
+/// (`measured`, none without noise): its layer's median noise against tone, held and above
+/// [`check::HISS_HZ`], and how far to lower its noise to reach both, dB (0 or less). Hiss
+/// not measured (NaN) counts in no median and lowers nothing.
+fn held_to_layers(
+    layers: &[&str],
+    measured: &[Option<NoiseAgainstTone>],
+) -> Vec<Option<(f32, f32, f32)>> {
+    (measured.iter().zip(layers))
+        .map(|(&m, &layer)| {
+            let m = m?;
+            let of_layer = || {
+                (measured.iter().zip(layers))
+                    .filter(move |&(_, &l)| l == layer)
+                    .filter_map(|(m, _)| *m)
+            };
+            let held = median(of_layer().map(|o| o.held_db).collect())?;
+            let measured_hiss = of_layer().map(|o| o.hiss_db).filter(|h| !h.is_nan());
+            let hiss = median(measured_hiss.collect()).unwrap_or(f32::NAN);
+            // NaN's min is the other value: hiss not measured lowers nothing.
+            let lowered = (held - m.held_db).min(hiss - m.hiss_db).min(0.0);
+            Some((held, hiss, lowered))
+        })
+        .collect()
+}
+
+/// A signal's level every [`TONE_STEP_SECONDS`], as RMS over each step: a function of
+/// time, seconds, straight between the steps' middles and held past the first and last.
+/// Read at a step's start instead, a fast attack read a level the step ends at.
+fn rms_every(signal: &[f32], sample_rate: f32) -> impl Fn(f32) -> f32 {
+    let step = ((TONE_STEP_SECONDS * sample_rate) as usize).max(1);
+    let levels: Vec<f32> = (signal.chunks(step))
+        .map(|c| (c.iter().map(|x| x * x).sum::<f32>() / c.len() as f32).sqrt())
+        .collect();
+    move |t: f32| {
+        let last = levels.len().saturating_sub(1);
+        let at = (t.max(0.0) * sample_rate / step as f32 - 0.5).max(0.0);
+        let i = (at as usize).min(last);
+        let (a, b) = (levels.get(i), levels.get((i + 1).min(last)));
+        a.zip(b)
+            .map_or(0.0, |(a, b)| a + (b - a) * (at - i as f32).min(1.0))
+    }
+}
+
+/// The steps a held note's tone is read in for [`cap_onset`], seconds.
+const TONE_STEP_SECONDS: f32 = 0.005;
+
+/// Caps a looping sound's noise as it starts (#46): until its tone first comes within
+/// [`check::SETTLED_DB`] of its mean level over the loop, and for at least
+/// [`check::ONSET_SECONDS`], the noise's level stands no louder against the tone than over
+/// [`check::NOISE_SHARE`] of the loop's moments, read every [`TONE_STEP_SECONDS`] and at
+/// each of its points, then thinned as the fit thins a level: held only at its own points,
+/// it rose between them ahead of a fast attack (the flute's ff B5, 7 dB closer to its tone
+/// over its first 20 ms than over its loop). `tone` is the tone's level at a
+/// time, seconds, as rendered: its amp alone misreads it as the note starts, its keyframes
+/// scaled to their peaks rather than their power (the violin's ff B♭3 at 75 ms: amp 3.7 dB
+/// under its mean over the loop, tone 7.5 dB under its level there). A bow's scratch or a
+/// breath before the tone is a recording's, which a clean sound leaves out.
+fn cap_onset(sound: &mut Sound, looped: &Loop, tone: &dyn Fn(f32) -> f32) -> Result<(), String> {
+    let Some(noise) = sound.noise.as_mut() else {
+        return Ok(());
+    };
+    let amp = sound.amp.curve();
+    let follows_amp = noise.follows_amp;
+    // What the noise's level stands against: the amp scales noise that follows it.
+    let against = |t: f32| {
+        if follows_amp {
+            tone(t) / amp.eval(t).max(1e-9)
+        } else {
+            tone(t)
+        }
+    };
+    let ms = |from: f32, to: f32| {
+        (0..)
+            .map(move |i| from + i as f32 * 0.001)
+            .take_while(move |&t| t <= to)
+    };
+    let loop_ms = || ms(looped.start, looped.end);
+    let mean = loop_ms().map(tone).sum::<f32>() / loop_ms().count().max(1) as f32;
+    let settled = ms(0.0, looped.start)
+        .find(|&t| tone(t) >= mean * 10.0_f32.powf(-check::SETTLED_DB / 20.0))
+        .unwrap_or(looped.start)
+        .max(check::ONSET_SECONDS)
+        .min(looped.start);
+    let level = noise.level.curve();
+    let mut ratios: Vec<f32> = loop_ms()
+        .map(|t| level.eval(t) / against(t).max(1e-9))
+        .collect();
+    ratios.sort_by(f32::total_cmp);
+    let share = (ratios.len().max(1) - 1) as f32 * check::NOISE_SHARE;
+    let Some(&limit) = ratios.get(share as usize) else {
+        return Ok(());
+    };
+    let points = level.points();
+    let held_from = points
+        .iter()
+        .position(|p| p.x >= settled)
+        .unwrap_or(points.len());
+    let mut times: Vec<f32> = (points[..held_from].iter().map(|p| p.x))
+        .chain(
+            (0..)
+                .map(|i| i as f32 * TONE_STEP_SECONDS)
+                .take_while(|&t| t < settled),
+        )
+        .collect();
+    times.sort_by(f32::total_cmp);
+    times.dedup_by(|a, b| (*a - *b).abs() < 1e-6);
+    let start: Vec<(f32, f32)> = (times.iter())
+        .map(|&t| (t, level.eval(t).min(limit * against(t))))
+        .collect();
+    let kept = envelopes::thin_level(&start, LEVEL_TOLERANCE_DB, LEVEL_FLOOR, &[]);
+    let mut capped: Vec<(f32, f32)> = kept.iter().map(|&i| start[i]).collect();
+    // The loop's points lie past the start, so its sustain moves with the points added.
+    let moved = |i: usize| i + capped.len() - held_from;
+    let sustain = noise.level.sustain().map(|s| match s {
+        Sustain::Point(i) => Sustain::Point(moved(i)),
+        Sustain::Loop(i, j) => Sustain::Loop(moved(i), moved(j)),
+    });
+    capped.extend(points[held_from..].iter().map(|p| (p.x, p.y)));
+    noise.level = envelopes::envelope(&capped, sustain)?;
+    Ok(())
 }
 
 /// The levels [`set_levels`] sets, before any zone is held to its amp at 1.
@@ -1188,6 +1477,7 @@ pub fn fit_zone(
         candidates,
         gain_db: 0.0,
         note,
+        noise: None,
     })
 }
 
@@ -1300,7 +1590,8 @@ fn zone_for(manifest: &Manifest, recorded: &Recorded, planned: &Planned, fitted:
 
 #[cfg(test)]
 mod tests {
-    use synth_core::instrument::InstrumentBaker;
+    use synth_core::envelope::Sustain;
+    use synth_core::instrument::{FilterMode, InstrumentBaker, NoiseBand, NoiseFilter, NoiseLayer};
 
     use super::*;
     use crate::synthetic::{SR, Sustained};
@@ -1309,6 +1600,13 @@ mod tests {
     /// a quiet room's noise around each; `harmonics` overtones (fewer for a softer layer)
     /// at `gain`.
     fn run(keys: &[u8], harmonics: usize, gain: f32) -> Vec<f32> {
+        let notes: Vec<(u8, f32)> = keys.iter().map(|&key| (key, 1.0)).collect();
+        run_with(&notes, harmonics, gain)
+    }
+
+    /// A run as [`run`], each note `(key, noise)` with its breath noise `noise` times the
+    /// flute's.
+    fn run_with(notes: &[(u8, f32)], harmonics: usize, gain: f32) -> Vec<f32> {
         let mut seed = 1_u32;
         let mut room = || -> Vec<f32> {
             (0..(0.3 * SR) as usize)
@@ -1319,12 +1617,15 @@ mod tests {
                 .collect()
         };
         let mut out = room();
-        for &key in keys {
+        for &(key, noise) in notes {
+            let mut bands = Sustained::flute().bands;
+            bands.iter_mut().for_each(|b| b.gain *= noise);
             let note = Sustained {
                 f0: key_freq(key) as f32,
                 harmonics,
                 release: 0.65,
                 seconds: 0.9,
+                bands,
                 ..Sustained::flute()
             };
             out.extend(note.signal().iter().map(|s| gain * s));
@@ -1390,6 +1691,251 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
+    }
+
+    #[test]
+    fn a_zone_noisier_than_its_layers_median_is_lowered_to_it_and_none_is_raised() {
+        let m = |held_db, hiss_db| {
+            Some(NoiseAgainstTone {
+                held_db,
+                hiss_db,
+                onset_db: f32::NAN,
+                held_windows_db: f32::NAN,
+            })
+        };
+        let layers = ["pp", "pp", "pp", "mf", "mf", "mf", "ff", "ff", "ff", "ff"];
+        let measured = [
+            m(-30.0, -21.0),
+            m(-32.0, -22.0),
+            m(-22.0, -20.0),
+            m(-24.0, f32::NAN),
+            m(-28.0, -20.0),
+            m(-30.0, -24.0),
+            m(-35.0, -30.0),
+            m(-35.0, -14.0),
+            m(-36.0, -31.0),
+            None,
+        ];
+        assert_eq!(
+            held_to_layers(&layers, &measured),
+            [
+                // pp's medians: −30 dB held, −21 dB above 2 kHz. Its third zone is lowered
+                // by its held noise, 8 dB over; its second, quieter, isn't raised.
+                Some((-30.0, -21.0, 0.0)),
+                Some((-30.0, -21.0, 0.0)),
+                Some((-30.0, -21.0, -8.0)),
+                // mf's hiss median leaves out its first zone's, not measured; that zone is
+                // lowered by its held noise alone.
+                Some((-28.0, -22.0, -4.0)),
+                Some((-28.0, -22.0, -2.0)),
+                Some((-28.0, -22.0, 0.0)),
+                // ff's, over its zones with noise: its second zone is lowered by its hiss.
+                Some((-35.0, -30.0, 0.0)),
+                Some((-35.0, -30.0, -16.0)),
+                Some((-35.0, -30.0, 0.0)),
+                None,
+            ]
+        );
+    }
+
+    /// The noise's level `level` capped as it starts ([`cap_onset`]) against `tone`, on a
+    /// sound whose amp is `amp`, both looping over 0.5–1.0 s; at its own level, or
+    /// following the amp.
+    fn capped(
+        amp: &[(f32, f32)],
+        level: &[(f32, f32)],
+        follows_amp: bool,
+        tone: &dyn Fn(f32) -> f32,
+    ) -> synth_core::envelope::Envelope {
+        let looped = Loop {
+            start_frame: 50,
+            end_frame: 100,
+            start: 0.5,
+            end: 1.0,
+            cycles: None,
+            fade_frames: 0,
+            step_cents: 0.0,
+        };
+        let loop_of = |points: &[(f32, f32)]| {
+            let at = |x: f32| points.iter().position(|p| p.0 == x).unwrap();
+            Sustain::Loop(at(0.5), at(1.0))
+        };
+        let mut sound = Sound::init();
+        sound.amp = envelopes::envelope(amp, Some(loop_of(amp))).unwrap();
+        let filter = NoiseFilter {
+            mode: FilterMode::HighPass,
+            cutoff_hz: 3000.0,
+            q: 0.707,
+        };
+        let envelope = envelopes::envelope(level, Some(loop_of(level))).unwrap();
+        let mut noise = NoiseLayer::new(envelope, vec![NoiseBand::new(filter, 1.0)]).unwrap();
+        noise.follows_amp = follows_amp;
+        sound.noise = Some(noise);
+        cap_onset(&mut sound, &looped, tone).unwrap();
+        sound.noise.unwrap().level
+    }
+
+    #[test]
+    fn a_tones_level_is_read_where_it_stands_not_a_step_ahead() {
+        // A 1 kHz sine rising straight from silence to 1 over 0.1 s: at 50 ms, 0.5 over √2,
+        // where the 5 ms step from 50 ms on stands 5 % higher.
+        let signal: Vec<f32> = (0..(0.2 * SR) as usize)
+            .map(|i| {
+                let t = i as f32 / SR;
+                (t / 0.1).min(1.0) * (std::f32::consts::TAU * 1000.0 * t).sin()
+            })
+            .collect();
+        let level = rms_every(&signal, SR);
+        let expected = 0.5 / 2.0_f32.sqrt();
+        assert!(
+            (level(0.05) / expected - 1.0).abs() < 0.02,
+            "{}",
+            level(0.05)
+        );
+    }
+
+    #[test]
+    fn a_held_notes_noise_is_capped_under_its_tone_as_it_starts() {
+        // A note swelling to its loop, its tone at a tenth of its level at 50 ms, where its
+        // noise stands at 0.3; over the loop the noise moves between 0.05 and 0.08, against
+        // its tone at 1. Its tone as rendered is here its amp.
+        let amp = [
+            (0.0, 0.0),
+            (0.05, 0.1),
+            (0.2, 1.0),
+            (0.5, 1.0),
+            (1.0, 1.0),
+            (1.3, 0.0),
+        ];
+        let level = [
+            (0.0, 0.0),
+            (0.05, 0.3),
+            (0.2, 0.05),
+            (0.5, 0.05),
+            (0.75, 0.08),
+            (1.0, 0.05),
+            (1.3, 0.0),
+        ];
+        let by_amp = envelopes::envelope(&amp, None).unwrap();
+        let by_amp = |t: f32| by_amp.curve().eval(t);
+        let fitted = envelopes::envelope(&level, None).unwrap();
+        let at = |e: &synth_core::envelope::Envelope, t: f32| e.curve().eval(t);
+        // At its own level, the noise at 50 ms stands against the tone there no louder than
+        // over 9 in 10 of the loop's moments: within the loop's 0.05 to 0.08 times 0.1.
+        let own = capped(&amp, &level, false, &by_amp);
+        assert!(
+            (0.1 * 0.05..0.1 * 0.08).contains(&at(&own, 0.05)),
+            "{own:?}"
+        );
+        // Following the amp, it stands against the tone over the amp, 1 throughout.
+        let follows = capped(&amp, &level, true, &by_amp);
+        assert!((0.05..0.08).contains(&at(&follows, 0.05)), "{follows:?}");
+        // From the first point after the tone comes within 3 dB of its level over the loop
+        // (at 151 ms), the noise is as fitted: the loop's loudest moment too.
+        for e in [&own, &follows] {
+            assert_eq!(at(e, 0.0), 0.0);
+            for t in [0.2, 0.35, 0.5, 0.75, 1.0, 1.2] {
+                assert_eq!(at(e, t), at(&fitted, t), "{t} s: {e:?}");
+            }
+        }
+        // Against a tone coming in slower than its amp, as an early keyframe quieter for
+        // its peak plays, the noise is held lower, and between its own points too: at
+        // 100 ms the tone, there at a quarter of its amp, holds the noise under 0.08 times
+        // it, where a straight line between the points capped at 50 and 200 ms stands at
+        // 0.017.
+        let slow = |t: f32| by_amp(t) * (t / 0.2).min(1.0).powi(2);
+        let slower = capped(&amp, &level, false, &slow);
+        assert!(at(&slower, 0.1) <= 0.08 * slow(0.1) * 1.06, "{slower:?}");
+        // A tone at its level by 20 ms: the noise is capped for 100 ms all the same, so a
+        // burst of breath at 60 ms is held under the tone too; at 150 ms, it isn't.
+        let quick = [(0.0, 0.0), (0.02, 1.0), (0.5, 1.0), (1.0, 1.0), (1.3, 0.0)];
+        let burst = [
+            (0.0, 0.0),
+            (0.06, 0.3),
+            (0.15, 0.3),
+            (0.5, 0.05),
+            (0.75, 0.08),
+            (1.0, 0.05),
+            (1.3, 0.0),
+        ];
+        let by_quick = envelopes::envelope(&quick, None).unwrap();
+        let late = capped(&quick, &burst, false, &|t| by_quick.curve().eval(t));
+        assert!((0.05..0.08).contains(&at(&late, 0.06)), "{late:?}");
+        assert_eq!(at(&late, 0.15), 0.3, "{late:?}");
+    }
+
+    #[test]
+    fn a_zone_noisier_than_its_layer_is_held_to_it_and_checked_there() {
+        let root =
+            std::env::temp_dir().join(format!("synth-analysis-noise-{}", std::process::id()));
+        let recordings = root.join("recordings");
+        let library = root.join("library");
+        fs::create_dir_all(recordings.join("test")).unwrap();
+        fs::create_dir_all(&library).unwrap();
+        // One run over C4, D4 and E4, D4's breath 12 dB louder than the others'.
+        let signal = run_with(&[(60, 1.0), (62, 4.0), (64, 1.0)], 10, 1.0);
+        let file = recordings.join("test").join("Test.ff.C4E4.wav");
+        audio::write_wav(&file, SR as u32, &signal).unwrap();
+        let manifest = library.join("test.json");
+        fs::write(
+            &manifest,
+            r#"{
+                "name": "Test",
+                "sources": [{ "files": "test/Test.{layer}.{range}.wav" }],
+                "layers": [{ "name": "ff", "velocities": [0.0, 1.0], "velocity": 0.9 }],
+                "zone_spacing": 2,
+                "keyframes": 3
+            }"#,
+        )
+        .unwrap();
+
+        let built = build(&manifest, &recordings).unwrap();
+
+        let at = |key: u8| built.fits.iter().find(|f| f.root == key).unwrap();
+        let held = |key: u8| at(key).noise.as_ref().unwrap();
+        // D4 is lowered by about its 12 dB, to its layer's median; its neighbours, as
+        // noisy as each other, by little or nothing.
+        let d4 = held(62);
+        assert!((-15.0..-9.0).contains(&d4.lowered_db), "{d4:?}");
+        assert!((d4.played.held_db - d4.layer_held_db).abs() < 1.5, "{d4:?}");
+        for key in [60, 64] {
+            assert!(held(key).lowered_db > -1.5, "{key}: {:?}", held(key));
+        }
+        // Its overtones and noise are measured as fitted, which the hold leaves alone.
+        let fitted = &held(62).measures;
+        let measures = &at(62).check.measures;
+        assert_eq!(
+            (measures.overtones_db, measures.noise_db),
+            (fitted.overtones_db, fitted.noise_db)
+        );
+        // Its noise is checked as fitted, so every zone still meets every target; and the
+        // report counts each noise level's points as capped.
+        for fit in &built.fits {
+            let noise = fit.fitted.sound.noise.as_ref().unwrap();
+            assert_eq!(
+                fit.fitted.envelope_points[3],
+                noise.level.curve().points().len(),
+                "{}",
+                fit.name
+            );
+            assert_eq!(
+                fit.check.misses(),
+                [],
+                "{}: {:?}",
+                fit.name,
+                fit.check.measures
+            );
+            assert!(fit.onset_noise_met(), "{}: {:?}", fit.name, fit.noise);
+        }
+        let report = &built.report;
+        let section = &report[report.find("## Noise held to the instrument").unwrap()..];
+        let section = &section[..section.find("## Ceiling").unwrap()];
+        assert!(section.contains("| ff D4 |"), "{section}");
+        assert!(
+            report.contains("**3 of 3 zones meet every target.**"),
+            "{report}"
+        );
+        fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

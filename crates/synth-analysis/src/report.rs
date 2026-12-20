@@ -12,8 +12,9 @@ use synth_core::partials::MAX_PARTIALS;
 use crate::analysis::{Tracking, key_name};
 use crate::build::{Fit, Levels, PEAK_DBFS, REFERENCE_VELOCITY};
 use crate::check::{
-    self, BALANCE_DB, Change, LEVEL_DB, LEVELS_DB, Measure, NOISE_DB, OVERTONES_DB, PITCH_CENTS,
-    UNPITCHED_OVERTONES_DB, VIBRATO_DEPTH, VIBRATO_RATE,
+    self, BALANCE_DB, Change, HISS_HZ, LEVEL_DB, LEVELS_DB, Measure, NOISE_DB, ONSET_NOISE_DB,
+    ONSET_SECONDS, OVERTONES_DB, PITCH_CENTS, SETTLED_DB, UNPITCHED_OVERTONES_DB, VIBRATO_DEPTH,
+    VIBRATO_RATE,
 };
 use crate::manifest::Manifest;
 use crate::measure::{Measures, mean};
@@ -34,12 +35,11 @@ pub fn write(
 ) -> String {
     let mut r = String::new();
     let w = &mut r;
-    let met = (fits.iter())
-        .filter(|f| f.check.misses_against(&f.ceiling).is_empty())
-        .count();
+    let meets = |f: &Fit| f.check.misses_against(&f.ceiling).is_empty() && f.onset_noise_met();
+    let met = fits.iter().filter(|f| meets(f)).count();
     // Zones meeting every target only for being held to their ceiling somewhere.
     let held = (fits.iter())
-        .filter(|f| f.check.misses_against(&f.ceiling).is_empty() && !f.check.misses().is_empty())
+        .filter(|f| meets(f) && !f.check.misses().is_empty())
         .count();
     line(w, &format!("# {}: analysis report", manifest.name));
     line(w, "");
@@ -82,11 +82,12 @@ pub fn write(
     line(
         w,
         "| Zone | Keys | Velocities | Recording | Holds | Onset | Keyframes | Partials | \
-         Overtones | Level | Pitch | Vibrato rate | Vibrato depth | Noise | Balance |",
+         Overtones | Level | Pitch | Vibrato rate | Vibrato depth | Noise | Onset noise | \
+         Balance |",
     );
     line(
         w,
-        "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|",
+        "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|",
     );
     for (f, onset) in fits.iter().zip(onsets) {
         let m = &f.check.measures;
@@ -117,7 +118,7 @@ pub fn write(
             w,
             &format!(
                 "| {} | {keys} | {soft:.2}–{loud:.2} (checked at {:.2}) | {} | {} | {onset:.0} ms \
-                 | {} | {} | {} | {} | {} | {} | {} | {} | {} |",
+                 | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |",
                 zone_name(f),
                 f.velocity,
                 f.name,
@@ -153,6 +154,11 @@ pub fn write(
                     mark(m.noise_db, target(Measure::Noise), |v| format!("{v:.1} dB")),
                     Measure::Noise
                 ),
+                mark(
+                    f.onset_noise_db().unwrap_or(f32::NAN),
+                    ONSET_NOISE_DB,
+                    |v| format!("{v:+.1} dB")
+                ),
                 mark(f.check.balance_db.abs(), BALANCE_DB, |_| format!(
                     "{:+.1} dB",
                     f.check.balance_db
@@ -161,7 +167,7 @@ pub fn write(
         );
     }
     // An unpitched instrument plays at fixed pitch, without vibrato.
-    let (overtones, pitch, rate, depth, noise) = if manifest.unpitched {
+    let (overtones, pitch, rate, depth, noise, onset_noise) = if manifest.unpitched {
         let none = || "–".to_owned();
         (
             format!("≤ {UNPITCHED_OVERTONES_DB} dB"),
@@ -169,6 +175,7 @@ pub fn write(
             none(),
             none(),
             format!("≤ {NOISE_DB} dB"),
+            none(),
         )
     } else {
         (
@@ -180,13 +187,14 @@ pub fn write(
             format!("≤ {:.0} %", 100.0 * VIBRATO_RATE),
             format!("≤ {:.0} %", 100.0 * VIBRATO_DEPTH),
             format!("≤ {NOISE_DB} dB ({} decaying)", check::DECAYING_NOISE_DB),
+            format!("≤ +{ONSET_NOISE_DB} dB (held notes)"),
         )
     };
     line(
         w,
         &format!(
             "| Target | | | | | | ≤ 8 | ≤ {MAX_PARTIALS} | {overtones} | ≤ {LEVEL_DB} dB | {pitch} | {rate} | \
-             {depth} | {noise} | within ±{BALANCE_DB} dB |"
+             {depth} | {noise} | {onset_noise} | within ±{BALANCE_DB} dB |"
         ),
     );
     line(w, "");
@@ -209,6 +217,21 @@ pub fn write(
         ),
     );
     line(w, "");
+    if !manifest.unpitched {
+        line(
+            w,
+            &format!(
+                "Onset noise: for a note that loops, how much closer its noise comes to its \
+                 tone as it starts than over its loop, each rendered apart (#46): the level 9 \
+                 in 10 of its start's 10 ms windows stay under, against the same over its \
+                 loop. Its start lasts until its tone first comes within {SETTLED_DB} dB of \
+                 its level over the loop, and at least {ONSET_SECONDS} s. Overtones and noise \
+                 are checked as fitted, before the noise was held to its instrument's level \
+                 (*Noise held to the instrument*)."
+            ),
+        );
+        line(w, "");
+    }
 
     line(w, "## Levels");
     line(w, "");
@@ -279,6 +302,65 @@ pub fn write(
                     c.short_db
                 ),
             );
+        }
+        line(w, "");
+    }
+
+    if fits.iter().any(|f| f.noise.is_some()) {
+        line(w, "## Noise held to the instrument");
+        line(w, "");
+        line(
+            w,
+            &format!(
+                "Each zone's noise and tone are rendered apart, and the noise measured \
+                 against the tone over the zone's loop (or its recording's sustain) and above \
+                 {HISS_HZ} Hz. A zone whose noise comes closer to its tone than its layer's \
+                 median zone's, either way, has its noise lowered to that median, by the \
+                 further of the two; no zone is raised (#46). A note that loops also has its \
+                 noise capped as it starts, until its tone comes within {SETTLED_DB} dB of its \
+                 level over the loop and for at least {ONSET_SECONDS} s: no louder against the \
+                 tone than over 9 in 10 of the loop's moments. Hiss counts only where the tone \
+                 has something above {HISS_HZ} \
+                 Hz within 40 dB of its whole (– where it hasn't). The Overtones and Noise \
+                 columns check each zone as fitted, before its noise was held: the hold changes \
+                 only the noise, which both read."
+            ),
+        );
+        line(w, "");
+        let lowered: Vec<&Fit> = (fits.iter())
+            .filter(|f| f.noise.as_ref().is_some_and(|n| n.lowered_db < 0.0))
+            .collect();
+        if lowered.is_empty() {
+            line(w, "No zone's noise was lowered.");
+        } else {
+            line(
+                w,
+                "| Zone | Noise against tone | Above 2 kHz | Layer's median | Above 2 kHz | \
+                 Lowered by |",
+            );
+            line(w, "|---|---|---|---|---|---|");
+            let db = |v: f32| {
+                if v.is_nan() {
+                    "–".to_owned()
+                } else {
+                    format!("{v:.1} dB")
+                }
+            };
+            for f in lowered {
+                let n = f.noise.as_ref().expect("lowered, so held");
+                line(
+                    w,
+                    &format!(
+                        "| {} | {} | {} | {} | {} | {:.1} dB |",
+                        zone_name(f),
+                        db(n.fitted.held_db),
+                        db(n.fitted.hiss_db),
+                        db(n.layer_held_db),
+                        db(n.layer_hiss_db),
+                        -n.lowered_db
+                    ),
+                );
+            }
         }
         line(w, "");
     }
@@ -383,7 +465,7 @@ pub fn write(
     let mut any = false;
     for f in fits {
         let misses = f.check.misses_against(&f.ceiling);
-        if misses.is_empty() {
+        if misses.is_empty() && f.onset_noise_met() {
             continue;
         }
         any = true;
@@ -422,6 +504,15 @@ pub fn write(
         );
         for miss in misses {
             line(w, &format!("  - {}", missing_feature(miss, f)));
+        }
+        if let Some(closer) = f.onset_noise_db().filter(|_| !f.onset_noise_met()) {
+            line(
+                w,
+                &format!(
+                    "  - Onset noise: its start's noise stands {closer:+.1} dB closer to its \
+                     tone than its loop's, against +{ONSET_NOISE_DB} dB."
+                ),
+            );
         }
     }
     if !any {

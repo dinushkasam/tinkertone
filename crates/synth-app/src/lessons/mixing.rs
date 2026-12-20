@@ -1294,7 +1294,9 @@ mod tests {
             tail(&dry)
         );
         // Each repeat is quieter: with Feedback under 50 %, the second 5 dB or more under
-        // the first, so they die away soon; at the lesson's 70 %, under 2 dB.
+        // the first, so they die away soon; at the lesson's 70 %, by about the delay's own
+        // 3.1 dB (20·log10 0.7), so they pile up. Measured: 2.8 dB, the lead's other notes
+        // adding a little at E5 to the second.
         let repeats = |feedback: f32| {
             let mut song = example_song(lesson, "with a dotted 1/8 delay");
             let mut returns = *song.returns();
@@ -1304,7 +1306,7 @@ mod tests {
             at(&frames, 0.38) - at(&frames, 0.76)
         };
         assert!(repeats(0.45) > 5.0, "{}", repeats(0.45));
-        assert!(repeats(0.7) < 2.0, "{}", repeats(0.7));
+        assert!(repeats(0.7) < 3.5, "{}", repeats(0.7));
 
         // 40: the examples are at −20 and −14 LUFS.
         let lesson = "Loudness";
