@@ -42,7 +42,7 @@ const HINT: &str =
 /// Why an edit the zone map's rules refuse is not made.
 const REFUSED: &str = "The zone map's rules don't allow it";
 const NO_ZONE: &str = "There is no such zone";
-const TOO_MANY: &str = "An instrument has at most 128 zones";
+const TOO_MANY: &str = "An instrument has at most 256 zones";
 const THREE_LAYERS: &str = "Three layers would overlap there";
 
 /// Where keys sit across the zone map and the audition strip below it: from a C at or

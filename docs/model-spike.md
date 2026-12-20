@@ -20,7 +20,7 @@ The spike asks whether one model per instrument, fitted from all its recordings,
   - **C:** a zone on every key: today's zone there, moved to the model's overtones at that key.
 
   The dial (#48) is at 1, all the way to the model; no overtone moves more than 20 dB.
-- **Tool:** `synth-analyze model library/violin.json library/flute.json --recordings recordings --kit DIR`, in `crates/synth-analysis/src/bin/synth-analyze/model.rs`. A run takes under a minute.
+- **Tool:** `synth-analyze model library/violin.json library/flute.json --recordings recordings --kit DIR`, in `crates/synth-analysis/src/bin/synth-analyze/model.rs`. A run took under a minute. T19.6 moved the model into the build (`model.rs`) and removed the command.
 
 ## Results
 
@@ -109,6 +109,6 @@ For each set: which do you prefer, and does any sound lifeless or organ-like (#4
 
 **C, for the violin and the flute** (2026-12-20): "the model sounds surprisingly great on all scenarios". On the violin you heard no artifacts.
 
-On the flute you heard a scratchy sound towards the end of the release on its three highest notes, in all of X, Y and Z. A plays it too, and the three versions share the flute's top zone's noise and release, so it isn't the model's; it's followed up apart.
+On the flute you heard a scratchy sound towards the end of the release on its three highest notes, in all of X, Y and Z. A plays it too, and the three versions share the flute's top zone's noise and release, so it isn't the model's; it's followed up apart (T19.8, [#60](https://github.com/dinushkasam/tinkertone/issues/60)).
 
 A task follows to put the model into the build, as #48 planned: opt-in per instrument, the violin and the flute first (T19.6, [#56](https://github.com/dinushkasam/tinkertone/issues/56)). C's violin needs 144 zones, over the 128 allowed, so that task starts by deciding the limit.

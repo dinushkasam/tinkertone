@@ -28,6 +28,12 @@ pub struct Manifest {
     /// its own. Default none.
     #[serde(default)]
     pub designed: Vec<Designed>,
+    /// The instrument model (T19.6, #56): with it, the build fits one model of a pitched
+    /// instrument's overtones from every note its recordings give, and lays a zone on
+    /// every key, each the fitted zone there moved to the model's overtones at that key
+    /// (`model::lay`). Default none.
+    #[serde(default)]
+    pub model: Option<ModelSettings>,
     /// The velocity layers, softest first. Default: one layer over every velocity. A
     /// source may have its own instead ([`Source::layers`]).
     #[serde(default = "Manifest::one_layer")]
@@ -271,6 +277,12 @@ impl Manifest {
                 ));
             }
         }
+        if let Some(model) = &self.model {
+            if self.unpitched {
+                return Err("only a pitched instrument may have a model".to_owned());
+            }
+            model.starts()?;
+        }
         for designed in &self.designed {
             if !self.unpitched {
                 return Err(format!(
@@ -297,6 +309,29 @@ impl Manifest {
     /// The layers of `source`'s files: its own, or the manifest's.
     pub fn layers_of<'a>(&'a self, source: &'a Source) -> &'a [Layer] {
         source.layers.as_deref().unwrap_or(&self.layers)
+    }
+}
+
+/// How an instrument's model is fitted ([`Manifest::model`]).
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ModelSettings {
+    /// Where each string or register after the first starts, lowest first, such as `Gb4`:
+    /// the player's part of the model is fitted for each apart. Default none: one group.
+    #[serde(default)]
+    pub groups: Vec<String>,
+}
+
+impl ModelSettings {
+    /// The keys [`ModelSettings::groups`] start at, in order.
+    pub fn starts(&self) -> Result<Vec<u8>, String> {
+        let keys = (self.groups.iter())
+            .map(|k| parse_key(k).ok_or_else(|| format!("{k} is not a key")))
+            .collect::<Result<Vec<u8>, String>>()?;
+        if keys.windows(2).any(|w| w[0] >= w[1]) {
+            return Err("the model's groups must start lowest first".to_owned());
+        }
+        Ok(keys)
     }
 }
 
@@ -660,5 +695,27 @@ mod tests {
         let mut pitched = kit.clone();
         pitched.unpitched = false;
         assert!(pitched.check().is_err());
+    }
+
+    #[test]
+    fn only_a_pitched_instrument_has_a_model_its_groups_lowest_first() {
+        let groups = |keys: &[&str]| ModelSettings {
+            groups: keys.iter().map(|&k| k.to_owned()).collect(),
+        };
+        let mut violin = flute();
+        violin.model = Some(groups(&["Gb4", "C6", "A6"]));
+        assert!(violin.check().is_ok());
+        assert_eq!(
+            violin.model.as_ref().unwrap().starts(),
+            Ok(vec![66, 84, 93])
+        );
+        let mut bad = violin.clone();
+        bad.model = Some(groups(&["C6", "Gb4"]));
+        assert!(bad.check().is_err());
+        bad.model = Some(groups(&["H4"]));
+        assert!(bad.check().is_err());
+        let mut kit = violin.clone();
+        kit.unpitched = true;
+        assert!(kit.check().is_err());
     }
 }

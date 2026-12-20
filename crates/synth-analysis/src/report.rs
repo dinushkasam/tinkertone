@@ -2,6 +2,7 @@
 //! against its targets, its sustain loop's join, the misses with the engine feature each
 //! points at, and the keys or recordings the build could not use.
 
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::Path;
 
@@ -9,7 +10,7 @@ use synth_core::engine::key_freq;
 use synth_core::instrument::MAX_BOOST;
 use synth_core::partials::MAX_PARTIALS;
 
-use crate::analysis::{Tracking, key_name};
+use crate::analysis::{Tracking, key_name, median};
 use crate::build::{DesignedPiece, Fit, Levels, PEAK_DBFS, REFERENCE_VELOCITY};
 use crate::check::{
     self, BALANCE_DB, Change, HISS_HZ, LEVEL_DB, LEVELS_DB, Measure, NOISE_DB,
@@ -18,14 +19,17 @@ use crate::check::{
 };
 use crate::manifest::Manifest;
 use crate::measure::{Measures, mean};
+use crate::model::{Evenness, JUMP_DB, MOST_DB, Modelled, Unseen};
 use crate::pitch::cents;
 use crate::sound::{Carrier, Hold, PARTIAL_CENTS, PARTIAL_SECONDS};
 use crate::spectrum::{REFINE_HARMONICS, overtone_freq};
 
 /// The report for an instrument built from `manifest` (read from `manifest_path`) with
 /// `fits`, one per recorded zone, each zone's onset as played (`onsets`, ms), its
-/// `levels`, its `designed` pieces, one per [`Manifest::designed`], and `notes` on what
-/// was left out.
+/// `levels`, its `designed` pieces, one per [`Manifest::designed`], its model if it has
+/// one (`modelled`), and `notes` on what was left out.
+// Each is a part of the build the report shows, and the build calls it once.
+#[allow(clippy::too_many_arguments)]
 pub fn write(
     manifest: &Manifest,
     manifest_path: &Path,
@@ -33,6 +37,7 @@ pub fn write(
     onsets: &[f32],
     levels: &Levels,
     designed: &[DesignedPiece],
+    modelled: Option<&Modelled>,
     notes: &[String],
 ) -> String {
     let mut r = String::new();
@@ -353,6 +358,9 @@ pub fn write(
         }
         line(w, "");
     }
+    if let Some(m) = modelled {
+        model_section(w, manifest, m);
+    }
 
     if fits.iter().any(|f| f.noise.is_some()) {
         line(w, "## Noise held to the instrument");
@@ -657,6 +665,112 @@ pub fn write(
         );
     }
     r
+}
+
+/// The model's section (T19.6): what it is, the notes the fitted zones don't play, the
+/// scales' evenness as played, and how far the overtones moved.
+fn model_section(w: &mut String, manifest: &Manifest, m: &Modelled) {
+    let (lo, hi) = (m.zones.iter()).fold((u8::MAX, 0), |(lo, hi), z| {
+        (lo.min(z.keys.0), hi.max(z.keys.1))
+    });
+    let ranges = m.groups.ranges(lo, hi);
+    let range = |g: usize| format!("{}–{}", key_name(ranges[g].0), key_name(ranges[g].1));
+    let groups: Vec<String> = (0..ranges.len()).map(range).collect();
+    line(w, "## The model");
+    line(w, "");
+    line(
+        w,
+        &format!(
+            "The instrument plays a zone on every key, {} in all (T19.6): in each layer, the \
+             fitted zone at that key, its overtones moved to one model of the instrument's, \
+             by at most {MOST_DB} dB. Each keeps its recording's noise, vibrato and onset; the \
+             tables above are the fitted zones'. The model is fitted from all {} notes the \
+             recordings give, {} of them in the fitted zones: an overtone's level is the \
+             body's at its frequency (a level every sixth of an octave, fixed in Hz), the \
+             player's for its number, layer and string or register ({}), and a level of the \
+             note's own.",
+            m.zones.len(),
+            m.notes.len(),
+            m.used.iter().filter(|&&u| u).count(),
+            groups.join(", ")
+        ),
+    );
+    line(w, "");
+    line(
+        w,
+        "Notes the fitted zones don't play, each against the fitted zone at its key, the \
+         model, and the model fitted without it (unseen), at its key's pitch: medians of the \
+         spectrum differences, dB (`spectrum_difference_db`).",
+    );
+    line(w, "");
+    line(
+        w,
+        "| Layer | Group | Notes | Fitted zone | Model | Unseen | Unseen as close or closer |",
+    );
+    line(w, "|---|---|---|---|---|---|---|");
+    let row = |w: &mut String, layer: &str, group: &str, v: &[Unseen]| {
+        let med = |f: fn(&Unseen) -> f32| median(v.iter().map(f).collect()).unwrap_or(f32::NAN);
+        let wins = v.iter().filter(|u| u.3 <= u.1).count();
+        line(
+            w,
+            &format!(
+                "| {layer} | {group} | {} | {:.1} dB | {:.1} dB | {:.1} dB | {wins} of {} |",
+                v.len(),
+                med(|u| u.1),
+                med(|u| u.2),
+                med(|u| u.3),
+                v.len()
+            ),
+        );
+    };
+    let mut rows: BTreeMap<(usize, usize), Vec<Unseen>> = BTreeMap::new();
+    for &u in &m.unseen {
+        let n = &m.notes[u.0];
+        rows.entry((n.layer, n.group)).or_default().push(u);
+    }
+    for (&(layer, group), v) in &rows {
+        row(w, &manifest.layers[layer].name, &groups[group], v);
+    }
+    row(w, "**All**", "", &m.unseen);
+    line(w, "");
+    line(
+        w,
+        &format!(
+            "Scales as played, at each layer's velocity, each note against the next key's: the \
+             median and the most, dB, and the steps over {JUMP_DB} dB within a string or \
+             register. Short notes (0.3 s) are mostly their onsets; held ones (1.2 s) are \
+             measured from 0.4 s."
+        ),
+    );
+    line(w, "");
+    line(w, "| Layer | Notes | Fitted zones | The model |");
+    line(w, "|---|---|---|---|");
+    let cell = |e: &Evenness| format!("{:.1}, {:.1} dB; {} over", e.median, e.most, e.over);
+    for (layer, p) in manifest.layers.iter().zip(&m.played) {
+        let name = &layer.name;
+        line(
+            w,
+            &format!("| {name} | short | {} | {} |", cell(&p[0]), cell(&p[1])),
+        );
+        line(
+            w,
+            &format!("| {name} | held | {} | {} |", cell(&p[2]), cell(&p[3])),
+        );
+    }
+    line(w, "");
+    let size: Vec<f32> = m.moves.iter().map(|d| d.abs()).collect();
+    line(
+        w,
+        &format!(
+            "The overtones each recording counts moved {:.1} dB at the median and {:.1} dB at \
+             most; {} of {} by the most allowed.",
+            median(size.clone()).unwrap_or(0.0),
+            size.iter().copied().fold(0.0, f32::max),
+            size.iter().filter(|&&d| d >= MOST_DB - 1e-3).count(),
+            size.len()
+        ),
+    );
+    line(w, "");
 }
 
 /// A zone's noise bands, and whether they play at their own level.
