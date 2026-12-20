@@ -1,6 +1,6 @@
 # Instrument model spike (T19.4)
 
-Status: the listening kit is ready (2026-12-20). It waits on your blind listening, then your choice of B, C or stop ([#48](https://github.com/dinushkasam/tinkertone/issues/48)).
+Status: done on 2026-12-20. You listened blind and chose C, the model on every key, for the violin and the flute ([#48](https://github.com/dinushkasam/tinkertone/issues/48)); [Decision](#decision) has your words and what follows.
 
 The spike asks whether one model per instrument, fitted from all its recordings, sounds better than today's zones. It covers the violin and the flute, and only their overtones: their noise, vibrato and onsets stay today's.
 
@@ -107,4 +107,8 @@ For each set: which do you prefer, and does any sound lifeless or organ-like (#4
 
 ## Decision
 
-Waiting on your listening.
+**C, for the violin and the flute** (2026-12-20): "the model sounds surprisingly great on all scenarios". On the violin you heard no artifacts.
+
+On the flute you heard a scratchy sound towards the end of the release on its three highest notes, in all of X, Y and Z. A plays it too, and the three versions share the flute's top zone's noise and release, so it isn't the model's; it's followed up apart.
+
+A task follows to put the model into the build, as #48 planned: opt-in per instrument, the violin and the flute first (T19.6, [#56](https://github.com/dinushkasam/tinkertone/issues/56)). C's violin needs 144 zones, over the 128 allowed, so that task starts by deciding the limit.
