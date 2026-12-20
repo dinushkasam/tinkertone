@@ -2,143 +2,145 @@
 
 Written by `synth-analyze build library/piano.json` from the recordings that `tools/fetch-recordings.sh` downloads (MVP design §5). Each zone's note is rendered through the engine at its key, velocity and sample rate, the key let go where the player let go, and measured against its recording over its first 3 s (§5.3). ✓ meets the target, ✗ misses it.
 
-**107 of 126 zones meet every target.**
+**106 of 126 zones meet every target.**
 
 ## Zones
 
-| Zone | Keys | Velocities | Recording | Holds | Keyframes | Partials | Overtones | Level | Pitch | Vibrato rate | Vibrato depth | Noise | Balance |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| pp Bb0 | A0–B0 | 0.00–0.45 (checked at 0.25) | JHPiano_NoSus_Close_A#0_vl2_rr1 | ring | 8 | 0 | 3.4 dB ✗ | 1.0 dB ✓* | -3.9 cents ✓* | no vibrato | no vibrato | 3.0 dB ✓ | +0.0 dB ✓ |
-| mf Bb0 | A0–B0 | 0.30–0.80 (checked at 0.55) | JHPiano_NoSus_Close_A#0_vl3_rr1 | ring | 4 | 32 | 2.9 dB ✓ | 0.9 dB ✓ | +0.1 cents ✓ | no vibrato | no vibrato | 3.2 dB ✓ | -0.0 dB ✓ |
-| ff Bb0 | A0–B0 | 0.65–1.00 (checked at 0.90) | JHPiano_NoSus_Close_A#0_vl4_rr1 | ring | 6 | 38 | 2.8 dB ✓ | 1.1 dB ✗ | -0.2 cents ✓ | no vibrato | no vibrato | 3.4 dB ✓ | -0.0 dB ✓ |
-| pp C1 | C1–Db1 | 0.00–0.45 (checked at 0.25) | JHPiano_NoSus_Close_C1_vl2_rr1 | ring | 4 | 27 | 0.7 dB ✓ | 1.4 dB ✗* | -0.6 cents ✓ | no vibrato | no vibrato | 3.2 dB ✓ | -0.0 dB ✓ |
-| mf C1 | C1–Db1 | 0.30–0.80 (checked at 0.55) | JHPiano_NoSus_Close_C1_vl3_rr1 | ring | 6 | 47 | 0.6 dB ✓ | 0.9 dB ✓ | -0.2 cents ✓ | no vibrato | no vibrato | 1.0 dB ✓ | +0.0 dB ✓ |
-| ff C1 | C1–Db1 | 0.65–1.00 (checked at 0.90) | JHPiano_NoSus_Close_C1_vl4_rr1 | ring | 6 | 56 | 0.7 dB ✓ | 0.8 dB ✓ | +0.3 cents ✓ | no vibrato | no vibrato | 1.8 dB ✓ | +0.0 dB ✓ |
-| pp D1 | D1–Eb1 | 0.00–0.45 (checked at 0.25) | JHPiano_NoSus_Close_D1_vl2_rr1 | ring | 4 | 32 | 0.9 dB ✓ | 1.3 dB ✗ | +0.0 cents ✓ | no vibrato | no vibrato | 0.6 dB ✓ | -0.0 dB ✓ |
-| mf D1 | D1–Eb1 | 0.30–0.80 (checked at 0.55) | JHPiano_NoSus_Close_D1_vl3_rr1 | ring | 6 | 54 | 0.9 dB ✓ | 0.6 dB ✓ | +0.6 cents ✓ | no vibrato | no vibrato | 2.1 dB ✓ | +0.0 dB ✓ |
-| ff D1 | D1–Eb1 | 0.65–1.00 (checked at 0.90) | JHPiano_NoSus_Close_D1_vl4_rr1 | ring | 4 | 0 | 4.4 dB ✗* | 1.3 dB ✗ | -0.3 cents ✓ | no vibrato | no vibrato | 2.1 dB ✓ | -0.0 dB ✓ |
-| pp E1 | E1–F1 | 0.00–0.45 (checked at 0.25) | JHPiano_NoSus_Close_E1_vl2_rr1 | ring | 16 | 16 | 3.4 dB ✗ | 0.6 dB ✓ | +1.5 cents ✓ | no vibrato | no vibrato | 3.3 dB ✓ | -0.0 dB ✓ |
-| mf E1 | E1–F1 | 0.30–0.80 (checked at 0.55) | JHPiano_NoSus_Close_E1_vl3_rr1 | ring | 6 | 48 | 0.8 dB ✓ | 0.7 dB ✓ | -0.4 cents ✓ | no vibrato | no vibrato | 1.9 dB ✓ | +0.0 dB ✓ |
-| ff E1 | E1–F1 | 0.65–1.00 (checked at 0.90) | JHPiano_NoSus_Close_E1_vl4_rr1 | ring | 4 | 32 | 2.8 dB ✓ | 0.8 dB ✓ | -0.0 cents ✓ | no vibrato | no vibrato | 1.2 dB ✓ | -0.0 dB ✓ |
-| pp Gb1 | Gb1–G1 | 0.00–0.45 (checked at 0.25) | JHPiano_NoSus_Close_F#1_vl2_rr1 | ring | 8 | 7 | 3.1 dB ✗ | 0.8 dB ✓ | -0.1 cents ✓ | no vibrato | no vibrato | 1.9 dB ✓ | -0.0 dB ✓ |
-| mf Gb1 | Gb1–G1 | 0.30–0.80 (checked at 0.55) | JHPiano_NoSus_Close_F#1_vl3_rr1 | ring | 4 | 32 | 2.4 dB ✓ | 0.5 dB ✓ | +0.3 cents ✓ | no vibrato | no vibrato | 2.2 dB ✓ | +0.0 dB ✓ |
-| ff Gb1 | Gb1–G1 | 0.65–1.00 (checked at 0.90) | JHPiano_NoSus_Close_F#1_vl4_rr1 | ring | 4 | 32 | 2.5 dB ✓ | 0.6 dB ✓ | +0.3 cents ✓ | no vibrato | no vibrato | 3.2 dB ✓ | +0.0 dB ✓ |
-| pp Ab1 | Ab1–A1 | 0.00–0.45 (checked at 0.25) | JHPiano_NoSus_Close_G#1_vl2_rr1 | ring | 4 | 0 | 2.3 dB ✓ | 0.4 dB ✓ | -0.2 cents ✓ | no vibrato | no vibrato | 3.9 dB ✓ | +0.0 dB ✓ |
-| mf Ab1 | Ab1–A1 | 0.30–0.80 (checked at 0.55) | JHPiano_NoSus_Close_G#1_vl3_rr1 | ring | 6 | 0 | 2.7 dB ✓ | 0.3 dB ✓ | -0.2 cents ✓ | no vibrato | no vibrato | 2.9 dB ✓ | +0.0 dB ✓ |
-| ff Ab1 | Ab1–A1 | 0.65–1.00 (checked at 0.90) | JHPiano_NoSus_Close_G#1_vl4_rr1 | ring | 16 | 0 | 2.4 dB ✓ | 0.3 dB ✓ | +0.1 cents ✓ | no vibrato | no vibrato | 2.7 dB ✓ | +0.0 dB ✓ |
-| pp Bb1 | Bb1–B1 | 0.00–0.45 (checked at 0.25) | JHPiano_NoSus_Close_A#1_vl2_rr1 | ring | 4 | 0 | 2.0 dB ✓ | 0.6 dB ✓ | +0.0 cents ✓ | no vibrato | no vibrato | 1.6 dB ✓ | +0.0 dB ✓ |
-| mf Bb1 | Bb1–B1 | 0.30–0.80 (checked at 0.55) | JHPiano_NoSus_Close_A#1_vl3_rr1 | ring | 4 | 32 | 1.5 dB ✓ | 0.6 dB ✓ | +0.0 cents ✓ | no vibrato | no vibrato | 2.1 dB ✓ | +0.0 dB ✓ |
-| ff Bb1 | Bb1–B1 | 0.65–1.00 (checked at 0.90) | JHPiano_NoSus_Close_A#1_vl4_rr1 | ring | 16 | 0 | 3.5 dB ✗ | 0.6 dB ✓ | +0.2 cents ✓ | no vibrato | no vibrato | 2.3 dB ✓ | -0.0 dB ✓ |
-| pp C2 | C2–Db2 | 0.00–0.45 (checked at 0.25) | JHPiano_NoSus_Close_C2_vl2_rr1 | ring | 4 | 27 | 1.4 dB ✓ | 0.6 dB ✓ | +0.8 cents ✓ | no vibrato | no vibrato | 3.6 dB ✓ | +0.0 dB ✓ |
-| mf C2 | C2–Db2 | 0.30–0.80 (checked at 0.55) | JHPiano_NoSus_Close_C2_vl3_rr1 | ring | 4 | 32 | 2.9 dB ✓ | 0.7 dB ✓ | -0.2 cents ✓ | no vibrato | no vibrato | 1.9 dB ✓ | +0.0 dB ✓ |
-| ff C2 | C2–Db2 | 0.65–1.00 (checked at 0.90) | JHPiano_NoSus_Close_C2_vl4_rr1 | ring | 6 | 49 | 2.6 dB ✓ | 0.4 dB ✓ | +1.3 cents ✓ | no vibrato | no vibrato | 3.1 dB ✓ | +0.0 dB ✓ |
-| pp D2 | D2–Eb2 | 0.00–0.45 (checked at 0.25) | JHPiano_NoSus_Close_D2_vl2_rr1 | ring | 4 | 0 | 3.1 dB ✗ | 1.7 dB ✗ | – | no vibrato | no vibrato | 3.3 dB ✓ | +0.0 dB ✓ |
-| mf D2 | D2–Eb2 | 0.30–0.80 (checked at 0.55) | JHPiano_NoSus_Close_D2_vl3_rr1 | ring | 4 | 32 | 2.9 dB ✓ | 0.7 dB ✓ | +0.2 cents ✓ | no vibrato | no vibrato | 2.0 dB ✓ | +0.0 dB ✓ |
-| ff D2 | D2–Eb2 | 0.65–1.00 (checked at 0.90) | JHPiano_NoSus_Close_D2_vl4_rr1 | ring | 6 | 42 | 1.9 dB ✓ | 0.6 dB ✓ | -0.1 cents ✓ | no vibrato | no vibrato | 2.1 dB ✓ | -0.0 dB ✓ |
-| pp E2 | E2–F2 | 0.00–0.45 (checked at 0.25) | JHPiano_NoSus_Close_E2_vl2_rr1 | ring | 4 | 14 | 0.9 dB ✓ | 0.6 dB ✓ | +0.2 cents ✓ | no vibrato | no vibrato | 1.4 dB ✓ | +0.0 dB ✓ |
-| mf E2 | E2–F2 | 0.30–0.80 (checked at 0.55) | JHPiano_NoSus_Close_E2_vl3_rr1 | ring | 4 | 29 | 1.4 dB ✓ | 0.7 dB ✓ | +0.5 cents ✓ | no vibrato | no vibrato | 1.2 dB ✓ | -0.0 dB ✓ |
-| ff E2 | E2–F2 | 0.65–1.00 (checked at 0.90) | JHPiano_NoSus_Close_E2_vl4_rr1 | ring | 4 | 32 | 1.6 dB ✓ | 0.7 dB ✓ | +0.4 cents ✓ | no vibrato | no vibrato | 1.6 dB ✓ | +0.0 dB ✓ |
-| pp Gb2 | Gb2–G2 | 0.00–0.45 (checked at 0.25) | JHPiano_NoSus_Close_F#2_vl2_rr1 | ring | 4 | 15 | 1.0 dB ✓ | 0.3 dB ✓ | -0.1 cents ✓ | no vibrato | no vibrato | 2.0 dB ✓ | +0.0 dB ✓ |
-| mf Gb2 | Gb2–G2 | 0.30–0.80 (checked at 0.55) | JHPiano_NoSus_Close_F#2_vl3_rr1 | ring | 4 | 23 | 1.1 dB ✓ | 0.4 dB ✓ | +0.6 cents ✓ | no vibrato | no vibrato | 2.1 dB ✓ | +0.0 dB ✓ |
-| ff Gb2 | Gb2–G2 | 0.65–1.00 (checked at 0.90) | JHPiano_NoSus_Close_F#2_vl4_rr1 | ring | 4 | 32 | 1.8 dB ✓ | 0.7 dB ✓ | +0.2 cents ✓ | no vibrato | no vibrato | 2.0 dB ✓ | +0.0 dB ✓ |
-| pp Ab2 | Ab2–A2 | 0.00–0.45 (checked at 0.25) | JHPiano_NoSus_Close_G#2_vl2_rr1 | ring | 4 | 10 | 0.9 dB ✓ | 0.3 dB ✓ | +0.1 cents ✓ | no vibrato | no vibrato | 1.6 dB ✓ | +0.0 dB ✓ |
-| mf Ab2 | Ab2–A2 | 0.30–0.80 (checked at 0.55) | JHPiano_NoSus_Close_G#2_vl3_rr1 | ring | 4 | 22 | 0.9 dB ✓ | 0.2 dB ✓ | -0.1 cents ✓ | no vibrato | no vibrato | 1.5 dB ✓ | -0.0 dB ✓ |
-| ff Ab2 | Ab2–A2 | 0.65–1.00 (checked at 0.90) | JHPiano_NoSus_Close_G#2_vl4_rr1 | ring | 4 | 32 | 1.4 dB ✓ | 0.2 dB ✓ | -0.3 cents ✓ | no vibrato | no vibrato | 1.9 dB ✓ | -0.0 dB ✓ |
-| pp Bb2 | Bb2–B2 | 0.00–0.45 (checked at 0.25) | JHPiano_NoSus_Close_A#2_vl2_rr1 | ring | 4 | 11 | 1.2 dB ✓ | 0.6 dB ✓ | +0.2 cents ✓ | no vibrato | no vibrato | 1.7 dB ✓ | -0.0 dB ✓ |
-| mf Bb2 | Bb2–B2 | 0.30–0.80 (checked at 0.55) | JHPiano_NoSus_Close_A#2_vl3_rr1 | ring | 4 | 21 | 0.9 dB ✓ | 0.3 dB ✓ | -0.3 cents ✓ | no vibrato | no vibrato | 1.7 dB ✓ | +0.0 dB ✓ |
-| ff Bb2 | Bb2–B2 | 0.65–1.00 (checked at 0.90) | JHPiano_NoSus_Close_A#2_vl4_rr1 | ring | 4 | 28 | 1.3 dB ✓ | 0.3 dB ✓ | +0.3 cents ✓ | no vibrato | no vibrato | 2.2 dB ✓ | +0.0 dB ✓ |
-| pp C3 | C3–Db3 | 0.00–0.45 (checked at 0.25) | JHPiano_NoSus_Close_C3_vl2_rr1 | ring | 4 | 0 | 1.1 dB ✓ | 0.3 dB ✓ | -0.1 cents ✓ | no vibrato | no vibrato | 3.3 dB ✓ | +0.0 dB ✓ |
-| mf C3 | C3–Db3 | 0.30–0.80 (checked at 0.55) | JHPiano_NoSus_Close_C3_vl3_rr1 | ring | 4 | 22 | 1.2 dB ✓ | 0.3 dB ✓ | +0.3 cents ✓ | no vibrato | no vibrato | 1.2 dB ✓ | +0.0 dB ✓ |
-| ff C3 | C3–Db3 | 0.65–1.00 (checked at 0.90) | JHPiano_NoSus_Close_C3_vl4_rr1 | ring | 4 | 29 | 1.3 dB ✓ | 0.3 dB ✓ | -0.2 cents ✓ | no vibrato | no vibrato | 1.3 dB ✓ | +0.0 dB ✓ |
-| pp D3 | D3–Eb3 | 0.00–0.45 (checked at 0.25) | JHPiano_NoSus_Close_D3_vl2_rr1 | ring | 4 | 12 | 0.9 dB ✓ | 0.2 dB ✓ | -0.1 cents ✓ | no vibrato | no vibrato | 4.0 dB ✓ | +0.0 dB ✓ |
-| mf D3 | D3–Eb3 | 0.30–0.80 (checked at 0.55) | JHPiano_NoSus_Close_D3_vl3_rr1 | ring | 4 | 15 | 1.1 dB ✓ | 0.2 dB ✓ | +0.3 cents ✓ | no vibrato | no vibrato | 3.5 dB ✓ | +0.0 dB ✓ |
-| ff D3 | D3–Eb3 | 0.65–1.00 (checked at 0.90) | JHPiano_NoSus_Close_D3_vl4_rr1 | ring | 4 | 30 | 0.9 dB ✓ | 0.2 dB ✓ | +0.9 cents ✓ | no vibrato | no vibrato | 2.9 dB ✓ | -0.0 dB ✓ |
-| pp E3 | E3–F3 | 0.00–0.45 (checked at 0.25) | JHPiano_NoSus_Close_E3_vl2_rr1 | ring | 4 | 12 | 0.9 dB ✓ | 0.3 dB ✓ | +0.7 cents ✓ | no vibrato | no vibrato | 1.8 dB ✓ | +0.0 dB ✓ |
-| mf E3 | E3–F3 | 0.30–0.80 (checked at 0.55) | JHPiano_NoSus_Close_E3_vl3_rr1 | ring | 4 | 23 | 1.1 dB ✓ | 0.5 dB ✓ | +0.7 cents ✓ | no vibrato | no vibrato | 1.1 dB ✓ | +0.0 dB ✓ |
-| ff E3 | E3–F3 | 0.65–1.00 (checked at 0.90) | JHPiano_NoSus_Close_E3_vl4_rr1 | ring | 4 | 28 | 1.6 dB ✓ | 0.2 dB ✓ | +1.6 cents ✓ | no vibrato | no vibrato | 1.8 dB ✓ | +0.0 dB ✓ |
-| pp Gb3 | Gb3–G3 | 0.00–0.45 (checked at 0.25) | JHPiano_NoSus_Close_F#3_vl2_rr1 | ring | 4 | 8 | 0.9 dB ✓ | 0.4 dB ✓ | -0.0 cents ✓ | no vibrato | no vibrato | 1.7 dB ✓ | -0.0 dB ✓ |
-| mf Gb3 | Gb3–G3 | 0.30–0.80 (checked at 0.55) | JHPiano_NoSus_Close_F#3_vl3_rr1 | ring | 4 | 15 | 1.0 dB ✓ | 0.4 dB ✓ | +0.2 cents ✓ | no vibrato | no vibrato | 0.7 dB ✓ | +0.0 dB ✓ |
-| ff Gb3 | Gb3–G3 | 0.65–1.00 (checked at 0.90) | JHPiano_NoSus_Close_F#3_vl4_rr1 | ring | 4 | 24 | 1.4 dB ✓ | 0.3 dB ✓ | +0.3 cents ✓ | no vibrato | no vibrato | 3.2 dB ✓ | +0.0 dB ✓ |
-| pp Ab3 | Ab3–A3 | 0.00–0.45 (checked at 0.25) | JHPiano_NoSus_Close_G#3_vl2_rr1 | ring | 4 | 7 | 0.9 dB ✓ | 0.2 dB ✓ | +0.6 cents ✓ | no vibrato | no vibrato | 1.4 dB ✓ | +0.0 dB ✓ |
-| mf Ab3 | Ab3–A3 | 0.30–0.80 (checked at 0.55) | JHPiano_NoSus_Close_G#3_vl3_rr1 | ring | 4 | 12 | 0.7 dB ✓ | 0.2 dB ✓ | +0.3 cents ✓ | no vibrato | no vibrato | 1.3 dB ✓ | +0.0 dB ✓ |
-| ff Ab3 | Ab3–A3 | 0.65–1.00 (checked at 0.90) | JHPiano_NoSus_Close_G#3_vl4_rr1 | ring | 4 | 19 | 0.7 dB ✓ | 0.2 dB ✓ | +0.8 cents ✓ | no vibrato | no vibrato | 1.2 dB ✓ | -0.0 dB ✓ |
-| pp Bb3 | Bb3–B3 | 0.00–0.45 (checked at 0.25) | JHPiano_NoSus_Close_A#3_vl2_rr1 | ring | 4 | 8 | 1.4 dB ✓ | 0.4 dB ✓ | +0.4 cents ✓ | no vibrato | no vibrato | 2.2 dB ✓ | +0.0 dB ✓ |
-| mf Bb3 | Bb3–B3 | 0.30–0.80 (checked at 0.55) | JHPiano_NoSus_Close_A#3_vl3_rr1 | ring | 4 | 18 | 1.3 dB ✓ | 0.2 dB ✓ | +1.3 cents ✓ | no vibrato | no vibrato | 3.1 dB ✓ | -0.0 dB ✓ |
-| ff Bb3 | Bb3–B3 | 0.65–1.00 (checked at 0.90) | JHPiano_NoSus_Close_A#3_vl4_rr1 | ring | 4 | 21 | 1.6 dB ✓ | 0.2 dB ✓ | +0.0 cents ✓ | no vibrato | no vibrato | 3.4 dB ✓ | +0.0 dB ✓ |
-| pp C4 | C4–Db4 | 0.00–0.45 (checked at 0.25) | JHPiano_NoSus_Close_C4_vl2_rr1 | ring | 4 | 7 | 1.4 dB ✓ | 0.3 dB ✓ | +0.2 cents ✓ | no vibrato | no vibrato | 2.7 dB ✓ | +0.0 dB ✓ |
-| mf C4 | C4–Db4 | 0.30–0.80 (checked at 0.55) | JHPiano_NoSus_Close_C4_vl3_rr1 | ring | 4 | 15 | 1.4 dB ✓ | 0.3 dB ✓ | +0.2 cents ✓ | no vibrato | no vibrato | 1.7 dB ✓ | +0.0 dB ✓ |
-| ff C4 | C4–Db4 | 0.65–1.00 (checked at 0.90) | JHPiano_NoSus_Close_C4_vl4_rr1 | ring | 4 | 22 | 1.6 dB ✓ | 0.3 dB ✓ | +0.5 cents ✓ | no vibrato | no vibrato | 1.9 dB ✓ | +0.0 dB ✓ |
-| pp D4 | D4–Eb4 | 0.00–0.45 (checked at 0.25) | JHPiano_NoSus_Close_D4_vl2_rr1 | ring | 4 | 7 | 1.3 dB ✓ | 0.2 dB ✓ | +0.5 cents ✓ | no vibrato | no vibrato | 1.4 dB ✓ | +0.0 dB ✓ |
-| mf D4 | D4–Eb4 | 0.30–0.80 (checked at 0.55) | JHPiano_NoSus_Close_D4_vl3_rr1 | ring | 4 | 12 | 0.9 dB ✓ | 0.2 dB ✓ | +0.8 cents ✓ | no vibrato | no vibrato | 1.2 dB ✓ | +0.0 dB ✓ |
-| ff D4 | D4–Eb4 | 0.65–1.00 (checked at 0.90) | JHPiano_NoSus_Close_D4_vl4_rr1 | ring | 4 | 14 | 1.7 dB ✓ | 0.7 dB ✓ | +0.6 cents ✓ | no vibrato | no vibrato | 2.4 dB ✓ | -0.0 dB ✓ |
-| pp E4 | E4–F4 | 0.00–0.45 (checked at 0.25) | JHPiano_NoSus_Close_E4_vl2_rr1 | ring | 4 | 7 | 1.4 dB ✓ | 0.2 dB ✓ | +0.5 cents ✓ | no vibrato | no vibrato | 2.5 dB ✓ | -0.0 dB ✓ |
-| mf E4 | E4–F4 | 0.30–0.80 (checked at 0.55) | JHPiano_NoSus_Close_E4_vl3_rr1 | ring | 4 | 9 | 1.2 dB ✓ | 0.2 dB ✓ | -0.1 cents ✓ | no vibrato | no vibrato | 1.2 dB ✓ | +0.0 dB ✓ |
-| ff E4 | E4–F4 | 0.65–1.00 (checked at 0.90) | JHPiano_NoSus_Close_E4_vl4_rr1 | ring | 4 | 13 | 1.6 dB ✓ | 0.3 dB ✓ | -0.3 cents ✓ | no vibrato | no vibrato | 2.8 dB ✓ | -0.0 dB ✓ |
-| pp Gb4 | Gb4–G4 | 0.00–0.45 (checked at 0.25) | JHPiano_NoSus_Close_F#4_vl2_rr1 | ring | 4 | 25 | 1.9 dB ✓ | 0.2 dB ✓ | +0.8 cents ✓ | no vibrato | no vibrato | 2.2 dB ✓ | +0.0 dB ✓ |
-| mf Gb4 | Gb4–G4 | 0.30–0.80 (checked at 0.55) | JHPiano_NoSus_Close_F#4_vl3_rr1 | ring | 4 | 11 | 2.1 dB ✓ | 0.4 dB ✓ | -0.4 cents ✓ | no vibrato | no vibrato | 1.8 dB ✓ | +0.0 dB ✓ |
-| ff Gb4 | Gb4–G4 | 0.65–1.00 (checked at 0.90) | JHPiano_NoSus_Close_F#4_vl4_rr1 | ring | 4 | 14 | 2.5 dB ✓ | 0.3 dB ✓ | -0.2 cents ✓ | no vibrato | no vibrato | 1.1 dB ✓ | +0.0 dB ✓ |
-| pp Ab4 | Ab4–A4 | 0.00–0.45 (checked at 0.25) | JHPiano_NoSus_Close_G#4_vl2_rr1 | ring | 4 | 6 | 1.8 dB ✓ | 0.8 dB ✓ | +1.3 cents ✓ | no vibrato | no vibrato | 2.6 dB ✓ | +0.0 dB ✓ |
-| mf Ab4 | Ab4–A4 | 0.30–0.80 (checked at 0.55) | JHPiano_NoSus_Close_G#4_vl3_rr1 | ring | 4 | 8 | 2.4 dB ✓ | 0.8 dB ✓ | +0.8 cents ✓ | no vibrato | no vibrato | 0.7 dB ✓ | +0.0 dB ✓ |
-| ff Ab4 | Ab4–A4 | 0.65–1.00 (checked at 0.90) | JHPiano_NoSus_Close_G#4_vl4_rr1 | ring | 4 | 12 | 2.2 dB ✓ | 0.4 dB ✓ | +0.8 cents ✓ | no vibrato | no vibrato | 0.8 dB ✓ | -0.0 dB ✓ |
-| pp Bb4 | Bb4–B4 | 0.00–0.45 (checked at 0.25) | JHPiano_NoSus_Close_A#4_vl2_rr1 | ring | 4 | 23 | 2.5 dB ✓ | 0.1 dB ✓ | -0.4 cents ✓ | no vibrato | no vibrato | 2.2 dB ✓ | +0.0 dB ✓ |
-| mf Bb4 | Bb4–B4 | 0.30–0.80 (checked at 0.55) | JHPiano_NoSus_Close_A#4_vl3_rr1 | ring | 4 | 8 | 1.4 dB ✓ | 0.2 dB ✓ | +0.6 cents ✓ | no vibrato | no vibrato | 0.7 dB ✓ | +0.0 dB ✓ |
-| ff Bb4 | Bb4–B4 | 0.65–1.00 (checked at 0.90) | JHPiano_NoSus_Close_A#4_vl4_rr1 | ring | 4 | 11 | 1.9 dB ✓ | 0.2 dB ✓ | +1.2 cents ✓ | no vibrato | no vibrato | 0.8 dB ✓ | -0.0 dB ✓ |
-| pp C5 | C5–Db5 | 0.00–0.45 (checked at 0.25) | JHPiano_NoSus_Close_C5_vl2_rr1 | ring | 1 | 22 | 1.5 dB ✓ | 0.1 dB ✓ | +0.4 cents ✓ | no vibrato | no vibrato | 1.1 dB ✓ | -0.0 dB ✓ |
-| mf C5 | C5–Db5 | 0.30–0.80 (checked at 0.55) | JHPiano_NoSus_Close_C5_vl3_rr1 | ring | 4 | 8 | 2.4 dB ✓ | 0.3 dB ✓ | -0.2 cents ✓ | no vibrato | no vibrato | 1.0 dB ✓ | +0.0 dB ✓ |
-| ff C5 | C5–Db5 | 0.65–1.00 (checked at 0.90) | JHPiano_NoSus_Close_C5_vl4_rr1 | ring | 6 | 9 | 3.0 dB ✗ | 0.2 dB ✓ | +1.2 cents ✓ | no vibrato | no vibrato | 1.2 dB ✓ | +0.0 dB ✓ |
-| pp D5 | D5–Eb5 | 0.00–0.45 (checked at 0.25) | JHPiano_NoSus_Close_D5_vl2_rr1 | ring | 1 | 26 | 1.6 dB ✓ | 0.2 dB ✓ | +1.2 cents ✓ | no vibrato | no vibrato | 2.1 dB ✓ | +0.0 dB ✓ |
-| mf D5 | D5–Eb5 | 0.30–0.80 (checked at 0.55) | JHPiano_NoSus_Close_D5_vl3_rr1 | ring | 4 | 7 | 1.9 dB ✓ | 0.7 dB ✓ | -0.2 cents ✓ | no vibrato | no vibrato | 2.5 dB ✓ | -0.0 dB ✓ |
-| ff D5 | D5–Eb5 | 0.65–1.00 (checked at 0.90) | JHPiano_NoSus_Close_D5_vl4_rr1 | ring | 4 | 7 | 2.1 dB ✓ | 0.6 dB ✓ | +0.8 cents ✓ | no vibrato | no vibrato | 0.6 dB ✓ | +0.0 dB ✓ |
-| pp E5 | E5–F5 | 0.00–0.45 (checked at 0.25) | JHPiano_NoSus_Close_E5_vl2_rr1 | ring | 4 | 0 | 2.1 dB ✓ | 0.2 dB ✓ | -0.1 cents ✓ | no vibrato | no vibrato | 2.0 dB ✓ | +0.0 dB ✓ |
-| mf E5 | E5–F5 | 0.30–0.80 (checked at 0.55) | JHPiano_NoSus_Close_E5_vl3_rr1 | ring | 4 | 5 | 2.0 dB ✓ | 0.2 dB ✓ | +0.9 cents ✓ | no vibrato | no vibrato | 1.7 dB ✓ | +0.0 dB ✓ |
-| ff E5 | E5–F5 | 0.65–1.00 (checked at 0.90) | JHPiano_NoSus_Close_E5_vl4_rr1 | ring | 4 | 6 | 2.5 dB ✓ | 0.1 dB ✓ | +0.7 cents ✓ | no vibrato | no vibrato | 1.1 dB ✓ | +0.0 dB ✓ |
-| pp Gb5 | Gb5–G5 | 0.00–0.45 (checked at 0.25) | JHPiano_NoSus_Close_F#5_vl2_rr1 | ring | 1 | 17 | 1.3 dB ✓ | 0.1 dB ✓ | +0.0 cents ✓ | no vibrato | no vibrato | 1.3 dB ✓ | +0.0 dB ✓ |
-| mf Gb5 | Gb5–G5 | 0.30–0.80 (checked at 0.55) | JHPiano_NoSus_Close_F#5_vl3_rr1 | ring | 4 | 5 | 2.7 dB ✓ | 0.2 dB ✓ | -1.0 cents ✓ | no vibrato | no vibrato | 2.8 dB ✓ | +0.0 dB ✓ |
-| ff Gb5 | Gb5–G5 | 0.65–1.00 (checked at 0.90) | JHPiano_NoSus_Close_F#5_vl4_rr1 | ring | 4 | 7 | 2.8 dB ✓ | 0.5 dB ✓ | +1.6 cents ✓ | no vibrato | no vibrato | 1.5 dB ✓ | +0.0 dB ✓ |
-| pp Ab5 | Ab5–A5 | 0.00–0.45 (checked at 0.25) | JHPiano_NoSus_Close_G#5_vl2_rr1 | ring | 4 | 0 | 1.8 dB ✓ | 0.1 dB ✓ | -0.0 cents ✓ | no vibrato | no vibrato | 1.8 dB ✓ | +0.0 dB ✓ |
-| mf Ab5 | Ab5–A5 | 0.30–0.80 (checked at 0.55) | JHPiano_NoSus_Close_G#5_vl3_rr1 | ring | 4 | 4 | 2.5 dB ✓ | 0.1 dB ✓ | +0.1 cents ✓ | no vibrato | no vibrato | 1.5 dB ✓ | +0.0 dB ✓ |
-| ff Ab5 | Ab5–A5 | 0.65–1.00 (checked at 0.90) | JHPiano_NoSus_Close_G#5_vl4_rr1 | ring | 4 | 4 | 2.7 dB ✓ | 0.1 dB ✓ | -0.2 cents ✓ | no vibrato | no vibrato | 1.0 dB ✓ | -0.0 dB ✓ |
-| pp Bb5 | Bb5–B5 | 0.00–0.45 (checked at 0.25) | JHPiano_NoSus_Close_A#5_vl2_rr1 | ring | 4 | 0 | 2.6 dB ✓ | 0.1 dB ✓ | -0.3 cents ✓ | no vibrato | no vibrato | 1.1 dB ✓ | -0.0 dB ✓ |
-| mf Bb5 | Bb5–B5 | 0.30–0.80 (checked at 0.55) | JHPiano_NoSus_Close_A#5_vl3_rr1 | ring | 4 | 4 | 2.9 dB ✓ | 0.6 dB ✓ | -0.1 cents ✓ | no vibrato | no vibrato | 0.6 dB ✓ | +0.0 dB ✓ |
-| ff Bb5 | Bb5–B5 | 0.65–1.00 (checked at 0.90) | JHPiano_NoSus_Close_A#5_vl4_rr1 | ring | 4 | 5 | 3.0 dB ✓ | 0.7 dB ✓ | +0.2 cents ✓ | no vibrato | no vibrato | 1.5 dB ✓ | +0.0 dB ✓ |
-| pp C6 | C6–Db6 | 0.00–0.45 (checked at 0.25) | JHPiano_NoSus_Close_C6_vl2_rr1 | ring | 1 | 13 | 1.9 dB ✓ | 0.2 dB ✓ | +2.0 cents ✓ | no vibrato | no vibrato | 4.0 dB ✓ | -0.0 dB ✓ |
-| mf C6 | C6–Db6 | 0.30–0.80 (checked at 0.55) | JHPiano_NoSus_Close_C6_vl3_rr1 | ring | 4 | 4 | 1.6 dB ✓ | 0.2 dB ✓ | +0.8 cents ✓ | no vibrato | no vibrato | 1.2 dB ✓ | +0.0 dB ✓ |
-| ff C6 | C6–Db6 | 0.65–1.00 (checked at 0.90) | JHPiano_NoSus_Close_C6_vl4_rr1 | ring | 4 | 5 | 2.0 dB ✓ | 0.5 dB ✓ | -0.6 cents ✓ | no vibrato | no vibrato | 1.7 dB ✓ | +0.0 dB ✓ |
-| pp D6 | D6–Eb6 | 0.00–0.45 (checked at 0.25) | JHPiano_NoSus_Close_D6_vl2_rr1 | ring | 1 | 13 | 2.0 dB ✓ | 0.2 dB ✓ | -0.1 cents ✓ | no vibrato | no vibrato | 3.7 dB ✓ | +0.0 dB ✓ |
-| mf D6 | D6–Eb6 | 0.30–0.80 (checked at 0.55) | JHPiano_NoSus_Close_D6_vl3_rr1 | ring | 4 | 3 | 1.8 dB ✓ | 0.7 dB ✓ | -0.1 cents ✓ | no vibrato | no vibrato | 0.8 dB ✓ | +0.0 dB ✓ |
-| ff D6 | D6–Eb6 | 0.65–1.00 (checked at 0.90) | JHPiano_NoSus_Close_D6_vl4_rr1 | ring | 4 | 4 | 2.4 dB ✓ | 0.7 dB ✓ | -0.1 cents ✓ | no vibrato | no vibrato | 1.4 dB ✓ | +0.0 dB ✓ |
-| pp E6 | E6–F6 | 0.00–0.45 (checked at 0.25) | JHPiano_NoSus_Close_E6_vl2_rr1 | ring | 4 | 2 | 1.0 dB ✓ | 0.5 dB ✓ | +0.0 cents ✓ | no vibrato | no vibrato | 0.7 dB ✓ | +0.0 dB ✓ |
-| mf E6 | E6–F6 | 0.30–0.80 (checked at 0.55) | JHPiano_NoSus_Close_E6_vl3_rr1 | ring | 4 | 3 | 1.3 dB ✓ | 0.5 dB ✓ | +1.7 cents ✓ | no vibrato | no vibrato | 0.9 dB ✓ | +0.0 dB ✓ |
-| ff E6 | E6–F6 | 0.65–1.00 (checked at 0.90) | JHPiano_NoSus_Close_E6_vl4_rr1 | ring | 4 | 3 | 2.2 dB ✓ | 0.5 dB ✓ | +0.1 cents ✓ | no vibrato | no vibrato | 1.2 dB ✓ | -0.0 dB ✓ |
-| pp Gb6 | Gb6–G6 | 0.00–0.45 (checked at 0.25) | JHPiano_NoSus_Close_F#6_vl2_rr1 | ring | 4 | 0 | 0.6 dB ✓ | 0.1 dB ✓ | +0.2 cents ✓ | no vibrato | no vibrato | 5.6 dB ✗ | +0.0 dB ✓ |
-| mf Gb6 | Gb6–G6 | 0.30–0.80 (checked at 0.55) | JHPiano_NoSus_Close_F#6_vl3_rr1 | ring | 4 | 0 | 1.1 dB ✓ | 0.2 dB ✓ | -0.3 cents ✓ | no vibrato | no vibrato | 4.2 dB ✗ | +0.0 dB ✓ |
-| ff Gb6 | Gb6–G6 | 0.65–1.00 (checked at 0.90) | JHPiano_NoSus_Close_F#6_vl4_rr1 | ring | 4 | 2 | 1.4 dB ✓ | 0.3 dB ✓ | -0.1 cents ✓ | no vibrato | no vibrato | 0.5 dB ✓ | +0.0 dB ✓ |
-| pp Ab6 | Ab6–A6 | 0.00–0.45 (checked at 0.25) | JHPiano_NoSus_Close_G#6_vl2_rr1 | ring | 1 | 9 | 1.7 dB ✓ | 0.2 dB ✓ | +0.4 cents ✓ | no vibrato | no vibrato | 1.8 dB ✓ | +0.0 dB ✓ |
-| mf Ab6 | Ab6–A6 | 0.30–0.80 (checked at 0.55) | JHPiano_NoSus_Close_G#6_vl3_rr1 | ring | 4 | 3 | 1.8 dB ✓ | 0.5 dB ✓ | +0.5 cents ✓ | no vibrato | no vibrato | 3.0 dB ✓ | +0.0 dB ✓ |
-| ff Ab6 | Ab6–A6 | 0.65–1.00 (checked at 0.90) | JHPiano_NoSus_Close_G#6_vl4_rr1 | ring | 4 | 3 | 1.5 dB ✓ | 0.5 dB ✓ | +0.8 cents ✓ | no vibrato | no vibrato | 1.9 dB ✓ | -0.0 dB ✓ |
-| pp Bb6 | Bb6–B6 | 0.00–0.45 (checked at 0.25) | JHPiano_NoSus_Close_A#6_vl2_rr1 | ring | 16 | 0 | 0.9 dB ✓ | 0.3 dB ✓ | -0.0 cents ✓ | no vibrato | no vibrato | 4.6 dB ✗ | +0.0 dB ✓ |
-| mf Bb6 | Bb6–B6 | 0.30–0.80 (checked at 0.55) | JHPiano_NoSus_Close_A#6_vl3_rr1 | ring | 4 | 2 | 2.4 dB ✓ | 0.5 dB ✓ | -0.4 cents ✓ | no vibrato | no vibrato | 0.5 dB ✓ | +0.0 dB ✓ |
-| ff Bb6 | Bb6–B6 | 0.65–1.00 (checked at 0.90) | JHPiano_NoSus_Close_A#6_vl4_rr1 | ring | 4 | 2 | 3.0 dB ✓ | 0.7 dB ✓ | +0.3 cents ✓ | no vibrato | no vibrato | 1.6 dB ✓ | +0.0 dB ✓ |
-| pp C7 | C7–Db7 | 0.00–0.45 (checked at 0.25) | JHPiano_NoSus_Close_C7_vl2_rr1 | ring | 1 | 7 | 1.8 dB ✓ | 0.3 dB ✓ | -0.0 cents ✓ | no vibrato | no vibrato | 1.0 dB ✓ | +0.0 dB ✓ |
-| mf C7 | C7–Db7 | 0.30–0.80 (checked at 0.55) | JHPiano_NoSus_Close_C7_vl3_rr1 | ring | 4 | 2 | 1.0 dB ✓ | 0.5 dB ✓ | -2.1 cents ✗ | no vibrato | no vibrato | 2.5 dB ✓ | +0.0 dB ✓ |
-| ff C7 | C7–Db7 | 0.65–1.00 (checked at 0.90) | JHPiano_NoSus_Close_C7_vl4_rr1 | ring | 4 | 2 | 1.7 dB ✓ | 0.5 dB ✓ | -2.7 cents ✗* | no vibrato | no vibrato | 1.4 dB ✓ | +0.0 dB ✓ |
-| pp D7 | D7–Eb7 | 0.00–0.45 (checked at 0.25) | JHPiano_NoSus_Close_D7_vl2_rr1 | ring | 16 | 2 | 6.1 dB ✗ | 0.4 dB ✓ | +0.5 cents ✓ | no vibrato | no vibrato | 0.8 dB ✓ | +0.0 dB ✓ |
-| mf D7 | D7–Eb7 | 0.30–0.80 (checked at 0.55) | JHPiano_NoSus_Close_D7_vl3_rr1 | ring | 4 | 2 | 2.0 dB ✓ | 0.3 dB ✓ | -0.1 cents ✓ | no vibrato | no vibrato | 1.0 dB ✓ | +0.0 dB ✓ |
-| ff D7 | D7–Eb7 | 0.65–1.00 (checked at 0.90) | JHPiano_NoSus_Close_D7_vl4_rr1 | ring | 4 | 2 | 2.8 dB ✓ | 0.4 dB ✓ | -0.7 cents ✓ | no vibrato | no vibrato | 1.8 dB ✓ | -0.0 dB ✓ |
-| pp E7 | E7–F7 | 0.00–0.45 (checked at 0.25) | JHPiano_NoSus_Close_E7_vl2_rr1 | ring | 4 | 0 | 1.4 dB ✓ | 0.2 dB ✓ | -0.4 cents ✓ | no vibrato | no vibrato | 4.6 dB ✗ | +0.0 dB ✓ |
-| mf E7 | E7–F7 | 0.30–0.80 (checked at 0.55) | JHPiano_NoSus_Close_E7_vl3_rr1 | ring | 4 | 0 | 0.3 dB ✓ | 0.2 dB ✓ | -0.2 cents ✓ | no vibrato | no vibrato | 6.1 dB ✗ | +0.0 dB ✓ |
-| ff E7 | E7–F7 | 0.65–1.00 (checked at 0.90) | JHPiano_NoSus_Close_E7_vl4_rr1 | ring | 4 | 2 | 1.0 dB ✓ | 0.3 dB ✓ | +0.4 cents ✓ | no vibrato | no vibrato | 0.6 dB ✓ | +0.0 dB ✓ |
-| pp Gb7 | Gb7–G7 | 0.00–0.45 (checked at 0.25) | JHPiano_NoSus_Close_F#7_vl2_rr1 | ring | 4 | 0 | 0.6 dB ✓ | 0.2 dB ✓ | +0.5 cents ✓ | no vibrato | no vibrato | 6.7 dB ✗ | +0.0 dB ✓ |
-| mf Gb7 | Gb7–G7 | 0.30–0.80 (checked at 0.55) | JHPiano_NoSus_Close_F#7_vl3_rr1 | ring | 4 | 0 | 0.4 dB ✓ | 0.2 dB ✓ | -0.7 cents ✓ | no vibrato | no vibrato | 3.9 dB ✓ | +0.0 dB ✓ |
-| ff Gb7 | Gb7–G7 | 0.65–1.00 (checked at 0.90) | JHPiano_NoSus_Close_F#7_vl4_rr1 | ring | 4 | 2 | 1.0 dB ✓ | 0.3 dB ✓ | -0.6 cents ✓ | no vibrato | no vibrato | 2.8 dB ✓ | +0.0 dB ✓ |
-| pp Ab7 | Ab7–A7 | 0.00–0.45 (checked at 0.25) | JHPiano_NoSus_Close_G#7_vl2_rr1 | ring | 16 | 0 | 0.4 dB ✓ | 0.2 dB ✓ | +0.4 cents ✓ | no vibrato | no vibrato | 2.0 dB ✓ | -0.0 dB ✓ |
-| mf Ab7 | Ab7–A7 | 0.30–0.80 (checked at 0.55) | JHPiano_NoSus_Close_G#7_vl3_rr1 | ring | 8 | 0 | 2.8 dB ✓ | 0.5 dB ✓ | -0.6 cents ✓ | no vibrato | no vibrato | 2.4 dB ✓ | +0.0 dB ✓ |
-| ff Ab7 | Ab7–A7 | 0.65–1.00 (checked at 0.90) | JHPiano_NoSus_Close_G#7_vl4_rr1 | ring | 4 | 0 | 2.4 dB ✓ | 0.8 dB ✓ | -0.1 cents ✓ | no vibrato | no vibrato | 3.1 dB ✓ | +0.0 dB ✓ |
-| Target | | | | | ≤ 8 | ≤ 64 | ≤ 3 dB (3 decaying) | ≤ 1 dB | ≤ 2 cents | ≤ 10 % | ≤ 20 % | ≤ 2 dB (4 decaying) | within ±1 dB |
+| Zone | Keys | Velocities | Recording | Holds | Onset | Keyframes | Partials | Overtones | Level | Pitch | Vibrato rate | Vibrato depth | Noise | Onset noise | Balance |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| pp Bb0 | A0–B0 | 0.00–0.45 (checked at 0.25) | JHPiano_NoSus_Close_A#0_vl2_rr1 | ring | 0 ms | 8 | 0 | 3.4 dB ✗ | 0.9 dB ✓ | -4.2 cents ✓* | no vibrato | no vibrato | 3.0 dB ✓ | – | +0.9 dB ✓ |
+| mf Bb0 | A0–B0 | 0.30–0.80 (checked at 0.55) | JHPiano_NoSus_Close_A#0_vl3_rr1 | ring | 0 ms | 4 | 32 | 2.9 dB ✓ | 0.9 dB ✓ | -0.2 cents ✓ | no vibrato | no vibrato | 3.2 dB ✓ | – | +0.4 dB ✓ |
+| ff Bb0 | A0–B0 | 0.65–1.00 (checked at 0.90) | JHPiano_NoSus_Close_A#0_vl4_rr1 | ring | 0 ms | 6 | 38 | 2.8 dB ✓ | 1.1 dB ✗ | -0.2 cents ✓ | no vibrato | no vibrato | 3.4 dB ✓ | – | -0.0 dB ✓ |
+| pp C1 | C1–Db1 | 0.00–0.45 (checked at 0.25) | JHPiano_NoSus_Close_C1_vl2_rr1 | ring | 0 ms | 4 | 27 | 0.7 dB ✓ | 1.4 dB ✗* | -0.4 cents ✓ | no vibrato | no vibrato | 3.2 dB ✓ | – | -0.0 dB ✓ |
+| mf C1 | C1–Db1 | 0.30–0.80 (checked at 0.55) | JHPiano_NoSus_Close_C1_vl3_rr1 | ring | 0 ms | 6 | 47 | 0.6 dB ✓ | 0.9 dB ✓ | -0.2 cents ✓ | no vibrato | no vibrato | 1.0 dB ✓ | – | +0.0 dB ✓ |
+| ff C1 | C1–Db1 | 0.65–1.00 (checked at 0.90) | JHPiano_NoSus_Close_C1_vl4_rr1 | ring | 0 ms | 6 | 56 | 0.7 dB ✓ | 0.8 dB ✓ | +0.4 cents ✓ | no vibrato | no vibrato | 1.8 dB ✓ | – | +0.0 dB ✓ |
+| pp D1 | D1–Eb1 | 0.00–0.45 (checked at 0.25) | JHPiano_NoSus_Close_D1_vl2_rr1 | ring | 0 ms | 4 | 32 | 0.9 dB ✓ | 1.3 dB ✗ | +0.0 cents ✓ | no vibrato | no vibrato | 0.6 dB ✓ | – | -0.0 dB ✓ |
+| mf D1 | D1–Eb1 | 0.30–0.80 (checked at 0.55) | JHPiano_NoSus_Close_D1_vl3_rr1 | ring | 0 ms | 6 | 54 | 0.9 dB ✓ | 0.6 dB ✓ | +0.6 cents ✓ | no vibrato | no vibrato | 2.1 dB ✓ | – | -0.0 dB ✓ |
+| ff D1 | D1–Eb1 | 0.65–1.00 (checked at 0.90) | JHPiano_NoSus_Close_D1_vl4_rr1 | ring | 0 ms | 4 | 0 | 4.4 dB ✗* | 1.8 dB ✗ | -0.2 cents ✓ | no vibrato | no vibrato | 2.1 dB ✓ | – | +1.1 dB ✗ |
+| pp E1 | E1–F1 | 0.00–0.45 (checked at 0.25) | JHPiano_NoSus_Close_E1_vl2_rr1 | ring | 0 ms | 16 | 16 | 3.4 dB ✗ | 0.6 dB ✓ | +0.0 cents ✓ | no vibrato | no vibrato | 3.3 dB ✓ | – | +0.1 dB ✓ |
+| mf E1 | E1–F1 | 0.30–0.80 (checked at 0.55) | JHPiano_NoSus_Close_E1_vl3_rr1 | ring | 0 ms | 6 | 48 | 0.8 dB ✓ | 0.7 dB ✓ | -0.4 cents ✓ | no vibrato | no vibrato | 1.9 dB ✓ | – | +0.0 dB ✓ |
+| ff E1 | E1–F1 | 0.65–1.00 (checked at 0.90) | JHPiano_NoSus_Close_E1_vl4_rr1 | ring | 0 ms | 4 | 32 | 2.8 dB ✓ | 0.8 dB ✓ | +0.0 cents ✓ | no vibrato | no vibrato | 1.2 dB ✓ | – | +0.0 dB ✓ |
+| pp Gb1 | Gb1–G1 | 0.00–0.45 (checked at 0.25) | JHPiano_NoSus_Close_F#1_vl2_rr1 | ring | 0 ms | 8 | 7 | 3.1 dB ✗ | 0.6 dB ✓ | +0.0 cents ✓ | no vibrato | no vibrato | 1.9 dB ✓ | – | +0.6 dB ✓ |
+| mf Gb1 | Gb1–G1 | 0.30–0.80 (checked at 0.55) | JHPiano_NoSus_Close_F#1_vl3_rr1 | ring | 0 ms | 4 | 32 | 2.4 dB ✓ | 0.5 dB ✓ | +0.4 cents ✓ | no vibrato | no vibrato | 2.2 dB ✓ | – | +0.0 dB ✓ |
+| ff Gb1 | Gb1–G1 | 0.65–1.00 (checked at 0.90) | JHPiano_NoSus_Close_F#1_vl4_rr1 | ring | 0 ms | 4 | 32 | 2.5 dB ✓ | 0.6 dB ✓ | +0.3 cents ✓ | no vibrato | no vibrato | 3.2 dB ✓ | – | -0.0 dB ✓ |
+| pp Ab1 | Ab1–A1 | 0.00–0.45 (checked at 0.25) | JHPiano_NoSus_Close_G#1_vl2_rr1 | ring | 0 ms | 4 | 0 | 2.3 dB ✓ | 0.4 dB ✓ | -0.1 cents ✓ | no vibrato | no vibrato | 3.9 dB ✓ | – | +0.0 dB ✓ |
+| mf Ab1 | Ab1–A1 | 0.30–0.80 (checked at 0.55) | JHPiano_NoSus_Close_G#1_vl3_rr1 | ring | 0 ms | 6 | 0 | 2.7 dB ✓ | 0.3 dB ✓ | +0.0 cents ✓ | no vibrato | no vibrato | 2.9 dB ✓ | – | +0.2 dB ✓ |
+| ff Ab1 | Ab1–A1 | 0.65–1.00 (checked at 0.90) | JHPiano_NoSus_Close_G#1_vl4_rr1 | ring | 0 ms | 16 | 0 | 2.4 dB ✓ | 0.2 dB ✓ | +0.2 cents ✓ | no vibrato | no vibrato | 2.7 dB ✓ | – | +0.3 dB ✓ |
+| pp Bb1 | Bb1–B1 | 0.00–0.45 (checked at 0.25) | JHPiano_NoSus_Close_A#1_vl2_rr1 | ring | 0 ms | 4 | 0 | 2.0 dB ✓ | 0.6 dB ✓ | +0.0 cents ✓ | no vibrato | no vibrato | 1.6 dB ✓ | – | +0.0 dB ✓ |
+| mf Bb1 | Bb1–B1 | 0.30–0.80 (checked at 0.55) | JHPiano_NoSus_Close_A#1_vl3_rr1 | ring | 0 ms | 4 | 32 | 1.5 dB ✓ | 0.5 dB ✓ | +0.0 cents ✓ | no vibrato | no vibrato | 2.1 dB ✓ | – | -0.0 dB ✓ |
+| ff Bb1 | Bb1–B1 | 0.65–1.00 (checked at 0.90) | JHPiano_NoSus_Close_A#1_vl4_rr1 | ring | 0 ms | 16 | 0 | 3.5 dB ✗ | 0.6 dB ✓ | -0.1 cents ✓ | no vibrato | no vibrato | 2.3 dB ✓ | – | +0.3 dB ✓ |
+| pp C2 | C2–Db2 | 0.00–0.45 (checked at 0.25) | JHPiano_NoSus_Close_C2_vl2_rr1 | ring | 0 ms | 4 | 27 | 1.4 dB ✓ | 0.6 dB ✓ | +0.8 cents ✓ | no vibrato | no vibrato | 3.6 dB ✓ | – | +0.1 dB ✓ |
+| mf C2 | C2–Db2 | 0.30–0.80 (checked at 0.55) | JHPiano_NoSus_Close_C2_vl3_rr1 | ring | 0 ms | 4 | 32 | 2.9 dB ✓ | 0.7 dB ✓ | -0.1 cents ✓ | no vibrato | no vibrato | 1.9 dB ✓ | – | +0.0 dB ✓ |
+| ff C2 | C2–Db2 | 0.65–1.00 (checked at 0.90) | JHPiano_NoSus_Close_C2_vl4_rr1 | ring | 0 ms | 6 | 49 | 2.6 dB ✓ | 0.4 dB ✓ | +1.3 cents ✓ | no vibrato | no vibrato | 3.1 dB ✓ | – | +0.0 dB ✓ |
+| pp D2 | D2–Eb2 | 0.00–0.45 (checked at 0.25) | JHPiano_NoSus_Close_D2_vl2_rr1 | ring | 0 ms | 4 | 0 | 3.1 dB ✗ | 2.8 dB ✗ | – | no vibrato | no vibrato | 3.3 dB ✓ | – | +2.4 dB ✗ |
+| mf D2 | D2–Eb2 | 0.30–0.80 (checked at 0.55) | JHPiano_NoSus_Close_D2_vl3_rr1 | ring | 0 ms | 4 | 32 | 2.9 dB ✓ | 0.7 dB ✓ | +0.2 cents ✓ | no vibrato | no vibrato | 2.0 dB ✓ | – | +0.0 dB ✓ |
+| ff D2 | D2–Eb2 | 0.65–1.00 (checked at 0.90) | JHPiano_NoSus_Close_D2_vl4_rr1 | ring | 0 ms | 6 | 42 | 1.9 dB ✓ | 0.6 dB ✓ | -0.0 cents ✓ | no vibrato | no vibrato | 2.1 dB ✓ | – | +0.0 dB ✓ |
+| pp E2 | E2–F2 | 0.00–0.45 (checked at 0.25) | JHPiano_NoSus_Close_E2_vl2_rr1 | ring | 0 ms | 4 | 14 | 0.9 dB ✓ | 0.6 dB ✓ | +0.2 cents ✓ | no vibrato | no vibrato | 1.4 dB ✓ | – | -0.0 dB ✓ |
+| mf E2 | E2–F2 | 0.30–0.80 (checked at 0.55) | JHPiano_NoSus_Close_E2_vl3_rr1 | ring | 0 ms | 4 | 29 | 1.4 dB ✓ | 0.7 dB ✓ | +0.5 cents ✓ | no vibrato | no vibrato | 1.2 dB ✓ | – | +0.0 dB ✓ |
+| ff E2 | E2–F2 | 0.65–1.00 (checked at 0.90) | JHPiano_NoSus_Close_E2_vl4_rr1 | ring | 0 ms | 4 | 32 | 1.6 dB ✓ | 0.7 dB ✓ | +0.5 cents ✓ | no vibrato | no vibrato | 1.6 dB ✓ | – | +0.0 dB ✓ |
+| pp Gb2 | Gb2–G2 | 0.00–0.45 (checked at 0.25) | JHPiano_NoSus_Close_F#2_vl2_rr1 | ring | 0 ms | 4 | 15 | 1.0 dB ✓ | 0.3 dB ✓ | -0.1 cents ✓ | no vibrato | no vibrato | 2.0 dB ✓ | – | -0.0 dB ✓ |
+| mf Gb2 | Gb2–G2 | 0.30–0.80 (checked at 0.55) | JHPiano_NoSus_Close_F#2_vl3_rr1 | ring | 0 ms | 4 | 23 | 1.1 dB ✓ | 0.4 dB ✓ | +0.6 cents ✓ | no vibrato | no vibrato | 2.1 dB ✓ | – | -0.0 dB ✓ |
+| ff Gb2 | Gb2–G2 | 0.65–1.00 (checked at 0.90) | JHPiano_NoSus_Close_F#2_vl4_rr1 | ring | 0 ms | 4 | 32 | 1.8 dB ✓ | 0.7 dB ✓ | +0.2 cents ✓ | no vibrato | no vibrato | 2.0 dB ✓ | – | +0.0 dB ✓ |
+| pp Ab2 | Ab2–A2 | 0.00–0.45 (checked at 0.25) | JHPiano_NoSus_Close_G#2_vl2_rr1 | ring | 0 ms | 4 | 10 | 0.9 dB ✓ | 0.3 dB ✓ | +0.1 cents ✓ | no vibrato | no vibrato | 1.6 dB ✓ | – | -0.0 dB ✓ |
+| mf Ab2 | Ab2–A2 | 0.30–0.80 (checked at 0.55) | JHPiano_NoSus_Close_G#2_vl3_rr1 | ring | 0 ms | 4 | 22 | 0.9 dB ✓ | 0.2 dB ✓ | -0.1 cents ✓ | no vibrato | no vibrato | 1.5 dB ✓ | – | +0.0 dB ✓ |
+| ff Ab2 | Ab2–A2 | 0.65–1.00 (checked at 0.90) | JHPiano_NoSus_Close_G#2_vl4_rr1 | ring | 0 ms | 4 | 32 | 1.4 dB ✓ | 0.2 dB ✓ | -0.3 cents ✓ | no vibrato | no vibrato | 1.9 dB ✓ | – | -0.0 dB ✓ |
+| pp Bb2 | Bb2–B2 | 0.00–0.45 (checked at 0.25) | JHPiano_NoSus_Close_A#2_vl2_rr1 | ring | 0 ms | 4 | 11 | 1.2 dB ✓ | 0.6 dB ✓ | +0.2 cents ✓ | no vibrato | no vibrato | 1.7 dB ✓ | – | -0.0 dB ✓ |
+| mf Bb2 | Bb2–B2 | 0.30–0.80 (checked at 0.55) | JHPiano_NoSus_Close_A#2_vl3_rr1 | ring | 1 ms | 4 | 21 | 0.9 dB ✓ | 0.3 dB ✓ | -0.3 cents ✓ | no vibrato | no vibrato | 1.7 dB ✓ | – | -0.0 dB ✓ |
+| ff Bb2 | Bb2–B2 | 0.65–1.00 (checked at 0.90) | JHPiano_NoSus_Close_A#2_vl4_rr1 | ring | 1 ms | 4 | 28 | 1.3 dB ✓ | 0.3 dB ✓ | +0.3 cents ✓ | no vibrato | no vibrato | 2.2 dB ✓ | – | -0.0 dB ✓ |
+| pp C3 | C3–Db3 | 0.00–0.45 (checked at 0.25) | JHPiano_NoSus_Close_C3_vl2_rr1 | ring | 0 ms | 4 | 0 | 1.1 dB ✓ | 0.3 dB ✓ | -0.1 cents ✓ | no vibrato | no vibrato | 3.3 dB ✓ | – | -0.0 dB ✓ |
+| mf C3 | C3–Db3 | 0.30–0.80 (checked at 0.55) | JHPiano_NoSus_Close_C3_vl3_rr1 | ring | 0 ms | 4 | 22 | 1.2 dB ✓ | 0.3 dB ✓ | +0.3 cents ✓ | no vibrato | no vibrato | 1.2 dB ✓ | – | +0.0 dB ✓ |
+| ff C3 | C3–Db3 | 0.65–1.00 (checked at 0.90) | JHPiano_NoSus_Close_C3_vl4_rr1 | ring | 0 ms | 4 | 29 | 1.3 dB ✓ | 0.3 dB ✓ | -0.2 cents ✓ | no vibrato | no vibrato | 1.3 dB ✓ | – | +0.0 dB ✓ |
+| pp D3 | D3–Eb3 | 0.00–0.45 (checked at 0.25) | JHPiano_NoSus_Close_D3_vl2_rr1 | ring | 0 ms | 4 | 12 | 0.9 dB ✓ | 0.2 dB ✓ | -0.2 cents ✓ | no vibrato | no vibrato | 4.0 dB ✓ | – | -0.0 dB ✓ |
+| mf D3 | D3–Eb3 | 0.30–0.80 (checked at 0.55) | JHPiano_NoSus_Close_D3_vl3_rr1 | ring | 0 ms | 4 | 15 | 1.1 dB ✓ | 0.2 dB ✓ | +0.3 cents ✓ | no vibrato | no vibrato | 3.5 dB ✓ | – | +0.0 dB ✓ |
+| ff D3 | D3–Eb3 | 0.65–1.00 (checked at 0.90) | JHPiano_NoSus_Close_D3_vl4_rr1 | ring | 0 ms | 4 | 30 | 0.9 dB ✓ | 0.2 dB ✓ | +0.9 cents ✓ | no vibrato | no vibrato | 2.9 dB ✓ | – | -0.0 dB ✓ |
+| pp E3 | E3–F3 | 0.00–0.45 (checked at 0.25) | JHPiano_NoSus_Close_E3_vl2_rr1 | ring | 0 ms | 4 | 12 | 0.9 dB ✓ | 0.3 dB ✓ | +0.7 cents ✓ | no vibrato | no vibrato | 1.8 dB ✓ | – | +0.0 dB ✓ |
+| mf E3 | E3–F3 | 0.30–0.80 (checked at 0.55) | JHPiano_NoSus_Close_E3_vl3_rr1 | ring | 0 ms | 4 | 23 | 1.1 dB ✓ | 0.5 dB ✓ | +0.7 cents ✓ | no vibrato | no vibrato | 1.1 dB ✓ | – | -0.0 dB ✓ |
+| ff E3 | E3–F3 | 0.65–1.00 (checked at 0.90) | JHPiano_NoSus_Close_E3_vl4_rr1 | ring | 0 ms | 4 | 28 | 1.6 dB ✓ | 0.2 dB ✓ | +1.6 cents ✓ | no vibrato | no vibrato | 1.8 dB ✓ | – | -0.0 dB ✓ |
+| pp Gb3 | Gb3–G3 | 0.00–0.45 (checked at 0.25) | JHPiano_NoSus_Close_F#3_vl2_rr1 | ring | 0 ms | 4 | 8 | 0.9 dB ✓ | 0.4 dB ✓ | -0.0 cents ✓ | no vibrato | no vibrato | 1.7 dB ✓ | – | -0.0 dB ✓ |
+| mf Gb3 | Gb3–G3 | 0.30–0.80 (checked at 0.55) | JHPiano_NoSus_Close_F#3_vl3_rr1 | ring | 1 ms | 4 | 15 | 1.0 dB ✓ | 0.4 dB ✓ | +0.2 cents ✓ | no vibrato | no vibrato | 0.7 dB ✓ | – | -0.0 dB ✓ |
+| ff Gb3 | Gb3–G3 | 0.65–1.00 (checked at 0.90) | JHPiano_NoSus_Close_F#3_vl4_rr1 | ring | 1 ms | 4 | 24 | 1.4 dB ✓ | 0.3 dB ✓ | +0.3 cents ✓ | no vibrato | no vibrato | 3.2 dB ✓ | – | -0.0 dB ✓ |
+| pp Ab3 | Ab3–A3 | 0.00–0.45 (checked at 0.25) | JHPiano_NoSus_Close_G#3_vl2_rr1 | ring | 0 ms | 4 | 7 | 0.9 dB ✓ | 0.2 dB ✓ | +0.6 cents ✓ | no vibrato | no vibrato | 1.4 dB ✓ | – | -0.0 dB ✓ |
+| mf Ab3 | Ab3–A3 | 0.30–0.80 (checked at 0.55) | JHPiano_NoSus_Close_G#3_vl3_rr1 | ring | 0 ms | 4 | 12 | 0.7 dB ✓ | 0.2 dB ✓ | +0.3 cents ✓ | no vibrato | no vibrato | 1.3 dB ✓ | – | -0.0 dB ✓ |
+| ff Ab3 | Ab3–A3 | 0.65–1.00 (checked at 0.90) | JHPiano_NoSus_Close_G#3_vl4_rr1 | ring | 0 ms | 4 | 19 | 0.7 dB ✓ | 0.2 dB ✓ | +0.8 cents ✓ | no vibrato | no vibrato | 1.2 dB ✓ | – | -0.0 dB ✓ |
+| pp Bb3 | Bb3–B3 | 0.00–0.45 (checked at 0.25) | JHPiano_NoSus_Close_A#3_vl2_rr1 | ring | 0 ms | 4 | 8 | 1.4 dB ✓ | 0.4 dB ✓ | +0.3 cents ✓ | no vibrato | no vibrato | 2.2 dB ✓ | – | -0.0 dB ✓ |
+| mf Bb3 | Bb3–B3 | 0.30–0.80 (checked at 0.55) | JHPiano_NoSus_Close_A#3_vl3_rr1 | ring | 0 ms | 4 | 18 | 1.3 dB ✓ | 0.2 dB ✓ | +1.3 cents ✓ | no vibrato | no vibrato | 3.1 dB ✓ | – | -0.0 dB ✓ |
+| ff Bb3 | Bb3–B3 | 0.65–1.00 (checked at 0.90) | JHPiano_NoSus_Close_A#3_vl4_rr1 | ring | 0 ms | 4 | 21 | 1.6 dB ✓ | 0.3 dB ✓ | -0.0 cents ✓ | no vibrato | no vibrato | 3.4 dB ✓ | – | -0.0 dB ✓ |
+| pp C4 | C4–Db4 | 0.00–0.45 (checked at 0.25) | JHPiano_NoSus_Close_C4_vl2_rr1 | ring | 0 ms | 4 | 7 | 1.4 dB ✓ | 0.3 dB ✓ | +0.2 cents ✓ | no vibrato | no vibrato | 2.7 dB ✓ | – | +0.0 dB ✓ |
+| mf C4 | C4–Db4 | 0.30–0.80 (checked at 0.55) | JHPiano_NoSus_Close_C4_vl3_rr1 | ring | 1 ms | 4 | 15 | 1.4 dB ✓ | 0.3 dB ✓ | +0.2 cents ✓ | no vibrato | no vibrato | 1.7 dB ✓ | – | -0.0 dB ✓ |
+| ff C4 | C4–Db4 | 0.65–1.00 (checked at 0.90) | JHPiano_NoSus_Close_C4_vl4_rr1 | ring | 0 ms | 4 | 22 | 1.6 dB ✓ | 0.3 dB ✓ | +0.5 cents ✓ | no vibrato | no vibrato | 1.9 dB ✓ | – | -0.0 dB ✓ |
+| pp D4 | D4–Eb4 | 0.00–0.45 (checked at 0.25) | JHPiano_NoSus_Close_D4_vl2_rr1 | ring | 0 ms | 4 | 7 | 1.3 dB ✓ | 0.2 dB ✓ | +0.5 cents ✓ | no vibrato | no vibrato | 1.4 dB ✓ | – | -0.0 dB ✓ |
+| mf D4 | D4–Eb4 | 0.30–0.80 (checked at 0.55) | JHPiano_NoSus_Close_D4_vl3_rr1 | ring | 0 ms | 4 | 12 | 0.9 dB ✓ | 0.2 dB ✓ | +0.8 cents ✓ | no vibrato | no vibrato | 1.2 dB ✓ | – | -0.0 dB ✓ |
+| ff D4 | D4–Eb4 | 0.65–1.00 (checked at 0.90) | JHPiano_NoSus_Close_D4_vl4_rr1 | ring | 0 ms | 4 | 14 | 1.7 dB ✓ | 0.7 dB ✓ | +0.6 cents ✓ | no vibrato | no vibrato | 2.4 dB ✓ | – | -0.0 dB ✓ |
+| pp E4 | E4–F4 | 0.00–0.45 (checked at 0.25) | JHPiano_NoSus_Close_E4_vl2_rr1 | ring | 0 ms | 4 | 7 | 1.4 dB ✓ | 0.2 dB ✓ | +0.5 cents ✓ | no vibrato | no vibrato | 2.5 dB ✓ | – | -0.0 dB ✓ |
+| mf E4 | E4–F4 | 0.30–0.80 (checked at 0.55) | JHPiano_NoSus_Close_E4_vl3_rr1 | ring | 0 ms | 4 | 9 | 1.2 dB ✓ | 0.2 dB ✓ | -0.1 cents ✓ | no vibrato | no vibrato | 1.2 dB ✓ | – | -0.0 dB ✓ |
+| ff E4 | E4–F4 | 0.65–1.00 (checked at 0.90) | JHPiano_NoSus_Close_E4_vl4_rr1 | ring | 0 ms | 4 | 13 | 1.6 dB ✓ | 0.3 dB ✓ | -0.3 cents ✓ | no vibrato | no vibrato | 2.8 dB ✓ | – | +0.0 dB ✓ |
+| pp Gb4 | Gb4–G4 | 0.00–0.45 (checked at 0.25) | JHPiano_NoSus_Close_F#4_vl2_rr1 | ring | 0 ms | 4 | 25 | 1.9 dB ✓ | 0.2 dB ✓ | +0.7 cents ✓ | no vibrato | no vibrato | 2.2 dB ✓ | – | +0.0 dB ✓ |
+| mf Gb4 | Gb4–G4 | 0.30–0.80 (checked at 0.55) | JHPiano_NoSus_Close_F#4_vl3_rr1 | ring | 0 ms | 4 | 11 | 2.1 dB ✓ | 0.4 dB ✓ | -0.4 cents ✓ | no vibrato | no vibrato | 1.8 dB ✓ | – | -0.0 dB ✓ |
+| ff Gb4 | Gb4–G4 | 0.65–1.00 (checked at 0.90) | JHPiano_NoSus_Close_F#4_vl4_rr1 | ring | 0 ms | 4 | 14 | 2.5 dB ✓ | 0.3 dB ✓ | -0.2 cents ✓ | no vibrato | no vibrato | 1.1 dB ✓ | – | +0.0 dB ✓ |
+| pp Ab4 | Ab4–A4 | 0.00–0.45 (checked at 0.25) | JHPiano_NoSus_Close_G#4_vl2_rr1 | ring | 0 ms | 4 | 6 | 1.8 dB ✓ | 0.8 dB ✓ | +1.3 cents ✓ | no vibrato | no vibrato | 2.6 dB ✓ | – | -0.0 dB ✓ |
+| mf Ab4 | Ab4–A4 | 0.30–0.80 (checked at 0.55) | JHPiano_NoSus_Close_G#4_vl3_rr1 | ring | 1 ms | 4 | 8 | 2.4 dB ✓ | 0.8 dB ✓ | +0.8 cents ✓ | no vibrato | no vibrato | 0.7 dB ✓ | – | +0.0 dB ✓ |
+| ff Ab4 | Ab4–A4 | 0.65–1.00 (checked at 0.90) | JHPiano_NoSus_Close_G#4_vl4_rr1 | ring | 0 ms | 4 | 12 | 2.2 dB ✓ | 0.4 dB ✓ | +0.9 cents ✓ | no vibrato | no vibrato | 0.8 dB ✓ | – | -0.0 dB ✓ |
+| pp Bb4 | Bb4–B4 | 0.00–0.45 (checked at 0.25) | JHPiano_NoSus_Close_A#4_vl2_rr1 | ring | 0 ms | 4 | 23 | 2.5 dB ✓ | 0.1 dB ✓ | -0.4 cents ✓ | no vibrato | no vibrato | 2.2 dB ✓ | – | -0.0 dB ✓ |
+| mf Bb4 | Bb4–B4 | 0.30–0.80 (checked at 0.55) | JHPiano_NoSus_Close_A#4_vl3_rr1 | ring | 0 ms | 4 | 8 | 1.4 dB ✓ | 0.2 dB ✓ | +0.5 cents ✓ | no vibrato | no vibrato | 0.7 dB ✓ | – | -0.0 dB ✓ |
+| ff Bb4 | Bb4–B4 | 0.65–1.00 (checked at 0.90) | JHPiano_NoSus_Close_A#4_vl4_rr1 | ring | 0 ms | 4 | 11 | 1.9 dB ✓ | 0.2 dB ✓ | +1.2 cents ✓ | no vibrato | no vibrato | 0.8 dB ✓ | – | -0.0 dB ✓ |
+| pp C5 | C5–Db5 | 0.00–0.45 (checked at 0.25) | JHPiano_NoSus_Close_C5_vl2_rr1 | ring | 0 ms | 1 | 22 | 1.5 dB ✓ | 0.2 dB ✓ | +0.6 cents ✓ | no vibrato | no vibrato | 1.1 dB ✓ | – | +0.0 dB ✓ |
+| mf C5 | C5–Db5 | 0.30–0.80 (checked at 0.55) | JHPiano_NoSus_Close_C5_vl3_rr1 | ring | 0 ms | 4 | 8 | 2.4 dB ✓ | 0.3 dB ✓ | -0.2 cents ✓ | no vibrato | no vibrato | 1.0 dB ✓ | – | +0.0 dB ✓ |
+| ff C5 | C5–Db5 | 0.65–1.00 (checked at 0.90) | JHPiano_NoSus_Close_C5_vl4_rr1 | ring | 0 ms | 6 | 9 | 3.0 dB ✗ | 0.2 dB ✓ | +1.2 cents ✓ | no vibrato | no vibrato | 1.2 dB ✓ | – | +0.0 dB ✓ |
+| pp D5 | D5–Eb5 | 0.00–0.45 (checked at 0.25) | JHPiano_NoSus_Close_D5_vl2_rr1 | ring | 0 ms | 1 | 26 | 1.6 dB ✓ | 0.2 dB ✓ | +1.2 cents ✓ | no vibrato | no vibrato | 2.1 dB ✓ | – | -0.0 dB ✓ |
+| mf D5 | D5–Eb5 | 0.30–0.80 (checked at 0.55) | JHPiano_NoSus_Close_D5_vl3_rr1 | ring | 0 ms | 4 | 7 | 1.9 dB ✓ | 0.7 dB ✓ | -0.2 cents ✓ | no vibrato | no vibrato | 2.5 dB ✓ | – | -0.0 dB ✓ |
+| ff D5 | D5–Eb5 | 0.65–1.00 (checked at 0.90) | JHPiano_NoSus_Close_D5_vl4_rr1 | ring | 0 ms | 4 | 7 | 2.1 dB ✓ | 0.6 dB ✓ | +0.8 cents ✓ | no vibrato | no vibrato | 0.6 dB ✓ | – | +0.0 dB ✓ |
+| pp E5 | E5–F5 | 0.00–0.45 (checked at 0.25) | JHPiano_NoSus_Close_E5_vl2_rr1 | ring | 0 ms | 4 | 0 | 2.1 dB ✓ | 0.2 dB ✓ | -0.1 cents ✓ | no vibrato | no vibrato | 2.0 dB ✓ | – | -0.0 dB ✓ |
+| mf E5 | E5–F5 | 0.30–0.80 (checked at 0.55) | JHPiano_NoSus_Close_E5_vl3_rr1 | ring | 0 ms | 4 | 5 | 2.0 dB ✓ | 0.2 dB ✓ | +0.9 cents ✓ | no vibrato | no vibrato | 1.7 dB ✓ | – | +0.0 dB ✓ |
+| ff E5 | E5–F5 | 0.65–1.00 (checked at 0.90) | JHPiano_NoSus_Close_E5_vl4_rr1 | ring | 0 ms | 4 | 6 | 2.5 dB ✓ | 0.1 dB ✓ | +0.7 cents ✓ | no vibrato | no vibrato | 1.1 dB ✓ | – | +0.0 dB ✓ |
+| pp Gb5 | Gb5–G5 | 0.00–0.45 (checked at 0.25) | JHPiano_NoSus_Close_F#5_vl2_rr1 | ring | 0 ms | 1 | 17 | 1.4 dB ✓ | 0.1 dB ✓ | +0.0 cents ✓ | no vibrato | no vibrato | 1.3 dB ✓ | – | +0.0 dB ✓ |
+| mf Gb5 | Gb5–G5 | 0.30–0.80 (checked at 0.55) | JHPiano_NoSus_Close_F#5_vl3_rr1 | ring | 0 ms | 4 | 5 | 2.7 dB ✓ | 0.2 dB ✓ | -1.0 cents ✓ | no vibrato | no vibrato | 2.8 dB ✓ | – | -0.0 dB ✓ |
+| ff Gb5 | Gb5–G5 | 0.65–1.00 (checked at 0.90) | JHPiano_NoSus_Close_F#5_vl4_rr1 | ring | 0 ms | 4 | 7 | 2.8 dB ✓ | 0.5 dB ✓ | +1.6 cents ✓ | no vibrato | no vibrato | 1.5 dB ✓ | – | +0.0 dB ✓ |
+| pp Ab5 | Ab5–A5 | 0.00–0.45 (checked at 0.25) | JHPiano_NoSus_Close_G#5_vl2_rr1 | ring | 0 ms | 4 | 0 | 1.8 dB ✓ | 0.1 dB ✓ | +0.0 cents ✓ | no vibrato | no vibrato | 1.8 dB ✓ | – | +0.0 dB ✓ |
+| mf Ab5 | Ab5–A5 | 0.30–0.80 (checked at 0.55) | JHPiano_NoSus_Close_G#5_vl3_rr1 | ring | 3 ms | 4 | 4 | 2.5 dB ✓ | 0.2 dB ✓ | +0.1 cents ✓ | no vibrato | no vibrato | 1.5 dB ✓ | – | -0.0 dB ✓ |
+| ff Ab5 | Ab5–A5 | 0.65–1.00 (checked at 0.90) | JHPiano_NoSus_Close_G#5_vl4_rr1 | ring | 1 ms | 4 | 4 | 2.7 dB ✓ | 0.1 dB ✓ | -0.2 cents ✓ | no vibrato | no vibrato | 1.0 dB ✓ | – | -0.0 dB ✓ |
+| pp Bb5 | Bb5–B5 | 0.00–0.45 (checked at 0.25) | JHPiano_NoSus_Close_A#5_vl2_rr1 | ring | 0 ms | 4 | 0 | 2.6 dB ✓ | 0.1 dB ✓ | -0.4 cents ✓ | no vibrato | no vibrato | 1.1 dB ✓ | – | -0.0 dB ✓ |
+| mf Bb5 | Bb5–B5 | 0.30–0.80 (checked at 0.55) | JHPiano_NoSus_Close_A#5_vl3_rr1 | ring | 0 ms | 4 | 4 | 2.9 dB ✓ | 0.6 dB ✓ | -0.1 cents ✓ | no vibrato | no vibrato | 0.6 dB ✓ | – | -0.0 dB ✓ |
+| ff Bb5 | Bb5–B5 | 0.65–1.00 (checked at 0.90) | JHPiano_NoSus_Close_A#5_vl4_rr1 | ring | 0 ms | 4 | 5 | 3.0 dB ✓ | 0.7 dB ✓ | +0.2 cents ✓ | no vibrato | no vibrato | 1.5 dB ✓ | – | +0.0 dB ✓ |
+| pp C6 | C6–Db6 | 0.00–0.45 (checked at 0.25) | JHPiano_NoSus_Close_C6_vl2_rr1 | ring | 0 ms | 1 | 13 | 2.1 dB ✓ | 0.2 dB ✓ | +1.9 cents ✓ | no vibrato | no vibrato | 4.0 dB ✓ | – | +0.0 dB ✓ |
+| mf C6 | C6–Db6 | 0.30–0.80 (checked at 0.55) | JHPiano_NoSus_Close_C6_vl3_rr1 | ring | 0 ms | 4 | 4 | 1.6 dB ✓ | 0.2 dB ✓ | +0.8 cents ✓ | no vibrato | no vibrato | 1.2 dB ✓ | – | +0.0 dB ✓ |
+| ff C6 | C6–Db6 | 0.65–1.00 (checked at 0.90) | JHPiano_NoSus_Close_C6_vl4_rr1 | ring | 0 ms | 4 | 5 | 2.0 dB ✓ | 0.5 dB ✓ | -0.7 cents ✓ | no vibrato | no vibrato | 1.7 dB ✓ | – | +0.0 dB ✓ |
+| pp D6 | D6–Eb6 | 0.00–0.45 (checked at 0.25) | JHPiano_NoSus_Close_D6_vl2_rr1 | ring | 0 ms | 1 | 13 | 2.2 dB ✓ | 0.1 dB ✓ | -0.1 cents ✓ | no vibrato | no vibrato | 3.7 dB ✓ | – | +0.0 dB ✓ |
+| mf D6 | D6–Eb6 | 0.30–0.80 (checked at 0.55) | JHPiano_NoSus_Close_D6_vl3_rr1 | ring | 0 ms | 4 | 3 | 1.8 dB ✓ | 0.7 dB ✓ | -0.1 cents ✓ | no vibrato | no vibrato | 0.8 dB ✓ | – | +0.0 dB ✓ |
+| ff D6 | D6–Eb6 | 0.65–1.00 (checked at 0.90) | JHPiano_NoSus_Close_D6_vl4_rr1 | ring | 0 ms | 4 | 4 | 2.4 dB ✓ | 0.7 dB ✓ | -0.0 cents ✓ | no vibrato | no vibrato | 1.4 dB ✓ | – | -0.0 dB ✓ |
+| pp E6 | E6–F6 | 0.00–0.45 (checked at 0.25) | JHPiano_NoSus_Close_E6_vl2_rr1 | ring | 0 ms | 4 | 2 | 1.0 dB ✓ | 0.5 dB ✓ | +0.0 cents ✓ | no vibrato | no vibrato | 0.7 dB ✓ | – | -0.0 dB ✓ |
+| mf E6 | E6–F6 | 0.30–0.80 (checked at 0.55) | JHPiano_NoSus_Close_E6_vl3_rr1 | ring | 0 ms | 4 | 3 | 1.3 dB ✓ | 0.5 dB ✓ | +1.6 cents ✓ | no vibrato | no vibrato | 0.9 dB ✓ | – | +0.0 dB ✓ |
+| ff E6 | E6–F6 | 0.65–1.00 (checked at 0.90) | JHPiano_NoSus_Close_E6_vl4_rr1 | ring | 0 ms | 4 | 3 | 2.2 dB ✓ | 0.5 dB ✓ | +0.1 cents ✓ | no vibrato | no vibrato | 1.2 dB ✓ | – | +0.0 dB ✓ |
+| pp Gb6 | Gb6–G6 | 0.00–0.45 (checked at 0.25) | JHPiano_NoSus_Close_F#6_vl2_rr1 | ring | 0 ms | 4 | 0 | 0.6 dB ✓ | 0.1 dB ✓ | +0.2 cents ✓ | no vibrato | no vibrato | 5.6 dB ✗ | – | -0.0 dB ✓ |
+| mf Gb6 | Gb6–G6 | 0.30–0.80 (checked at 0.55) | JHPiano_NoSus_Close_F#6_vl3_rr1 | ring | 0 ms | 4 | 0 | 1.1 dB ✓ | 0.2 dB ✓ | -0.3 cents ✓ | no vibrato | no vibrato | 4.2 dB ✗ | – | -0.0 dB ✓ |
+| ff Gb6 | Gb6–G6 | 0.65–1.00 (checked at 0.90) | JHPiano_NoSus_Close_F#6_vl4_rr1 | ring | 0 ms | 4 | 2 | 1.4 dB ✓ | 0.3 dB ✓ | -0.1 cents ✓ | no vibrato | no vibrato | 0.5 dB ✓ | – | +0.0 dB ✓ |
+| pp Ab6 | Ab6–A6 | 0.00–0.45 (checked at 0.25) | JHPiano_NoSus_Close_G#6_vl2_rr1 | ring | 1 ms | 1 | 9 | 2.7 dB ✓ | 0.2 dB ✓ | +0.3 cents ✓ | no vibrato | no vibrato | 1.8 dB ✓ | – | +0.0 dB ✓ |
+| mf Ab6 | Ab6–A6 | 0.30–0.80 (checked at 0.55) | JHPiano_NoSus_Close_G#6_vl3_rr1 | ring | 0 ms | 4 | 3 | 1.8 dB ✓ | 0.5 dB ✓ | +0.5 cents ✓ | no vibrato | no vibrato | 3.0 dB ✓ | – | -0.0 dB ✓ |
+| ff Ab6 | Ab6–A6 | 0.65–1.00 (checked at 0.90) | JHPiano_NoSus_Close_G#6_vl4_rr1 | ring | 0 ms | 4 | 3 | 1.5 dB ✓ | 0.5 dB ✓ | +0.8 cents ✓ | no vibrato | no vibrato | 1.9 dB ✓ | – | +0.0 dB ✓ |
+| pp Bb6 | Bb6–B6 | 0.00–0.45 (checked at 0.25) | JHPiano_NoSus_Close_A#6_vl2_rr1 | ring | 0 ms | 16 | 0 | 0.9 dB ✓ | 0.3 dB ✓ | -0.1 cents ✓ | no vibrato | no vibrato | 4.6 dB ✗ | – | +0.0 dB ✓ |
+| mf Bb6 | Bb6–B6 | 0.30–0.80 (checked at 0.55) | JHPiano_NoSus_Close_A#6_vl3_rr1 | ring | 0 ms | 4 | 2 | 2.2 dB ✓ | 0.6 dB ✓ | -0.4 cents ✓ | no vibrato | no vibrato | 0.5 dB ✓ | – | +0.2 dB ✓ |
+| ff Bb6 | Bb6–B6 | 0.65–1.00 (checked at 0.90) | JHPiano_NoSus_Close_A#6_vl4_rr1 | ring | 0 ms | 4 | 2 | 3.0 dB ✓ | 0.7 dB ✓ | -0.1 cents ✓ | no vibrato | no vibrato | 1.6 dB ✓ | – | +0.0 dB ✓ |
+| pp C7 | C7–Db7 | 0.00–0.45 (checked at 0.25) | JHPiano_NoSus_Close_C7_vl2_rr1 | ring | 0 ms | 1 | 7 | 2.5 dB ✓ | 0.4 dB ✓ | +1.5 cents ✓ | no vibrato | no vibrato | 1.0 dB ✓ | – | +0.1 dB ✓ |
+| mf C7 | C7–Db7 | 0.30–0.80 (checked at 0.55) | JHPiano_NoSus_Close_C7_vl3_rr1 | ring | 0 ms | 4 | 2 | 1.0 dB ✓ | 0.6 dB ✓ | -2.2 cents ✗ | no vibrato | no vibrato | 2.5 dB ✓ | – | +0.1 dB ✓ |
+| ff C7 | C7–Db7 | 0.65–1.00 (checked at 0.90) | JHPiano_NoSus_Close_C7_vl4_rr1 | ring | 0 ms | 4 | 2 | 1.7 dB ✓ | 0.5 dB ✓ | -2.6 cents ✗* | no vibrato | no vibrato | 1.4 dB ✓ | – | +0.1 dB ✓ |
+| pp D7 | D7–Eb7 | 0.00–0.45 (checked at 0.25) | JHPiano_NoSus_Close_D7_vl2_rr1 | ring | 0 ms | 16 | 2 | 6.5 dB ✗ | 0.3 dB ✓ | +0.4 cents ✓ | no vibrato | no vibrato | 0.8 dB ✓ | – | +0.1 dB ✓ |
+| mf D7 | D7–Eb7 | 0.30–0.80 (checked at 0.55) | JHPiano_NoSus_Close_D7_vl3_rr1 | ring | 0 ms | 4 | 2 | 2.0 dB ✓ | 0.3 dB ✓ | -0.1 cents ✓ | no vibrato | no vibrato | 1.0 dB ✓ | – | +0.0 dB ✓ |
+| ff D7 | D7–Eb7 | 0.65–1.00 (checked at 0.90) | JHPiano_NoSus_Close_D7_vl4_rr1 | ring | 0 ms | 4 | 2 | 2.8 dB ✓ | 0.4 dB ✓ | -0.7 cents ✓ | no vibrato | no vibrato | 1.8 dB ✓ | – | -0.0 dB ✓ |
+| pp E7 | E7–F7 | 0.00–0.45 (checked at 0.25) | JHPiano_NoSus_Close_E7_vl2_rr1 | ring | 0 ms | 4 | 0 | 2.0 dB ✓ | 0.2 dB ✓ | -0.4 cents ✓ | no vibrato | no vibrato | 4.6 dB ✗ | – | +0.0 dB ✓ |
+| mf E7 | E7–F7 | 0.30–0.80 (checked at 0.55) | JHPiano_NoSus_Close_E7_vl3_rr1 | ring | 0 ms | 4 | 0 | 0.3 dB ✓ | 0.2 dB ✓ | -0.2 cents ✓ | no vibrato | no vibrato | 6.1 dB ✗ | – | -0.0 dB ✓ |
+| ff E7 | E7–F7 | 0.65–1.00 (checked at 0.90) | JHPiano_NoSus_Close_E7_vl4_rr1 | ring | 0 ms | 4 | 2 | 1.0 dB ✓ | 0.3 dB ✓ | +0.4 cents ✓ | no vibrato | no vibrato | 0.6 dB ✓ | – | +0.0 dB ✓ |
+| pp Gb7 | Gb7–G7 | 0.00–0.45 (checked at 0.25) | JHPiano_NoSus_Close_F#7_vl2_rr1 | ring | 0 ms | 4 | 0 | 0.6 dB ✓ | 0.2 dB ✓ | +0.5 cents ✓ | no vibrato | no vibrato | 6.7 dB ✗ | – | -0.0 dB ✓ |
+| mf Gb7 | Gb7–G7 | 0.30–0.80 (checked at 0.55) | JHPiano_NoSus_Close_F#7_vl3_rr1 | ring | 0 ms | 4 | 0 | 0.4 dB ✓ | 0.2 dB ✓ | -0.7 cents ✓ | no vibrato | no vibrato | 3.9 dB ✓ | – | -0.0 dB ✓ |
+| ff Gb7 | Gb7–G7 | 0.65–1.00 (checked at 0.90) | JHPiano_NoSus_Close_F#7_vl4_rr1 | ring | 0 ms | 4 | 2 | 1.0 dB ✓ | 0.3 dB ✓ | -0.6 cents ✓ | no vibrato | no vibrato | 2.8 dB ✓ | – | +0.1 dB ✓ |
+| pp Ab7 | Ab7–A7 | 0.00–0.45 (checked at 0.25) | JHPiano_NoSus_Close_G#7_vl2_rr1 | ring | 0 ms | 16 | 0 | 0.4 dB ✓ | 0.2 dB ✓ | +0.4 cents ✓ | no vibrato | no vibrato | 2.0 dB ✓ | – | +0.0 dB ✓ |
+| mf Ab7 | Ab7–A7 | 0.30–0.80 (checked at 0.55) | JHPiano_NoSus_Close_G#7_vl3_rr1 | ring | 0 ms | 8 | 0 | 2.8 dB ✓ | 0.8 dB ✓ | -0.7 cents ✓ | no vibrato | no vibrato | 2.4 dB ✓ | – | +0.9 dB ✓ |
+| ff Ab7 | Ab7–A7 | 0.65–1.00 (checked at 0.90) | JHPiano_NoSus_Close_G#7_vl4_rr1 | ring | 0 ms | 4 | 0 | 2.4 dB ✓ | 1.0 dB ✓* | -1.3 cents ✓ | no vibrato | no vibrato | 3.1 dB ✓ | – | +1.0 dB ✗ |
+| Target | | | | | | ≤ 8 | ≤ 64 | ≤ 3 dB (3 decaying) | ≤ 1 dB | ≤ 2 cents | ≤ 10 % | ≤ 20 % | ≤ 2 dB (4 decaying) | ≤ +3 dB (held notes) | within ±1 dB |
 
 Holds: *loop* sustains over a loop while the key is down and plays the recorded release after it; *ring* plays the recorded decay while the key is down and fades when it is let go; *once* plays the whole recording whatever the key does.
 
 Balance: how much louder (−) or quieter (+) a zone plays, at its velocity through the velocity curve (1), against the median zone of its layer than its recording does against theirs. The other measures match each note's overall level first, so only this one shows a zone out of step with its layer.
+
+Onset noise: for a note that loops, how much closer its noise comes to its tone as it starts than over its loop, each rendered apart (#46): the level 9 in 10 of its start's 10 ms windows stay under, against the same over its loop. Its start lasts until its tone first comes within 3 dB of its level over the loop, and at least 0.1 s. Overtones and noise are checked as fitted, before the noise was held to its instrument's level (*Noise held to the instrument*).
 
 ## Levels
 
@@ -148,6 +150,99 @@ Levels. The top layer's median zone peaks at -10.0 dBFS ✓ at velocity 0.9 (tar
 |---|---|---|
 | mf | 6.0 dB | 6.0 dB ✓ |
 | pp | 6.0 dB | 6.0 dB ✓ |
+
+## Noise held to the instrument
+
+Each zone's noise and tone are rendered apart, and the noise measured against the tone over the zone's loop (or its recording's sustain) and above 2000 Hz. A zone whose noise comes closer to its tone than its layer's median zone's, either way, has its noise lowered to that median, by the further of the two; no zone is raised (#46). A note that loops also has its noise capped as it starts, until its tone comes within 3 dB of its level over the loop and for at least 0.1 s: no louder against the tone than over 9 in 10 of the loop's moments. Hiss counts only where the tone has something above 2000 Hz within 40 dB of its whole (– where it hasn't). The Overtones and Noise columns check each zone as fitted, before its noise was held: the hold changes only the noise, which both read.
+
+| Zone | Noise against tone | Above 2 kHz | Layer's median | Above 2 kHz | Lowered by |
+|---|---|---|---|---|---|
+| pp Bb0 | -3.7 dB | – | -20.7 dB | -18.9 dB | 17.0 dB |
+| mf Bb0 | -6.9 dB | – | -22.0 dB | -16.8 dB | 15.1 dB |
+| pp C1 | -17.9 dB | – | -20.7 dB | -18.9 dB | 2.8 dB |
+| mf C1 | -22.5 dB | -9.8 dB | -22.0 dB | -16.8 dB | 6.9 dB |
+| ff C1 | -19.0 dB | -10.5 dB | -21.0 dB | -14.5 dB | 4.0 dB |
+| mf D1 | -21.7 dB | -8.2 dB | -22.0 dB | -16.8 dB | 8.6 dB |
+| ff D1 | -7.9 dB | 5.8 dB | -21.0 dB | -14.5 dB | 20.3 dB |
+| pp E1 | -12.4 dB | – | -20.7 dB | -18.9 dB | 8.3 dB |
+| mf E1 | -22.1 dB | -5.5 dB | -22.0 dB | -16.8 dB | 11.3 dB |
+| ff E1 | -21.7 dB | -7.9 dB | -21.0 dB | -14.5 dB | 6.5 dB |
+| pp Gb1 | -3.6 dB | – | -20.7 dB | -18.9 dB | 17.1 dB |
+| mf Gb1 | -19.6 dB | – | -22.0 dB | -16.8 dB | 2.4 dB |
+| ff Gb1 | -20.9 dB | 2.8 dB | -21.0 dB | -14.5 dB | 17.3 dB |
+| pp Ab1 | -19.2 dB | – | -20.7 dB | -18.9 dB | 1.6 dB |
+| mf Ab1 | -13.6 dB | 2.4 dB | -22.0 dB | -16.8 dB | 19.2 dB |
+| ff Ab1 | -10.9 dB | 1.1 dB | -21.0 dB | -14.5 dB | 15.6 dB |
+| pp Bb1 | -17.3 dB | – | -20.7 dB | -18.9 dB | 3.4 dB |
+| mf Bb1 | -21.8 dB | -7.2 dB | -22.0 dB | -16.8 dB | 9.5 dB |
+| ff Bb1 | -9.8 dB | 0.7 dB | -21.0 dB | -14.5 dB | 15.2 dB |
+| pp C2 | -15.0 dB | – | -20.7 dB | -18.9 dB | 5.8 dB |
+| mf C2 | -18.1 dB | -10.9 dB | -22.0 dB | -16.8 dB | 5.9 dB |
+| ff C2 | -17.0 dB | -8.9 dB | -21.0 dB | -14.5 dB | 5.5 dB |
+| pp D2 | 5.9 dB | – | -20.7 dB | -18.9 dB | 26.7 dB |
+| mf D2 | -22.0 dB | -9.0 dB | -22.0 dB | -16.8 dB | 7.8 dB |
+| ff D2 | -19.7 dB | -8.8 dB | -21.0 dB | -14.5 dB | 5.7 dB |
+| pp E2 | -19.3 dB | – | -20.7 dB | -18.9 dB | 1.4 dB |
+| mf E2 | -22.0 dB | -13.7 dB | -22.0 dB | -16.8 dB | 3.1 dB |
+| ff E2 | -20.8 dB | -9.2 dB | -21.0 dB | -14.5 dB | 5.2 dB |
+| mf Gb2 | -23.6 dB | -16.7 dB | -22.0 dB | -16.8 dB | 0.1 dB |
+| mf Ab2 | -24.7 dB | -15.3 dB | -22.0 dB | -16.8 dB | 1.5 dB |
+| ff Ab2 | -23.0 dB | -12.0 dB | -21.0 dB | -14.5 dB | 2.5 dB |
+| mf C3 | -19.8 dB | -20.7 dB | -22.0 dB | -16.8 dB | 2.2 dB |
+| ff C3 | -19.1 dB | -18.2 dB | -21.0 dB | -14.5 dB | 1.9 dB |
+| mf D3 | -21.6 dB | -2.3 dB | -22.0 dB | -16.8 dB | 14.5 dB |
+| pp E3 | -20.3 dB | – | -20.7 dB | -18.9 dB | 0.4 dB |
+| mf E3 | -20.6 dB | -17.8 dB | -22.0 dB | -16.8 dB | 1.4 dB |
+| ff E3 | -19.9 dB | -16.6 dB | -21.0 dB | -14.5 dB | 1.1 dB |
+| pp Bb3 | -20.2 dB | – | -20.7 dB | -18.9 dB | 0.6 dB |
+| mf Bb3 | -16.9 dB | -20.8 dB | -22.0 dB | -16.8 dB | 5.1 dB |
+| ff Bb3 | -17.9 dB | -19.1 dB | -21.0 dB | -14.5 dB | 3.1 dB |
+| pp C4 | -19.2 dB | -19.4 dB | -20.7 dB | -18.9 dB | 1.6 dB |
+| mf C4 | -21.4 dB | -21.2 dB | -22.0 dB | -16.8 dB | 0.6 dB |
+| ff C4 | -20.5 dB | -14.2 dB | -21.0 dB | -14.5 dB | 0.6 dB |
+| ff D4 | -23.6 dB | -13.8 dB | -21.0 dB | -14.5 dB | 0.7 dB |
+| pp Gb4 | -18.8 dB | -18.2 dB | -20.7 dB | -18.9 dB | 1.9 dB |
+| mf Gb4 | -20.2 dB | -18.4 dB | -22.0 dB | -16.8 dB | 1.8 dB |
+| ff Gb4 | -20.8 dB | -13.2 dB | -21.0 dB | -14.5 dB | 1.2 dB |
+| mf Ab4 | -19.8 dB | -21.0 dB | -22.0 dB | -16.8 dB | 2.2 dB |
+| ff Ab4 | -20.1 dB | -17.8 dB | -21.0 dB | -14.5 dB | 1.0 dB |
+| mf Bb4 | -23.6 dB | -15.4 dB | -22.0 dB | -16.8 dB | 1.4 dB |
+| ff Bb4 | -26.2 dB | -12.9 dB | -21.0 dB | -14.5 dB | 1.6 dB |
+| pp C5 | -18.7 dB | -10.3 dB | -20.7 dB | -18.9 dB | 8.6 dB |
+| mf C5 | -21.6 dB | -21.9 dB | -22.0 dB | -16.8 dB | 0.4 dB |
+| ff C5 | -20.9 dB | -14.2 dB | -21.0 dB | -14.5 dB | 0.3 dB |
+| mf E5 | -25.3 dB | -15.1 dB | -22.0 dB | -16.8 dB | 1.6 dB |
+| pp Gb5 | -24.1 dB | -17.5 dB | -20.7 dB | -18.9 dB | 1.3 dB |
+| pp Ab5 | -29.2 dB | -12.1 dB | -20.7 dB | -18.9 dB | 6.8 dB |
+| mf Ab5 | -26.5 dB | -10.7 dB | -22.0 dB | -16.8 dB | 6.1 dB |
+| ff Ab5 | -23.3 dB | -8.7 dB | -21.0 dB | -14.5 dB | 5.8 dB |
+| pp Bb5 | -24.7 dB | -7.8 dB | -20.7 dB | -18.9 dB | 11.1 dB |
+| pp C6 | -22.5 dB | -11.5 dB | -20.7 dB | -18.9 dB | 7.4 dB |
+| mf C6 | -19.4 dB | -7.6 dB | -22.0 dB | -16.8 dB | 9.1 dB |
+| ff C6 | -23.0 dB | -14.2 dB | -21.0 dB | -14.5 dB | 0.3 dB |
+| pp D6 | -23.9 dB | -12.7 dB | -20.7 dB | -18.9 dB | 6.2 dB |
+| mf D6 | -26.1 dB | -7.8 dB | -22.0 dB | -16.8 dB | 9.0 dB |
+| ff D6 | -22.6 dB | -6.7 dB | -21.0 dB | -14.5 dB | 7.7 dB |
+| pp E6 | -27.6 dB | -18.3 dB | -20.7 dB | -18.9 dB | 0.6 dB |
+| mf E6 | -30.4 dB | -13.5 dB | -22.0 dB | -16.8 dB | 3.2 dB |
+| pp Ab6 | -10.9 dB | -16.6 dB | -20.7 dB | -18.9 dB | 9.8 dB |
+| mf Ab6 | -21.5 dB | -14.6 dB | -22.0 dB | -16.8 dB | 2.2 dB |
+| ff Ab6 | -20.7 dB | -17.0 dB | -21.0 dB | -14.5 dB | 0.4 dB |
+| pp Bb6 | -12.2 dB | -22.0 dB | -20.7 dB | -18.9 dB | 8.5 dB |
+| mf Bb6 | -8.7 dB | -12.1 dB | -22.0 dB | -16.8 dB | 13.3 dB |
+| ff Bb6 | -11.6 dB | -12.2 dB | -21.0 dB | -14.5 dB | 9.5 dB |
+| pp C7 | -9.9 dB | -18.9 dB | -20.7 dB | -18.9 dB | 10.9 dB |
+| mf C7 | -9.7 dB | -17.2 dB | -22.0 dB | -16.8 dB | 12.3 dB |
+| ff C7 | -11.9 dB | -14.9 dB | -21.0 dB | -14.5 dB | 9.1 dB |
+| pp D7 | -11.8 dB | -20.4 dB | -20.7 dB | -18.9 dB | 8.9 dB |
+| mf D7 | -20.5 dB | -24.4 dB | -22.0 dB | -16.8 dB | 1.5 dB |
+| pp E7 | -18.0 dB | -23.1 dB | -20.7 dB | -18.9 dB | 2.8 dB |
+| ff E7 | -20.6 dB | -25.6 dB | -21.0 dB | -14.5 dB | 0.4 dB |
+| pp Gb7 | -20.7 dB | -29.0 dB | -20.7 dB | -18.9 dB | 0.1 dB |
+| ff Gb7 | -17.0 dB | -20.3 dB | -21.0 dB | -14.5 dB | 4.0 dB |
+| pp Ab7 | -15.3 dB | -20.2 dB | -20.7 dB | -18.9 dB | 5.5 dB |
+| mf Ab7 | -10.5 dB | -12.6 dB | -22.0 dB | -16.8 dB | 11.6 dB |
+| ff Ab7 | -8.6 dB | -13.4 dB | -21.0 dB | -14.5 dB | 12.4 dB |
 
 ## Ceiling
 
@@ -289,12 +384,13 @@ Each zone's recording resynthesised outside the engine: its measured overtones p
 - **ff Bb0** (fits tried: 4 keyframes, 32 partials: 3.9 dB; 4 keyframes, 32 partials that may beat: 3.4 dB; 6 keyframes, 38 partials: 3.6 dB; 6 keyframes, 38 partials that may beat: 2.8 dB):
   - Level 1.1 dB (target 1 dB): the amp's fit. The amp, and the keyframes' and partials' levels under it, are fitted to the overtones as measured, through the blended keyframes and the partials' fitted decays, not to the level the render plays, so where those part, the render's level does: 21 % of the error lies in the first 0.2 s (+3.3 dB there on average), 31 % in the second half (-0.2 dB), and from frame to frame it changes by 1.3 dB.
 - **pp C1** (fits tried: 4 keyframes, 27 partials: 0.7 dB; 4 keyframes, 27 partials that may beat: 0.7 dB):
-  - Level 1.4 dB (target 1 dB): the amp's fit. The amp, and the keyframes' and partials' levels under it, are fitted to the overtones as measured, through the blended keyframes and the partials' fitted decays, not to the level the render plays, so where those part, the render's level does: 8 % of the error lies in the first 0.2 s (-0.7 dB there on average), 49 % in the second half (-0.2 dB), and from frame to frame it changes by 2.3 dB. The ceiling misses too (1.1 dB): the measure reads this note's level no closer.
+  - Level 1.4 dB (target 1 dB): the amp's fit. The amp, and the keyframes' and partials' levels under it, are fitted to the overtones as measured, through the blended keyframes and the partials' fitted decays, not to the level the render plays, so where those part, the render's level does: 8 % of the error lies in the first 0.2 s (-0.8 dB there on average), 49 % in the second half (-0.3 dB), and from frame to frame it changes by 2.4 dB. The ceiling misses too (1.1 dB): the measure reads this note's level no closer.
 - **pp D1** (fits tried: 4 keyframes, 32 partials: 1.2 dB; 4 keyframes, 32 partials that may beat: 0.8 dB):
   - Level 1.3 dB (target 1 dB): the amp's fit. The amp, and the keyframes' and partials' levels under it, are fitted to the overtones as measured, through the blended keyframes and the partials' fitted decays, not to the level the render plays, so where those part, the render's level does: 11 % of the error lies in the first 0.2 s (-0.5 dB there on average), 43 % in the second half (-0.5 dB), and from frame to frame it changes by 1.9 dB.
 - **ff D1** (fits tried: 4 keyframes, 0 partials: 3.3 dB; 6 keyframes, 0 partials: 4.3 dB; 8 keyframes, 0 partials: 4.3 dB; 16 keyframes, 0 partials: 4.1 dB):
   - Overtones 4.4 dB (target 3 dB): keyframes. The spectrum changes faster than 4 keyframes morphed linearly follow, as a vibrato's shimmer does (analysis spike, findings 3 and 8): placed and shaped to fit, they alone come to 1.8 dB with every frame's level exact.
-  - Level 1.3 dB (target 1 dB): the amp's fit. The amp, and the keyframes' and partials' levels under it, are fitted to the overtones as measured, through the blended keyframes and the partials' fitted decays, not to the level the render plays, so where those part, the render's level does: 10 % of the error lies in the first 0.2 s (-1.9 dB there on average), 49 % in the second half (-0.4 dB), and from frame to frame it changes by 2.2 dB.
+  - Level 1.8 dB (target 1 dB): the amp's fit. The amp, and the keyframes' and partials' levels under it, are fitted to the overtones as measured, through the blended keyframes and the partials' fitted decays, not to the level the render plays, so where those part, the render's level does: 6 % of the error lies in the first 0.2 s (-1.2 dB there on average), 54 % in the second half (-1.5 dB), and from frame to frame it changes by 3.3 dB.
+  - Balance +1.1 dB (target within ±1 dB): the zone plays 1.1 dB too quietly against the other zones of its layer than its recording does.
 - **pp E1** (fits tried: 4 keyframes, 16 partials: 3.8 dB; 4 keyframes, 16 partials that may beat: 3.5 dB; 6 keyframes, 16 partials: 3.8 dB; 6 keyframes, 16 partials that may beat: 3.5 dB; 8 keyframes, 16 partials: 3.8 dB; 8 keyframes, 16 partials that may beat: 3.5 dB; 16 keyframes, 16 partials: 3.8 dB; 16 keyframes, 16 partials that may beat: 3.5 dB):
   - Overtones 3.4 dB (target 3 dB): the partials' shape. Each has one attack and one exponential decay, or two meeting at a knee, or a beat with one other sine, so an overtone that beats with more than one or swells again otherwise can't follow. Of the error, 100 % lies in the 16 overtones played as partials (3.4 dB on average; with their shared level exact, their attacks and decays come to 1.0 dB) and 0 % in the 1 the keyframes play (3.2 dB on average; with every frame's level exact, they come to 2.1 dB).
 - **pp Gb1** (fits tried: 4 keyframes, 7 partials: 3.1 dB; 4 keyframes, 7 partials that may beat: 3.1 dB; 6 keyframes, 7 partials: 3.2 dB; 6 keyframes, 7 partials that may beat: 3.1 dB; 8 keyframes, 7 partials: 3.1 dB; 8 keyframes, 7 partials that may beat: 3.1 dB; 16 keyframes, 7 partials: 3.1 dB; 16 keyframes, 7 partials that may beat: 3.1 dB):
@@ -303,7 +399,8 @@ Each zone's recording resynthesised outside the engine: its measured overtones p
   - Overtones 3.5 dB (target 3 dB): keyframes. The spectrum changes faster than 16 keyframes morphed linearly follow, as a vibrato's shimmer does (analysis spike, findings 3 and 8): placed and shaped to fit, they alone come to 1.5 dB with every frame's level exact.
 - **pp D2** (fits tried: 4 keyframes, 0 partials: 2.6 dB):
   - Overtones 3.1 dB (target 3 dB): keyframes. The spectrum changes faster than 4 keyframes morphed linearly follow, as a vibrato's shimmer does (analysis spike, findings 3 and 8): placed and shaped to fit, they alone come to 1.4 dB with every frame's level exact.
-  - Level 1.7 dB (target 1 dB): the amp's fit. The amp, and the keyframes' and partials' levels under it, are fitted to the overtones as measured, through the blended keyframes and the partials' fitted decays, not to the level the render plays, so where those part, the render's level does: 9 % of the error lies in the first 0.2 s (-1.7 dB there on average), 41 % in the second half (+0.3 dB), and from frame to frame it changes by 1.6 dB.
+  - Level 2.8 dB (target 1 dB): the amp's fit. The amp, and the keyframes' and partials' levels under it, are fitted to the overtones as measured, through the blended keyframes and the partials' fitted decays, not to the level the render plays, so where those part, the render's level does: 13 % of the error lies in the first 0.2 s (-5.6 dB there on average), 38 % in the second half (+2.1 dB), and from frame to frame it changes by 0.7 dB.
+  - Balance +2.4 dB (target within ±1 dB): the zone plays 2.4 dB too quietly against the other zones of its layer than its recording does.
 - **ff C5** (fits tried: 4 keyframes, 9 partials: 3.8 dB; 4 keyframes, 9 partials that may beat: 3.0 dB; 6 keyframes, 9 partials: 3.8 dB; 6 keyframes, 9 partials that may beat: 3.0 dB; 8 keyframes, 9 partials: 3.8 dB; 8 keyframes, 9 partials that may beat: 3.0 dB; 16 keyframes, 9 partials: 3.8 dB; 16 keyframes, 9 partials that may beat: 3.0 dB):
   - Overtones 3.0 dB (target 3 dB): the partials' shape. Each has one attack and one exponential decay, or two meeting at a knee, or a beat with one other sine, so an overtone that beats with more than one or swells again otherwise can't follow. Of the error, 97 % lies in the 9 overtones played as partials (2.9 dB on average; with their shared level exact, their attacks and decays come to 3.6 dB) and 3 % in the 4 the keyframes play (11.2 dB on average; with every frame's level exact, they come to 2.4 dB).
 - **pp Gb6** (fits tried: 4 keyframes, 0 partials: 0.6 dB):
@@ -313,24 +410,26 @@ Each zone's recording resynthesised outside the engine: its measured overtones p
 - **pp Bb6** (fits tried: 4 keyframes, 0 partials: 15.4 dB; 6 keyframes, 0 partials: 15.1 dB; 8 keyframes, 0 partials: 15.0 dB; 16 keyframes, 0 partials: 14.5 dB; 16 keyframes, 0 partials, fine tables: 0.9 dB):
   - Noise bands 4.6 dB (target 4 dB, ceiling 2.7 dB): the noise level. The noise follows the amp, having done no better at its own level, and its level goes no higher than 1 nor a band's gain than 16, so noise louder against the tone than that, as a pick's or a bow's scratch at the attack, can't play: where the recording's noise is loudest, the render's is 5.7 dB under it.
 - **mf C7** (fits tried: 4 keyframes, 2 partials: 1.5 dB; 4 keyframes, 2 partials that may beat: 1.0 dB):
-  - Pitch -2.1 cents (target 2 cents): the pitch envelope. It moves every overtone together, so overtones that drift apart in pitch are heard at their mix.
+  - Pitch -2.2 cents (target 2 cents): the pitch envelope. It moves every overtone together, so overtones that drift apart in pitch are heard at their mix.
 - **ff C7** (fits tried: 4 keyframes, 2 partials: 1.9 dB; 4 keyframes, 2 partials that may beat: 1.7 dB):
-  - Pitch -2.7 cents (target 2 cents): the keyframes' tuning. The pitch is read from the first 12 overtones where the string's stretch puts them, and the keyframes play overtone 4 at its harmonic place, 143 cents under its own. The ceiling misses too (-2.6 cents): the measure reads this note's pitch no closer.
+  - Pitch -2.6 cents (target 2 cents): the keyframes' tuning. The pitch is read from the first 12 overtones where the string's stretch puts them, and the keyframes play overtone 4 at its harmonic place, 143 cents under its own. The ceiling misses too (-2.6 cents): the measure reads this note's pitch no closer.
 - **pp D7** (fits tried: 4 keyframes, 2 partials: 6.5 dB; 4 keyframes, 2 partials that may beat: 6.5 dB; 6 keyframes, 2 partials: 6.5 dB; 6 keyframes, 2 partials that may beat: 6.5 dB; 8 keyframes, 2 partials: 6.5 dB; 8 keyframes, 2 partials that may beat: 6.5 dB; 16 keyframes, 2 partials: 6.5 dB; 16 keyframes, 2 partials that may beat: 6.5 dB; 16 keyframes, 2 partials, fine tables: 6.5 dB):
-  - Overtones 6.1 dB (target 3 dB): the keyframes' tuning. They play every overtone at its harmonic place, and the partials, at most 64, take only the strongest of a stretched string's overtones the measure hears for 0.2 s or more, so the rest play out of tune: overtone 6 lies 357 cents above where the keyframes play it. Of the error, 17 % lies in the 2 overtones played as partials (1.5 dB on average; with their shared level exact, their attacks and decays come to 1.2 dB) and 83 % in the 4 the keyframes play (17.3 dB on average; with every frame's level exact, they come to 0.7 dB).
+  - Overtones 6.5 dB (target 3 dB): the keyframes' tuning. They play every overtone at its harmonic place, and the partials, at most 64, take only the strongest of a stretched string's overtones the measure hears for 0.2 s or more, so the rest play out of tune: overtone 6 lies 357 cents above where the keyframes play it. Of the error, 16 % lies in the 2 overtones played as partials (1.5 dB on average; with their shared level exact, their attacks and decays come to 1.2 dB) and 84 % in the 4 the keyframes play (18.7 dB on average; with every frame's level exact, they come to 0.7 dB).
 - **pp E7** (fits tried: 4 keyframes, 0 partials: 2.0 dB):
   - Noise bands 4.6 dB (target 4 dB, ceiling 2.8 dB): noise bands. Up to eight, with one spectrum for the whole note under one level envelope where a pitched note's noise is fitted.
 - **mf E7** (fits tried: 4 keyframes, 0 partials: 0.3 dB):
   - Noise bands 6.1 dB (target 4 dB, ceiling 3.2 dB): the noise level. The noise follows the amp, having done no better at its own level, and its level goes no higher than 1 nor a band's gain than 16, so noise louder against the tone than that, as a pick's or a bow's scratch at the attack, can't play: where the recording's noise is loudest, the render's is 6.8 dB under it.
 - **pp Gb7** (fits tried: 4 keyframes, 0 partials: 0.6 dB):
   - Noise bands 6.7 dB (target 4 dB, ceiling 0.9 dB): noise bands. Up to eight, with one spectrum for the whole note under one level envelope where a pitched note's noise is fitted.
+- **ff Ab7** (fits tried: 4 keyframes, 0 partials: 2.7 dB):
+  - Balance +1.0 dB (target within ±1 dB): the zone plays 1.0 dB too quietly against the other zones of its layer than its recording does.
 
 ## Held to the ceiling
 
 Where a zone misses a target and its ceiling (the recording resynthesised outside the engine, *Ceiling*) misses it too, no fit within the engine's model is known to come closer, so the zone is held to the ceiling's value instead, marked * in *Zones* (#162). These zones meet those targets of their own; each line names the limit.
 
-- **pp Bb0**: Level 1.0 dB (target 1 dB): the amp's fit. The amp, and the keyframes' and partials' levels under it, are fitted to the overtones as measured, through the blended keyframes and the partials' fitted decays, not to the level the render plays, so where those part, the render's level does: 9 % of the error lies in the first 0.2 s (-0.7 dB there on average), 45 % in the second half (+0.1 dB), and from frame to frame it changes by 1.3 dB. The ceiling misses too (1.2 dB): the measure reads this note's level no closer.
-- **pp Bb0**: Pitch -3.9 cents (target 2 cents): the pitch envelope. It moves every overtone together, so overtones that drift apart in pitch are heard at their mix. The ceiling misses too (-9.7 cents): the measure reads this note's pitch no closer.
+- **pp Bb0**: Pitch -4.2 cents (target 2 cents): the pitch envelope. It moves every overtone together, so overtones that drift apart in pitch are heard at their mix. The ceiling misses too (-9.7 cents): the measure reads this note's pitch no closer.
+- **ff Ab7**: Level 1.0 dB (target 1 dB): the amp's fit. The amp, and the keyframes' and partials' levels under it, are fitted to the overtones as measured, through the blended keyframes and the partials' fitted decays, not to the level the render plays, so where those part, the render's level does: 93 % of the error lies in the first 0.2 s (+0.4 dB there on average), 31 % in the second half (-0.7 dB), and from frame to frame it changes by 0.8 dB. The ceiling misses too (1.1 dB): the measure reads this note's level no closer.
 
 ## Fits
 
@@ -338,129 +437,129 @@ Gain: how far each zone's amp was scaled down to set its level (Levels), or abov
 
 | Zone | Pitch | Gain | Amp carries | Keyframes at | Noise bands | Envelope points (amp, pitch, morph, noise) |
 |---|---|---|---|---|---|---|
-| pp Bb0 | Bb0 (29.1 Hz) | -24.5 dB | – | 2.90, 3.44, 4.19, 4.73, 5.36, 6.06, 6.79, 7.61 s | 7, own level | 306, 336, 9, 181 |
-| mf Bb0 | Bb0 (29.1 Hz) | -19.0 dB | partials | 1.87, 4.23, 4.98, 10.90 s | 5 | 42, 108, 5, 89 |
-| ff Bb0 | Bb0 (29.1 Hz) | -13.0 dB | – | 2.17, 3.07, 4.25, 5.19, 11.27, 16.46 s | 6 | 41, 32, 7, 176 |
-| pp C1 | C1 (32.7 Hz) | -8.5 dB | keyframes, 10 % | 0.39, 0.75, 1.54, 3.30 s | 3 | 101, 143, 5, 145 |
+| pp Bb0 | Bb0 (29.1 Hz) | -24.2 dB | – | 2.90, 3.44, 4.19, 4.73, 5.36, 6.06, 6.79, 7.61 s | 7, own level | 306, 336, 9, 181 |
+| mf Bb0 | Bb0 (29.1 Hz) | -18.9 dB | partials | 1.87, 4.23, 4.98, 10.90 s | 5 | 42, 108, 5, 89 |
+| ff Bb0 | Bb0 (29.1 Hz) | -12.8 dB | – | 2.17, 3.07, 4.25, 5.19, 11.27, 16.46 s | 6 | 41, 32, 7, 176 |
+| pp C1 | C1 (32.7 Hz) | -8.1 dB | keyframes, 10 % | 0.39, 0.75, 1.54, 3.30 s | 3 | 101, 143, 5, 145 |
 | mf C1 | C1 (32.7 Hz) | -20.1 dB | – | 0.33, 1.85, 2.89, 4.09, 7.39, 10.62 s | 5, own level | 41, 276, 7, 243 |
-| ff C1 | C1 (32.7 Hz) | -14.9 dB | – | 0.30, 1.45, 2.65, 3.55, 9.75, 13.53 s | 5, own level | 37, 115, 7, 188 |
-| pp D1 | D1 (36.7 Hz) | -20.6 dB | – | 0.19, 0.56, 0.92, 2.11 s | 8, own level | 78, 53, 5, 131 |
-| mf D1 | D1 (36.7 Hz) | -16.2 dB | – | 0.15, 0.79, 1.93, 2.69, 4.29, 6.38 s | 7, own level | 100, 139, 7, 411 |
-| ff D1 | D1 (36.7 Hz) | -6.6 dB | – | 0.53, 1.85, 3.74, 8.21 s | 6, own level | 735, 71, 5, 268 |
-| pp E1 | E1 (41.2 Hz) | -23.8 dB | keyframes | 0.20, 0.82, 1.08, 1.18, 1.26, 1.38, 1.54, 1.72, 1.82, 1.90, 1.98, 2.22, 2.42, 2.48, 5.14, 6.56 s | 3, own level | 32, 339, 17, 153 |
-| mf E1 | E1 (41.2 Hz) | -18.5 dB | – | 1.28, 1.80, 3.10, 4.82, 5.02, 5.98 s | 5 | 19, 223, 7, 213 |
-| ff E1 | E1 (41.2 Hz) | -16.0 dB | own levels | 0.31, 2.47, 6.52, 8.58 s | 6 | 16, 106, 5, 255 |
-| pp Gb1 | Gb1 (46.2 Hz) | -18.3 dB | keyframes | 0.10, 0.37, 0.60, 0.71, 1.08, 1.55, 1.83, 3.98 s | 4, own level | 64, 391, 9, 108 |
-| mf Gb1 | Gb1 (46.2 Hz) | -15.4 dB | – | 2.75, 5.65, 10.10, 15.38 s | 6 | 147, 144, 5, 362 |
-| ff Gb1 | Gb1 (46.2 Hz) | 5.2 dB | keyframes, 10 % | 3.76, 6.40, 8.74, 13.11 s | 8 | 147, 47, 5, 383 |
-| pp Ab1 | Ab1 (51.9 Hz) | -16.5 dB | – | 1.05, 1.92, 3.45, 4.67 s | 4, own level | 425, 248, 5, 201 |
-| mf Ab1 | Ab1 (51.9 Hz) | -12.0 dB | – | 0.80, 1.52, 2.19, 3.19, 3.87, 5.11 s | 6 | 292, 294, 7, 338 |
-| ff Ab1 | Ab1 (51.9 Hz) | -4.6 dB | – | 0.17, 0.52, 0.97, 1.27, 2.00, 2.70, 3.30, 4.10, 4.96, 6.11, 7.21, 8.21, 10.31, 12.26, 13.73, 15.03 s | 8 | 377, 85, 17, 499 |
-| pp Bb1 | Bb1 (58.3 Hz) | -12.2 dB | – | 0.54, 1.38, 2.19, 7.81 s | 4 | 343, 403, 5, 323 |
-| mf Bb1 | Bb1 (58.3 Hz) | -14.1 dB | partials | 2.05, 4.84, 8.41, 11.74 s | 4 | 47, 186, 5, 317 |
-| ff Bb1 | Bb1 (58.3 Hz) | -2.8 dB | – | 0.21, 0.63, 1.47, 2.31, 3.39, 4.47, 5.49, 6.39, 7.41, 8.31, 9.15, 10.17, 11.91, 13.11, 14.38, 16.12 s | 6 | 217, 39, 17, 390 |
-| pp C2 | C2 (65.4 Hz) | -20.3 dB | – | 0.30, 1.72, 4.07, 5.77 s | 6, own level | 241, 318, 5, 380 |
-| mf C2 | C2 (65.4 Hz) | -5.0 dB | keyframes, 10 % | 0.69, 4.02, 6.48, 9.78 s | 8 | 799, 88, 5, 929 |
-| ff C2 | C2 (65.4 Hz) | -11.3 dB | – | 1.10, 1.55, 1.90, 2.55, 4.85, 15.67 s | 7 | 220, 35, 7, 584 |
-| pp D2 | D2 (73.4 Hz) | -17.8 dB | – | 2.40, 2.77, 3.07, 3.91 s | 4, own level | 617, 78, 5, 157 |
-| mf D2 | D2 (73.4 Hz) | -15.8 dB | partials | 0.15, 2.49, 4.77, 9.15 s | 5, own level | 148, 11, 5, 442 |
-| ff D2 | D2 (73.4 Hz) | -9.8 dB | – | 0.20, 1.14, 2.73, 4.95, 7.75, 17.76 s | 7 | 258, 8, 7, 475 |
-| pp E2 | E2 (82.4 Hz) | -15.4 dB | keyframes | 0.33, 0.84, 2.79, 8.85 s | 4 | 233, 819, 5, 414 |
-| mf E2 | E2 (82.4 Hz) | -15.7 dB | partials | 1.17, 4.95, 6.45, 15.77 s | 5 | 380, 479, 5, 864 |
-| ff E2 | E2 (82.4 Hz) | -10.1 dB | partials | 0.03, 2.67, 6.93, 15.57 s | 6, own level | 250, 221, 5, 758 |
-| pp Gb2 | Gb2 (92.5 Hz) | -19.9 dB | keyframes | 0.47, 0.89, 2.90, 5.96 s | 4 | 219, 585, 5, 428 |
-| mf Gb2 | Gb2 (92.5 Hz) | -15.9 dB | – | 0.50, 2.54, 4.66, 10.02 s | 4, own level | 284, 348, 5, 592 |
-| ff Gb2 | Gb2 (92.5 Hz) | -11.2 dB | keyframes, 10 % | 0.67, 2.55, 6.19, 10.73 s | 6 | 565, 161, 5, 857 |
-| pp Ab2 | Ab2 (103.8 Hz) | -22.1 dB | keyframes | 0.06, 0.46, 1.54, 3.61 s | 6, own level | 291, 253, 5, 248 |
-| mf Ab2 | Ab2 (103.8 Hz) | -18.1 dB | partials | 0.06, 2.02, 2.86, 6.94 s | 6, own level | 286, 93, 5, 718 |
-| ff Ab2 | Ab2 (103.8 Hz) | -12.0 dB | partials | 0.34, 2.22, 4.06, 6.10 s | 7 | 199, 17, 5, 738 |
-| pp Bb2 | Bb2 (116.5 Hz) | -23.1 dB | keyframes | 0.18, 0.82, 1.44, 3.63 s | 6 | 270, 135, 5, 385 |
-| mf Bb2 | Bb2 (116.5 Hz) | -14.1 dB | partials | 1.82, 2.18, 3.98, 10.22 s | 7 | 240, 25, 5, 832 |
-| ff Bb2 | Bb2 (116.5 Hz) | -10.9 dB | partials | 0.23, 1.94, 4.46, 7.13 s | 6 | 69, 6, 5, 949 |
-| pp C3 | C3 (130.8 Hz) | -19.4 dB | – | 0.17, 0.97, 1.67, 2.45 s | 3 | 661, 183, 5, 231 |
-| mf C3 | C3 (130.8 Hz) | -16.8 dB | keyframes | 0.61, 2.74, 3.92, 9.75 s | 3 | 476, 118, 5, 805 |
-| ff C3 | C3 (130.8 Hz) | -10.5 dB | partials | 0.18, 1.47, 4.14, 7.93 s | 3 | 254, 80, 5, 831 |
-| pp D3 | D3 (146.8 Hz) | -22.7 dB | partials | 0.47, 1.13, 3.59, 6.88 s | 6, own level | 706, 229, 5, 916 |
-| mf D3 | D3 (146.8 Hz) | -17.5 dB | – | 0.71, 2.12, 3.89, 6.29 s | 5 | 535, 225, 5, 944 |
-| ff D3 | D3 (146.8 Hz) | -12.1 dB | – | 0.14, 1.28, 3.14, 7.01 s | 6, own level | 453, 78, 5, 1197 |
-| pp E3 | E3 (164.8 Hz) | -25.9 dB | keyframes | 0.06, 0.26, 2.54, 6.18 s | 7 | 403, 564, 5, 674 |
+| ff C1 | C1 (32.7 Hz) | -14.7 dB | – | 0.30, 1.45, 2.65, 3.55, 9.75, 13.53 s | 5, own level | 37, 115, 7, 188 |
+| pp D1 | D1 (36.7 Hz) | -20.2 dB | – | 0.19, 0.56, 0.92, 2.11 s | 8, own level | 78, 53, 5, 131 |
+| mf D1 | D1 (36.7 Hz) | -16.1 dB | – | 0.15, 0.79, 1.93, 2.69, 4.29, 6.38 s | 7, own level | 100, 139, 7, 411 |
+| ff D1 | D1 (36.7 Hz) | -6.4 dB | – | 0.53, 1.85, 3.74, 8.21 s | 6, own level | 735, 71, 5, 268 |
+| pp E1 | E1 (41.2 Hz) | -23.4 dB | keyframes | 0.20, 0.82, 1.08, 1.18, 1.26, 1.38, 1.54, 1.72, 1.82, 1.90, 1.98, 2.22, 2.42, 2.48, 5.14, 6.56 s | 3, own level | 32, 339, 17, 153 |
+| mf E1 | E1 (41.2 Hz) | -18.4 dB | – | 1.28, 1.80, 3.10, 4.82, 5.02, 5.98 s | 5 | 19, 223, 7, 213 |
+| ff E1 | E1 (41.2 Hz) | -15.8 dB | own levels | 0.31, 2.47, 6.52, 8.58 s | 6 | 16, 106, 5, 255 |
+| pp Gb1 | Gb1 (46.2 Hz) | -18.0 dB | keyframes | 0.10, 0.37, 0.60, 0.71, 1.08, 1.55, 1.83, 3.98 s | 4, own level | 64, 391, 9, 108 |
+| mf Gb1 | Gb1 (46.2 Hz) | -15.3 dB | – | 2.75, 5.65, 10.10, 15.38 s | 6 | 147, 144, 5, 362 |
+| ff Gb1 | Gb1 (46.2 Hz) | 5.4 dB | keyframes, 10 % | 3.76, 6.40, 8.74, 13.11 s | 8 | 147, 47, 5, 383 |
+| pp Ab1 | Ab1 (51.9 Hz) | -16.2 dB | – | 1.05, 1.92, 3.45, 4.67 s | 4, own level | 425, 248, 5, 201 |
+| mf Ab1 | Ab1 (51.9 Hz) | -11.9 dB | – | 0.80, 1.52, 2.19, 3.19, 3.87, 5.11 s | 6 | 292, 294, 7, 338 |
+| ff Ab1 | Ab1 (51.9 Hz) | -4.4 dB | – | 0.17, 0.52, 0.97, 1.27, 2.00, 2.70, 3.30, 4.10, 4.96, 6.11, 7.21, 8.21, 10.31, 12.26, 13.73, 15.03 s | 8 | 377, 85, 17, 499 |
+| pp Bb1 | Bb1 (58.3 Hz) | -11.9 dB | – | 0.54, 1.38, 2.19, 7.81 s | 4 | 343, 403, 5, 323 |
+| mf Bb1 | Bb1 (58.3 Hz) | -14.0 dB | partials | 2.05, 4.84, 8.41, 11.74 s | 4 | 47, 186, 5, 317 |
+| ff Bb1 | Bb1 (58.3 Hz) | -2.6 dB | – | 0.21, 0.63, 1.47, 2.31, 3.39, 4.47, 5.49, 6.39, 7.41, 8.31, 9.15, 10.17, 11.91, 13.11, 14.38, 16.12 s | 6 | 217, 39, 17, 390 |
+| pp C2 | C2 (65.4 Hz) | -19.9 dB | – | 0.30, 1.72, 4.07, 5.77 s | 6, own level | 241, 318, 5, 380 |
+| mf C2 | C2 (65.4 Hz) | -4.9 dB | keyframes, 10 % | 0.69, 4.02, 6.48, 9.78 s | 8 | 799, 88, 5, 929 |
+| ff C2 | C2 (65.4 Hz) | -11.1 dB | – | 1.10, 1.55, 1.90, 2.55, 4.85, 15.67 s | 7 | 220, 35, 7, 584 |
+| pp D2 | D2 (73.4 Hz) | -17.4 dB | – | 2.40, 2.77, 3.07, 3.91 s | 4, own level | 617, 78, 5, 157 |
+| mf D2 | D2 (73.4 Hz) | -15.7 dB | partials | 0.15, 2.49, 4.77, 9.15 s | 5, own level | 148, 11, 5, 442 |
+| ff D2 | D2 (73.4 Hz) | -9.6 dB | – | 0.20, 1.14, 2.73, 4.95, 7.75, 17.76 s | 7 | 258, 8, 7, 475 |
+| pp E2 | E2 (82.4 Hz) | -15.1 dB | keyframes | 0.33, 0.84, 2.79, 8.85 s | 4 | 233, 819, 5, 414 |
+| mf E2 | E2 (82.4 Hz) | -15.6 dB | partials | 1.17, 4.95, 6.45, 15.77 s | 5 | 380, 479, 5, 864 |
+| ff E2 | E2 (82.4 Hz) | -9.9 dB | partials | 0.03, 2.67, 6.93, 15.57 s | 6, own level | 250, 221, 5, 758 |
+| pp Gb2 | Gb2 (92.5 Hz) | -19.5 dB | keyframes | 0.47, 0.89, 2.90, 5.96 s | 4 | 219, 585, 5, 428 |
+| mf Gb2 | Gb2 (92.5 Hz) | -15.8 dB | – | 0.50, 2.54, 4.66, 10.02 s | 4, own level | 284, 348, 5, 592 |
+| ff Gb2 | Gb2 (92.5 Hz) | -11.0 dB | keyframes, 10 % | 0.67, 2.55, 6.19, 10.73 s | 6 | 565, 161, 5, 857 |
+| pp Ab2 | Ab2 (103.8 Hz) | -21.7 dB | keyframes | 0.06, 0.46, 1.54, 3.61 s | 6, own level | 291, 253, 5, 248 |
+| mf Ab2 | Ab2 (103.8 Hz) | -18.0 dB | partials | 0.06, 2.02, 2.86, 6.94 s | 6, own level | 286, 93, 5, 718 |
+| ff Ab2 | Ab2 (103.8 Hz) | -11.8 dB | partials | 0.34, 2.22, 4.06, 6.10 s | 7 | 199, 17, 5, 738 |
+| pp Bb2 | Bb2 (116.5 Hz) | -22.7 dB | keyframes | 0.18, 0.82, 1.44, 3.63 s | 6 | 270, 135, 5, 385 |
+| mf Bb2 | Bb2 (116.5 Hz) | -14.0 dB | partials | 1.82, 2.18, 3.98, 10.22 s | 7 | 240, 25, 5, 832 |
+| ff Bb2 | Bb2 (116.5 Hz) | -10.7 dB | partials | 0.23, 1.94, 4.46, 7.13 s | 6 | 69, 6, 5, 949 |
+| pp C3 | C3 (130.8 Hz) | -19.1 dB | – | 0.17, 0.97, 1.67, 2.45 s | 3 | 661, 183, 5, 231 |
+| mf C3 | C3 (130.8 Hz) | -16.7 dB | keyframes | 0.61, 2.74, 3.92, 9.75 s | 3 | 476, 118, 5, 805 |
+| ff C3 | C3 (130.8 Hz) | -10.3 dB | partials | 0.18, 1.47, 4.14, 7.93 s | 3 | 254, 80, 5, 831 |
+| pp D3 | D3 (146.8 Hz) | -22.3 dB | partials | 0.47, 1.13, 3.59, 6.88 s | 6, own level | 706, 229, 5, 916 |
+| mf D3 | D3 (146.8 Hz) | -17.4 dB | – | 0.71, 2.12, 3.89, 6.29 s | 5 | 535, 225, 5, 944 |
+| ff D3 | D3 (146.8 Hz) | -11.9 dB | – | 0.14, 1.28, 3.14, 7.01 s | 6, own level | 453, 78, 5, 1197 |
+| pp E3 | E3 (164.8 Hz) | -25.5 dB | keyframes | 0.06, 0.26, 2.54, 6.18 s | 7 | 403, 564, 5, 674 |
 | mf E3 | E3 (164.8 Hz) | -19.2 dB | – | 0.18, 1.08, 1.89, 5.82 s | 8, own level | 147, 360, 5, 627 |
-| ff E3 | E3 (164.8 Hz) | -17.2 dB | keyframes | 0.94, 1.50, 3.22, 8.78 s | 8 | 505, 95, 5, 1281 |
-| pp Gb3 | Gb3 (185.0 Hz) | -22.2 dB | keyframes | 0.20, 0.49, 1.51, 2.94 s | 3, own level | 308, 211, 5, 580 |
-| mf Gb3 | Gb3 (185.0 Hz) | -16.9 dB | – | 0.56, 2.00, 3.83, 6.80 s | 4, own level | 183, 65, 5, 910 |
-| ff Gb3 | Gb3 (185.0 Hz) | -13.7 dB | keyframes, 10 % | 0.86, 1.34, 2.39, 4.40 s | 5 | 99, 17, 5, 1166 |
-| pp Ab3 | Ab3 (207.7 Hz) | -17.4 dB | partials | 0.38, 1.64, 3.02, 6.83 s | 3 | 34, 244, 5, 757 |
-| mf Ab3 | Ab3 (207.7 Hz) | -8.0 dB | partials | 0.54, 1.62, 4.46, 13.61 s | 4, own level | 63, 121, 5, 1101 |
-| ff Ab3 | Ab3 (207.7 Hz) | -10.5 dB | partials | 0.58, 1.10, 3.02, 12.86 s | 5, own level | 121, 89, 5, 1056 |
-| pp Bb3 | Bb3 (233.1 Hz) | -27.6 dB | keyframes | 0.02, 0.90, 1.62, 2.91 s | 4, own level | 257, 163, 5, 531 |
-| mf Bb3 | Bb3 (233.1 Hz) | -20.2 dB | partials | 0.61, 0.75, 2.05, 5.55 s | 4, own level | 134, 54, 5, 963 |
-| ff Bb3 | Bb3 (233.1 Hz) | -16.0 dB | partials | 0.84, 1.82, 2.60, 4.90 s | 3, own level | 274, 19, 5, 1000 |
-| pp C4 | C4 (261.6 Hz) | -19.1 dB | keyframes, 10 % | 0.13, 0.40, 0.66, 2.32 s | 4, own level | 265, 140, 5, 474 |
-| mf C4 | C4 (261.6 Hz) | -14.4 dB | – | 0.10, 0.24, 1.32, 3.94 s | 6, own level | 108, 30, 5, 931 |
-| ff C4 | C4 (261.6 Hz) | -10.3 dB | keyframes | 0.14, 0.88, 1.48, 3.36 s | 5, own level | 313, 13, 5, 1138 |
-| pp D4 | D4 (293.7 Hz) | -21.3 dB | – | 0.05, 0.47, 2.03, 4.49 s | 6 | 232, 70, 5, 619 |
-| mf D4 | D4 (293.7 Hz) | -17.7 dB | partials | 0.29, 1.13, 2.09, 4.55 s | 7 | 77, 24, 5, 754 |
-| ff D4 | D4 (293.7 Hz) | -11.1 dB | partials | 0.74, 1.62, 2.20, 4.68 s | 7 | 125, 14, 5, 1109 |
-| pp E4 | E4 (329.6 Hz) | -12.1 dB | – | 0.07, 0.82, 1.45, 6.29 s | 4, own level | 107, 195, 5, 728 |
-| mf E4 | E4 (329.6 Hz) | -9.6 dB | – | 0.40, 1.63, 2.71, 6.94 s | 5, own level | 57, 16, 5, 1017 |
-| ff E4 | E4 (329.6 Hz) | -5.7 dB | partials | 0.11, 1.07, 1.93, 3.05 s | 5, own level | 47, 16, 5, 1411 |
-| pp Gb4 | Gb4 (370.0 Hz) | -12.6 dB | partials | 0.02, 0.52, 4.84, 5.12 s | 3, own level | 93, 42, 5, 536 |
-| mf Gb4 | Gb4 (370.0 Hz) | -17.0 dB | partials | 0.28, 1.12, 1.88, 3.10 s | 8 | 50, 16, 5, 640 |
-| ff Gb4 | Gb4 (370.0 Hz) | -15.8 dB | keyframes, 10 % | 0.38, 1.40, 1.94, 2.70 s | 8, own level | 399, 15, 5, 676 |
-| pp Ab4 | Ab4 (415.3 Hz) | -18.7 dB | keyframes, 10 % | 0.10, 0.30, 1.08, 5.00 s | 4 | 226, 118, 5, 580 |
-| mf Ab4 | Ab4 (415.3 Hz) | -13.6 dB | partials | 0.14, 0.84, 1.88, 3.90 s | 7 | 290, 49, 5, 927 |
-| ff Ab4 | Ab4 (415.3 Hz) | -8.2 dB | partials | 0.09, 0.55, 1.53, 2.89 s | 4, own level | 56, 15, 5, 843 |
-| pp Bb4 | Bb4 (466.2 Hz) | -2.2 dB | keyframes | 1.03, 1.06, 1.27, 4.55 s | 6 | 770, 39, 5, 908 |
-| mf Bb4 | Bb4 (466.2 Hz) | -8.4 dB | partials | 0.28, 1.36, 2.50, 7.13 s | 7 | 174, 16, 5, 1059 |
-| ff Bb4 | Bb4 (466.2 Hz) | 0.2 dB | partials | 0.51, 0.81, 1.31, 2.33 s | 6 | 42, 12, 5, 873 |
-| pp C5 | C5 (523.3 Hz) | -17.0 dB | – | 0.01 s | 4 | 238, 54, 2, 658 |
+| ff E3 | E3 (164.8 Hz) | -16.9 dB | keyframes | 0.94, 1.50, 3.22, 8.78 s | 8 | 505, 95, 5, 1281 |
+| pp Gb3 | Gb3 (185.0 Hz) | -21.8 dB | keyframes | 0.20, 0.49, 1.51, 2.94 s | 3, own level | 308, 211, 5, 580 |
+| mf Gb3 | Gb3 (185.0 Hz) | -16.8 dB | – | 0.56, 2.00, 3.83, 6.80 s | 4, own level | 183, 65, 5, 910 |
+| ff Gb3 | Gb3 (185.0 Hz) | -13.5 dB | keyframes, 10 % | 0.86, 1.34, 2.39, 4.40 s | 5 | 99, 17, 5, 1166 |
+| pp Ab3 | Ab3 (207.7 Hz) | -17.1 dB | partials | 0.38, 1.64, 3.02, 6.83 s | 3 | 34, 244, 5, 757 |
+| mf Ab3 | Ab3 (207.7 Hz) | -7.9 dB | partials | 0.54, 1.62, 4.46, 13.61 s | 4, own level | 63, 121, 5, 1101 |
+| ff Ab3 | Ab3 (207.7 Hz) | -10.3 dB | partials | 0.58, 1.10, 3.02, 12.86 s | 5, own level | 121, 89, 5, 1056 |
+| pp Bb3 | Bb3 (233.1 Hz) | -27.3 dB | keyframes | 0.02, 0.90, 1.62, 2.91 s | 4, own level | 257, 163, 5, 531 |
+| mf Bb3 | Bb3 (233.1 Hz) | -20.1 dB | partials | 0.61, 0.75, 2.05, 5.55 s | 4, own level | 134, 54, 5, 963 |
+| ff Bb3 | Bb3 (233.1 Hz) | -15.8 dB | partials | 0.84, 1.82, 2.60, 4.90 s | 3, own level | 274, 19, 5, 1000 |
+| pp C4 | C4 (261.6 Hz) | -18.8 dB | keyframes, 10 % | 0.13, 0.40, 0.66, 2.32 s | 4, own level | 265, 140, 5, 474 |
+| mf C4 | C4 (261.6 Hz) | -14.3 dB | – | 0.10, 0.24, 1.32, 3.94 s | 6, own level | 108, 30, 5, 931 |
+| ff C4 | C4 (261.6 Hz) | -10.1 dB | keyframes | 0.14, 0.88, 1.48, 3.36 s | 5, own level | 313, 13, 5, 1138 |
+| pp D4 | D4 (293.7 Hz) | -20.9 dB | – | 0.05, 0.47, 2.03, 4.49 s | 6 | 232, 70, 5, 619 |
+| mf D4 | D4 (293.7 Hz) | -17.6 dB | partials | 0.29, 1.13, 2.09, 4.55 s | 7 | 77, 24, 5, 754 |
+| ff D4 | D4 (293.7 Hz) | -10.9 dB | partials | 0.74, 1.62, 2.20, 4.68 s | 7 | 125, 14, 5, 1109 |
+| pp E4 | E4 (329.6 Hz) | -11.7 dB | – | 0.07, 0.82, 1.45, 6.29 s | 4, own level | 107, 195, 5, 728 |
+| mf E4 | E4 (329.6 Hz) | -9.5 dB | – | 0.40, 1.63, 2.71, 6.94 s | 5, own level | 57, 16, 5, 1017 |
+| ff E4 | E4 (329.6 Hz) | -5.5 dB | partials | 0.11, 1.07, 1.93, 3.05 s | 5, own level | 47, 16, 5, 1411 |
+| pp Gb4 | Gb4 (370.0 Hz) | -12.3 dB | partials | 0.02, 0.52, 4.84, 5.12 s | 3, own level | 93, 42, 5, 536 |
+| mf Gb4 | Gb4 (370.0 Hz) | -16.9 dB | partials | 0.28, 1.12, 1.88, 3.10 s | 8 | 50, 16, 5, 640 |
+| ff Gb4 | Gb4 (370.0 Hz) | -15.6 dB | keyframes, 10 % | 0.38, 1.40, 1.94, 2.70 s | 8, own level | 399, 15, 5, 676 |
+| pp Ab4 | Ab4 (415.3 Hz) | -18.3 dB | keyframes, 10 % | 0.10, 0.30, 1.08, 5.00 s | 4 | 226, 118, 5, 580 |
+| mf Ab4 | Ab4 (415.3 Hz) | -13.5 dB | partials | 0.14, 0.84, 1.88, 3.90 s | 7 | 290, 49, 5, 927 |
+| ff Ab4 | Ab4 (415.3 Hz) | -8.0 dB | partials | 0.09, 0.55, 1.53, 2.89 s | 4, own level | 56, 15, 5, 843 |
+| pp Bb4 | Bb4 (466.2 Hz) | -1.9 dB | keyframes | 1.03, 1.06, 1.27, 4.55 s | 6 | 770, 39, 5, 908 |
+| mf Bb4 | Bb4 (466.2 Hz) | -8.3 dB | partials | 0.28, 1.36, 2.50, 7.13 s | 7 | 174, 16, 5, 1059 |
+| ff Bb4 | Bb4 (466.2 Hz) | 0.4 dB | partials | 0.51, 0.81, 1.31, 2.33 s | 6 | 42, 12, 5, 873 |
+| pp C5 | C5 (523.3 Hz) | -16.7 dB | – | 0.01 s | 4 | 238, 54, 2, 658 |
 | mf C5 | C5 (523.3 Hz) | -16.3 dB | partials | 0.01, 0.47, 0.85, 5.43 s | 6, own level | 169, 29, 5, 699 |
-| ff C5 | C5 (523.3 Hz) | 4.4 dB | keyframes | 0.07, 0.47, 0.99, 1.23, 1.87, 3.81 s | 5 | 415, 15, 7, 804 |
-| pp D5 | D5 (587.3 Hz) | -24.2 dB | – | 0.01 s | 4 | 290, 37, 2, 637 |
-| mf D5 | D5 (587.3 Hz) | -16.2 dB | partials | 0.13, 0.59, 0.95, 2.51 s | 5 | 111, 19, 5, 528 |
-| ff D5 | D5 (587.3 Hz) | -9.8 dB | partials | 0.41, 0.89, 1.23, 2.17 s | 5 | 110, 14, 5, 563 |
-| pp E5 | E5 (659.3 Hz) | -16.8 dB | – | 0.19, 0.69, 1.63, 5.11 s | 6 | 134, 20, 5, 528 |
-| mf E5 | E5 (659.3 Hz) | -15.3 dB | partials | 0.11, 0.71, 1.37, 2.41 s | 5 | 189, 21, 5, 602 |
-| ff E5 | E5 (659.3 Hz) | -10.6 dB | partials | 0.27, 0.47, 1.37, 1.83 s | 6, own level | 152, 21, 5, 566 |
-| pp Gb5 | Gb5 (740.0 Hz) | -12.0 dB | – | 0.01 s | 4, own level | 145, 25, 2, 520 |
-| mf Gb5 | Gb5 (740.0 Hz) | -8.7 dB | partials | 0.18, 0.75, 1.07, 3.02 s | 4 | 130, 18, 5, 492 |
-| ff Gb5 | Gb5 (740.0 Hz) | -9.0 dB | – | 0.07, 0.20, 0.60, 1.09 s | 6 | 140, 18, 5, 672 |
-| pp Ab5 | Ab5 (830.6 Hz) | -21.5 dB | – | 0.01, 0.70, 2.11, 2.21 s | 4 | 38, 7, 5, 260 |
-| mf Ab5 | Ab5 (830.6 Hz) | -11.9 dB | partials | 0.08, 0.32, 0.77, 1.76 s | 5, own level | 137, 12, 5, 506 |
-| ff Ab5 | Ab5 (830.6 Hz) | -6.3 dB | partials | 0.04, 0.23, 0.68, 1.70 s | 4 | 220, 13, 5, 649 |
-| pp Bb5 | Bb5 (932.3 Hz) | -18.1 dB | – | 0.19, 0.27, 1.15, 3.15 s | 6, own level | 106, 19, 5, 408 |
-| mf Bb5 | Bb5 (932.3 Hz) | -11.9 dB | partials | 0.03, 0.50, 0.95, 1.74 s | 4, own level | 97, 23, 5, 391 |
-| ff Bb5 | Bb5 (932.3 Hz) | 4.2 dB | keyframes, 10 % | 0.35, 0.48, 0.99, 2.15 s | 6, own level | 319, 18, 5, 494 |
-| pp C6 | C6 (1046.5 Hz) | -23.2 dB | – | 0.01 s | 4 | 182, 23, 2, 355 |
-| mf C6 | C6 (1046.5 Hz) | -17.5 dB | partials | 0.15, 0.20, 0.69, 0.96 s | 4 | 132, 17, 5, 340 |
-| ff C6 | C6 (1046.5 Hz) | -13.6 dB | partials | 0.02, 0.33, 0.45, 0.91 s | 4, own level | 182, 15, 5, 456 |
-| pp D6 | D6 (1174.7 Hz) | -25.6 dB | – | 0.01 s | 5, own level | 118, 21, 2, 438 |
-| mf D6 | D6 (1174.7 Hz) | -17.1 dB | partials | 0.20, 0.25, 0.77, 1.46 s | 4, own level | 112, 13, 5, 457 |
-| ff D6 | D6 (1174.7 Hz) | -10.6 dB | partials | 0.22, 0.29, 0.79, 1.76 s | 5 | 113, 13, 5, 460 |
-| pp E6 | E6 (1318.5 Hz) | -18.1 dB | keyframes | 0.10, 0.51, 0.52, 0.98 s | 3, own level | 195, 12, 5, 363 |
-| mf E6 | E6 (1318.5 Hz) | -15.5 dB | keyframes | 0.10, 0.13, 0.47, 0.84 s | 6 | 257, 21, 5, 356 |
-| ff E6 | E6 (1318.5 Hz) | -2.6 dB | keyframes, 10 % | 0.05, 0.30, 0.31, 0.91 s | 6 | 232, 24, 5, 358 |
-| pp Gb6 | Gb6 (1480.0 Hz) | -22.4 dB | – | 0.42, 0.48, 0.56, 0.62 s | 3 | 40, 5, 5, 181 |
+| ff C5 | C5 (523.3 Hz) | 4.6 dB | keyframes | 0.07, 0.47, 0.99, 1.23, 1.87, 3.81 s | 5 | 415, 15, 7, 804 |
+| pp D5 | D5 (587.3 Hz) | -23.8 dB | – | 0.01 s | 4 | 290, 37, 2, 637 |
+| mf D5 | D5 (587.3 Hz) | -16.1 dB | partials | 0.13, 0.59, 0.95, 2.51 s | 5 | 111, 19, 5, 528 |
+| ff D5 | D5 (587.3 Hz) | -9.6 dB | partials | 0.41, 0.89, 1.23, 2.17 s | 5 | 110, 14, 5, 563 |
+| pp E5 | E5 (659.3 Hz) | -16.5 dB | – | 0.19, 0.69, 1.63, 5.11 s | 6 | 134, 20, 5, 528 |
+| mf E5 | E5 (659.3 Hz) | -15.2 dB | partials | 0.11, 0.71, 1.37, 2.41 s | 5 | 189, 21, 5, 602 |
+| ff E5 | E5 (659.3 Hz) | -10.4 dB | partials | 0.27, 0.47, 1.37, 1.83 s | 6, own level | 152, 21, 5, 566 |
+| pp Gb5 | Gb5 (740.0 Hz) | -11.7 dB | – | 0.01 s | 4, own level | 145, 25, 2, 520 |
+| mf Gb5 | Gb5 (740.0 Hz) | -8.6 dB | partials | 0.18, 0.75, 1.07, 3.02 s | 4 | 130, 18, 5, 492 |
+| ff Gb5 | Gb5 (740.0 Hz) | -8.8 dB | – | 0.07, 0.20, 0.60, 1.09 s | 6 | 140, 18, 5, 672 |
+| pp Ab5 | Ab5 (830.6 Hz) | -21.1 dB | – | 0.01, 0.70, 2.11, 2.21 s | 4 | 38, 7, 5, 260 |
+| mf Ab5 | Ab5 (830.6 Hz) | -11.8 dB | partials | 0.08, 0.32, 0.77, 1.76 s | 5, own level | 137, 12, 5, 506 |
+| ff Ab5 | Ab5 (830.6 Hz) | -6.1 dB | partials | 0.04, 0.23, 0.68, 1.70 s | 4 | 220, 13, 5, 649 |
+| pp Bb5 | Bb5 (932.3 Hz) | -17.7 dB | – | 0.19, 0.27, 1.15, 3.15 s | 6, own level | 106, 19, 5, 408 |
+| mf Bb5 | Bb5 (932.3 Hz) | -11.8 dB | partials | 0.03, 0.50, 0.95, 1.74 s | 4, own level | 97, 23, 5, 391 |
+| ff Bb5 | Bb5 (932.3 Hz) | 4.5 dB | keyframes, 10 % | 0.35, 0.48, 0.99, 2.15 s | 6, own level | 319, 18, 5, 494 |
+| pp C6 | C6 (1046.5 Hz) | -22.8 dB | – | 0.01 s | 4 | 182, 23, 2, 355 |
+| mf C6 | C6 (1046.5 Hz) | -17.4 dB | partials | 0.15, 0.20, 0.69, 0.96 s | 4 | 132, 17, 5, 340 |
+| ff C6 | C6 (1046.5 Hz) | -13.4 dB | partials | 0.02, 0.33, 0.45, 0.91 s | 4, own level | 182, 15, 5, 456 |
+| pp D6 | D6 (1174.7 Hz) | -25.3 dB | – | 0.01 s | 5, own level | 118, 21, 2, 438 |
+| mf D6 | D6 (1174.7 Hz) | -17.0 dB | partials | 0.20, 0.25, 0.77, 1.46 s | 4, own level | 112, 13, 5, 457 |
+| ff D6 | D6 (1174.7 Hz) | -10.4 dB | partials | 0.22, 0.29, 0.79, 1.76 s | 5 | 113, 13, 5, 460 |
+| pp E6 | E6 (1318.5 Hz) | -17.7 dB | keyframes | 0.10, 0.51, 0.52, 0.98 s | 3, own level | 195, 12, 5, 363 |
+| mf E6 | E6 (1318.5 Hz) | -15.4 dB | keyframes | 0.10, 0.13, 0.47, 0.84 s | 6 | 257, 21, 5, 356 |
+| ff E6 | E6 (1318.5 Hz) | -2.4 dB | keyframes, 10 % | 0.05, 0.30, 0.31, 0.91 s | 6 | 232, 24, 5, 358 |
+| pp Gb6 | Gb6 (1480.0 Hz) | -22.1 dB | – | 0.42, 0.48, 0.56, 0.62 s | 3 | 40, 5, 5, 181 |
 | mf Gb6 | Gb6 (1480.0 Hz) | -17.1 dB | – | 0.04, 0.06, 0.08, 0.80 s | 3, own level | 128, 42, 5, 216 |
-| ff Gb6 | Gb6 (1480.0 Hz) | -10.8 dB | keyframes | 0.01, 0.16, 0.68, 0.84 s | 4 | 339, 32, 5, 417 |
-| pp Ab6 | Ab6 (1661.2 Hz) | -23.5 dB | – | 0.01 s | 3 | 91, 17, 2, 193 |
-| mf Ab6 | Ab6 (1661.2 Hz) | -21.2 dB | – | 0.01, 0.16, 0.23, 0.97 s | 3 | 101, 28, 5, 227 |
-| ff Ab6 | Ab6 (1661.2 Hz) | -20.1 dB | – | 0.04, 0.14, 0.32, 0.54 s | 5, own level | 133, 24, 5, 271 |
-| pp Bb6 | Bb6 (1864.7 Hz) | -31.3 dB | – | 0.38, 0.39, 0.42, 0.43, 0.44, 0.45, 0.58, 0.60, 0.61, 0.62, 0.64, 0.75, 0.77, 0.83, 0.86, 0.87 s | 4 | 61, 18, 17, 123 |
-| mf Bb6 | Bb6 (1864.7 Hz) | -27.6 dB | partials | 0.05, 0.24, 0.33, 0.77 s | 5, own level | 108, 18, 5, 172 |
-| ff Bb6 | Bb6 (1864.7 Hz) | -4.7 dB | keyframes, 10 % | 0.05, 0.20, 0.36, 0.62 s | 3 | 155, 22, 5, 178 |
-| pp C7 | C7 (2093.0 Hz) | -24.2 dB | – | 0.01 s | 3, own level | 87, 20, 2, 156 |
-| mf C7 | C7 (2093.0 Hz) | -22.5 dB | – | 0.04, 0.10, 0.11, 0.27 s | 3 | 91, 21, 5, 114 |
-| ff C7 | C7 (2093.0 Hz) | -18.1 dB | partials | 0.04, 0.14, 0.24, 0.48 s | 5 | 106, 21, 5, 120 |
-| pp D7 | D7 (2349.3 Hz) | -26.0 dB | own levels | 0.01, 0.02, 0.03, 0.04, 0.05, 0.06, 0.07, 0.17, 0.18, 0.31, 0.32, 0.36, 0.37, 0.39, 0.40, 0.52 s | 4 | 95, 19, 17, 88 |
-| mf D7 | D7 (2349.3 Hz) | -16.3 dB | partials | 0.08, 0.10, 0.11, 0.30 s | 5, own level | 108, 16, 5, 156 |
-| ff D7 | D7 (2349.3 Hz) | -11.3 dB | partials | 0.01, 0.11, 0.21, 0.39 s | 4, own level | 110, 19, 5, 180 |
-| pp E7 | E7 (2637.0 Hz) | -28.7 dB | – | 0.35, 0.40, 0.74, 0.84 s | 3, own level | 88, 12, 5, 134 |
-| mf E7 | E7 (2637.0 Hz) | -19.7 dB | – | 0.02, 0.03, 0.05, 0.06 s | 3 | 87, 8, 5, 85 |
-| ff E7 | E7 (2637.0 Hz) | -11.3 dB | keyframes | 0.02, 0.13, 0.16, 0.35 s | 5, own level | 175, 9, 5, 239 |
-| pp Gb7 | Gb7 (2960.0 Hz) | -28.7 dB | – | 0.60, 0.61, 0.62, 0.63 s | 3, own level | 60, 12, 5, 110 |
-| mf Gb7 | Gb7 (2960.0 Hz) | -20.5 dB | – | 0.08, 0.10, 0.12, 0.27 s | 3, own level | 124, 16, 5, 139 |
-| ff Gb7 | Gb7 (2960.0 Hz) | -14.6 dB | – | 0.02, 0.06, 0.10, 0.23 s | 4, own level | 103, 15, 5, 143 |
-| pp Ab7 | Ab7 (3322.4 Hz) | -25.5 dB | – | 0.35, 0.36, 0.38, 0.39, 0.41, 0.42, 0.43, 0.46, 0.47, 0.48, 0.49, 0.50, 0.51, 0.52, 0.53, 0.54 s | 3, own level | 58, 11, 17, 87 |
-| mf Ab7 | Ab7 (3322.4 Hz) | -23.8 dB | – | 0.03, 0.07, 0.10, 0.11, 0.15, 0.23, 0.25, 0.30 s | 5 | 90, 10, 9, 91 |
-| ff Ab7 | Ab7 (3322.4 Hz) | -18.0 dB | – | 0.07, 0.14, 0.15, 0.19 s | 4, own level | 112, 11, 5, 132 |
+| ff Gb6 | Gb6 (1480.0 Hz) | -10.6 dB | keyframes | 0.01, 0.16, 0.68, 0.84 s | 4 | 339, 32, 5, 417 |
+| pp Ab6 | Ab6 (1661.2 Hz) | -23.2 dB | – | 0.01 s | 3 | 91, 17, 2, 193 |
+| mf Ab6 | Ab6 (1661.2 Hz) | -21.1 dB | – | 0.01, 0.16, 0.23, 0.97 s | 3 | 101, 28, 5, 227 |
+| ff Ab6 | Ab6 (1661.2 Hz) | -19.9 dB | – | 0.04, 0.14, 0.32, 0.54 s | 5, own level | 133, 24, 5, 271 |
+| pp Bb6 | Bb6 (1864.7 Hz) | -31.0 dB | – | 0.38, 0.39, 0.42, 0.43, 0.44, 0.45, 0.58, 0.60, 0.61, 0.62, 0.64, 0.75, 0.77, 0.83, 0.86, 0.87 s | 4 | 61, 18, 17, 123 |
+| mf Bb6 | Bb6 (1864.7 Hz) | -27.5 dB | partials | 0.05, 0.24, 0.33, 0.77 s | 5, own level | 108, 18, 5, 172 |
+| ff Bb6 | Bb6 (1864.7 Hz) | -4.5 dB | keyframes, 10 % | 0.05, 0.20, 0.36, 0.62 s | 3 | 155, 22, 5, 178 |
+| pp C7 | C7 (2093.0 Hz) | -23.8 dB | – | 0.01 s | 3, own level | 87, 20, 2, 156 |
+| mf C7 | C7 (2093.0 Hz) | -22.4 dB | – | 0.04, 0.10, 0.11, 0.27 s | 3 | 91, 21, 5, 114 |
+| ff C7 | C7 (2093.0 Hz) | -17.9 dB | partials | 0.04, 0.14, 0.24, 0.48 s | 5 | 106, 21, 5, 120 |
+| pp D7 | D7 (2349.3 Hz) | -25.7 dB | own levels | 0.01, 0.02, 0.03, 0.04, 0.05, 0.06, 0.07, 0.17, 0.18, 0.31, 0.32, 0.36, 0.37, 0.39, 0.40, 0.52 s | 4 | 95, 19, 17, 88 |
+| mf D7 | D7 (2349.3 Hz) | -16.2 dB | partials | 0.08, 0.10, 0.11, 0.30 s | 5, own level | 108, 16, 5, 156 |
+| ff D7 | D7 (2349.3 Hz) | -11.1 dB | partials | 0.01, 0.11, 0.21, 0.39 s | 4, own level | 110, 19, 5, 180 |
+| pp E7 | E7 (2637.0 Hz) | -28.4 dB | – | 0.35, 0.40, 0.74, 0.84 s | 3, own level | 88, 12, 5, 134 |
+| mf E7 | E7 (2637.0 Hz) | -19.6 dB | – | 0.02, 0.03, 0.05, 0.06 s | 3 | 87, 8, 5, 85 |
+| ff E7 | E7 (2637.0 Hz) | -11.1 dB | keyframes | 0.02, 0.13, 0.16, 0.35 s | 5, own level | 175, 9, 5, 239 |
+| pp Gb7 | Gb7 (2960.0 Hz) | -28.3 dB | – | 0.60, 0.61, 0.62, 0.63 s | 3, own level | 60, 12, 5, 110 |
+| mf Gb7 | Gb7 (2960.0 Hz) | -20.4 dB | – | 0.08, 0.10, 0.12, 0.27 s | 3, own level | 124, 16, 5, 139 |
+| ff Gb7 | Gb7 (2960.0 Hz) | -14.4 dB | – | 0.02, 0.06, 0.10, 0.23 s | 4, own level | 103, 15, 5, 143 |
+| pp Ab7 | Ab7 (3322.4 Hz) | -25.1 dB | – | 0.35, 0.36, 0.38, 0.39, 0.41, 0.42, 0.43, 0.46, 0.47, 0.48, 0.49, 0.50, 0.51, 0.52, 0.53, 0.54 s | 3, own level | 58, 11, 17, 87 |
+| mf Ab7 | Ab7 (3322.4 Hz) | -23.7 dB | – | 0.03, 0.07, 0.10, 0.11, 0.15, 0.23, 0.25, 0.30 s | 5 | 90, 10, 9, 91 |
+| ff Ab7 | Ab7 (3322.4 Hz) | -17.8 dB | – | 0.07, 0.14, 0.15, 0.19 s | 4, own level | 112, 11, 5, 132 |

@@ -764,10 +764,11 @@ Exit: each zone's noise is held to its instrument's level, and you approve the r
 
 0.4's first tasks, agreed on 2026-12-19 and 2026-12-20. The rest of 0.4 isn't planned yet.
 
-- [ ] **T19.1 Noise held to the instrument's level** (needs nothing) — [#46](https://github.com/dinushkasam/tinkertone/issues/46)
+- [x] **T19.1 Noise held to the instrument's level** (needs nothing) — [#46](https://github.com/dinushkasam/tinkertone/issues/46)
   - A zone whose recording is noisier than the others of its layer plays its noise at the layer's median level, overall and above 2 kHz, and a held note's noise never leads its tone as it starts. You heard this fix the violin's E5 and F5 and the flute's G5 and A5 (2026-12-19).
   - The checks follow: a zone's noise is checked against the level the build chose, and a new check compares noise and tone as each note starts. The report lists every zone lowered.
-  - Done when: the violin and flute are rebuilt, the other pitched instruments are measured and those with outliers rebuilt, and you approve each rebuilt instrument by ear.
+  - Rebuilding the cello and organ showed the cap on a note's start ending too soon on low notes; the cap and the check now share one start (#57).
+  - Done when: the violin and flute are rebuilt, the other pitched instruments are measured and those with outliers rebuilt, and you approve each rebuilt instrument by ear. Every pitched instrument had outliers and was rebuilt (#51, #57, #58), and you approved all nine (2026-12-20).
 - [x] **T19.2 The report tests' port** (needs nothing) — [#45](https://github.com/dinushkasam/tinkertone/issues/45)
   - Two feedback tests and a report test send to a port just freed, which the system can meanwhile give another test's stand-in site. They send to a fixed port below 1024 instead. The update check's test for no site had the same race, and now sends there too.
   - Done when: the three tests send where no stand-in can listen, and pass.
