@@ -5,7 +5,7 @@ use std::ops::Range;
 use synth_core::bake::{level_for, level_in, top_harmonic, top_harmonic_in};
 
 use crate::analysis::{Note, RANGE_DB, Tracking, median};
-use crate::noise::{OCTAVES, octave_bands};
+use crate::noise::{OCTAVES, from_hz, noise_from_hz, octave_bands};
 use crate::pitch::{self, Vibrato};
 
 /// Noise bands more than this far under the recording's loudest are left out, dB.
@@ -235,14 +235,18 @@ pub fn compare(recording: &Note, render: &Note) -> Measures {
     // recording's: a render's sustain starting before its recording's or running on past
     // it (a drum's pp Db3: frames 0–58 recorded, 0–74 rendered) would average its noise
     // over frames the recording's leaves out, missing by a share common to every octave.
+    // A pitched note's noise counts from three quarters of its pitch up (#60).
     let held = render.sustain();
     let start = held.start.max(sustain.start);
+    let from = noise_from_hz(recording);
     let noise_bands = noise_bands_compared(
         &noise_bands_db(recording, sustain.clone()),
         &noise_bands_db(render, start..held.end.min(sustain.end).max(start)),
         gain_db,
+        from,
     );
-    let total = |n: &Note, j: usize| db_power(n.noise[j].iter().sum());
+    let total =
+        |n: &Note, j: usize| db_power(from_hz(&n.noise_freqs, &n.noise[j], from).iter().sum());
     let noise_short_db = (recording.sustain())
         .filter(|&j| j < render.noise.len())
         .max_by(|&a, &b| total(recording, a).total_cmp(&total(recording, b)))
@@ -272,14 +276,16 @@ pub fn compare(recording: &Note, render: &Note) -> Measures {
 }
 
 /// Noise levels by octave band, compared: each band's lower edge, the recording's density
-/// and the render's (dB per Hz, the render's with `gain_db` added), over the bands where
-/// either is within [`NOISE_RANGE_DB`] of the recording's loudest. Where only the
-/// render's is, the recording's counts as that floor, so noise the render adds where
-/// the recording has little (hiss up high) is an error.
+/// and the render's (dB per Hz, the render's with `gain_db` added), over the bands from
+/// `from_hz` up ([`crate::noise::noise_from_hz`]) where either is within
+/// [`NOISE_RANGE_DB`] of the recording's loudest. Where only the render's is, the
+/// recording's counts as that floor, so noise the render adds where the recording has
+/// little (hiss up high) is an error.
 pub fn noise_bands_compared(
     recording: &[Option<f32>],
     render: &[Option<f32>],
     gain_db: f32,
+    from_hz: f32,
 ) -> Vec<(f32, f32, f32)> {
     let loudest = recording
         .iter()
@@ -290,6 +296,7 @@ pub fn noise_bands_compared(
     OCTAVES
         .iter()
         .zip(recording.iter().zip(render))
+        .filter(|&(&lo, _)| lo >= from_hz)
         .filter_map(|(&lo, (a, b))| Some((lo, (*a)?, (*b)? + gain_db)))
         .filter(|&(_, a, b)| a >= floor || b >= floor)
         .map(|(lo, a, b)| (lo, a.max(floor), b))
@@ -379,14 +386,14 @@ mod tests {
         // The recording's noise is all under 2 kHz; the render plays hiss above it.
         let recording = [-50.0, -40.0, -45.0, -60.0, -90.0, -100.0, -110.0, -110.0].map(Some);
         let render = [-50.0, -40.0, -45.0, -60.0, -60.0, -55.0, -50.0, -45.0].map(Some);
-        let compared = noise_bands_compared(&recording, &render, 0.0);
+        let compared = noise_bands_compared(&recording, &render, 0.0, 0.0);
         let errors: Vec<f32> = compared.iter().map(|&(_, a, b)| b - a).collect();
         // The four octaves up high are each as far over the 30 dB floor (−70) as the
         // render plays them.
         assert_eq!(errors, [0.0, 0.0, 0.0, 0.0, 10.0, 15.0, 20.0, 25.0]);
         // Hiss under the floor isn't compared.
         let quiet = [-50.0, -40.0, -45.0, -60.0, -75.0, -80.0, -80.0, -80.0].map(Some);
-        assert_eq!(noise_bands_compared(&recording, &quiet, 0.0).len(), 4);
+        assert_eq!(noise_bands_compared(&recording, &quiet, 0.0, 0.0).len(), 4);
     }
 
     #[test]
