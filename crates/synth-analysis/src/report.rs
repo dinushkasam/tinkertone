@@ -12,9 +12,9 @@ use synth_core::partials::MAX_PARTIALS;
 use crate::analysis::{Tracking, key_name};
 use crate::build::{DesignedPiece, Fit, Levels, PEAK_DBFS, REFERENCE_VELOCITY};
 use crate::check::{
-    self, BALANCE_DB, Change, HISS_HZ, LEVEL_DB, LEVELS_DB, Measure, NOISE_DB, ONSET_NOISE_DB,
-    ONSET_SECONDS, OVERTONES_DB, PITCH_CENTS, SETTLED_DB, UNPITCHED_OVERTONES_DB, VIBRATO_DEPTH,
-    VIBRATO_RATE,
+    self, BALANCE_DB, Change, HISS_HZ, LEVEL_DB, LEVELS_DB, Measure, NOISE_DB,
+    NOISE_WINDOW_SECONDS, ONSET_NOISE_DB, ONSET_SECONDS, OVERTONES_DB, PITCH_CENTS, SETTLED_DB,
+    UNPITCHED_OVERTONES_DB, VIBRATO_DEPTH, VIBRATO_RATE,
 };
 use crate::manifest::Manifest;
 use crate::measure::{Measures, mean};
@@ -220,13 +220,26 @@ pub fn write(
     );
     line(w, "");
     if !manifest.unpitched {
+        // Said only where a looping zone's period outlasts a window (check::noise_window).
+        let low = (fits.iter()).any(|f| {
+            f.fitted.looped.is_some() && key_freq(f.root) as f32 * NOISE_WINDOW_SECONDS < 1.0
+        });
+        let low = if low {
+            format!(
+                " A note under {:.0} Hz is read in windows a period long, so each holds a \
+                 whole cycle of its tone.",
+                1.0 / NOISE_WINDOW_SECONDS
+            )
+        } else {
+            String::new()
+        };
         line(
             w,
             &format!(
                 "Onset noise: for a note that loops, how much closer its noise comes to its \
                  tone as it starts than over its loop, each rendered apart (#46): the level 9 \
                  in 10 of its start's 10 ms windows stay under, against the same over its \
-                 loop. Its start lasts until its tone first comes within {SETTLED_DB} dB of \
+                 loop.{low} Its start lasts until its tone first comes within {SETTLED_DB} dB of \
                  its level over the loop, and at least {ONSET_SECONDS} s. Overtones and noise \
                  are checked as fitted, before the noise was held to its instrument's level \
                  (*Noise held to the instrument*)."

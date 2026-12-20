@@ -885,19 +885,10 @@ fn hold_noise(manifest: &Manifest, recorded: &[Recorded], fits: &mut [Fit]) -> R
         noise.bands_mut().iter_mut().for_each(|b| b.gain *= gain);
         if let Some(looped) = f.fitted.looped {
             let r = &recorded[f.planned.recorded];
-            let mut alone = zone_for(manifest, r, &f.planned, &f.fitted);
-            alone.sound.noise = None;
-            let len = r.signal.len();
-            let rendered = check::render(
-                &alone,
-                f.root,
-                f.velocity,
-                r.sample_rate,
-                f.fitted.held,
-                len,
-            )?;
-            let tone = rms_every(&rendered, r.sample_rate);
-            cap_onset(&mut f.fitted.sound, &looped, &tone)?;
+            let mut zone = zone_for(manifest, r, &f.planned, &f.fitted);
+            let (rate, len) = (r.sample_rate, r.signal.len());
+            cap_played(&mut zone, &looped, f.velocity, rate, f.fitted.held, len)?;
+            f.fitted.sound = zone.sound;
             // The report counts the noise level's points, which the cap resampled.
             if let Some(noise) = &f.fitted.sound.noise {
                 f.fitted.envelope_points[3] = noise.level.curve().points().len();
@@ -961,11 +952,40 @@ fn held_to_layers(
         .collect()
 }
 
-/// A signal's level every [`TONE_STEP_SECONDS`], as RMS over each step: a function of
-/// time, seconds, straight between the steps' middles and held past the first and last.
-/// Read at a step's start instead, a fast attack read a level the step ends at.
-fn rms_every(signal: &[f32], sample_rate: f32) -> impl Fn(f32) -> f32 {
-    let step = ((TONE_STEP_SECONDS * sample_rate) as usize).max(1);
+/// Caps `zone`'s noise as it starts ([`cap_onset`]) against its tone played alone as the
+/// check plays it: at `velocity`, let go after `held`, `len` samples at `sample_rate`; over
+/// the start the check judges ([`check::start_ends`]), and read over at least a period of
+/// its root. Read in 5 ms steps against the mean of those over its loop, a low note's tone
+/// was capped short of that start: the cello's ff A2, 4–5 dB under its level until past
+/// 140 ms, was capped to 100 ms and checked 19 dB noisier as it starts than over its loop.
+fn cap_played(
+    zone: &mut Zone,
+    looped: &Loop,
+    velocity: f32,
+    sample_rate: f32,
+    held: Option<f32>,
+    len: usize,
+) -> Result<(), String> {
+    let mut alone = zone.clone();
+    alone.sound.noise = None;
+    let tone = check::render(&alone, zone.root, velocity, sample_rate, held, len)?;
+    let at = |t: f32| ((t * sample_rate) as usize).min(tone.len());
+    let held_from = at(looped.start);
+    let part = &tone[held_from..at(looped.end)];
+    let level = (part.iter().map(|x| x * x).sum::<f32>() / part.len().max(1) as f32).sqrt();
+    let window = check::noise_window(zone.root, sample_rate);
+    let settled = check::start_ends(&tone, sample_rate, window, level, held_from);
+    let settled = settled as f32 / sample_rate;
+    let step = TONE_STEP_SECONDS.max(1.0 / key_freq(zone.root) as f32);
+    let tone = rms_every(&tone, sample_rate, step);
+    cap_onset(&mut zone.sound, looped, &tone, settled)
+}
+
+/// A signal's level every `step` seconds, as RMS over each step: a function of time,
+/// seconds, straight between the steps' middles and held past the first and last. Read at
+/// a step's start instead, a fast attack read a level the step ends at.
+fn rms_every(signal: &[f32], sample_rate: f32, step: f32) -> impl Fn(f32) -> f32 {
+    let step = ((step * sample_rate) as usize).max(1);
     let levels: Vec<f32> = (signal.chunks(step))
         .map(|c| (c.iter().map(|x| x * x).sum::<f32>() / c.len() as f32).sqrt())
         .collect();
@@ -979,12 +999,12 @@ fn rms_every(signal: &[f32], sample_rate: f32) -> impl Fn(f32) -> f32 {
     }
 }
 
-/// The steps a held note's tone is read in for [`cap_onset`], seconds.
+/// The steps a held note's tone is read in for [`cap_onset`], seconds, unless a period of
+/// its root is longer ([`cap_played`]).
 const TONE_STEP_SECONDS: f32 = 0.005;
 
-/// Caps a looping sound's noise as it starts (#46): until its tone first comes within
-/// [`check::SETTLED_DB`] of its mean level over the loop, and for at least
-/// [`check::ONSET_SECONDS`], the noise's level stands no louder against the tone than over
+/// Caps a looping sound's noise as it starts (#46): until `settled`, seconds, or its loop's
+/// start if sooner, the noise's level stands no louder against the tone than over
 /// [`check::NOISE_SHARE`] of the loop's moments, read every [`TONE_STEP_SECONDS`] and at
 /// each of its points, then thinned as the fit thins a level: held only at its own points,
 /// it rose between them ahead of a fast attack (the flute's ff B5, 7 dB closer to its tone
@@ -993,7 +1013,12 @@ const TONE_STEP_SECONDS: f32 = 0.005;
 /// scaled to their peaks rather than their power (the violin's ff B♭3 at 75 ms: amp 3.7 dB
 /// under its mean over the loop, tone 7.5 dB under its level there). A bow's scratch or a
 /// breath before the tone is a recording's, which a clean sound leaves out.
-fn cap_onset(sound: &mut Sound, looped: &Loop, tone: &dyn Fn(f32) -> f32) -> Result<(), String> {
+fn cap_onset(
+    sound: &mut Sound,
+    looped: &Loop,
+    tone: &dyn Fn(f32) -> f32,
+    settled: f32,
+) -> Result<(), String> {
     let Some(noise) = sound.noise.as_mut() else {
         return Ok(());
     };
@@ -1013,12 +1038,7 @@ fn cap_onset(sound: &mut Sound, looped: &Loop, tone: &dyn Fn(f32) -> f32) -> Res
             .take_while(move |&t| t <= to)
     };
     let loop_ms = || ms(looped.start, looped.end);
-    let mean = loop_ms().map(tone).sum::<f32>() / loop_ms().count().max(1) as f32;
-    let settled = ms(0.0, looped.start)
-        .find(|&t| tone(t) >= mean * 10.0_f32.powf(-check::SETTLED_DB / 20.0))
-        .unwrap_or(looped.start)
-        .max(check::ONSET_SECONDS)
-        .min(looped.start);
+    let settled = settled.min(looped.start);
     let level = noise.level.curve();
     let mut ratios: Vec<f32> = loop_ms()
         .map(|t| level.eval(t) / against(t).max(1e-9))
@@ -1667,6 +1687,7 @@ fn zone_for(manifest: &Manifest, recorded: &Recorded, planned: &Planned, fitted:
 
 #[cfg(test)]
 mod tests {
+    use synth_core::curve::{Curve, Interp, Point};
     use synth_core::envelope::Sustain;
     use synth_core::instrument::{FilterMode, InstrumentBaker, NoiseBand, NoiseFilter, NoiseLayer};
 
@@ -1815,24 +1836,20 @@ mod tests {
         );
     }
 
-    /// The noise's level `level` capped as it starts ([`cap_onset`]) against `tone`, on a
-    /// sound whose amp is `amp`, both looping over 0.5–1.0 s; at its own level, or
-    /// following the amp.
-    fn capped(
-        amp: &[(f32, f32)],
-        level: &[(f32, f32)],
-        follows_amp: bool,
-        tone: &dyn Fn(f32) -> f32,
-    ) -> synth_core::envelope::Envelope {
-        let looped = Loop {
-            start_frame: 50,
-            end_frame: 100,
-            start: 0.5,
-            end: 1.0,
-            cycles: None,
-            fade_frames: 0,
-            step_cents: 0.0,
-        };
+    /// Where [`noisy`]'s sounds loop.
+    const LOOPED: Loop = Loop {
+        start_frame: 50,
+        end_frame: 100,
+        start: 0.5,
+        end: 1.0,
+        cycles: None,
+        fade_frames: 0,
+        step_cents: 0.0,
+    };
+
+    /// A sound whose amp is `amp` and its noise's level `level`, both looping over
+    /// [`LOOPED`]: the noise at its own level, or following the amp.
+    fn noisy(amp: &[(f32, f32)], level: &[(f32, f32)], follows_amp: bool) -> Sound {
         let loop_of = |points: &[(f32, f32)]| {
             let at = |x: f32| points.iter().position(|p| p.0 == x).unwrap();
             Sustain::Loop(at(0.5), at(1.0))
@@ -1848,7 +1865,20 @@ mod tests {
         let mut noise = NoiseLayer::new(envelope, vec![NoiseBand::new(filter, 1.0)]).unwrap();
         noise.follows_amp = follows_amp;
         sound.noise = Some(noise);
-        cap_onset(&mut sound, &looped, tone).unwrap();
+        sound
+    }
+
+    /// [`noisy`]'s noise level capped as it starts ([`cap_onset`]) against `tone`, until
+    /// `settled`, seconds.
+    fn capped(
+        amp: &[(f32, f32)],
+        level: &[(f32, f32)],
+        follows_amp: bool,
+        tone: &dyn Fn(f32) -> f32,
+        settled: f32,
+    ) -> synth_core::envelope::Envelope {
+        let mut sound = noisy(amp, level, follows_amp);
+        cap_onset(&mut sound, &LOOPED, tone, settled).unwrap();
         sound.noise.unwrap().level
     }
 
@@ -1862,7 +1892,7 @@ mod tests {
                 (t / 0.1).min(1.0) * (std::f32::consts::TAU * 1000.0 * t).sin()
             })
             .collect();
-        let level = rms_every(&signal, SR);
+        let level = rms_every(&signal, SR, TONE_STEP_SECONDS);
         let expected = 0.5 / 2.0_f32.sqrt();
         assert!(
             (level(0.05) / expected - 1.0).abs() < 0.02,
@@ -1897,18 +1927,21 @@ mod tests {
         let by_amp = |t: f32| by_amp.curve().eval(t);
         let fitted = envelopes::envelope(&level, None).unwrap();
         let at = |e: &synth_core::envelope::Envelope, t: f32| e.curve().eval(t);
+        // Its start lasts until its tone comes within 3 dB of its level over the loop, at
+        // 151 ms (check::start_ends).
+        let settled = 0.151;
         // At its own level, the noise at 50 ms stands against the tone there no louder than
         // over 9 in 10 of the loop's moments: within the loop's 0.05 to 0.08 times 0.1.
-        let own = capped(&amp, &level, false, &by_amp);
+        let own = capped(&amp, &level, false, &by_amp, settled);
         assert!(
             (0.1 * 0.05..0.1 * 0.08).contains(&at(&own, 0.05)),
             "{own:?}"
         );
         // Following the amp, it stands against the tone over the amp, 1 throughout.
-        let follows = capped(&amp, &level, true, &by_amp);
+        let follows = capped(&amp, &level, true, &by_amp, settled);
         assert!((0.05..0.08).contains(&at(&follows, 0.05)), "{follows:?}");
-        // From the first point after the tone comes within 3 dB of its level over the loop
-        // (at 151 ms), the noise is as fitted: the loop's loudest moment too.
+        // From the first point past its start, the noise is as fitted: the loop's loudest
+        // moment too.
         for e in [&own, &follows] {
             assert_eq!(at(e, 0.0), 0.0);
             for t in [0.2, 0.35, 0.5, 0.75, 1.0, 1.2] {
@@ -1921,10 +1954,10 @@ mod tests {
         // it, where a straight line between the points capped at 50 and 200 ms stands at
         // 0.017.
         let slow = |t: f32| by_amp(t) * (t / 0.2).min(1.0).powi(2);
-        let slower = capped(&amp, &level, false, &slow);
+        let slower = capped(&amp, &level, false, &slow, settled);
         assert!(at(&slower, 0.1) <= 0.08 * slow(0.1) * 1.06, "{slower:?}");
-        // A tone at its level by 20 ms: the noise is capped for 100 ms all the same, so a
-        // burst of breath at 60 ms is held under the tone too; at 150 ms, it isn't.
+        // A tone at its level by 20 ms: its start lasts 100 ms all the same, so a burst of
+        // breath at 60 ms is held under the tone too; at 150 ms, it isn't.
         let quick = [(0.0, 0.0), (0.02, 1.0), (0.5, 1.0), (1.0, 1.0), (1.3, 0.0)];
         let burst = [
             (0.0, 0.0),
@@ -1936,9 +1969,67 @@ mod tests {
             (1.3, 0.0),
         ];
         let by_quick = envelopes::envelope(&quick, None).unwrap();
-        let late = capped(&quick, &burst, false, &|t| by_quick.curve().eval(t));
+        let by_quick = |t| by_quick.curve().eval(t);
+        let late = capped(&quick, &burst, false, &by_quick, check::ONSET_SECONDS);
         assert!((0.05..0.08).contains(&at(&late, 0.06)), "{late:?}");
         assert_eq!(at(&late, 0.15), 0.3, "{late:?}");
+    }
+
+    #[test]
+    fn a_slow_low_notes_noise_is_capped_over_the_whole_start_the_check_judges() {
+        // C2, its period 15 ms, 3 of the cap's 5 ms steps: its tone 4 dB under its loop's
+        // level until 250 ms, as a bow's slow start plays, and its noise surging from
+        // 120 ms, past the 100 ms a quick note's start lasts, to 4 times its level over the
+        // loop. Its wave a narrow pulse: read over 5 ms, its tone is silent in two steps of
+        // three, as the cello's pp C2 reads 4–7 dB apart from one 10 ms to the next.
+        let amp = [
+            (0.0, 0.0),
+            (0.02, 0.63),
+            (0.25, 0.63),
+            (0.3, 1.0),
+            (0.5, 1.0),
+            (1.0, 1.0),
+            (1.3, 0.0),
+        ];
+        let level = [
+            (0.0, 0.0),
+            (0.02, 0.03),
+            (0.12, 0.03),
+            (0.15, 0.2),
+            (0.25, 0.05),
+            (0.5, 0.05),
+            (1.0, 0.05),
+            (1.3, 0.0),
+        ];
+        let mut zone = Zone {
+            keys: (36, 36),
+            velocities: (0.0, 1.0),
+            root: 36,
+            fixed_pitch: false,
+            choke: None,
+            sound: noisy(&amp, &level, false),
+        };
+        let pulse = [
+            (0.0, 0.0),
+            (0.03, 1.0),
+            (0.06, -1.0),
+            (0.09, 0.0),
+            (1.0, 0.0),
+        ];
+        let pulse = pulse.iter().map(|&(x, y)| Point::new(x, y)).collect();
+        let pulse = Curve::new(pulse, vec![Interp::Linear; 4]).unwrap();
+        *zone.sound.wave_mut(0).unwrap() = pulse.into();
+        let len = (1.5 * SR) as usize;
+        let onset_over_held = |zone: &Zone| {
+            let held = (0.5 * SR) as usize..(1.0 * SR) as usize;
+            let against = check::noise_against_tone(zone, 36, 0.9, SR, None, len, held);
+            against.unwrap().unwrap().onset_over_held_db()
+        };
+        let fitted = onset_over_held(&zone);
+        assert!(fitted > 10.0, "{fitted}");
+        cap_played(&mut zone, &LOOPED, 0.9, SR, None, len).unwrap();
+        let capped = onset_over_held(&zone);
+        assert!(capped <= check::ONSET_NOISE_DB, "{capped}");
     }
 
     #[test]

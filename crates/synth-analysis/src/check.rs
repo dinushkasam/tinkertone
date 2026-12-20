@@ -6,7 +6,7 @@
 use std::ops::Range;
 use std::sync::Arc;
 
-use synth_core::engine::Command;
+use synth_core::engine::{Command, key_freq};
 use synth_core::instrument::{Instrument, InstrumentBaker, VoiceSettings, Zone};
 use synth_core::offline::Offline;
 
@@ -64,8 +64,9 @@ pub const ONSET_SECONDS: f32 = 0.1;
 /// bursts set the rest (the violin's ff E5: over its loop, 1 window in 10 stands over
 /// +4.5 dB against the loop's mean, and its closest +10 dB).
 pub const NOISE_SHARE: f32 = 0.9;
-/// The windows a note's start and its held part are measured in, seconds (#46).
-const NOISE_WINDOW_SECONDS: f32 = 0.01;
+/// The windows a note's start and its held part are measured in, seconds (#46), unless a
+/// period of its root is longer ([`noise_window`]).
+pub const NOISE_WINDOW_SECONDS: f32 = 0.01;
 
 /// What a render at `velocity` (through velocity¹, as the check plays it) needs added to
 /// sound as loud as its recording ([`Measures::gain_db`]), once played at
@@ -205,10 +206,9 @@ pub struct NoiseAgainstTone {
     /// Over the held part, both above [`HISS_HZ`]: NaN where the tone has nothing there
     /// within [`RANGE_DB`] of its whole, which would leave the noise against nothing.
     pub hiss_db: f32,
-    /// What [`NOISE_SHARE`] of the note's start's [`NOISE_WINDOW_SECONDS`] windows stay
-    /// under, counting each window where the tone or the noise is within [`RANGE_DB`] of
-    /// the tone's held level; its start lasting until its tone first comes within
-    /// [`SETTLED_DB`] of that level, and at least [`ONSET_SECONDS`]. NaN with no window.
+    /// What [`NOISE_SHARE`] of the note's start's windows ([`noise_window`]) stay under,
+    /// counting each window where the tone or the noise is within [`RANGE_DB`] of the
+    /// tone's held level; its start as [`start_ends`] sets it. NaN with no window.
     pub onset_db: f32,
     /// The same over the held part's windows.
     pub held_windows_db: f32,
@@ -254,9 +254,8 @@ pub fn noise_against_tone(
     } else {
         f32::NAN
     };
-    let settled = level * 10.0_f32.powf(-SETTLED_DB / 20.0);
     let heard = level * 10.0_f32.powf(-RANGE_DB / 20.0);
-    let window = ((NOISE_WINDOW_SECONDS * sample_rate) as usize).max(1);
+    let window = noise_window(key, sample_rate);
     // What NOISE_SHARE of the windows from `from` to `to` stay under.
     let windows = |from: usize, to: usize| {
         let mut ratios: Vec<f32> = (from..to.saturating_sub(window - 1))
@@ -269,18 +268,43 @@ pub fn noise_against_tone(
         let share = (ratios.len().max(1) - 1) as f32 * NOISE_SHARE;
         ratios.get(share as usize).copied().unwrap_or(f32::NAN)
     };
-    let settled_at = (tone.chunks(window))
-        .position(|t| rms(t) >= settled)
-        .map_or(len, |w| w * window);
-    let start_ends = settled_at
-        .max((ONSET_SECONDS * sample_rate) as usize)
-        .min(len);
     Ok(Some(NoiseAgainstTone {
         held_db: against(&noise[part.clone()], &tone[part.clone()]),
         hiss_db,
-        onset_db: windows(0, start_ends),
+        onset_db: windows(0, start_ends(&tone, sample_rate, window, level, part.start)),
         held_windows_db: windows(part.start, part.end),
     }))
+}
+
+/// The windows [`noise_against_tone`] reads a note in, samples: [`NOISE_WINDOW_SECONDS`],
+/// or a period of `key` where that's longer, so each holds a whole cycle of a low note's
+/// tone (C2's period is 15 ms, C1's 31 ms): over part of one, a tone reads louder or
+/// quieter with where the part falls.
+pub fn noise_window(key: u8, sample_rate: f32) -> usize {
+    let period = 1.0 / key_freq(key) as f32;
+    ((NOISE_WINDOW_SECONDS.max(period) * sample_rate) as usize).max(1)
+}
+
+/// Where a held note's start ends, samples (#46): once its tone `tone`, read in windows of
+/// `window` samples, first comes within [`SETTLED_DB`] of its level over its held part
+/// `level` (RMS), and no sooner than [`ONSET_SECONDS`]; but where its held part begins
+/// (`held_from`, samples) if sooner, as the held part is the note held. The check judges
+/// this start ([`noise_against_tone`]), and the build caps a held note's noise over the
+/// same.
+pub fn start_ends(
+    tone: &[f32],
+    sample_rate: f32,
+    window: usize,
+    level: f32,
+    held_from: usize,
+) -> usize {
+    let settled = level * 10.0_f32.powf(-SETTLED_DB / 20.0);
+    let rms = |s: &[f32]| (s.iter().map(|x| x * x).sum::<f32>() / s.len() as f32).sqrt();
+    (tone.chunks(window))
+        .position(|t| rms(t) >= settled)
+        .map_or(tone.len(), |w| w * window)
+        .max((ONSET_SECONDS * sample_rate) as usize)
+        .min(held_from.min(tone.len()))
 }
 
 /// A measure of §5.3.
@@ -581,6 +605,19 @@ mod tests {
 
     use super::*;
     use crate::envelopes;
+
+    #[test]
+    fn a_held_notes_start_ends_once_it_settles_or_its_held_part_begins() {
+        // At 1 kHz: a tone a third of its level for 0.5 s, then at it.
+        let tone: Vec<f32> = (0..1000)
+            .map(|i| if i < 500 { 0.33 } else { 1.0 })
+            .collect();
+        assert_eq!(start_ends(&tone, 1000.0, 10, 1.0, 800), 500);
+        // Its held part begins first.
+        assert_eq!(start_ends(&tone, 1000.0, 10, 1.0, 300), 300);
+        // A tone at its level at once still starts over 0.1 s.
+        assert_eq!(start_ends(&[1.0; 1000], 1000.0, 10, 1.0, 800), 100);
+    }
 
     /// A4 held from 0.05 s, looping over 0.4–0.9 s and let go there, its noise following
     /// the amp at `level` through one band, `mode` at `cutoff_hz`, at `gain`.
