@@ -785,9 +785,9 @@ Exit: each zone's noise is held to its instrument's level, and you approve the r
   - An opt-in per instrument: its build fits the spike's model from every note its recordings give and lays a zone on every key, each today's zone there moved to the model's overtones (C). The violin and the flute first.
   - First to decide: the zone limit. C's violin needs 144 zones, over the 128 allowed.
   - Done when: the violin and the flute build with the model, their reports show it, and you approve them by ear.
-- [ ] **T19.8 A note's noise under its pitch** (needs T19.1) — [#60](https://github.com/dinushkasam/tinkertone/issues/60)
+- [x] **T19.8 A note's noise under its pitch** (needs T19.1) — [#60](https://github.com/dinushkasam/tinkertone/issues/60)
   - The flute's three highest notes scratch as their release fades, at mf and ff: their noise under 1.5 kHz, below a 2 kHz tone, which hides little below itself. You heard the scratch in that noise alone (2026-12-20). Each pitched note's noise is now fitted and measured only from three quarters of its pitch up, on every pitched instrument, as you chose.
-  - Done when: every pitched instrument is rebuilt with it, the flute's top notes no longer scratch, and you approve the rebuilt instruments by ear.
+  - Done when: every pitched instrument is rebuilt with it, the flute's top notes no longer scratch, and you approve the rebuilt instruments by ear. All nine were rebuilt (#61). You heard the flute and violin and found the result acceptable (2026-12-20), and approved the other seven by ear (2026-12-21).
 
 ## After 0.3
 
