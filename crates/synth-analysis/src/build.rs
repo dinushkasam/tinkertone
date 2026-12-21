@@ -27,8 +27,9 @@ use crate::envelopes;
 use crate::fit::{LEVEL_FLOOR, LEVEL_TOLERANCE_DB};
 use crate::manifest::{Layer, Manifest, layer_named, parse_key};
 use crate::measure::{Measures, compare};
+use crate::model::Modelled;
 use crate::sound::{Carrier, FEWEST_NOISE_BANDS, Fitted, Hold, Loop, Settings, fit_sound};
-use crate::{report, resynth};
+use crate::{model, report, resynth};
 
 /// A sustain loop's join is measured over this many wraps.
 const JOIN_WRAPS: usize = 3;
@@ -231,6 +232,8 @@ pub struct Built {
     pub instrument: Instrument,
     pub fits: Vec<Fit>,
     pub levels: Levels,
+    /// The model and its zones, for a manifest with one (T19.6).
+    pub modelled: Option<Modelled>,
     /// Keys a layer has no recording near, and recordings left out, in words.
     pub notes: Vec<String>,
     pub report: String,
@@ -293,6 +296,27 @@ pub fn build(manifest_path: &Path, recordings: &Path) -> Result<Built, String> {
             Ok(check::onset_ms(&rendered, rate))
         })
         .collect::<Result<Vec<f32>, String>>()?;
+    // The model (T19.6): a zone on every key, each the fitted zone there moved to it.
+    let modelled = match &manifest.model {
+        Some(settings) => {
+            eprintln!(
+                "Fitting the model from {} recorded notes...",
+                recorded.len()
+            );
+            let planned: Vec<&Planned> = fits.iter().map(|f| &f.planned).collect();
+            let modelled = model::lay(
+                &manifest,
+                settings,
+                &recorded,
+                &planned,
+                &zones,
+                levels.gain,
+            )?;
+            zones.clone_from(&modelled.zones);
+            Some(modelled)
+        }
+        None => None,
+    };
     let designed = design(&manifest, dir, levels.gain)?;
     add_designed(&mut zones, &manifest, &designed)?;
     let mut instrument =
@@ -311,6 +335,7 @@ pub fn build(manifest_path: &Path, recordings: &Path) -> Result<Built, String> {
         &onsets,
         &levels,
         &designed,
+        modelled.as_ref(),
         &notes,
     );
     // Plain JSON on one line, as the app embeds it (design §9).
@@ -325,6 +350,7 @@ pub fn build(manifest_path: &Path, recordings: &Path) -> Result<Built, String> {
         instrument,
         fits,
         levels,
+        modelled,
         notes,
         report,
         instrument_path,
@@ -607,7 +633,7 @@ fn fit_all(
 }
 
 /// `work` for each index under `count`, on as many threads as the machine has, in order.
-pub fn parallel<T: Send>(count: usize, work: impl Fn(usize) -> T + Sync) -> Vec<T> {
+pub(crate) fn parallel<T: Send>(count: usize, work: impl Fn(usize) -> T + Sync) -> Vec<T> {
     let next = AtomicUsize::new(0);
     let threads = std::thread::available_parallelism()
         .map_or(1, |n| n.get())
@@ -2167,6 +2193,61 @@ mod tests {
             report.contains("**3 of 3 zones meet every target.**"),
             "{report}"
         );
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_manifest_with_a_model_lays_a_zone_on_every_key() {
+        let root =
+            std::env::temp_dir().join(format!("synth-analysis-model-{}", std::process::id()));
+        let recordings = root.join("recordings");
+        let library = root.join("library");
+        fs::create_dir_all(recordings.join("test")).unwrap();
+        fs::create_dir_all(&library).unwrap();
+        // A run from C4 to E4, its zones every other key: C♯4 and D♯4 are the model's alone.
+        let signal = run(&[60, 61, 62, 63, 64], 10, 1.0);
+        let file = recordings.join("test").join("Test.ff.C4E4.wav");
+        audio::write_wav(&file, SR as u32, &signal).unwrap();
+        let manifest = library.join("test.json");
+        fs::write(
+            &manifest,
+            r#"{
+                "name": "Test",
+                "sources": [{ "files": "test/Test.{layer}.{range}.wav" }],
+                "layers": [{ "name": "ff", "velocities": [0.0, 1.0], "velocity": 0.9 }],
+                "zone_spacing": 2,
+                "keyframes": 3,
+                "model": { "groups": ["D4"] }
+            }"#,
+        )
+        .unwrap();
+
+        let built = build(&manifest, &recordings).unwrap();
+
+        // The fitted zones cover B3 to F4; the instrument plays a zone on each of those
+        // keys, each the fitted zone there.
+        let fitted: Vec<_> = built.fits.iter().map(|f| f.planned.keys).collect();
+        assert_eq!(fitted, [(59, 61), (62, 63), (64, 65)]);
+        let zones: Vec<_> = (built.instrument.zones().iter())
+            .map(|z| (z.keys, z.root))
+            .collect();
+        let expected: Vec<_> = (59..=65)
+            .map(|k| ((k, k), [60, 60, 60, 62, 62, 64, 64][usize::from(k - 59)]))
+            .collect();
+        assert_eq!(zones, expected);
+        // C♯4 and D♯4, which no fitted zone plays, are tested against the model, and only
+        // they; and each scale is measured as played.
+        let modelled = built.modelled.as_ref().unwrap();
+        let unseen: Vec<u8> = (modelled.unseen.iter())
+            .map(|u| modelled.notes[u.0].key)
+            .collect();
+        assert_eq!(unseen, [61, 63]);
+        assert_eq!(modelled.played.len(), 1);
+        assert!(modelled.played[0].iter().all(|e| e.median.is_finite()));
+        let report = &built.report;
+        assert!(report.contains("## The model"), "{report}");
+        assert!(report.contains("(B3–Db4, D4–F4)"), "{report}");
+        assert!(report.contains("| **All** |  | 2 |"), "{report}");
         fs::remove_dir_all(&root).unwrap();
     }
 

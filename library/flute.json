@@ -18,5 +18,6 @@
   "release": 0.2,
   "tune": true,
   "recorded_dynamics": true,
+  "model": { "groups": ["D5", "D6"] },
   "voice": { "legato": true, "glide": 0.05, "attack": 0.05 }
 }

@@ -19,8 +19,11 @@ use crate::wave::Wave;
 pub const MAX_KEYFRAMES: usize = 16;
 /// The most a sound's boost lifts it above its amp (+12 dB).
 pub const MAX_BOOST: f32 = 4.0;
-/// Most zones an instrument can have.
-pub const MAX_ZONES: usize = 128;
+/// Most zones an instrument can have: 256 since T19.6, so a model's zone on every key fits
+/// (the violin's 144); 128 before, and 0.3 refuses an instrument with more.
+pub const MAX_ZONES: usize = 256;
+// Each key's zones are listed as bytes (`BakedInstrument::keys`).
+const _: () = assert!(MAX_ZONES <= 256);
 /// The root key of a zone made from a lone sound: middle C.
 pub const DEFAULT_ROOT: u8 = 60;
 /// An instrument's output gain unless set otherwise (−6 dB).
@@ -1115,7 +1118,7 @@ impl BakedInstrument {
             .map(|key| {
                 let mut here: Vec<u8> = (0..zones.len())
                     .filter(|&z| (zones[z].keys.0..=zones[z].keys.1).contains(&key))
-                    .map(|z| u8::try_from(z).expect("at most 128 zones"))
+                    .map(|z| u8::try_from(z).expect("at most MAX_ZONES, 256"))
                     .collect();
                 here.sort_by(|&a, &b| {
                     let (a, b) = (
@@ -1460,7 +1463,7 @@ mod tests {
             .contains("keyframes level")
         );
         assert!(reject(&|j| j["gain"] = 2.into()).contains("gain"));
-        assert!(reject(&|j| j["zones"] = serde_json::json!([])).contains("1 to 128 zones"));
+        assert!(reject(&|j| j["zones"] = serde_json::json!([])).contains("1 to 256 zones"));
         for bad in [
             ("keys", serde_json::json!([64, 63])),
             ("keys", serde_json::json!([0, 128])),

@@ -15,6 +15,7 @@ pub mod envelopes;
 pub mod fit;
 pub mod manifest;
 pub mod measure;
+pub mod model;
 pub mod noise;
 pub mod pitch;
 pub mod report;

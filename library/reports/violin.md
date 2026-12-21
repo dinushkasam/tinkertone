@@ -75,6 +75,41 @@ Levels. The top layer's median zone peaks at -10.0 dBFS ✓ at velocity 0.9 (tar
 | mf | 6.0 dB | 6.0 dB ✓ |
 | pp | 6.0 dB | 6.0 dB ✓ |
 
+## The model
+
+The instrument plays a zone on every key, 144 in all (T19.6): in each layer, the fitted zone at that key, its overtones moved to one model of the instrument's, by at most 20 dB. Each keeps its recording's noise, vibrato and onset; the tables above are the fitted zones'. The model is fitted from all 124 notes the recordings give, 48 of them in the fitted zones: an overtone's level is the body's at its frequency (a level every sixth of an octave, fixed in Hz), the player's for its number, layer and string or register (Gb3–F4, Gb4–B5, C6–Ab6, A6–F7), and a level of the note's own.
+
+Notes the fitted zones don't play, each against the fitted zone at its key, the model, and the model fitted without it (unseen), at its key's pitch: medians of the spectrum differences, dB (`spectrum_difference_db`).
+
+| Layer | Group | Notes | Fitted zone | Model | Unseen | Unseen as close or closer |
+|---|---|---|---|---|---|---|
+| pp | Gb3–F4 | 7 | 6.6 dB | 4.4 dB | 4.9 dB | 6 of 7 |
+| pp | Gb4–B5 | 11 | 5.0 dB | 4.6 dB | 4.9 dB | 8 of 11 |
+| pp | C6–Ab6 | 5 | 5.3 dB | 3.4 dB | 4.3 dB | 4 of 5 |
+| pp | A6–F7 | 3 | 3.7 dB | 1.6 dB | 1.9 dB | 2 of 3 |
+| mf | Gb3–F4 | 7 | 6.5 dB | 4.9 dB | 5.5 dB | 6 of 7 |
+| mf | Gb4–B5 | 9 | 6.4 dB | 4.1 dB | 4.5 dB | 8 of 9 |
+| mf | C6–Ab6 | 4 | 5.1 dB | 3.4 dB | 4.1 dB | 4 of 4 |
+| mf | A6–F7 | 2 | 5.4 dB | 4.3 dB | 5.5 dB | 1 of 2 |
+| ff | Gb3–F4 | 7 | 5.5 dB | 3.2 dB | 3.8 dB | 6 of 7 |
+| ff | Gb4–B5 | 11 | 4.8 dB | 3.4 dB | 3.7 dB | 8 of 11 |
+| ff | C6–Ab6 | 5 | 4.0 dB | 2.9 dB | 3.4 dB | 5 of 5 |
+| ff | A6–F7 | 5 | 4.2 dB | 3.0 dB | 3.7 dB | 2 of 5 |
+| **All** |  | 76 | 5.3 dB | 3.8 dB | 4.4 dB | 60 of 76 |
+
+Scales as played, at each layer's velocity, each note against the next key's: the median and the most, dB, and the steps over 3 dB within a string or register. Short notes (0.3 s) are mostly their onsets; held ones (1.2 s) are measured from 0.4 s.
+
+| Layer | Notes | Fitted zones | The model |
+|---|---|---|---|
+| pp | short | 0.2, 10.4 dB; 12 over | 0.8, 9.1 dB; 9 over |
+| pp | held | 0.1, 10.0 dB; 11 over | 0.8, 8.5 dB; 5 over |
+| mf | short | 0.1, 12.7 dB; 12 over | 0.8, 13.3 dB; 7 over |
+| mf | held | 0.0, 11.0 dB; 11 over | 0.8, 7.9 dB; 3 over |
+| ff | short | 0.1, 9.0 dB; 12 over | 0.9, 7.7 dB; 11 over |
+| ff | held | 0.0, 9.1 dB; 12 over | 0.8, 6.3 dB; 8 over |
+
+The overtones each recording counts moved 3.5 dB at the median and 20.0 dB at most; 1 of 1697 by the most allowed.
+
 ## Noise held to the instrument
 
 Each zone's noise and tone are rendered apart, and the noise measured against the tone over the zone's loop (or its recording's sustain) and above 2000 Hz. A zone whose noise comes closer to its tone than its layer's median zone's, either way, has its noise lowered to that median, by the further of the two; no zone is raised (#46). A note that loops also has its noise capped as it starts, until its tone comes within 3 dB of its level over the loop and for at least 0.1 s: no louder against the tone than over 9 in 10 of the loop's moments. Hiss counts only where the tone has something above 2000 Hz within 40 dB of its whole (– where it hasn't). The Overtones and Noise columns check each zone as fitted, before its noise was held: the hold changes only the noise, which both read.
