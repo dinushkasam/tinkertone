@@ -633,7 +633,7 @@ fn fit_all(
 }
 
 /// `work` for each index under `count`, on as many threads as the machine has, in order.
-pub(crate) fn parallel<T: Send>(count: usize, work: impl Fn(usize) -> T + Sync) -> Vec<T> {
+pub fn parallel<T: Send>(count: usize, work: impl Fn(usize) -> T + Sync) -> Vec<T> {
     let next = AtomicUsize::new(0);
     let threads = std::thread::available_parallelism()
         .map_or(1, |n| n.get())
@@ -789,7 +789,7 @@ fn db(x: f32) -> f32 {
 /// Plays `sound` `scale` times as loud: under amp 1 its amp is scaled, and its noise with
 /// it where the noise has a level of its own; past amp 1 the whole sound is boosted
 /// instead, on top of any boost it has, to the most ([`MAX_BOOST`]).
-fn scale_sound(sound: &mut Sound, scale: f32) -> Result<(), String> {
+pub fn scale_sound(sound: &mut Sound, scale: f32) -> Result<(), String> {
     if scale > 1.0 {
         // Past amp 1: the whole sound is boosted, its amp and noise left as they are.
         // Within the most even where dB to gain and back rounds over it.

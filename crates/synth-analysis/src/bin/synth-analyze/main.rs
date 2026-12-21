@@ -9,11 +9,16 @@
 //!   writes its report, WAV files and POC presets (default `recordings/spike/`).
 //! - `check FILE`: opens a song or an instrument file, gzipped or plain, with the app's
 //!   loader and prints a summary, or the loader's message and fails.
+//! - `ring MANIFEST... [--recordings DIR] [--kit DIR] [--moves LIST]`: the ringing
+//!   instruments' spike, T19.7: how uneven each manifest's notes are from key to key, and
+//!   its zones laid on smooth curves over the keys (on `level`, `start`, `fall` and
+//!   `noise`, or those listed), compared as played and in a blind kit.
 //!
 //! The instrument model spike's `model` command (T19.4) became the build's model (T19.6,
 //! `synth_analysis::model`), which a manifest opts into.
 
 mod check;
+mod ring;
 mod spike;
 
 use std::path::{Path, PathBuf};
@@ -21,7 +26,8 @@ use std::process::ExitCode;
 
 const USAGE: &str = "usage: synth-analyze build MANIFEST [--recordings DIR]\n       \
                      synth-analyze spike [--recordings DIR] [--out DIR]\n       \
-                     synth-analyze check FILE";
+                     synth-analyze check FILE\n       \
+                     synth-analyze ring MANIFEST... [--recordings DIR] [--kit DIR] [--moves LIST]";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -84,6 +90,34 @@ fn run(args: &[String]) -> Result<(), String> {
                 }
             }
             spike::run(&spike_options)
+        }
+        "ring" => {
+            let split = rest
+                .iter()
+                .position(|a| a.starts_with("--"))
+                .unwrap_or(rest.len());
+            let (manifests, flags) = rest.split_at(split);
+            if manifests.is_empty() {
+                return Err(USAGE.to_owned());
+            }
+            let mut recordings = PathBuf::from("recordings");
+            let mut kit = None;
+            let mut moves = ring::Moves::parse("level,start,fall,noise")?;
+            for (flag, value) in options(flags)? {
+                match flag {
+                    "--recordings" => recordings = value.into(),
+                    "--kit" => kit = Some(PathBuf::from(value)),
+                    "--moves" => moves = ring::Moves::parse(value)?,
+                    _ => return Err(format!("unknown option {flag}\n{USAGE}")),
+                }
+            }
+            for path in manifests {
+                print!(
+                    "{}",
+                    ring::run(Path::new(path), &recordings, kit.as_deref(), moves)?
+                );
+            }
+            Ok(())
         }
         "check" => match rest {
             [path] => {
