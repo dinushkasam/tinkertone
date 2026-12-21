@@ -760,7 +760,7 @@ Closed on 2026-12-18, with T18.4 deferred.
 
 ## M19 — Cleaner sounds
 
-Exit: each zone's noise is held to its instrument's level, and you approve the rebuilt instruments by ear (T19.1); the two known flaky tests are fixed (T19.2, T19.3); the instrument model's spike is done, and you've chosen B, C or stop (T19.4); the Drums have a bass drum you approve by ear (T19.5); the violin and the flute build with the model, and you approve them by ear (T19.6); the guitar's and the piano's model spike is done, and you've decided (T19.7); a pitched note's noise under its pitch is left out, and you approve the rebuilt instruments by ear (T19.8).
+Exit: each zone's noise is held to its instrument's level, and you approve the rebuilt instruments by ear (T19.1); the two known flaky tests are fixed (T19.2, T19.3); the instrument model's spike is done, and you've chosen B, C or stop (T19.4); the Drums have a bass drum you approve by ear (T19.5); the violin and the flute build with the model, and you approve them by ear (T19.6); the guitar's and the piano's model spike is done, and you've decided (T19.7); a pitched note's noise under its pitch is left out, and you approve the rebuilt instruments by ear (T19.8); every guitar and piano note has partials, and you've listened blind and decided (T19.9).
 
 0.4's first tasks, agreed on 2026-12-19 and 2026-12-20. The rest of 0.4 isn't planned yet.
 
@@ -785,13 +785,16 @@ Exit: each zone's noise is held to its instrument's level, and you approve the r
   - An opt-in per instrument: its build fits the spike's model from every note its recordings give and lays a zone on every key, each today's zone there moved to the model's overtones (C). The violin and the flute first.
   - First to decide: the zone limit. C's violin needs 144 zones, over the 128 allowed. You chose to raise it to 256 (2026-12-20), so songs holding the new violin won't open in 0.3.
   - Done when: the violin and the flute build with the model, their reports show it, and you approve them by ear. They do (#62), and you approved both by ear, and the zone map's new limit text, on 2026-12-21.
-- [ ] **T19.7 Spike: the model for the guitar and piano** (needs T19.6) — [#59](https://github.com/dinushkasam/tinkertone/issues/59)
+- [x] **T19.7 Spike: the model for the guitar and piano** (needs T19.6) — [#59](https://github.com/dinushkasam/tinkertone/issues/59)
   - You asked for it on 2026-12-20: some piano notes sound played with a different force, and some guitar notes as if plucked and others struck. Their notes ring, so their unevenness lives in each note's level, how bright it starts, how each partial decays and its attack's noise, which T19.4's model, of the sustain's overtones, doesn't reach.
   - Measured from key to key in each dynamic, modelled as smooth curves over the keys from every note the recordings give, and tested as T19.4 was: on the notes the zones don't use, by evenness as played, and by your blind listening against today's. All in `synth-analyze ring`; the results in `docs/ring-spike.md`.
-  - Done when: you've listened and decided.
+  - Done when: you've listened and decided. Blind, you preferred today's instrument in 9 of 10 sets and heard no gain. The recordings themselves, played as scales, sounded mostly even, and today's instruments jump every 2–3 notes. You chose to give every note of both partials (T19.9), keeping a model making every note open for later (2026-12-21).
 - [x] **T19.8 A note's noise under its pitch** (needs T19.1) — [#60](https://github.com/dinushkasam/tinkertone/issues/60)
   - The flute's three highest notes scratch as their release fades, at mf and ff: their noise under 1.5 kHz, below a 2 kHz tone, which hides little below itself. You heard the scratch in that noise alone (2026-12-20). Each pitched note's noise is now fitted and measured only from three quarters of its pitch up, on every pitched instrument, as you chose.
   - Done when: every pitched instrument is rebuilt with it, the flute's top notes no longer scratch, and you approve the rebuilt instruments by ear. All nine were rebuilt (#61). You heard the flute and violin and found the result acceptable (2026-12-20), and approved the other seven by ear (2026-12-21).
+- [ ] **T19.9 Partials on every guitar and piano note** (needs T19.7) — [#64](https://github.com/dinushkasam/tinkertone/issues/64)
+  - T19.7 found the recordings even, and today's guitar and piano jumping every 2–3 notes, a zone's width. A note the build measures as stretched gets partials, each overtone with its own fall and beating; any other gets keyframes alone, exact harmonics with one shared fall. 22 of the piano's 126 zones and 17 of the guitar's 44 have none. Every note of these two gets partials, whether or not it measures as stretched; the other instruments stay as they are.
+  - Done when: both are rebuilt, and you've listened blind against today's and decided. If it brings no gain, a model making every note stays open.
 
 ## After 0.3
 

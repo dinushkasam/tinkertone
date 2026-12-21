@@ -1,6 +1,6 @@
 # Ringing instruments' spike (T19.7)
 
-Status: blind, you preferred today's instrument in 9 of 10 sets and heard no gain in evenness (2026-12-21). Next, the recordings themselves, to find where the unevenness lives. The spike asks whether smooth curves over the keys, fitted from all of an instrument's recordings, make the guitar and piano even from key to key ([#59](https://github.com/dinushkasam/tinkertone/issues/59)). You heard piano notes that sound played with a different force, and guitar notes that sound plucked where their neighbours sound struck.
+Status: done (2026-12-21). Blind, you preferred today's instrument in 9 of 10 sets and heard no gain in evenness. The recordings themselves sound mostly even; today's instruments jump every 2–3 notes. You chose to give every guitar and piano note partials next (T19.9). The spike asks whether smooth curves over the keys, fitted from all of an instrument's recordings, make the guitar and piano even from key to key ([#59](https://github.com/dinushkasam/tinkertone/issues/59)). You heard piano notes that sound played with a different force, and guitar notes that sound plucked where their neighbours sound struck.
 
 ## What was done
 
@@ -106,3 +106,20 @@ Today each guitar zone plays three keys. The model gives every key its own zone,
 You chose to find where the unevenness lives first. The same run writes, in each kit folder's `recordings/`, every layer's recorded notes played as a scale, each from its onset held 0.3 s and faded over the instrument's release, beside today's instrument playing the same keys: `recordings-pp.wav` and `today-pp.wav`, and so on. Each file is matched in loudness as a whole, so its notes keep their levels against each other. The notes are as the build cuts them, the guitar's high-passed against its rumble, and those recorded at 96 kHz are converted to 44.1 kHz. The guitar has nearly every key at each layer; the piano has one every two keys.
 
 If the recordings sound even, the build adds the unevenness, and a new task can go after it. If they don't, it lies in the recordings.
+
+### What the recordings showed
+
+You heard the recordings as mostly even: they change too, but gradually from note to note, so you mostly don't feel it. Today's instruments jump every 2–3 notes, a zone's width, most in the piano's lowest notes. On the piano, `today-*.wav` plays only the recorded keys, each a zone at its own recording's pitch, so its jumps don't come from shifting a recording's pitch onto its neighbours. They come from how each recording is rebuilt.
+
+One difference in the rebuilds lines up with that. The build gives a note partials, each overtone with its own level, fall and beating, only when it measures the note as stretched: a strong overtone more than 5 cents from its harmonic place (`PARTIAL_CENTS`). Every guitar and piano string is stretched, but in some notes the overtones strong enough to count are stretched too little to pass. Those notes get keyframes alone: exact harmonics with one shared fall and no beating. On the piano they are mostly quiet notes; on the guitar, mostly mf.
+
+| | Zones | Without partials, pp / mf / ff |
+|---|---|---|
+| Piano | 126 | 13 / 5 / 4 |
+| Guitar | 44 | 6 / 9 / 2 |
+
+On the guitar at mf, E♭2–B2 have none, C3–D3 have them, E♭3–D4 none, E♭4–A♭4 have them, A4–D5 none, and E♭5–A♭5 have them: the instrument switches between two kinds of sound at zone edges.
+
+## Decision
+
+Change course (2026-12-21): every note of the guitar and the piano gets partials, whether or not it measures as stretched, and both are rebuilt and tested blind against today's (T19.9, [#64](https://github.com/dinushkasam/tinkertone/issues/64)). The model of this spike stays out of the build. If T19.9 brings no gain, a model making every note, without the recordings' own recipes, stays open.
