@@ -760,7 +760,7 @@ Closed on 2026-12-18, with T18.4 deferred.
 
 ## M19 — Cleaner sounds
 
-Exit: each zone's noise is held to its instrument's level, and you approve the rebuilt instruments by ear (T19.1); the two known flaky tests are fixed (T19.2, T19.3); the instrument model's spike is done, and you've chosen B, C or stop (T19.4); the Drums have a bass drum you approve by ear (T19.5); the violin and the flute build with the model, and you approve them by ear (T19.6); the guitar's and the piano's model spike is done, and you've decided (T19.7); a pitched note's noise under its pitch is left out, and you approve the rebuilt instruments by ear (T19.8); every guitar and piano note has partials, and you've listened blind and decided (T19.9).
+Exit: each zone's noise is held to its instrument's level, and you approve the rebuilt instruments by ear (T19.1); the two known flaky tests are fixed (T19.2, T19.3); the instrument model's spike is done, and you've chosen B, C or stop (T19.4); the Drums have a bass drum you approve by ear (T19.5); the violin and the flute build with the model, and you approve them by ear (T19.6); the guitar's and the piano's model spike is done, and you've decided (T19.7); a pitched note's noise under its pitch is left out, and you approve the rebuilt instruments by ear (T19.8); every guitar and piano note has partials, and you've listened blind and decided (T19.9); every guitar note is made from one model's curves, and you've listened blind and decided (T19.10).
 
 0.4's first tasks, agreed on 2026-12-19 and 2026-12-20. The rest of 0.4 isn't planned yet.
 
@@ -795,6 +795,10 @@ Exit: each zone's noise is held to its instrument's level, and you approve the r
 - [ ] **T19.9 Partials on every guitar and piano note** (needs T19.7) — [#64](https://github.com/dinushkasam/tinkertone/issues/64)
   - T19.7 found the recordings even, and today's guitar and piano jumping every 2–3 notes, a zone's width. A note the build measures as stretched gets partials, each overtone with its own fall and beating; any other gets keyframes alone, exact harmonics under one shared level envelope. 22 of the piano's 126 zones and 17 of the guitar's 44 have none. Every note of these two gets partials, whether or not it measures as stretched; the other instruments stay as they are.
   - Done when: both are rebuilt, and you've listened blind against today's and decided. If it brings no gain, a model making every note stays open.
+  - The guitar, rebuilt: 41 of its 44 zones meet every target, against 40. Blind, you heard hardly any difference, and the groups of three remain; you chose to keep it, to hear the piano as well, and to try the model making every note next, on the guitar first (T19.10, 2026-12-21).
+- [ ] **T19.10 Spike: every guitar note from one model** (needs T19.9) — [#66](https://github.com/dinushkasam/tinkertone/issues/66)
+  - T19.7's model and T19.9's partials left the guitar jumping every three notes, a zone's width, though its recordings are even. Every part of each key's recipe is made from smooth curves over the keys alone, fitted from all the recordings, every key in the same form: its overtones over time, each overtone's fall, the strings' stretch, the noise and the level. The guitar first, as you chose (2026-12-21).
+  - Done when: you've listened blind and decided.
 
 ## After 0.3
 
