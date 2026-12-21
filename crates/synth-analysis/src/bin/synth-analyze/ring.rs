@@ -453,7 +453,8 @@ pub fn lay(
 
 /// The spike for one manifest: its notes measured, the curves tested on those no zone
 /// plays, its zones laid on them, both instruments played key by key and compared, and,
-/// given `kit`, a blind listening kit and the model's instrument written there.
+/// given `kit`, a blind listening kit, the recordings' own kit and the model's instrument
+/// written there.
 pub fn run(
     manifest_path: &Path,
     recordings: &Path,
@@ -524,6 +525,12 @@ pub fn run(
     }
     if let Some(kit_dir) = kit_dir {
         kit(kit_dir, stem, &manifest, [&today, &model])?;
+        recordings_kit(
+            &kit_dir.join(stem).join("recordings"),
+            &manifest,
+            &recorded,
+            &today,
+        )?;
         let path = kit_dir.join(stem).join(format!("{stem}.instrument.json"));
         fs::write(&path, synth_core::file::instrument_to_json(&model))
             .map_err(|e| e.to_string())?;
@@ -692,18 +699,80 @@ pub fn kit(
             .map(|&o| play(instruments[o], keys, *velocity, *held, *step))
             .collect();
         for (label, signal) in ["X", "Y"].iter().zip(&played) {
-            let frames: Vec<[f32; 2]> = signal.iter().map(|&s| [s, s]).collect();
-            let lufs = loudness::of(&frames, RATE);
-            let gain = 10f64.powf((-23.0 - lufs) / 20.0) as f32;
-            let out: Vec<f32> = signal.iter().map(|s| (s * gain).clamp(-1.0, 1.0)).collect();
-            let path = dir.join(format!("{set}-{label}.wav"));
-            audio::write_wav(&path, RATE as u32, &out)
-                .map_err(|e| format!("{}: {e}", path.display()))?;
+            write_matched(&dir.join(format!("{set}-{label}.wav")), signal)?;
         }
         let names = order.map(|o| if o == 0 { "today" } else { "the model" });
         answers += &format!("| {set} | {} | {} |\n", names[0], names[1]);
     }
     fs::write(dir.join("answers.md"), answers).map_err(|e| e.to_string())
+}
+
+/// `signal` written to `path`, matched to −23 LUFS as a whole.
+fn write_matched(path: &Path, signal: &[f32]) -> Result<(), String> {
+    let frames: Vec<[f32; 2]> = signal.iter().map(|&s| [s, s]).collect();
+    let lufs = loudness::of(&frames, RATE);
+    let gain = 10f64.powf((-23.0 - lufs) / 20.0) as f32;
+    let out: Vec<f32> = signal.iter().map(|s| (s * gain).clamp(-1.0, 1.0)).collect();
+    audio::write_wav(path, RATE as u32, &out).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// The recordings themselves in `dir`, as the build cuts them: per layer, its notes played
+/// as a scale, each from its onset held 0.3 s and faded over the manifest's release, and
+/// `today` playing the same keys; each file matched to −23 LUFS as a whole, so its notes
+/// keep their levels against each other.
+fn recordings_kit(
+    dir: &Path,
+    manifest: &Manifest,
+    recorded: &[Recorded],
+    today: &Instrument,
+) -> Result<(), String> {
+    const HELD: f32 = 0.3;
+    const STEP: f32 = 0.4;
+    fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let (held, step) = ((HELD * RATE) as usize, (STEP * RATE) as usize);
+    let fade = ((manifest.release * RATE) as usize).max(1);
+    for (layer, l) in manifest.layers.iter().enumerate() {
+        let mut notes: Vec<&Recorded> = recorded.iter().filter(|r| r.layer == layer).collect();
+        notes.sort_by_key(|r| r.key);
+        let mut mixed = vec![0.0_f32; step * notes.len() + held + fade];
+        for (i, r) in notes.iter().enumerate() {
+            for (j, s) in at_rate(r, held + fade).iter().enumerate() {
+                let fading = j.saturating_sub(held) as f32 / fade as f32;
+                mixed[i * step + j] += s * (1.0 - fading);
+            }
+        }
+        let keys: Vec<u8> = notes.iter().map(|r| r.key).collect();
+        write_matched(&dir.join(format!("recordings-{}.wav", l.name)), &mixed)?;
+        write_matched(
+            &dir.join(format!("today-{}.wav", l.name)),
+            &play(today, &keys, l.check_velocity(), HELD, STEP),
+        )?;
+    }
+    Ok(())
+}
+
+/// `r`'s first `len` samples at [`RATE`]: where it was recorded at another rate (some of
+/// the Iowa guitar's, at 96 kHz), low-passed under [`RATE`]'s highest and read between its
+/// own samples.
+fn at_rate(r: &Recorded, len: usize) -> Vec<f32> {
+    if r.sample_rate == RATE {
+        return r.signal.iter().take(len).copied().collect();
+    }
+    let ratio = f64::from(r.sample_rate / RATE);
+    let need = ((len as f64 * ratio) as usize + 2).min(r.signal.len());
+    let src = if r.sample_rate > RATE {
+        audio::low_pass(&r.signal[..need], r.sample_rate, 0.4 * RATE)
+    } else {
+        r.signal[..need].to_vec()
+    };
+    (0..len)
+        .map_while(|n| {
+            let t = n as f64 * ratio;
+            let i = t as usize;
+            let next = *src.get(i + 1)?;
+            Some(src[i] + (next - src[i]) * (t - i as f64) as f32)
+        })
+        .collect()
 }
 
 fn as_measured(r: &Rung) -> Measured {

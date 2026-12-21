@@ -1,6 +1,6 @@
 # Ringing instruments' spike (T19.7)
 
-Status: the kits are ready for your blind listening (2026-12-21). The spike asks whether smooth curves over the keys, fitted from all of an instrument's recordings, make the guitar and piano even from key to key ([#59](https://github.com/dinushkasam/tinkertone/issues/59)). You heard piano notes that sound played with a different force, and guitar notes that sound plucked where their neighbours sound struck.
+Status: blind, you preferred today's instrument in 9 of 10 sets and heard no gain in evenness (2026-12-21). Next, the recordings themselves, to find where the unevenness lives. The spike asks whether smooth curves over the keys, fitted from all of an instrument's recordings, make the guitar and piano even from key to key ([#59](https://github.com/dinushkasam/tinkertone/issues/59)). You heard piano notes that sound played with a different force, and guitar notes that sound plucked where their neighbours sound struck.
 
 ## What was done
 
@@ -92,3 +92,17 @@ In `~/Projects/zz_ring_kit/`, not committed: `guitar/` and `piano/`, five sets e
 Each set's order is drawn afresh when the kit is made; `answers.md` in each folder gives it. Open it only after choosing. Each folder also holds the model's instrument file, should you want to play it in the app.
 
 For each set: which do you prefer, and does either sound uneven: piano notes played with a different force, or guitar notes plucked against struck? Then, overall: put it into the build, change course, or stop?
+
+### What you heard
+
+You preferred today's instrument in 9 of 10 sets: all five on the piano, and four of five on the guitar (the model only in `held-mf`). You heard no gain in evenness:
+- the guitar's scales go in groups of three, in both versions: three notes alike, the next three different;
+- the piano still sounds struck with different forces, with large differences in its lowest notes.
+
+Today each guitar zone plays three keys. The model gives every key its own zone, but each is a copy of the zone that played it today, moved only in level, the first 30 ms of brightness and the overtones' falls. What makes three keys alike survives the move, so it lies beyond those measures: perhaps the attack after its first 30 ms, or the noise, which the model doesn't move. That isn't checked.
+
+### The recordings themselves
+
+You chose to find where the unevenness lives first. The same run writes, in each kit folder's `recordings/`, every layer's recorded notes played as a scale, each from its onset held 0.3 s and faded over the instrument's release, beside today's instrument playing the same keys: `recordings-pp.wav` and `today-pp.wav`, and so on. Each file is matched in loudness as a whole, so its notes keep their levels against each other. The notes are as the build cuts them, the guitar's high-passed against its rumble, and those recorded at 96 kHz are converted to 44.1 kHz. The guitar has nearly every key at each layer; the piano has one every two keys.
+
+If the recordings sound even, the build adds the unevenness, and a new task can go after it. If they don't, it lies in the recordings.
