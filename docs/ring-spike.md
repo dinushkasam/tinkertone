@@ -111,7 +111,7 @@ If the recordings sound even, the build adds the unevenness, and a new task can 
 
 You heard the recordings as mostly even: they change too, but gradually from note to note, so you mostly don't feel it. Today's instruments jump every 2–3 notes, a zone's width, most in the piano's lowest notes. On the piano, `today-*.wav` plays only the recorded keys, each a zone at its own recording's pitch, so its jumps don't come from shifting a recording's pitch onto its neighbours. They come from how each recording is rebuilt.
 
-One difference in the rebuilds lines up with that. The build gives a note partials, each overtone with its own level, fall and beating, only when it measures the note as stretched: a strong overtone more than 5 cents from its harmonic place (`PARTIAL_CENTS`). Every guitar and piano string is stretched, but in some notes the overtones strong enough to count are stretched too little to pass. Those notes get keyframes alone: exact harmonics with one shared fall and no beating. On the piano they are mostly quiet notes; on the guitar, mostly mf.
+One difference in the rebuilds lines up with that. The build gives a note partials, each overtone with its own level, fall and beating, only when it measures the note as stretched: a strong overtone more than 5 cents from its harmonic place (`PARTIAL_CENTS`). Every guitar and piano string is stretched, but in some notes the overtones strong enough to count are stretched too little to pass. Those notes get keyframes alone: exact harmonics, their spectrum morphing over time under one shared level envelope, without each overtone's own fall or beating. On the piano they are mostly quiet notes; on the guitar, mostly mf.
 
 | | Zones | Without partials, pp / mf / ff |
 |---|---|---|
