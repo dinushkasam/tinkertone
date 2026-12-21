@@ -1355,6 +1355,7 @@ fn attempts(manifest: &Manifest) -> Vec<Settings> {
     let settings = |keyframes, partials, noise_past_partials, noise_band_levels| Settings {
         keyframes,
         partials,
+        stretched: manifest.stretched,
         noise_bands: manifest.noise_bands,
         hold: manifest.hold,
         release: manifest.release,
@@ -1781,6 +1782,7 @@ mod tests {
         let settings = Settings {
             keyframes: 4,
             partials: 0,
+            stretched: false,
             noise_bands: 3,
             noise_past_partials: false,
             noise_band_levels: false,
@@ -1829,6 +1831,7 @@ mod tests {
         let settings = Settings {
             keyframes: 4,
             partials: 16,
+            stretched: false,
             noise_bands: 3,
             noise_past_partials: false,
             noise_band_levels: false,

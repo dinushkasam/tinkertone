@@ -18,6 +18,7 @@
   "zone_spacing": 3,
   "keys": ["E2", "B5"],
   "high_pass": true,
+  "stretched": true,
   "keyframes": 4,
   "partials": 32,
   "recorded_dynamics": true

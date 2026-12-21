@@ -11,6 +11,7 @@
   ],
   "zone_spacing": 2,
   "high_pass": true,
+  "stretched": true,
   "hold": "ring",
   "keyframes": 4,
   "partials": 32,
