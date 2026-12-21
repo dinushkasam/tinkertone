@@ -97,6 +97,9 @@ fn run(args: &[String]) -> Result<(), String> {
                 .position(|a| a.starts_with("--"))
                 .unwrap_or(rest.len());
             let (manifests, flags) = rest.split_at(split);
+            if manifests.is_empty() {
+                return Err(USAGE.to_owned());
+            }
             let mut recordings = PathBuf::from("recordings");
             let mut kit = None;
             let mut moves = ring::Moves::parse("level,start,fall,noise")?;

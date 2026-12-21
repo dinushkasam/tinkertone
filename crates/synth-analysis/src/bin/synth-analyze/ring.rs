@@ -6,6 +6,7 @@
 use std::fs;
 use std::path::Path;
 use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use synth_analysis::analysis::{Note, analyse, key_name, levels_db};
 use synth_analysis::audio;
@@ -136,23 +137,51 @@ pub fn measure_all(
     recordings: &Path,
 ) -> Result<(Vec<Recorded>, Vec<Rung>), String> {
     let recorded = gather(manifest, recordings, &mut Vec::new())?;
-    let rungs = parallel(recorded.len(), |i| {
+    let mut rungs = parallel(recorded.len(), |i| {
         let note = measure_note(manifest, &recorded[i]);
         measure(&recorded[i], &note)
     });
+    let strings = strings(manifest);
+    rungs.iter_mut().for_each(|r| r.group = strings[r.group]);
     Ok((recorded, rungs))
 }
 
-/// Half the span of keys a curve weighs, semitones.
+/// Each source's string, by the `sul…` its files' names give: the guitar's two sources for
+/// its B string, one of single notes and one of runs, share one. A source naming none is
+/// a string of its own.
+fn strings(manifest: &Manifest) -> Vec<usize> {
+    let names: Vec<String> = (manifest.sources.iter().enumerate())
+        .map(|(i, s)| {
+            (s.files.split(['.', '/']))
+                .find(|t| t.starts_with("sul"))
+                .map_or_else(|| format!("source {i}"), str::to_owned)
+        })
+        .collect();
+    (names.iter())
+        .map(|n| names.iter().position(|m| m == n).expect("its own"))
+        .collect()
+}
+
+/// Half the span of keys a curve weighs at the least, semitones.
 const CURVE_KEYS: f32 = 6.0;
+/// The fewest notes a curve weighs, where they lie further than [`CURVE_KEYS`]: a string
+/// recorded sparsely would otherwise have its line pass close to two neighbours far apart
+/// in level (the guitar's pp A♭5 and A5, 20 dB).
+const CURVE_NOTES: usize = 6;
 
 /// A smooth curve through `points` (key, value) read at `key`: a straight line fitted to
-/// those within [`CURVE_KEYS`], each weighed by its nearness (tricube), or their mean
-/// under three. NaN with none.
+/// those within [`CURVE_KEYS`], or the [`CURVE_NOTES`] nearest where those reach further,
+/// each weighed by its nearness (tricube), or their mean under three. NaN with none.
 fn curve(points: &[(f32, f32)], key: f32) -> f32 {
+    let mut gaps: Vec<f32> = (points.iter())
+        .filter(|p| p.1.is_finite())
+        .map(|p| (p.0 - key).abs())
+        .collect();
+    gaps.sort_by(f32::total_cmp);
+    let reach = (gaps.get(CURVE_NOTES - 1)).map_or(CURVE_KEYS, |&g| (g + 1.0).max(CURVE_KEYS));
     let near: Vec<(f32, f32, f32)> = (points.iter())
-        .filter(|p| p.1.is_finite() && (p.0 - key).abs() < CURVE_KEYS)
-        .map(|&(k, v)| (k, v, (1.0 - ((k - key).abs() / CURVE_KEYS).powi(3)).powi(3)))
+        .filter(|p| p.1.is_finite() && (p.0 - key).abs() < reach)
+        .map(|&(k, v)| (k, v, (1.0 - ((k - key).abs() / reach).powi(3)).powi(3)))
         .collect();
     let w: f32 = near.iter().map(|p| p.2).sum();
     if near.is_empty() || w <= 0.0 {
@@ -221,8 +250,10 @@ impl Moves {
     }
 }
 
-/// The most a zone's level moves, dB.
-const MOST_LEVEL_DB: f32 = 12.0;
+/// The most a zone's level moves, dB: one laid for a layer not recorded at its key moves
+/// as far as the layers lie apart there (the guitar's mf B♭5, played at pp on A5–B5 today,
+/// about 20 dB over its pp neighbours).
+const MOST_LEVEL_DB: f32 = 24.0;
 /// The most its noise moves, dB.
 const MOST_NOISE_DB: f32 = 20.0;
 /// The most a partial's fall is sped up or slowed down, times.
@@ -230,37 +261,39 @@ const MOST_FALL: f32 = 2.0;
 /// The rate the instrument plays and is measured at, Hz (the recordings' 44.1 kHz).
 const RATE: f32 = 44_100.0;
 
-/// `zone`, its recording measured as `from`, moved to the curves (fitted to `rungs`, the
-/// start's to `start`) at `key` and `group`, played at `velocity`: its keyframes' and
-/// partials' overtones to the start's model there (by at most 20 dB), each partial's fall
-/// to the curve's for its overtone, its noise by the attack noise's curve, and its level
-/// as played at `key` by the level's curve. Returns how far its level moved, dB.
+/// `zone`, its recording measured as `from`, moved to `layer`'s curves (fitted to
+/// `rungs`, the start's to `start`) at `key` and `group`, to be played at `velocity` (its
+/// recording's layer's being `own`): its keyframes' and partials' overtones to the start's
+/// model there (by at most 20 dB), each partial's fall to the curve's for its overtone,
+/// its noise by the attack noise's curve, and its level as played at `key` by the level's
+/// curve. Returns how far its level moved, dB.
 fn move_zone(
     zone: &mut Zone,
     from: &Rung,
     rungs: &[&Rung],
     start: &Model,
-    (key, group, velocity): (u8, usize, f32),
+    (key, layer, group): (u8, usize, usize),
+    (own, velocity): (f32, f32),
     moves: Moves,
 ) -> Result<f32, String> {
-    let layer = from.layer;
     // Its loudest frame's level, as the analysis reads a note's (and the curves are of).
-    let peak_at = |zone: &Zone, key: u8| -> Result<f32, String> {
+    let peak_at = |zone: &Zone, key: u8, velocity: f32| -> Result<f32, String> {
         let played = check::render(zone, key, velocity, RATE, Some(1.5), (2.0 * RATE) as usize)?;
         let hop = (RATE / 100.0) as usize;
         Ok(levels_db(&played, hop)
             .into_iter()
             .fold(f32::NEG_INFINITY, f32::max))
     };
-    // The level to move from: the zone at its root, where it plays as its recording does;
-    // at `key`, transposed, it may play louder or quieter, a zone's own, which would step
-    // at each zone's edge. Not moving the level keeps it as played at `key`.
+    // The level to move from: the zone at its root and its own layer's velocity, where it
+    // plays as its recording does; at `key`, transposed, it may play louder or quieter, a
+    // zone's own, which would step at each zone's edge. Not moving the level keeps it as
+    // played at `key`.
     let before = if moves.level {
         let mut at_root = zone.clone();
         at_root.keys = (zone.root, zone.root);
-        peak_at(&at_root, zone.root)?
+        peak_at(&at_root, zone.root, own)?
     } else {
-        peak_at(zone, key)?
+        peak_at(zone, key, velocity)?
     };
     // The start: every keyframe, and each partial by its overtone.
     let d = if moves.start {
@@ -277,7 +310,7 @@ fn move_zone(
         for p in &mut moved {
             let k = (p.ratio.round() as usize).saturating_sub(1);
             p.gain *= 10.0_f32.powf(d.get(k).copied().unwrap_or(0.0) / 20.0);
-            // Its fall: both stages by the same factor, its shape kept.
+            // Its fall: both stages and its beat by the same factor, its shape kept.
             let (was, now) = (
                 from.decay.get(k).copied().unwrap_or(f32::NAN),
                 curve_of(rungs, layer, group, key, |r| {
@@ -288,6 +321,9 @@ fn move_zone(
                 let factor = (was / now).clamp(1.0 / MOST_FALL, MOST_FALL);
                 p.decay *= factor;
                 p.decay2 = p.decay2.map(|d| d * factor);
+                if let Some(beat) = p.beat.as_mut() {
+                    beat.decay *= factor;
+                }
             }
         }
         // A gain past 1 brings the whole sound down by as much; the level is put back below.
@@ -317,7 +353,7 @@ fn move_zone(
     } else {
         0.0
     };
-    let after = peak_at(zone, key)?;
+    let after = peak_at(zone, key, velocity)?;
     scale_sound(
         &mut zone.sound,
         10.0_f32.powf((before + level_db - after) / 20.0),
@@ -327,9 +363,11 @@ fn move_zone(
 
 /// `instrument`'s zones (fitted as `manifest` plans them from `recorded`) moved to curves
 /// fitted to every note in `rungs`: a zone on every key its zones cover, in each layer,
-/// each the zone there moved at that key, where those fit in [`MAX_ZONES`]; otherwise each
-/// zone moved at its root. The instrument, how far each zone's level moved (dB), and how
-/// many zones a zone on every key takes.
+/// each the zone playing that layer there moved at that key to that layer's curves, over
+/// the layer's own velocities, where those fit in [`MAX_ZONES`]; otherwise each zone moved
+/// at its root. Where a layer wasn't recorded at a key, the zone playing it there today
+/// is another layer's, spread over its velocities. The instrument, how far each zone's
+/// level moved (dB), and how many zones a zone on every key takes.
 pub fn lay(
     manifest: &Manifest,
     recorded: &[Recorded],
@@ -355,40 +393,49 @@ pub fn lay(
             .iter()
             .collect::<Vec<_>>(),
     );
-    // Each zone to lay: the fitted zone it starts from, and the key it's moved at.
-    let mut jobs: Vec<(usize, u8)> = Vec::new();
+    // Each zone to lay: the fitted zone it starts from, the key it's moved at, and the
+    // layer whose curves it's moved to.
+    let mut jobs: Vec<(usize, u8, usize)> = Vec::new();
     let (lo, hi) = (planned.iter()).fold((u8::MAX, 0), |(lo, hi), p| {
         (lo.min(p.keys.0), hi.max(p.keys.1))
     });
     for key in lo..=hi {
-        for layer in 0..manifest.layers.len() {
-            if let Some(z) = planned
-                .iter()
-                .position(|p| p.layer == layer && (p.keys.0..=p.keys.1).contains(&key))
-            {
-                jobs.push((z, key));
+        for (layer, l) in manifest.layers.iter().enumerate() {
+            let velocity = l.check_velocity();
+            if let Some(z) = planned.iter().position(|p| {
+                (p.keys.0..=p.keys.1).contains(&key)
+                    && (p.velocities.0..=p.velocities.1).contains(&velocity)
+            }) {
+                jobs.push((z, key, layer));
             }
         }
     }
     let on_every_key = jobs.len();
     let every_key = on_every_key <= MAX_ZONES;
     if !every_key {
-        jobs = (0..zones.len()).map(|z| (z, zones[z].root)).collect();
+        jobs = (0..zones.len())
+            .map(|z| (z, zones[z].root, planned[z].layer))
+            .collect();
     }
     let laid = parallel(jobs.len(), |j| {
-        let (z, key) = jobs[j];
+        let (z, key, layer) = jobs[j];
         let from = &rungs[planned[z].recorded];
         let mut zone = zones[z].clone();
         if every_key {
             zone.keys = (key, key);
+            let [soft, loud] = manifest.layers[layer].velocities;
+            zone.velocities = (soft, loud);
         }
-        let velocity = manifest.layers[from.layer].check_velocity();
         let moved = move_zone(
             &mut zone,
             from,
             &all,
             &start,
-            (key, from.group, velocity),
+            (key, layer, from.group),
+            (
+                manifest.layers[from.layer].check_velocity(),
+                manifest.layers[layer].check_velocity(),
+            ),
             moves,
         )?;
         Ok((zone, moved))
@@ -440,11 +487,17 @@ pub fn run(
         abs.get(abs.len() / 2).copied().unwrap_or(0.0),
         abs.last().copied().unwrap_or(0.0),
     );
-    // Each key's string: that of the zone playing it today.
+    // Each key's string: that of the zone playing it today at the layer's velocity, as
+    // `as_played` picks it; where a layer wasn't recorded at a key, another layer's zone
+    // spreads over its velocities.
     let planned = plan(&manifest, &recorded, &mut Vec::new());
     let group_of = |layer: usize, key: u8| {
+        let velocity = manifest.layers[layer].check_velocity();
         (planned.iter())
-            .find(|p| p.layer == layer && (p.keys.0..=p.keys.1).contains(&key))
+            .find(|p| {
+                (p.keys.0..=p.keys.1).contains(&key)
+                    && (p.velocities.0..=p.velocities.1).contains(&velocity)
+            })
             .map(|p| rungs[p.recorded].group)
     };
     let (a, b) = (
@@ -623,10 +676,16 @@ pub fn kit(
     let dir = dir.join(name);
     fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let mut answers = format!("# {name}: the answers\n\n| Set | X | Y |\n|---|---|---|\n");
-    for (i, (set, keys, velocity, held, step)) in sets.iter().enumerate() {
-        // The set's own order: today's first in every other set, the model's in the rest,
-        // shifted by the name, so neither always comes first.
-        let model_first = (i + name.len()) % 2 == 1;
+    // Each set's order drawn afresh from the clock, so nothing in the code tells it.
+    let mut seed = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(1, |d| d.as_nanos() as u64)
+        | 1;
+    for (set, keys, velocity, held, step) in &sets {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        let model_first = (seed >> 32) & 1 == 1;
         let order = if model_first { [1, 0] } else { [0, 1] };
         let played: Vec<Vec<f32>> = order
             .iter()
