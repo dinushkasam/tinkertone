@@ -5,7 +5,38 @@ use std::f32::consts::PI;
 
 use synth_core::instrument::{FilterMode, NoiseFilter};
 
+use crate::analysis::{Note, Tracking};
 use crate::spectrum::{Spectra, blackman_harris, overtone_freq};
+
+/// A pitched note's noise counts from this share of its pitch up (#60). Under it, a high
+/// note's breath lies below the tone, which hides little below itself: the flute's top
+/// notes, their noise under 1.5 kHz against a 2 kHz tone, scratched as they faded. A clean
+/// sound leaves it out.
+pub const NOISE_FROM_PITCH: f32 = 0.75;
+
+/// Where `note`'s noise counts from, Hz ([`NOISE_FROM_PITCH`]); an unpitched note's from
+/// the lowest frequency.
+pub fn noise_from_hz(note: &Note) -> f32 {
+    match note.tracking {
+        Tracking::Harmonic { .. } => NOISE_FROM_PITCH * note.nominal_f0,
+        Tracking::Modes(_) => 0.0,
+    }
+}
+
+/// `densities` at `freqs`, those under `from_hz` held to next to nothing: a band fit takes
+/// them as a ceiling ([`fit_bands_within`]), and the noise measure as noise the recording
+/// hasn't.
+pub fn from_hz(freqs: &[f32], densities: &[f32], from_hz: f32) -> Vec<f32> {
+    (freqs.iter().zip(densities))
+        .map(|(&f, &d)| {
+            if f < from_hz {
+                d.min(f32::MIN_POSITIVE)
+            } else {
+                d
+            }
+        })
+        .collect()
+}
 
 /// Noise frames span this many periods: a Blackman–Harris main lobe then reaches a
 /// quarter of f0 either side of each overtone, leaving the middle of each gap clear.

@@ -26,7 +26,7 @@ use crate::fit::{
     pitch_track, refine_keyframes, step_db,
 };
 use crate::measure::{db_power, mean, noise_bands_compared, pitch_summary};
-use crate::noise::{fit_bands_within, octave_bands, under_overtones};
+use crate::noise::{fit_bands_within, from_hz, noise_from_hz, octave_bands, under_overtones};
 use crate::pitch;
 use crate::spectrum::{blackman_harris, overtone_freq};
 
@@ -1060,7 +1060,7 @@ fn unpitched_noise(
                     .map(|&f| fit.bands.iter().map(|b| b.density(f, sr)).sum::<f32>())
                     .collect();
                 let played = octave_bands(&model, freqs).map(|d| d.map(db_power));
-                let compared = noise_bands_compared(&recorded, &played, 0.0);
+                let compared = noise_bands_compared(&recorded, &played, 0.0, 0.0);
                 (mean(compared.iter().map(|&(_, a, b)| (b - a).abs())), fit)
             })
             .into_iter()
@@ -2148,9 +2148,16 @@ fn fit_noise(
     held.sort_by(f32::total_cmp);
     let sustain: Vec<usize> = note.sustain().filter(|&j| j < n).collect();
     let sr = note.sample_rate;
-    let recorded = octave_bands(&profile.mean, &note.noise_freqs).map(|d| d.map(db_power));
-    // Pitched notes only: unpitched ones are fitted by `fit_unpitched`.
+    // Pitched notes only: unpitched ones are fitted by `fit_unpitched`. The noise under
+    // the note's pitch is left out (#60): a ceiling to the bands, cut after the points
+    // under the overtones so the one under the fundamental keeps its gaps' mean, and none
+    // in the octaves the candidates are compared over, so one playing noise there plays
+    // what the recording is taken not to have.
+    let from = noise_from_hz(note);
+    let counted = from_hz(&note.noise_freqs, &profile.mean, from);
+    let recorded = octave_bands(&counted, &note.noise_freqs).map(|d| d.map(db_power));
     let (freqs, densities) = under_overtones(&note.noise_freqs, &profile.mean);
+    let densities = from_hz(&freqs, &densities, from);
     // At its own level the bands' gains are free, and the amp comes down instead where
     // they pass their ceiling (below): one share, every frame reached. Following the amp,
     // the gains are held within MAX_NOISE_GAIN, and with the fewest bands within 1 too, as
@@ -2197,7 +2204,7 @@ fn fit_noise(
                     .collect();
                 let played = octave_bands(&model, &note.noise_freqs).map(|d| d.map(db_power));
                 let error = mean(
-                    noise_bands_compared(&recorded, &played, 0.0)
+                    noise_bands_compared(&recorded, &played, 0.0, 0.0)
                         .iter()
                         .map(|&(_, a, b)| (b - a).abs()),
                 );

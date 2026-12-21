@@ -1733,6 +1733,70 @@ mod tests {
     }
 
     #[test]
+    fn a_pitched_notes_noise_under_its_pitch_is_left_out_and_not_missed() {
+        // B6, its breath at 3 kHz and as much again under 1 kHz: under three quarters of
+        // its pitch (1.48 kHz), as the flute's top notes have it.
+        let under = crate::noise::Band {
+            filter: NoiseFilter {
+                mode: FilterMode::LowPass,
+                cutoff_hz: 1000.0,
+                q: 0.707,
+            },
+            gain: 0.004,
+        };
+        let flute = Sustained {
+            f0: key_freq(95) as f32,
+            harmonics: 5,
+            bands: [Sustained::flute().bands, vec![under]].concat(),
+            ..Sustained::flute()
+        };
+        let signal = flute.signal();
+        let note = crate::analysis::analyse(&signal, SR, flute.f0);
+        let settings = Settings {
+            keyframes: 4,
+            partials: 0,
+            noise_bands: 3,
+            noise_past_partials: false,
+            noise_band_levels: false,
+            carrier: Carrier::Keyframes(0.0),
+            noise_follows_amp: true,
+            hold: Hold::Auto,
+            release: 0.15,
+            tune: false,
+            beats: false,
+            fine_tables: false,
+        };
+        let fitted = fit_sound(&note, 95, &settings).unwrap();
+        // Recorded as loud under 1 kHz as at the breath, the bands play over 20 dB less
+        // there, as far as their skirts, 12 dB an octave, let them fall: measured 25.7 dB,
+        // and 4.5 dB with the noise under the pitch fitted.
+        let bands = fitted.sound.noise.as_ref().unwrap().bands();
+        let db = |hz: f32| {
+            let density = (bands.iter()).map(|b| {
+                let band = crate::noise::Band {
+                    filter: b.filter,
+                    gain: b.gain,
+                };
+                band.density(hz, SR)
+            });
+            10.0 * density.sum::<f32>().log10()
+        };
+        assert!(
+            db(3000.0) - db(600.0) > 20.0,
+            "{} {}",
+            db(3000.0),
+            db(600.0)
+        );
+        // Checked from three quarters of its pitch up, the noise left out isn't missed:
+        // measured 2.2 dB, and 5.9 dB with every octave compared.
+        let mut zone = Zone::everywhere(fitted.sound.clone());
+        zone.root = 95;
+        let rendered = check::render(&zone, 95, 0.8, SR, fitted.held, signal.len()).unwrap();
+        let measures = compare(&note, &note.measure_render(&rendered));
+        assert!(measures.noise_db < 3.0, "{measures:?}");
+    }
+
+    #[test]
     fn noise_missing_by_a_share_common_to_every_octave_is_moved_by_it() {
         let signal = Sustained::flute().signal();
         let note = crate::analysis::analyse(&signal, SR, 440.0);
