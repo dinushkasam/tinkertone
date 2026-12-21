@@ -760,7 +760,7 @@ Closed on 2026-12-18, with T18.4 deferred.
 
 ## M19 — Cleaner sounds
 
-Exit: each zone's noise is held to its instrument's level, and you approve the rebuilt instruments by ear (T19.1); the two known flaky tests are fixed (T19.2, T19.3); the instrument model's spike is done, and you've chosen B, C or stop (T19.4); the Drums have a bass drum you approve by ear (T19.5); the violin and the flute build with the model, and you approve them by ear (T19.6); the guitar's and the piano's model spike is done, and you've decided (T19.7).
+Exit: each zone's noise is held to its instrument's level, and you approve the rebuilt instruments by ear (T19.1); the two known flaky tests are fixed (T19.2, T19.3); the instrument model's spike is done, and you've chosen B, C or stop (T19.4); the Drums have a bass drum you approve by ear (T19.5); the violin and the flute build with the model, and you approve them by ear (T19.6); the guitar's and the piano's model spike is done, and you've decided (T19.7); a pitched note's noise under its pitch is left out, and you approve the rebuilt instruments by ear (T19.8).
 
 0.4's first tasks, agreed on 2026-12-19 and 2026-12-20. The rest of 0.4 isn't planned yet.
 
@@ -789,6 +789,9 @@ Exit: each zone's noise is held to its instrument's level, and you approve the r
   - You asked for it on 2026-12-20: some piano notes sound played with a different force, and some guitar notes as if plucked and others struck. Their notes ring, so their unevenness lives in each note's level, how bright it starts, how each partial decays and its attack's noise, which T19.4's model, of the sustain's overtones, doesn't reach.
   - Measured from key to key in each dynamic, modelled as smooth curves over the keys from every note the recordings give, and tested as T19.4 was: on the notes the zones don't use, by evenness as played, and by your blind listening against today's.
   - Done when: you've listened and decided.
+- [x] **T19.8 A note's noise under its pitch** (needs T19.1) — [#60](https://github.com/dinushkasam/tinkertone/issues/60)
+  - The flute's three highest notes scratch as their release fades, at mf and ff: their noise under 1.5 kHz, below a 2 kHz tone, which hides little below itself. You heard the scratch in that noise alone (2026-12-20). Each pitched note's noise is now fitted and measured only from three quarters of its pitch up, on every pitched instrument, as you chose.
+  - Done when: every pitched instrument is rebuilt with it, the flute's top notes no longer scratch, and you approve the rebuilt instruments by ear. All nine were rebuilt (#61). You heard the flute and violin and found the result acceptable (2026-12-20), and approved the other seven by ear (2026-12-21).
 
 ## After 0.3
 

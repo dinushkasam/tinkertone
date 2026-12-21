@@ -8,7 +8,7 @@ use synth_core::instrument::{FilterMode, MAX_NOISE_BANDS};
 
 use crate::analysis::Note;
 use crate::measure::{Measures, compare};
-use crate::noise::{Band, fit_bands};
+use crate::noise::{Band, fit_bands, from_hz, noise_from_hz};
 use crate::sound::FEWEST_NOISE_BANDS;
 use crate::spectrum::Overtones;
 
@@ -30,6 +30,8 @@ pub fn ceiling(note: &Note, len: usize) -> (Vec<f32>, Measures) {
         FilterMode::HighPass,
     ];
     let sr = note.sample_rate;
+    // Without the noise under a pitched note's pitch, as a fit leaves it out (#60).
+    let heard = from_hz(&note.noise_freqs, &profile.mean, noise_from_hz(note));
     let tone = additive(&note.overtones, note.hop, sr, len);
     let ways = [
         (FEWEST_NOISE_BANDS, false),
@@ -38,7 +40,7 @@ pub fn ceiling(note: &Note, len: usize) -> (Vec<f32>, Measures) {
     ];
     (ways.into_iter())
         .map(|(count, own)| {
-            let fit = fit_bands(&note.noise_freqs, &profile.mean, sr, count, &modes);
+            let fit = fit_bands(&note.noise_freqs, &heard, sr, count, &modes);
             let mut out = tone.clone();
             if own {
                 for (b, band) in fit.bands.iter().enumerate() {
