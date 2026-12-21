@@ -56,12 +56,15 @@ fn run(args: &[String]) -> Result<(), String> {
                 .iter()
                 .filter(|f| f.check.misses_against(&f.ceiling).is_empty())
                 .count();
-            let designed = match built.instrument.zones().len() - built.fits.len() {
+            // With the model, every zone played is laid by it, the fitted ones' keys too.
+            let played = built.instrument.zones().len();
+            let more = match played - built.fits.len() {
+                _ if built.modelled.is_some() => format!("; {played} played, from the model"),
                 0 => String::new(),
                 n => format!(", and {n} designed"),
             };
             eprintln!(
-                "Wrote {} ({} zones, {met} meeting every target{designed}) and {}.",
+                "Wrote {} ({} zones, {met} meeting every target{more}) and {}.",
                 built.instrument_path.display(),
                 built.fits.len(),
                 built.report_path.display()
