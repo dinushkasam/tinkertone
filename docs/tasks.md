@@ -762,7 +762,7 @@ Closed on 2026-12-18, with T18.4 deferred.
 
 Exit: each zone's noise is held to its instrument's level, and you approve the rebuilt instruments by ear (T19.1); the two known flaky tests are fixed (T19.2, T19.3); the instrument model's spike is done, and you've chosen B, C or stop (T19.4); the Drums have a bass drum you approve by ear (T19.5); the violin and the flute build with the model, and you approve them by ear (T19.6); the guitar's and the piano's model spike is done, and you've decided (T19.7); a pitched note's noise under its pitch is left out, and you approve the rebuilt instruments by ear (T19.8); every guitar and piano note is fitted as stretched, and you've listened blind and decided (T19.9); every guitar note is made from one model's curves, and you've listened blind and decided (T19.10); the build makes the guitar so, and you approve it by ear (T19.11); every piano note is made from one model's curves, and you've listened blind and decided (T19.12).
 
-0.4's first tasks, agreed on 2026-12-19 and 2026-12-20. The rest of 0.4 isn't planned yet.
+0.4's first tasks, agreed from 2026-12-19 to 2026-12-23. The rest of 0.4 isn't planned yet.
 
 - [x] **T19.1 Noise held to the instrument's level** (needs nothing) — [#46](https://github.com/dinushkasam/tinkertone/issues/46)
   - A zone whose recording is noisier than the others of its layer plays its noise at the layer's median level, overall and above 2 kHz, and a held note's noise never leads its tone as it starts. You heard this fix the violin's E5 and F5 and the flute's G5 and A5 (2026-12-19).
