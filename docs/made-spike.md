@@ -1,6 +1,6 @@
 # Made guitar spike (T19.10)
 
-Status: listening. Over five rounds you chose the made guitar in all five sets four times, and in round five called the spike a success. One thing was left: its mf and ff scales get louder as they climb. A last pass sets each note's loudness as the ear weighs it; you decide after hearing it.
+Status: done (2026-12-23). Over six rounds you chose the made guitar in all five sets five times, and couldn't tell in the other. The groups of three are gone. You chose to put it into the build, then to try the same for the piano (T19.11, T19.12).
 
 The spike asks whether a guitar whose every key is made from smooth curves over the keys alone, fitted from all its recordings, plays evenly from key to key ([#66](https://github.com/dinushkasam/tinkertone/issues/66)). Today's guitar, and T19.7's and T19.9's, jump every three notes, a zone's width, though the recordings are mostly even.
 
@@ -71,8 +71,8 @@ Each made zone holds one silent keyframe and its partials, so the file shrinks.
 
 ## Findings
 
-1. **The groups of three are gone.** You heard them from round one on. Every key is its own zone, and nothing of a recording's own detail is left in it.
-2. **You prefer it.** In rounds one, three, four and five you chose the made guitar in all five sets. In round two you couldn't tell them apart.
+1. **The groups of three are gone.** You've heard them gone since round one. Every key is its own zone, and nothing of a recording's own detail is left in it.
+2. **You prefer it.** In every round but the second you chose the made guitar in all five sets. In round two you couldn't tell them apart.
 3. **It is even as played.** Level steps over 3 dB fall from 9–13 a layer to 0–1, start steps over 6 dB from 13–14 to 0–1, and loudness steps over 3 dB from 7–12 to 0.
 4. **What a made note needs** came out of the rounds: falls measured only clear of the noise; high overtones free to fall as fast as measured; a start between the model and the curves; and the loudness set as the ear weighs it.
 5. **It sounds a little synthetic,** you said in round one, at an acceptable level.
@@ -92,11 +92,12 @@ Each set's order is drawn afresh when the kit is made; `answers.md` gives it. Op
 | Round | Made chosen | You heard | Then |
 |---|---|---|---|
 | 1 | 5 of 5 | No groups of three. A little synthetic, acceptably. Very noisy. | The noise dies with the pluck. Each made note is measured at the stretch it was drawn with: at a smaller one, its high overtones were read as noise. |
-| 2 | Can't tell, 5 of 5 | The attack noise. A reverb-like ring, most in the lowest notes. | The noise at today's guitar's level. Every overtone a partial, up to 64. |
+| 2 | None: can't tell in all 5 | The attack noise. A reverb-like ring, most in the lowest notes. | The noise at today's guitar's level. Every overtone a partial, up to 64. |
 | 3 | 5 of 5 | The noise fine. The ring still there. The loudness a little like it's peaking. | Falls only clear of the noise. Partials play exactly as drawn. The curves resist stray notes. |
 | 4 | 5 of 5 | The ring much better, but still in the low notes. The mf and ff scales get louder as they climb. Distortion, most at pp. | High overtones fall as fast as measured. The start between the model and the curves. High falls steadied by their neighbours. |
 | 5 | 5 of 5 | The distortion mostly gone, acceptable. The ring gone. Not dull. Still the climb at mf and ff. A success. | The loudness as the ear weighs it. |
+| 6 | 5 of 5 | The climb less than before. | Decided. |
 
 ## Decision
 
-To come, after the last kit.
+Into the build, then the piano (2026-12-23). The build makes the guitar's zones as this spike does, set by a manifest option, and you approve the rebuilt guitar by ear (T19.11, [#68](https://github.com/dinushkasam/tinkertone/issues/68)). Then the same spike for the piano (T19.12, [#69](https://github.com/dinushkasam/tinkertone/issues/69)). Until T19.11, the Library's guitar stays as it is.
