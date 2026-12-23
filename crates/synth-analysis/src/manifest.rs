@@ -55,8 +55,9 @@ pub struct Manifest {
     #[serde(default = "Manifest::default_partials")]
     pub partials: usize,
     /// Its notes are strings, all stretched however little a note measures, as a piano's
-    /// or a guitar's: every note gets partials, each overtone with its own fall and
-    /// beating. Otherwise only a note measured stretched does
+    /// or a guitar's: every note is fitted as a stretched one, its lasting overtones
+    /// partials, each with its own fall and beating. Otherwise only a note measured
+    /// stretched is
     /// ([`crate::sound::PARTIAL_CENTS`]), and any other is keyframes alone, a different
     /// kind of sound beside its neighbours (T19.7: 22 of the piano's 126 zones, 17 of the
     /// guitar's 44). Default off.
