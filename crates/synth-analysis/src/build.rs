@@ -324,10 +324,7 @@ pub fn build(manifest_path: &Path, recordings: &Path) -> Result<Built, String> {
     // fitted zones, which give each layer's loudness and the attack noise as played.
     let made = match manifest.made {
         true => {
-            eprintln!(
-                "Making a zone on every key from {} recorded notes...",
-                recorded.len()
-            );
+            eprintln!("Making the zones from {} recorded notes...", recorded.len());
             let mut fitted = Instrument::from_zones(manifest.name.clone(), zones.clone())
                 .map_err(|e| e.to_string())?;
             fitted.voice = manifest.voice;
@@ -2299,8 +2296,9 @@ mod tests {
                 "sources": [{ "files": "test/Test.{layer}.{key}.wav" }],
                 "layers": [{ "name": "ff", "velocities": [0.0, 1.0], "velocity": 0.9 }],
                 "zone_spacing": 2,
-                "stretched": true,
-                "made": true
+                "partials": 0,
+                "made": true,
+                "voice": { "unison": 3, "detune_cents": 1.5 }
             }"#,
         )
         .unwrap();
@@ -2319,13 +2317,18 @@ mod tests {
         for z in built.instrument.zones() {
             assert!(z.sound.partials.is_some() && z.sound.tone_gain == 0.0);
         }
-        // As played, no key is a step you'd hear from the next in loudness.
+        // As played through the voice, whose unison plays the fitted zones' keyframes three
+        // times, a third of a cycle apart, and the made zones' partials once, no key is a
+        // step you'd hear from the next in loudness, and the made zones play as loud as the
+        // fitted ones.
         let made = built.made.as_ref().unwrap();
-        let played = &made.played[1];
+        let [fitted, played] = &made.played;
         assert_eq!(played.len(), 7);
-        assert!(played.iter().all(|r| r.loudness_db.is_finite()));
         let read = Manifest::read(&manifest).unwrap();
         assert_eq!(ring::evenness(&read, played)[0][4].2, 0);
+        let loudness = |p: &[ring::Rung]| median(p.iter().map(|r| r.loudness_db).collect());
+        let (fitted, played) = (loudness(fitted).unwrap(), loudness(played).unwrap());
+        assert!((played - fitted).abs() < 1.0, "{fitted} {played}");
         assert!(built.report.contains("## Made"), "{}", built.report);
         fs::remove_dir_all(&root).unwrap();
     }

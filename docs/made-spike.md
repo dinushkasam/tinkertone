@@ -20,7 +20,7 @@ The spike asks whether a guitar whose every key is made from smooth curves over 
   - *its attack noise:* white noise darkened above 2 kHz, dying away 1/e every 30 ms, at today's guitar's attack noise as played, smoothed over the keys. At the recordings' own level, you heard the pluck as too loud.
   - *its loudness:* the recordings' loudness curve at its key, plus its layer's offset: how much louder today's zones play at their roots than their recordings, the median.
   - The fit gives its pitch, its noise and where it ends. Its partials play exactly as drawn, its one keyframe silent. The fit's own split of a fall between the partials and their shared level failed on some drawn notes, so it isn't used.
-- **Tool:** `synth-analyze ring library/guitar.json --recordings DIR --moves made --kit DIR`, in `crates/synth-analysis/src/bin/synth-analyze/ring.rs`. A run takes about 10 minutes.
+- **Tool:** `synth-analyze ring library/guitar.json --recordings DIR --moves made --kit DIR`, in `crates/synth-analysis/src/ring.rs` (in the binary's folder until T19.11). A run takes about 10 minutes.
 
 ## Results
 

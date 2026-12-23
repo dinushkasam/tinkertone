@@ -65,10 +65,12 @@ fn run(args: &[String]) -> Result<(), String> {
                 .iter()
                 .filter(|f| f.check.misses_against(&f.ceiling).is_empty())
                 .count();
-            // With the model, every zone played is laid by it, the fitted ones' keys too.
+            // With the model, or made, every zone played is laid so, the fitted ones' keys
+            // too.
             let played = built.instrument.zones().len();
             let more = match played - built.fits.len() {
                 _ if built.modelled.is_some() => format!("; {played} played, from the model"),
+                _ if built.made.is_some() => format!("; {played} played, made"),
                 0 => String::new(),
                 n => format!(", and {n} designed"),
             };

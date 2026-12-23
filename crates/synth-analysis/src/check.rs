@@ -139,7 +139,33 @@ pub fn render(
     held: Option<f32>,
     len: usize,
 ) -> Result<Vec<f32>, String> {
+    render_through(
+        zone,
+        VoiceSettings::default(),
+        (key, velocity),
+        sample_rate,
+        held,
+        len,
+    )
+}
+
+/// [`render`] through `voice` (its unison, velocity curve and place), but for its attack,
+/// legato and variation, so a zone renders alike every time from its own onset.
+pub fn render_through(
+    zone: &Zone,
+    voice: VoiceSettings,
+    (key, velocity): (u8, f32),
+    sample_rate: f32,
+    held: Option<f32>,
+    len: usize,
+) -> Result<Vec<f32>, String> {
     let mut instrument = alone(zone, key)?;
+    instrument.voice = VoiceSettings {
+        attack: 0.0,
+        legato: false,
+        variation: 0.0,
+        ..voice
+    };
     // 36 dB down, then back up (exactly for an unboosted zone, by a power of two): a zone
     // whose noise bands' gains pass 1, or that is boosted, can sum over full scale, which
     // the limiter would hold down.

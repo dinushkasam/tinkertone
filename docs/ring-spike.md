@@ -20,7 +20,7 @@ Status: done (2026-12-21). Blind, you preferred today's instrument in 9 of 10 se
   - Its noise is left as it is (below).
 
   Where a layer wasn't recorded at a key, the zone playing it there today is another layer's. On the guitar's A5–B5, pp is played by the mf B♭5, about 20 dB over its pp neighbours; the model gives pp its own zones there, moved 24 dB down, the limit. The guitar takes 135 zones and the piano 255, one under the 256 allowed.
-- **Tool:** `synth-analyze ring library/guitar.json library/piano.json --recordings DIR --moves level,start,fall --kit DIR`, in `crates/synth-analysis/src/bin/synth-analyze/ring.rs`. A run takes about 4 minutes.
+- **Tool:** `synth-analyze ring library/guitar.json library/piano.json --recordings DIR --moves level,start,fall --kit DIR`, in `crates/synth-analysis/src/ring.rs` (in the binary's folder until T19.11). A run takes about 4 minutes.
 
 ## Results
 

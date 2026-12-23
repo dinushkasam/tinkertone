@@ -25,7 +25,9 @@ use realfft::RealFftPlanner;
 use synth_core::curve::{Curve, Interp, Point};
 use synth_core::engine::{Command, key_freq};
 use synth_core::envelope::Envelope;
-use synth_core::instrument::{Instrument, InstrumentBaker, MAX_NOISE_GAIN, MAX_ZONES, Zone};
+use synth_core::instrument::{
+    Instrument, InstrumentBaker, MAX_NOISE_GAIN, MAX_ZONES, VoiceSettings, Zone,
+};
 use synth_core::loudness;
 use synth_core::offline::Offline;
 use synth_core::partials::{MAX_PARTIALS, Partial, Partials};
@@ -403,10 +405,11 @@ fn a_weighting(hz: f64) -> f64 {
     (r / 0.794_33).powi(2)
 }
 
-/// `zone` played at `key` and `velocity`: its loudness ([`first_loudness`]), dB.
-fn loudness_db(zone: &Zone, key: u8, velocity: f32) -> Result<f32, String> {
+/// `zone` played at `key` and `velocity` through `voice`: its loudness
+/// ([`first_loudness`]), dB.
+fn loudness_db(zone: &Zone, voice: VoiceSettings, key: u8, velocity: f32) -> Result<f32, String> {
     let len = (LOUDNESS_SECONDS * RATE) as usize;
-    let played = check::render(zone, key, velocity, RATE, Some(1.5), len)?;
+    let played = check::render_through(zone, voice, (key, velocity), RATE, Some(1.5), len)?;
     Ok(first_loudness(&played, RATE))
 }
 
@@ -585,7 +588,7 @@ fn make_zone(
     (rungs, played): (&[&Rung], &[&Rung]),
     start: &Model,
     (key, layer, group): (u8, usize, usize),
-    (velocity, anchor): (f32, f32),
+    (velocity, anchor, voice): (f32, f32, VoiceSettings),
     settings: &Settings,
 ) -> Result<f32, String> {
     let at = |value: &dyn Fn(&Rung) -> f32| curve_of(rungs, layer, group, key, value);
@@ -761,7 +764,7 @@ fn make_zone(
     } else {
         0.0
     };
-    let after = loudness_db(zone, key, velocity)?;
+    let after = loudness_db(zone, voice, key, velocity)?;
     scale_sound(
         &mut zone.sound,
         10.0_f32.powf((anchor + from.loudness_db + level_db - after) / 20.0),
@@ -842,7 +845,8 @@ pub fn lay(
                     .filter_map(|(z, p)| {
                         let mut at_root = zones[z].clone();
                         at_root.keys = (at_root.root, at_root.root);
-                        let heard = loudness_db(&at_root, at_root.root, velocity).ok()?;
+                        let heard =
+                            loudness_db(&at_root, instrument.voice, at_root.root, velocity).ok()?;
                         Some(heard - rungs[p.recorded].loudness_db)
                     })
                     .collect();
@@ -867,7 +871,7 @@ pub fn lay(
         );
         let moved = match &made {
             Some(settings) => {
-                let level = (velocities.1, anchors[layer]);
+                let level = (velocities.1, anchors[layer], instrument.voice);
                 make_zone(
                     &mut zone,
                     from,
@@ -1029,8 +1033,8 @@ pub fn run(
 }
 
 /// Every key `instrument` plays in each of `manifest`'s layers, alone at the layer's
-/// velocity, held 1.5 s, measured as a recording is; each under the string (`group_of`)
-/// its key's zone was recorded on.
+/// velocity through its voice ([`check::render_through`]), held 1.5 s, measured as a
+/// recording is; each under the string (`group_of`) its key's zone was recorded on.
 pub fn as_played(
     manifest: &Manifest,
     instrument: &Instrument,
@@ -1058,8 +1062,15 @@ pub fn as_played(
                     && (z.velocities.0..=z.velocities.1).contains(&velocity)
             })
             .expect("found above");
-        let mut played =
-            check::render(zone, key, velocity, RATE, Some(1.5), (2.0 * RATE) as usize)?;
+        let len = (2.0 * RATE) as usize;
+        let mut played = check::render_through(
+            zone,
+            instrument.voice,
+            (key, velocity),
+            RATE,
+            Some(1.5),
+            len,
+        )?;
         played.iter_mut().for_each(|s| *s *= instrument.gain);
         let note = analyse(&played, RATE, key_freq(key) as f32);
         Ok(Rung {

@@ -7,7 +7,7 @@ use std::fmt::Write as _;
 use std::path::Path;
 
 use synth_core::engine::key_freq;
-use synth_core::instrument::MAX_BOOST;
+use synth_core::instrument::{MAX_BOOST, MAX_ZONES};
 use synth_core::partials::MAX_PARTIALS;
 
 use crate::analysis::{Tracking, key_name, median};
@@ -798,16 +798,24 @@ fn model_section(w: &mut String, manifest: &Manifest, m: &Modelled) {
 fn made_section(w: &mut String, manifest: &Manifest, made: &Laid) {
     line(w, "## Made");
     line(w, "");
+    let laid = match made.on_every_key <= MAX_ZONES {
+        true => "a zone on every key".to_owned(),
+        false => format!(
+            "a zone at each fitted zone's root over its keys (one on every key would take \
+             {}, past the {MAX_ZONES} an instrument holds)",
+            made.on_every_key
+        ),
+    };
     line(
         w,
         &format!(
-            "The instrument plays a zone on every key, {} in all (T19.10, T19.11), each made \
-             from smooth curves over the keys alone, one per layer, fitted from all {} notes \
-             the recordings give. A made zone's overtones are partials: each starts between \
-             the model's level and its own curve's, and falls as its curves do. Its attack \
-             noise is the fitted zones' as played, smoothed over the keys, and its loudness \
-             the recordings', A-weighted over its first 0.4 s. The tables above are the \
-             fitted zones'.",
+            "The instrument plays {laid}, {} in all (T19.10, T19.11), each made from smooth \
+             curves over the keys alone, one per layer, fitted from all {} notes the \
+             recordings give. A made zone's overtones are partials: each starts between the \
+             model's level and its own curve's, and falls as its curves do. Its attack noise \
+             is the fitted zones' as played, smoothed over the keys, and its loudness the \
+             recordings', A-weighted over its first 0.4 s. The tables above are the fitted \
+             zones'.",
             made.instrument.zones().len(),
             made.rungs.len()
         ),
