@@ -127,6 +127,9 @@ pub struct Settings {
     /// Most partials for a stretched or inharmonic note, 0 to [`MAX_PARTIALS`]; 0 puts
     /// every overtone in the keyframes.
     pub partials: usize,
+    /// Whether every note counts as stretched, so gets partials however little it
+    /// measures stretched ([`crate::manifest::Manifest::stretched`]).
+    pub stretched: bool,
     /// Noise bands, 0 to [`MAX_NOISE_BANDS`]; 0 leaves the noise out.
     pub noise_bands: usize,
     pub hold: Hold,
@@ -268,7 +271,7 @@ pub fn fit_sound(note: &Note, key: u8, settings: &Settings) -> Result<Fitted, St
     let total: Vec<f32> = (0..n)
         .map(|j| dot(&note.overtones.amps[j], &note.overtones.amps[j]).sqrt())
         .collect();
-    let partial_overtones = partial_overtones(note, &frames, settings.partials);
+    let partial_overtones = partial_overtones(note, &frames, settings.partials, settings.stretched);
     let mut residual = note.clone();
     for frame in &mut residual.overtones.amps {
         for &k in &partial_overtones {
@@ -587,7 +590,7 @@ fn fit_unpitched(
     };
     let kernel = smear_kernel();
     let fitted: Vec<(usize, (Partial, Vec<f32>))> =
-        partial_overtones(note, frames, settings.partials)
+        partial_overtones(note, frames, settings.partials, settings.stretched)
             .into_iter()
             .filter_map(|k| {
                 fit_mode(note, k, key, n, frames, &kernel, settings.beats).map(|m| (k, m))
@@ -1351,7 +1354,8 @@ fn join_ends(values: &mut [f32], l: &Loop, scaled: bool) {
 }
 
 /// The overtones (as indices, 0 the fundamental) that become partials: for a stretched
-/// or inharmonic note ([`PARTIAL_CENTS`]), its `most` strongest over `frames`, each
+/// or inharmonic note ([`PARTIAL_CENTS`], or any pitched note if `stretched`), its `most`
+/// strongest over `frames`, each
 /// counted where the overtone measure counts it, within [`RANGE_DB`] of the frame's
 /// strongest, if it is counted for [`PARTIAL_SECONDS`]; every mode of an unpitched note,
 /// up to `most`, strongest first over `frames` within [`RANGE_DB`] of the strongest. The
@@ -1360,9 +1364,9 @@ fn join_ends(values: &mut [f32], l: &Loop, scaled: bool) {
 /// was left to them: the Steinway's pp C6 left them its 10 weak overtones, within the
 /// range as the note dies away, five of which played 25–30 dB quiet, and missed its
 /// overtones by 9.4 dB (3.1 dB with them as partials).
-fn partial_overtones(note: &Note, frames: &[usize], most: usize) -> Vec<usize> {
+fn partial_overtones(note: &Note, frames: &[usize], most: usize, stretched: bool) -> Vec<usize> {
     let most = most.min(MAX_PARTIALS);
-    if most == 0 || !note.inharmonic(PARTIAL_CENTS) {
+    if most == 0 || !(stretched || note.inharmonic(PARTIAL_CENTS)) {
         return Vec::new();
     }
     let pitched = matches!(note.tracking, Tracking::Harmonic { .. });
@@ -2417,6 +2421,7 @@ mod tests {
         Settings {
             keyframes: 4,
             partials: 16,
+            stretched: false,
             noise_bands: 3,
             noise_past_partials: false,
             noise_band_levels: false,
@@ -2905,6 +2910,38 @@ mod tests {
     }
 
     #[test]
+    fn a_string_measured_harmonic_becomes_partials_only_if_its_strings_are_stretched() {
+        // A3 measured harmonic, as some quiet piano and guitar notes are, overtone k dying
+        // away in 4 / √k seconds: keyframes alone, unless the manifest says its strings
+        // are stretched.
+        let decay = |k: usize| 4.0 / (k as f32).sqrt();
+        let signal = plucked(220.0, 0.0, 12, decay, 2.0);
+        let note = analyse(&signal, SR, 220.0);
+        let plain = fit_sound(&note, 57, &settings()).unwrap();
+        assert!(plain.sound.partials.is_none());
+        let stretched = Settings {
+            stretched: true,
+            ..settings()
+        };
+        let fitted = fit_sound(&note, 57, &stretched).unwrap();
+        assert_eq!(fitted.sound.partials.as_ref().unwrap().partials().len(), 12);
+        // Rendered, each overtone dies away at its own speed.
+        let rendered = check::render(&zone(&fitted, 57), 57, 0.8, SR, None, signal.len()).unwrap();
+        let measured = note.measure_render(&rendered);
+        let fr = measured.frame_rate();
+        for k in [1, 4, 8] {
+            let db = |j: usize| 20.0 * measured.overtones.amps[j][k - 1].log10();
+            let (from, to) = ((0.3 * fr) as usize, (1.3 * fr) as usize);
+            let fall = db(from) - db(to);
+            let truth = 60.0 / decay(k);
+            assert!(
+                (fall / truth - 1.0).abs() < 0.1,
+                "overtone {k}: {fall} dB/s against {truth}"
+            );
+        }
+    }
+
+    #[test]
     fn a_stretched_string_becomes_partials_decaying_at_their_own_speeds() {
         // A3 stretched as a piano string, overtone k dying away in 4 / √k seconds.
         let stretch = 4e-4;
@@ -3146,7 +3183,10 @@ mod tests {
         let frames: Vec<usize> = (0..note.levels_db.len())
             .filter(|&j| note.levels_db[j] >= note.floor_db() && note.voiced(j))
             .collect();
-        assert_eq!(partial_overtones(&note, &frames, 32), [0, 1, 2, 3, 7]);
+        assert_eq!(
+            partial_overtones(&note, &frames, 32, false),
+            [0, 1, 2, 3, 7]
+        );
     }
 
     #[test]
