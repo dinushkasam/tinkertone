@@ -8,26 +8,37 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use synth_analysis::analysis::{Note, analyse, key_name, levels_db};
+use synth_analysis::analysis::{Note, Tracking, analyse, key_name, levels_db, median};
 use synth_analysis::audio;
 use synth_analysis::build::{Recorded, gather, measure_note, parallel, plan, scale_sound};
 use synth_analysis::check;
 use synth_analysis::manifest::Manifest;
 use synth_analysis::measure::{mean, spectrum_difference_db};
 use synth_analysis::model::{Measured, Model, delta, retimbre};
+use synth_analysis::sound::{Carrier, Hold, Settings, fit_sound};
+use synth_analysis::spectrum::overtone_freq;
+use synth_core::curve::{Curve, Interp, Point};
 use synth_core::engine::{Command, key_freq};
+use synth_core::envelope::Envelope;
 use synth_core::instrument::{Instrument, InstrumentBaker, MAX_NOISE_GAIN, MAX_ZONES, Zone};
 use synth_core::loudness;
 use synth_core::offline::Offline;
+use synth_core::partials::{MAX_PARTIALS, Partial, Partials};
 
 /// Frames from the peak the start is read over: 30 ms at the analysis's 10 ms.
 const START_FRAMES: usize = 3;
-/// Overtones whose fall is measured.
+/// Overtones whose fall is compared and moved (T19.7); every overtone's is measured, for
+/// the made notes.
 const DECAY_OVERTONES: usize = 8;
 /// The fall is read over this long from the peak, s.
 const DECAY_SECONDS: f32 = 1.0;
 /// An overtone's frames more than this far under its own loudest are left out of its fall.
 const DECAY_RANGE_DB: f32 = 40.0;
+/// ...and those where it stands less than this far over what the noise beside it reads as
+/// alone, dB, as a drum's mode counts over its band's noise: a low note's weak high
+/// overtones sink into the recording's noise within the first second, and read from there
+/// they held at 0 dB/s, which rang through the made notes like a reverb.
+const FALL_CLEAR_DB: f32 = 10.0;
 
 /// One recorded note, measured.
 pub struct Rung {
@@ -40,11 +51,17 @@ pub struct Rung {
     pub level_db: f32,
     /// Its overtones over its first 30 ms from its loudest frame, dB against their total.
     pub start: Vec<f32>,
-    /// How fast each of its first overtones falls over its first second, dB/s; NaN where too
-    /// few frames are left to tell.
+    /// How fast each of its overtones falls over its first second, dB/s; NaN where too few
+    /// frames are left to tell.
     pub decay: Vec<f32>,
+    /// How fast each falls from then to the note's end, dB/s; NaN likewise.
+    pub late: Vec<f32>,
     /// Its noise against its tone over the same 30 ms, dB.
     pub noise_db: f32,
+    /// Its string's stretch, B, as the analysis fits it.
+    pub stretch: f32,
+    /// Its length as cut, s.
+    pub seconds: f32,
 }
 
 /// `note`, from `recorded`, measured.
@@ -76,19 +93,42 @@ fn measure_as(name: &str, key: u8, layer: usize, group: usize, note: &Note) -> R
         .map(|p| 10.0 * (p / total).max(1e-12).log10())
         .collect();
     let rate = note.frame_rate();
-    let end = (peak + (DECAY_SECONDS * rate) as usize).min(amps.len());
-    let decay = (0..DECAY_OVERTONES.min(count))
-        .map(|k| {
-            let loudest = (peak..end).map(|j| amps[j][k]).fold(0.0_f32, f32::max);
-            let keep = loudest * 10.0_f32.powf(-DECAY_RANGE_DB / 20.0);
-            let points: Vec<(f32, f32)> = (peak..end)
-                .filter(|&j| amps[j][k] > keep && amps[j][k] > 0.0)
-                .map(|j| ((j - peak) as f32 / rate, 20.0 * amps[j][k].log10()))
-                .collect();
-            slope(&points)
-        })
-        .collect();
+    let turn = (peak + (DECAY_SECONDS * rate) as usize).min(amps.len());
     let f0 = note.nominal_f0;
+    // The power noise alone reads as at overtone `k` in frame `j`: the density in the gaps
+    // either side of it over a quarter of the pitch, the noise bandwidth of the analysis's
+    // window (Blackman–Harris over 8 periods).
+    let clear = 10.0_f32.powf(FALL_CLEAR_DB / 10.0);
+    let noise_at = |j: usize, k: usize| {
+        mean(
+            [k, k + 1]
+                .iter()
+                .filter_map(|&g| note.noise[j].get(g).copied()),
+        ) * f0
+            / 4.0
+    };
+    // Each overtone's fall over `frames`, from the frames within its range of its loudest
+    // over `from` and clear of the noise: the late fall's from the peak on, as from its own
+    // frames an overtone sunk into the noise would read the noise's, flat or rising.
+    let fall = |k: usize, frames: std::ops::Range<usize>, from: std::ops::Range<usize>| {
+        let loudest = from.map(|j| amps[j][k]).fold(0.0_f32, f32::max);
+        let keep = loudest * 10.0_f32.powf(-DECAY_RANGE_DB / 20.0);
+        let points: Vec<(f32, f32)> = frames
+            .filter(|&j| {
+                amps[j][k] > keep
+                    && amps[j][k] > 0.0
+                    && 0.5 * amps[j][k] * amps[j][k] > clear * noise_at(j, k)
+            })
+            .map(|j| ((j - peak) as f32 / rate, 20.0 * amps[j][k].log10()))
+            .collect();
+        slope(&points)
+    };
+    let decay = (0..count)
+        .map(|k| fall(k, peak..turn, peak..turn))
+        .collect();
+    let late = (0..count)
+        .map(|k| fall(k, turn..amps.len(), peak..amps.len()))
+        .collect();
     let noise = mean(
         frames
             .clone()
@@ -103,7 +143,13 @@ fn measure_as(name: &str, key: u8, layer: usize, group: usize, note: &Note) -> R
         level_db: levels[peak],
         start,
         decay,
+        late,
         noise_db: 10.0 * (noise / tone.max(1e-30)).max(1e-12).log10(),
+        stretch: match note.tracking {
+            Tracking::Harmonic { stretch } => stretch,
+            Tracking::Modes(_) => 0.0,
+        },
+        seconds: levels.len() as f32 / rate,
     }
 }
 
@@ -122,10 +168,12 @@ fn slope(points: &[(f32, f32)]) -> f32 {
     sxy / sxx.max(1e-12)
 }
 
-/// The mean difference between two notes' falls, dB/s, over the overtones both have.
+/// The mean difference between two notes' falls, dB/s, over the first
+/// [`DECAY_OVERTONES`] both have.
 fn decay_difference(a: &[f32], b: &[f32]) -> f32 {
     mean(
         (a.iter().zip(b))
+            .take(DECAY_OVERTONES)
             .filter(|(x, y)| x.is_finite() && y.is_finite())
             .map(|(x, y)| (x - y).abs()),
     )
@@ -171,7 +219,9 @@ const CURVE_NOTES: usize = 6;
 
 /// A smooth curve through `points` (key, value) read at `key`: a straight line fitted to
 /// those within [`CURVE_KEYS`], or the [`CURVE_NOTES`] nearest where those reach further,
-/// each weighed by its nearness (tricube), or their mean under three. NaN with none.
+/// each weighed by its nearness (tricube), or their mean under three; fitted again with
+/// each weighed down by how far it lies off the first line, and read no further out than
+/// their values. NaN with none.
 fn curve(points: &[(f32, f32)], key: f32) -> f32 {
     let mut gaps: Vec<f32> = (points.iter())
         .filter(|p| p.1.is_finite())
@@ -183,20 +233,52 @@ fn curve(points: &[(f32, f32)], key: f32) -> f32 {
         .filter(|p| p.1.is_finite() && (p.0 - key).abs() < reach)
         .map(|&(k, v)| (k, v, (1.0 - ((k - key).abs() / reach).powi(3)).powi(3)))
         .collect();
-    let w: f32 = near.iter().map(|p| p.2).sum();
-    if near.is_empty() || w <= 0.0 {
+    // The line through `near` by weights `ws`: its mean key, mean value and slope (flat
+    // under three notes).
+    let line = |ws: &[f32]| -> Option<(f32, f32, f32)> {
+        let w: f32 = ws.iter().sum();
+        if w <= 0.0 {
+            return None;
+        }
+        let weighed = || near.iter().zip(ws);
+        let mk = weighed().map(|(p, w)| w * p.0).sum::<f32>() / w;
+        let mv = weighed().map(|(p, w)| w * p.1).sum::<f32>() / w;
+        let skk: f32 = weighed().map(|(p, w)| w * (p.0 - mk).powi(2)).sum();
+        let skv: f32 = weighed().map(|(p, w)| w * (p.0 - mk) * (p.1 - mv)).sum();
+        Some((
+            mk,
+            mv,
+            if near.len() < 3 {
+                0.0
+            } else {
+                skv / skk.max(1e-6)
+            },
+        ))
+    };
+    let at = |(mk, mv, slope): (f32, f32, f32), x: f32| mv + slope * (x - mk);
+    let Some(first) = line(&near.iter().map(|p| p.2).collect::<Vec<_>>()) else {
         return f32::NAN;
-    }
-    let (mk, mv) = (
-        near.iter().map(|p| p.2 * p.0).sum::<f32>() / w,
-        near.iter().map(|p| p.2 * p.1).sum::<f32>() / w,
-    );
-    if near.len() < 3 {
-        return mv;
-    }
-    let skk: f32 = near.iter().map(|p| p.2 * (p.0 - mk).powi(2)).sum();
-    let skv: f32 = near.iter().map(|p| p.2 * (p.0 - mk) * (p.1 - mv)).sum();
-    mv + skv / skk.max(1e-6) * (key - mk)
+    };
+    // Once more, each note weighed down by how far it lies off the first line (bisquare,
+    // to six times their median distance), as LOWESS does: one stray note pulled the line
+    // through it (the guitar's mf A♭2, its second overtone's late fall at −34 dB/s against
+    // its neighbours' −4 to −10).
+    let off: Vec<f32> = near.iter().map(|p| (p.1 - at(first, p.0)).abs()).collect();
+    let spread = 6.0 * median(off.clone()).unwrap_or(0.0);
+    let robust: Vec<f32> = (near.iter().zip(&off))
+        .map(|(p, &o)| match spread > 0.0 {
+            true => p.2 * (1.0 - (o / spread).min(1.0).powi(2)).powi(2),
+            false => p.2,
+        })
+        .collect();
+    let value = line(&robust).map_or(at(first, key), |l| at(l, key));
+    // No further out than the notes it weighs: past them, at a range's end, the line
+    // overshot (the guitar's mf E2, that late fall read at −1.3 dB/s, slower than any of
+    // them).
+    let (lo, hi) = (near.iter()).fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), p| {
+        (lo.min(p.1), hi.max(p.1))
+    });
+    value.clamp(lo, hi)
 }
 
 /// What a scalar measure's curve, fitted to `others` of the same layer and string, reads
@@ -227,21 +309,24 @@ pub struct Moves {
     pub start: bool,
     pub fall: bool,
     pub noise: bool,
+    /// Every zone made from the curves alone ([`make_zone`], T19.10), rather than moved.
+    pub made: bool,
 }
 
 impl Moves {
-    /// From a comma list of `level`, `start`, `fall` and `noise`.
+    /// From a comma list of `level`, `start`, `fall`, `noise` and `made`.
     pub fn parse(list: &str) -> Result<Moves, String> {
         let names: Vec<&str> = list.split(',').map(str::trim).collect();
         if let Some(bad) = names
             .iter()
-            .find(|n| !["level", "start", "fall", "noise"].contains(n))
+            .find(|n| !["level", "start", "fall", "noise", "made"].contains(n))
         {
             return Err(format!(
-                "{bad} is not a measure: level, start, fall or noise"
+                "{bad} is not a measure: level, start, fall, noise or made"
             ));
         }
         Ok(Moves {
+            made: names.contains(&"made"),
             level: names.contains(&"level"),
             start: names.contains(&"start"),
             fall: names.contains(&"fall"),
@@ -261,6 +346,16 @@ const MOST_FALL: f32 = 2.0;
 /// The rate the instrument plays and is measured at, Hz (the recordings' 44.1 kHz).
 const RATE: f32 = 44_100.0;
 
+/// `zone` played at `key` and `velocity`: its loudest frame's level, as the analysis reads a
+/// note's (and the curves are of), dBFS.
+fn peak_db(zone: &Zone, key: u8, velocity: f32) -> Result<f32, String> {
+    let played = check::render(zone, key, velocity, RATE, Some(1.5), (2.0 * RATE) as usize)?;
+    let hop = (RATE / 100.0) as usize;
+    Ok(levels_db(&played, hop)
+        .into_iter()
+        .fold(f32::NEG_INFINITY, f32::max))
+}
+
 /// `zone`, its recording measured as `from`, moved to `layer`'s curves (fitted to
 /// `rungs`, the start's to `start`) at `key` and `group`, to be played at `velocity` (its
 /// recording's layer's being `own`): its keyframes' and partials' overtones to the start's
@@ -276,14 +371,7 @@ fn move_zone(
     (own, velocity): (f32, f32),
     moves: Moves,
 ) -> Result<f32, String> {
-    // Its loudest frame's level, as the analysis reads a note's (and the curves are of).
-    let peak_at = |zone: &Zone, key: u8, velocity: f32| -> Result<f32, String> {
-        let played = check::render(zone, key, velocity, RATE, Some(1.5), (2.0 * RATE) as usize)?;
-        let hop = (RATE / 100.0) as usize;
-        Ok(levels_db(&played, hop)
-            .into_iter()
-            .fold(f32::NEG_INFINITY, f32::max))
-    };
+    let peak_at = peak_db;
     // The level to move from: the zone at its root and its own layer's velocity, where it
     // plays as its recording does; at `key`, transposed, it may play louder or quieter, a
     // zone's own, which would step at each zone's edge. Not moving the level keeps it as
@@ -317,7 +405,7 @@ fn move_zone(
                     r.decay.get(k).copied().unwrap_or(f32::NAN)
                 }),
             );
-            if moves.fall && was < 0.0 && now < 0.0 {
+            if moves.fall && k < DECAY_OVERTONES && was < 0.0 && now < 0.0 {
                 let factor = (was / now).clamp(1.0 / MOST_FALL, MOST_FALL);
                 p.decay *= factor;
                 p.decay2 = p.decay2.map(|d| d * factor);
@@ -361,6 +449,262 @@ fn move_zone(
     Ok(level_db)
 }
 
+/// The form every made zone shares (T19.10): one keyframe, its overtones partials up to
+/// [`MAX_PARTIALS`] however little they're stretched, ringing, and no beats. Its amp carries
+/// whichever of its partials and keyframe is louder, each at its own level under it
+/// ([`Carrier::Own`]): carrying the keyframe's, mostly the attack noise in a made note, it
+/// left the partials' shared level some 25 dB down, past what a boost makes up. Its noise
+/// has a level of its own, as today's zones' does, so it dies with the attack: following
+/// the amp, it rang through the note, 30 dB over today's guitar's by 0.6 s.
+fn made_settings(manifest: &Manifest) -> Settings {
+    Settings {
+        keyframes: 1,
+        partials: MAX_PARTIALS,
+        stretched: true,
+        noise_bands: manifest.noise_bands,
+        hold: Hold::Ring,
+        release: manifest.release,
+        tune: false,
+        noise_past_partials: false,
+        noise_band_levels: false,
+        carrier: Carrier::Own,
+        fine_tables: false,
+        noise_follows_amp: false,
+        beats: false,
+    }
+}
+
+/// A made note's loudest frame as drawn, dBFS.
+const MADE_PEAK_DB: f32 = -3.0;
+/// How fast a made note's attack noise dies away: 1/e every this many seconds.
+const MADE_NOISE_SECONDS: f32 = 0.03;
+/// A made note's attack noise is white noise low-passed here, 6 dB an octave, Hz: a
+/// pluck's is darker than white, which left the made guitar very noisy.
+const MADE_NOISE_HZ: f32 = 2000.0;
+/// The faintest overtone a made note has, dB under its strongest at the start: the
+/// recordings' faintest are mostly their attack's noise, which drawn as overtones rang
+/// through a made note as hiss (the guitar's G4, a noise band at 18 kHz).
+const MADE_RANGE_DB: f32 = 40.0;
+/// The slowest a made overtone falls, dB/s: a curve may still barely fall where its
+/// notes' overtones are few and faint, which would leave a made note's tail as loud as its
+/// start. None is held from falling faster: a string's high overtones fall hundreds of
+/// dB/s (the guitar's mf, over 8 kHz, 250 to 500 at the median), and held to 60 they rang
+/// on as a hiss, brightest in the highest notes.
+const MADE_SLOWEST_FALL: f32 = -2.0;
+/// Over this, Hz, a made overtone falls as the median of its own curve and the two either
+/// side of it: there the recordings' overtones fall fastest and are measured on the fewest
+/// notes, and one note's stray slow fall (the guitar's mf C5, its 19th overtone at 35 dB/s,
+/// its neighbours at 300 to 500) whistled through the made notes around it.
+const MADE_STEADY_HZ: f32 = 2000.0;
+
+/// `zone` (today's, its recording measured as `from`) made over from the curves alone
+/// (fitted to `rungs`, the start's to `start`) at `key`, in `layer` and `group`, to be
+/// played at `velocity` (T19.10). A note is drawn from the curves: its first
+/// [`MAX_PARTIALS`] overtones between the start's model and their curves, stretched by the
+/// stretch's curve, falling at their early and then their late curves, and its attack
+/// noise at the curve of today's instrument's `played`; then fitted in `settings`, the form
+/// every made zone shares. It plays the level's curve at `key`, `anchor` dB over it, its
+/// layer's. Returns how far its level moved from its recording's, dB.
+fn make_zone(
+    zone: &mut Zone,
+    from: &Rung,
+    (rungs, played): (&[&Rung], &[&Rung]),
+    start: &Model,
+    (key, layer, group): (u8, usize, usize),
+    (velocity, anchor): (f32, f32),
+    settings: &Settings,
+) -> Result<f32, String> {
+    let at = |value: &dyn Fn(&Rung) -> f32| curve_of(rungs, layer, group, key, value);
+    let f0 = key_freq(key) as f32;
+    let stretch = at(&|r| r.stretch).max(0.0);
+    // At least as long as the early fall: read past the recordings, as at the guitar's pp
+    // A5–B5, the curve shortens to 0.13 s, too short to find a pitch in.
+    let n = (at(&|r| r.seconds).max(DECAY_SECONDS) * RATE) as usize;
+    let mut tone = vec![0.0_f32; n];
+    let turn = (DECAY_SECONDS * RATE) as usize;
+    // An overtone whose early fall can't be told never stood clear of the noise long enough:
+    // it's the noise's, which the attack's burst plays, and is left out; so is one whose
+    // early fall rises, as no string's overtone grows over its first second (the guitar's
+    // E2's 29th overtone, its curve at +41 dB/s).
+    // One whose late fall can't be told keeps its early one. Either from the one under it,
+    // the slower fall of a lower overtone left the highest ringing on like a reverb, most
+    // in the bass.
+    // Each overtone's start the mean, in dB, of the model's and its own curve's: the model
+    // reads a low note's faint high overtones some 35 dB under its strongest however faint
+    // they are (the guitar's mf E2, 17 dB too bright over 1 kHz), and the curves read darker
+    // than the recordings. With each note left out, their mean came closest octave by
+    // octave: 5.4 dB off, against the model's 6.3 and the curves' 6.0.
+    let spectrum: Vec<f32> = (start.predict(layer, group, f0).into_iter().enumerate())
+        .map(|(k, m)| {
+            let c = at(&|r| r.start.get(k).copied().unwrap_or(f32::NAN));
+            if c.is_finite() { (m + c) / 2.0 } else { m }
+        })
+        .collect();
+    let strongest = spectrum.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+    let count = spectrum.len().min(MAX_PARTIALS);
+    let falls = |of: &dyn Fn(&Rung, usize) -> f32| -> Vec<f32> {
+        let curves: Vec<f32> = (0..count).map(|k| at(&|r| of(r, k))).collect();
+        (0..count)
+            .map(
+                |k| match overtone_freq(k + 1, f0, stretch) > MADE_STEADY_HZ {
+                    true if curves[k].is_finite() => median(
+                        (curves[k.saturating_sub(2)..(k + 3).min(count)].iter())
+                            .copied()
+                            .filter(|d| d.is_finite())
+                            .collect(),
+                    )
+                    .unwrap_or(f32::NAN),
+                    _ => curves[k],
+                },
+            )
+            .collect()
+    };
+    let earlies = falls(&|r, k| r.decay.get(k).copied().unwrap_or(f32::NAN));
+    let lates = falls(&|r, k| r.late.get(k).copied().unwrap_or(f32::NAN));
+    // Each overtone drawn, as a partial: its gain as drawn, and its two falls.
+    let mut drawn: Vec<Partial> = Vec::new();
+    // Every overtone a partial: past them, the keyframe would hold the rest at one fall.
+    for (k, db) in spectrum.into_iter().enumerate().take(count) {
+        let early = earlies[k];
+        let late = if lates[k].is_finite() {
+            lates[k]
+        } else {
+            early
+        };
+        let hz = overtone_freq(k + 1, f0, stretch);
+        if !db.is_finite()
+            || db < strongest - MADE_RANGE_DB
+            || early.is_nan()
+            || early >= 0.0
+            || hz > 0.45 * RATE
+        {
+            continue;
+        }
+        let w = std::f64::consts::TAU * f64::from(hz) / f64::from(RATE);
+        // The golden angle apart, so the overtones' phases never line up.
+        let phase = k as f64 * 2.399_963;
+        let [early, late] = [early, late].map(|d| d.min(MADE_SLOWEST_FALL));
+        let steps = [early, late].map(|d| 10.0_f32.powf(d / 20.0 / RATE));
+        let mut gain = (2.0 * 10.0_f32.powf(db / 10.0)).sqrt();
+        drawn.push(Partial {
+            ratio: overtone_freq(k + 1, 1.0, stretch),
+            gain,
+            attack: 0.0,
+            decay: -60.0 / early,
+            knee: Some(-early * DECAY_SECONDS),
+            decay2: Some(-60.0 / late),
+            beat: None,
+        });
+        for (i, s) in tone.iter_mut().enumerate() {
+            *s += gain * (w * i as f64 + phase).sin() as f32;
+            gain *= steps[usize::from(i >= turn)];
+        }
+    }
+    // A 2 ms attack, so the start doesn't click.
+    let ramp = (0.002 * RATE) as usize;
+    for (i, s) in tone.iter_mut().take(ramp).enumerate() {
+        *s *= i as f32 / ramp as f32;
+    }
+    let mut seed = 0x9E37_79B9_u32 ^ u32::from(key);
+    let smooth = 1.0 - (-std::f32::consts::TAU * MADE_NOISE_HZ / RATE).exp();
+    let mut dark = 0.0_f32;
+    let burst: Vec<f32> = (0..n)
+        .map(|i| {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let white = (seed >> 8) as f32 / (1 << 23) as f32 - 1.0;
+            dark += smooth * (white - dark);
+            dark * (-(i as f32) / (MADE_NOISE_SECONDS * RATE)).exp()
+        })
+        .collect();
+    // Measured at the stretch it was drawn with: the analysis fits a smaller one (the
+    // guitar's mf G4 drawn at 8.1e-5, fitted at 6.5e-5; its E3 at half) and looks for the
+    // high overtones short of where they are, reading them as noise that rang through the
+    // made notes.
+    let measured = |signal: &[f32]| {
+        let mut note = analyse(signal, RATE, f0);
+        note.tracking = Tracking::Harmonic { stretch };
+        note.measure_render(signal)
+    };
+    // The noise set to its curve's level against the tone, as the analysis reads it: a
+    // first guess from their powers over the start, then once more from the reading.
+    let power = |s: &[f32]| mean(s.iter().take((0.03 * RATE) as usize).map(|x| x * x));
+    // At today's instrument's level as played, smoothed over the keys: at the recordings',
+    // 8 dB over it on the guitar's G4, you heard the pluck as too loud.
+    let want = curve_of(played, layer, group, key, |r| r.noise_db);
+    let mut noise = (power(&tone) / power(&burst).max(1e-30)).sqrt()
+        * 10.0_f32.powf(if want.is_finite() { want } else { -40.0 } / 20.0);
+    let mix = |noise: f32| -> Vec<f32> {
+        tone.iter()
+            .zip(&burst)
+            .map(|(t, b)| t + noise * b)
+            .collect()
+    };
+    if want.is_finite() {
+        let read = measure_as("", key, layer, group, &measured(&mix(noise))).noise_db;
+        if read.is_finite() {
+            noise *= 10.0_f32.powf((want - read) / 20.0);
+        }
+    }
+    let mut signal = mix(noise);
+    // The whole drawn at one level: its level as played is set below.
+    let loudest = levels_db(&signal, (RATE / 100.0) as usize)
+        .into_iter()
+        .fold(f32::NEG_INFINITY, f32::max);
+    let scale = if loudest.is_finite() {
+        10.0_f32.powf((MADE_PEAK_DB - loudest) / 20.0)
+    } else {
+        1.0
+    };
+    signal.iter_mut().for_each(|s| *s *= scale);
+    let level = at(&|r| r.level_db);
+    let fitted = fit_sound(&measured(&signal), key, settings)
+        .map_err(|e| format!("{} in layer {layer}: {e}", key_name(key)))?;
+    // The fit gives its pitch, its noise and where it ends; its partials are set as drawn,
+    // under an amp and a shared level holding at 1, its keyframe silent. The fit's own split
+    // of a note's fall, between each partial's and their shared level, failed on some drawn
+    // notes: on the guitar's F2 pp, its partials falling 23 dB/s and their level rising
+    // 80 dB over 4.8 s to make up, so its attack played 80 dB down.
+    let mut sound = fitted.sound;
+    let points = sound.amp.curve().points();
+    let last = (points.iter()).rposition(|p| p.y > 0.0).unwrap_or(0);
+    let held: Vec<Point> = (points.iter().enumerate())
+        .map(|(i, p)| Point {
+            x: p.x,
+            y: if i <= last { 1.0 } else { 0.0 },
+        })
+        .collect();
+    let span = points[last].x.max(0.01);
+    let err = |e: &dyn std::fmt::Display| format!("{} in layer {layer}: {e}", key_name(key));
+    let curve = Curve::new(held, sound.amp.curve().segs().to_vec()).map_err(|e| err(&e))?;
+    sound.amp = Envelope::new(curve, sound.amp.sustain()).map_err(|e| err(&e))?;
+    let flat = Curve::new(
+        vec![Point { x: 0.0, y: 1.0 }, Point { x: span, y: 1.0 }],
+        vec![Interp::Linear],
+    )
+    .map_err(|e| err(&e))?;
+    for p in &mut drawn {
+        p.gain = (p.gain * scale).min(1.0);
+    }
+    let shared = Envelope::new(flat, None).map_err(|e| err(&e))?;
+    sound.partials = Some(Partials::new(shared, drawn).map_err(|e| err(&e))?);
+    sound.tone_gain = 0.0;
+    sound.tone_level = None;
+    zone.sound = sound;
+    zone.root = key;
+    let level_db = level - from.level_db;
+    let level_db = if level_db.is_finite() {
+        level_db.clamp(-MOST_LEVEL_DB, MOST_LEVEL_DB)
+    } else {
+        0.0
+    };
+    let after = peak_db(zone, key, velocity)?;
+    scale_sound(
+        &mut zone.sound,
+        10.0_f32.powf((anchor + from.level_db + level_db - after) / 20.0),
+    )?;
+    Ok(level_db)
+}
+
 /// `instrument`'s zones (fitted as `manifest` plans them from `recorded`) moved to curves
 /// fitted to every note in `rungs`: a zone on every key its zones cover, in each layer,
 /// each the zone playing that layer there moved at that key to that layer's curves, over
@@ -372,6 +716,7 @@ pub fn lay(
     manifest: &Manifest,
     recorded: &[Recorded],
     rungs: &[Rung],
+    played: &[Rung],
     instrument: &Instrument,
     moves: Moves,
 ) -> Result<(Instrument, Vec<f32>, usize), String> {
@@ -417,6 +762,30 @@ pub fn lay(
             .map(|z| (z, zones[z].root, planned[z].layer))
             .collect();
     }
+    let made = moves.made.then(|| made_settings(manifest));
+    let played: Vec<&Rung> = played.iter().collect();
+    // Each layer's anchor for its made zones' levels: how far today's zones play at their
+    // root over their recordings, the median of the layer's. Today's own zone at a key, as
+    // a moved zone's anchor, would keep its quirks: the guitar's mf C3–D3, 18 dB under its
+    // neighbours.
+    let anchors: Vec<f32> = match made {
+        Some(_) => (0..manifest.layers.len())
+            .map(|layer| {
+                let velocity = manifest.layers[layer].check_velocity();
+                let over: Vec<f32> = (planned.iter().enumerate())
+                    .filter(|(_, p)| p.layer == layer)
+                    .filter_map(|(z, p)| {
+                        let mut at_root = zones[z].clone();
+                        at_root.keys = (at_root.root, at_root.root);
+                        let peak = peak_db(&at_root, at_root.root, velocity).ok()?;
+                        Some(peak - rungs[p.recorded].level_db)
+                    })
+                    .collect();
+                median(over).unwrap_or(0.0)
+            })
+            .collect(),
+        None => Vec::new(),
+    };
     let laid = parallel(jobs.len(), |j| {
         let (z, key, layer) = jobs[j];
         let from = &rungs[planned[z].recorded];
@@ -426,18 +795,26 @@ pub fn lay(
             let [soft, loud] = manifest.layers[layer].velocities;
             zone.velocities = (soft, loud);
         }
-        let moved = move_zone(
-            &mut zone,
-            from,
-            &all,
-            &start,
-            (key, layer, from.group),
-            (
-                manifest.layers[from.layer].check_velocity(),
-                manifest.layers[layer].check_velocity(),
-            ),
-            moves,
-        )?;
+        let at = (key, layer, from.group);
+        let velocities = (
+            manifest.layers[from.layer].check_velocity(),
+            manifest.layers[layer].check_velocity(),
+        );
+        let moved = match &made {
+            Some(settings) => {
+                let level = (velocities.1, anchors[layer]);
+                make_zone(
+                    &mut zone,
+                    from,
+                    (&all, &played),
+                    &start,
+                    at,
+                    level,
+                    settings,
+                )?
+            }
+            None => move_zone(&mut zone, from, &all, &start, at, velocities, moves)?,
+        };
         Ok((zone, moved))
     })
     .into_iter()
@@ -470,10 +847,31 @@ pub fn run(
     let text = fs::read_to_string(dir.join(format!("{stem}.instrument.json")))
         .map_err(|e| e.to_string())?;
     let today = synth_core::file::instrument_from_json(&text).map_err(|e| e.to_string())?;
-    let (recorded, rungs) = measure_all(&manifest, recordings)?;
+    let (recorded, mut rungs) = measure_all(&manifest, recordings)?;
+    // Made zones follow one curve per layer across the strings: by string, their levels
+    // climbed along each and fell back where the next took over (the guitar's mf, 16 dB up
+    // E♭3–B3, 9 dB down to C4), the strings you heard struck differently. Evenness as
+    // played then counts every neighbouring key, today's too.
+    if moves.made {
+        rungs.iter_mut().for_each(|r| r.group = 0);
+    }
     let mut out = report(&manifest, &rungs);
     out += &unseen(&manifest, &recorded, &rungs);
-    let (model, levels, on_every_key) = lay(&manifest, &recorded, &rungs, &today, moves)?;
+    // Each key's string: that of the zone playing it today at the layer's velocity, as
+    // `as_played` picks it; where a layer wasn't recorded at a key, another layer's zone
+    // spreads over its velocities.
+    let planned = plan(&manifest, &recorded, &mut Vec::new());
+    let group_of = |layer: usize, key: u8| {
+        let velocity = manifest.layers[layer].check_velocity();
+        (planned.iter())
+            .find(|p| {
+                (p.keys.0..=p.keys.1).contains(&key)
+                    && (p.velocities.0..=p.velocities.1).contains(&velocity)
+            })
+            .map(|p| rungs[p.recorded].group)
+    };
+    let a = as_played(&manifest, &today, &group_of)?;
+    let (model, levels, on_every_key) = lay(&manifest, &recorded, &rungs, &a, &today, moves)?;
     let mut abs: Vec<f32> = levels.iter().map(|m| m.abs()).collect();
     abs.sort_by(f32::total_cmp);
     out += &format!(
@@ -488,23 +886,7 @@ pub fn run(
         abs.get(abs.len() / 2).copied().unwrap_or(0.0),
         abs.last().copied().unwrap_or(0.0),
     );
-    // Each key's string: that of the zone playing it today at the layer's velocity, as
-    // `as_played` picks it; where a layer wasn't recorded at a key, another layer's zone
-    // spreads over its velocities.
-    let planned = plan(&manifest, &recorded, &mut Vec::new());
-    let group_of = |layer: usize, key: u8| {
-        let velocity = manifest.layers[layer].check_velocity();
-        (planned.iter())
-            .find(|p| {
-                (p.keys.0..=p.keys.1).contains(&key)
-                    && (p.velocities.0..=p.velocities.1).contains(&velocity)
-            })
-            .map(|p| rungs[p.recorded].group)
-    };
-    let (a, b) = (
-        as_played(&manifest, &today, &group_of)?,
-        as_played(&manifest, &model, &group_of)?,
-    );
+    let b = as_played(&manifest, &model, &group_of)?;
     let (ea, eb) = (evenness(&manifest, &a), evenness(&manifest, &b));
     out += "As played, key to key on a string: median, most, steps over 3 dB / 6 dB / 10 dB/s / 6 dB (today -> the model)\n";
     for (l, layer) in manifest.layers.iter().enumerate() {
@@ -830,7 +1212,7 @@ pub fn unseen(manifest: &Manifest, recorded: &[Recorded], rungs: &[Rung]) -> Str
                 .collect::<Vec<_>>(),
         );
         let start = model.predict(n.layer, n.group, key_freq(n.key) as f32);
-        let fall: Vec<f32> = (0..n.decay.len())
+        let fall: Vec<f32> = (0..n.decay.len().min(DECAY_OVERTONES))
             .map(|k| curve_at(&others, n, |r| r.decay.get(k).copied().unwrap_or(f32::NAN)))
             .collect();
         Some([
