@@ -559,19 +559,21 @@ const MADE_NOISE_SECONDS: f32 = 0.03;
 /// the note.
 pub const NOISE_OCTAVES: [f32; 6] = [250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0];
 
-/// `len` samples of white noise (from `seed`), shaped to the levels `octaves` gives in
-/// [`NOISE_OCTAVES`], dB: each at its octave's middle, straight in dB between them over
-/// the octaves, held under the lowest and over the highest. An octave not measured takes
-/// its nearest measured one's level; with none, the noise stays white.
+/// `len` samples of white noise (from `seed`), shaped so each of [`NOISE_OCTAVES`] holds
+/// the power `octaves` gives it, dB, as [`Rung::noise_octaves`] reads it: per Hz, that
+/// over the octave's width, at its middle, straight in dB between the middles over the
+/// octaves, held under the lowest and over the highest. An octave not measured takes its
+/// nearest measured one's level; with none, every octave holds the same.
 fn shaped_noise(len: usize, mut seed: u32, octaves: &[f32]) -> Vec<f32> {
     let measured: Vec<usize> = (0..octaves.len())
         .filter(|&o| octaves[o].is_finite())
         .collect();
     let levels: Vec<f32> = (0..octaves.len())
         .map(|o| {
-            (measured.iter())
+            let level = (measured.iter())
                 .min_by_key(|&&m| m.abs_diff(o))
-                .map_or(0.0, |&m| octaves[m])
+                .map_or(0.0, |&m| octaves[m]);
+            level - 10.0 * NOISE_OCTAVES[o].log10()
         })
         .collect();
     let mut planner = RealFftPlanner::<f32>::new();
@@ -1586,32 +1588,37 @@ mod tests {
 
     #[test]
     fn noise_is_shaped_octave_by_octave_and_an_unmeasured_octave_takes_its_neighbours() {
-        // Flat up to 2–4 kHz, 20 dB down in 4–8 kHz, and 8–16 kHz not measured.
-        let noise = shaped_noise(44_100, 1, &[0.0, 0.0, 0.0, 0.0, -20.0, f32::NAN]);
-        let mut planner = RealFftPlanner::<f32>::new();
-        let fft = planner.plan_fft_forward(noise.len());
-        let (mut input, mut spectrum) = (noise.clone(), fft.make_output_vec());
-        fft.process(&mut input, &mut spectrum).unwrap();
-        // The power per Hz from `lo` to `hi` Hz (a bin a Hz), against that from 400 Hz to
-        // 2.5 kHz, where it's flat, dB.
-        let band = |lo: usize, hi: usize| mean(spectrum[lo..hi].iter().map(|c| c.norm_sqr()));
-        let at = |lo, hi| 10.0 * (band(lo, hi) / band(400, 2500)).log10();
-        // 4 kHz is halfway, over the octaves, from the 2–4 kHz octave's middle to the next's.
-        assert!((at(3900, 4100) + 10.0).abs() < 1.0, "{}", at(3900, 4100));
-        assert!(
-            (at(6000, 16_000) + 20.0).abs() < 0.5,
-            "{}",
-            at(6000, 16_000)
-        );
+        // Its power in each bin, a bin a Hz.
+        let spectrum = |octaves: &[f32]| {
+            let mut noise = shaped_noise(44_100, 1, octaves);
+            let fft = RealFftPlanner::<f32>::new().plan_fft_forward(noise.len());
+            let mut spectrum = fft.make_output_vec();
+            fft.process(&mut noise, &mut spectrum).unwrap();
+            spectrum.iter().map(|c| c.norm_sqr()).collect::<Vec<f32>>()
+        };
+        let sum = |p: &[f32], from: usize, to: usize| p[from..to].iter().sum::<f32>();
+        // Every octave measured holds the same, and the two not measured take their
+        // neighbour's: from 500 Hz to 8 kHz, clear of the ends, every octave holds the same.
+        let even = spectrum(&[-20.0, -20.0, -20.0, -20.0, f32::NAN, f32::NAN]);
+        for lo in [1000, 2000, 4000] {
+            let at = 10.0 * (sum(&even, lo, 2 * lo) / sum(&even, 500, 1000)).log10();
+            assert!(at.abs() < 0.6, "{lo} Hz: {at}");
+        }
+        // 2–4 kHz and up 20 dB down. Per Hz, 2 kHz lies halfway over the octaves from the
+        // middle of 1–2 kHz to that of 2–4 kHz, which lies 20 dB and its octave's 3 dB
+        // under the first: so 2 kHz lies 11.5 dB under it.
+        let step = spectrum(&[0.0, 0.0, 0.0, -20.0, -20.0, -20.0]);
+        let at = 10.0 * (sum(&step, 1950, 2050) / 100.0 / (sum(&step, 1380, 1450) / 70.0)).log10();
+        assert!((at + 11.5).abs() < 1.0, "{at}");
     }
 
     #[test]
     fn an_attacks_noise_is_read_octave_by_octave() {
-        // A3 in noise whose power per Hz falls 5 dB an octave: each octave, twice as wide as
-        // the one under it, holds 2 dB less. (The lowest and highest octaves are left out:
-        // the noise's level holds under the first's middle and over the last's.)
+        // A3 in noise shaped to hold 2 dB less each octave up: read back, each octave
+        // holds 2 dB less. (The lowest and highest octaves are left out: the noise's power
+        // per Hz holds under the first's middle and over the last's.)
         let (rate, f0) = (44_100.0_f32, 220.0_f32);
-        let noise = shaped_noise(rate as usize, 7, &[0.0, -5.0, -10.0, -15.0, -20.0, -25.0]);
+        let noise = shaped_noise(rate as usize, 7, &[0.0, -2.0, -4.0, -6.0, -8.0, -10.0]);
         let scale = 0.006 / mean(noise.iter().map(|x| x * x)).sqrt();
         let signal: Vec<f32> = (noise.iter().enumerate())
             .map(|(i, n)| 0.5 * (std::f32::consts::TAU * f0 * i as f32 / rate).sin() + scale * n)
