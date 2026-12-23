@@ -381,10 +381,15 @@ fn first_loudness(signal: &[f32], rate: f32) -> f32 {
     if fft.process(&mut input, &mut output).is_err() {
         return f32::NAN;
     }
+    // The mean square, as Parseval gives it from the bins: each but the first and (for
+    // an even length) the last stands for two, and the sum over all N comes N² high.
     let energy: f64 = (output.iter().enumerate())
-        .map(|(i, c)| c.norm_sqr() * a_weighting(i as f64 * f64::from(rate) / len as f64))
+        .map(|(i, c)| {
+            let both = if i == 0 || 2 * i == len { 1.0 } else { 2.0 };
+            both * c.norm_sqr() * a_weighting(i as f64 * f64::from(rate) / len as f64)
+        })
         .sum();
-    (10.0 * (energy / len as f64).max(1e-30).log10()) as f32
+    (10.0 * (energy / (len as f64).powi(2)).max(1e-30).log10()) as f32
 }
 
 /// The A-weighting's gain in power at `hz` (IEC 61672), 1 at 1 kHz.
@@ -762,7 +767,8 @@ fn make_zone(
 /// the layer's own velocities, where those fit in [`MAX_ZONES`]; otherwise each zone moved
 /// at its root. Where a layer wasn't recorded at a key, the zone playing it there today
 /// is another layer's, spread over its velocities. The instrument, how far each zone's
-/// level moved (dB), and how many zones a zone on every key takes.
+/// level moved (its loudness, for made zones; dB), and how many zones a zone on every key
+/// takes.
 pub fn lay(
     manifest: &Manifest,
     recorded: &[Recorded],
@@ -926,7 +932,7 @@ pub fn run(
     let mut abs: Vec<f32> = levels.iter().map(|m| m.abs()).collect();
     abs.sort_by(f32::total_cmp);
     out += &format!(
-        "{}: {} zones laid, {} (a zone on every key takes {on_every_key}); levels moved {:.1} dB at the median, {:.1} at most\n",
+        "{}: {} zones laid, {} (a zone on every key takes {on_every_key}); {} moved {:.1} dB at the median, {:.1} at most\n",
         manifest.name,
         model.zones().len(),
         if on_every_key <= MAX_ZONES {
@@ -934,6 +940,7 @@ pub fn run(
         } else {
             "each moved at its root"
         },
+        if moves.made { "loudness" } else { "levels" },
         abs.get(abs.len() / 2).copied().unwrap_or(0.0),
         abs.last().copied().unwrap_or(0.0),
     );
@@ -1386,4 +1393,24 @@ pub fn report(manifest: &Manifest, rungs: &[Rung]) -> String {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_tone_reads_its_mean_square_at_1_khz_whatever_its_rate() {
+        // The guitar's recordings are at 96 kHz, its zones play at 44.1.
+        let at = [44_100.0, 48_000.0, 96_000.0_f32].map(|rate| {
+            let tone: Vec<f32> = (0..rate as usize)
+                .map(|i| 0.5 * (std::f32::consts::TAU * 1000.0 * i as f32 / rate).sin())
+                .collect();
+            first_loudness(&tone, rate)
+        });
+        // A sine of 0.5 has a mean square of 0.125; A-weighting passes 1 kHz as it is.
+        for db in at {
+            assert!((db - 10.0 * 0.125_f32.log10()).abs() < 0.05, "{at:?}");
+        }
+    }
 }
