@@ -34,6 +34,13 @@ pub struct Manifest {
     /// (`model::lay`). Default none.
     #[serde(default)]
     pub model: Option<ModelSettings>,
+    /// Every key's zone made from smooth curves over the keys alone (T19.10, T19.11): the
+    /// build measures every note the recordings give, fits one curve per layer for each
+    /// measure, and makes a zone on every key and layer from them (`ring::made`), nothing
+    /// of a recording's own detail left in it. For a ringing instrument, as the guitar:
+    /// its zones jumped every three keys, a zone's width. Default off.
+    #[serde(default)]
+    pub made: bool,
     /// The velocity layers, softest first. Default: one layer over every velocity. A
     /// source may have its own instead ([`Source::layers`]).
     #[serde(default = "Manifest::one_layer")]
@@ -291,6 +298,9 @@ impl Manifest {
                 return Err("only a pitched instrument may have a model".to_owned());
             }
             model.starts()?;
+        }
+        if self.made && (self.unpitched || self.model.is_some()) {
+            return Err("only a pitched instrument without a model may be made".to_owned());
         }
         for designed in &self.designed {
             if !self.unpitched {
@@ -724,6 +734,19 @@ mod tests {
         bad.model = Some(groups(&["H4"]));
         assert!(bad.check().is_err());
         let mut kit = violin.clone();
+        kit.unpitched = true;
+        assert!(kit.check().is_err());
+    }
+
+    #[test]
+    fn only_a_pitched_instrument_without_a_model_is_made() {
+        let mut guitar = flute();
+        guitar.made = true;
+        assert!(guitar.check().is_ok());
+        let mut modelled = guitar.clone();
+        modelled.model = Some(ModelSettings::default());
+        assert!(modelled.check().is_err());
+        let mut kit = guitar.clone();
         kit.unpitched = true;
         assert!(kit.check().is_err());
     }

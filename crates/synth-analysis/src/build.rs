@@ -28,6 +28,7 @@ use crate::fit::{LEVEL_FLOOR, LEVEL_TOLERANCE_DB};
 use crate::manifest::{Layer, Manifest, layer_named, parse_key};
 use crate::measure::{Measures, compare};
 use crate::model::Modelled;
+use crate::ring::{self, Laid, Moves};
 use crate::sound::{Carrier, FEWEST_NOISE_BANDS, Fitted, Hold, Loop, Settings, fit_sound};
 use crate::{model, report, resynth};
 
@@ -234,6 +235,8 @@ pub struct Built {
     pub levels: Levels,
     /// The model and its zones, for a manifest with one (T19.6).
     pub modelled: Option<Modelled>,
+    /// The made zones and what they took, for a made manifest (T19.11).
+    pub made: Option<Laid>,
     /// Keys a layer has no recording near, and recordings left out, in words.
     pub notes: Vec<String>,
     pub report: String,
@@ -317,6 +320,21 @@ pub fn build(manifest_path: &Path, recordings: &Path) -> Result<Built, String> {
         }
         None => None,
     };
+    // Made (T19.11): every key's zone made from curves over the keys alone, laid on the
+    // fitted zones, which give each layer's loudness and the attack noise as played.
+    let made = match manifest.made {
+        true => {
+            eprintln!("Making the zones from {} recorded notes...", recorded.len());
+            let mut fitted = Instrument::from_zones(manifest.name.clone(), zones.clone())
+                .map_err(|e| e.to_string())?;
+            fitted.voice = manifest.voice;
+            fitted.gain = levels.gain;
+            let laid = ring::laid(&manifest, &recorded, &fitted, Moves::parse("made")?)?;
+            zones = laid.instrument.zones().to_vec();
+            Some(laid)
+        }
+        false => None,
+    };
     let designed = design(&manifest, dir, levels.gain)?;
     add_designed(&mut zones, &manifest, &designed)?;
     let mut instrument =
@@ -336,6 +354,7 @@ pub fn build(manifest_path: &Path, recordings: &Path) -> Result<Built, String> {
         &levels,
         &designed,
         modelled.as_ref(),
+        made.as_ref(),
         &notes,
     );
     // Plain JSON on one line, as the app embeds it (design §9).
@@ -351,6 +370,7 @@ pub fn build(manifest_path: &Path, recordings: &Path) -> Result<Built, String> {
         fits,
         levels,
         modelled,
+        made,
         notes,
         report,
         instrument_path,
@@ -2251,6 +2271,65 @@ mod tests {
         assert!(report.contains("## The model"), "{report}");
         assert!(report.contains("(B3–Db4, D4–F4)"), "{report}");
         assert!(report.contains("| **All** |  | 2 |"), "{report}");
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_made_manifest_makes_an_even_zone_on_every_key() {
+        let root = std::env::temp_dir().join(format!("synth-analysis-made-{}", std::process::id()));
+        let recordings = root.join("recordings");
+        let library = root.join("library");
+        fs::create_dir_all(recordings.join("test")).unwrap();
+        fs::create_dir_all(&library).unwrap();
+        // Plucked strings on C4, D4 and E4, their zones every other key.
+        for (name, key) in [("C4", 60), ("D4", 62), ("E4", 64)] {
+            let f0 = key_freq(key) as f32;
+            let signal = crate::synthetic::plucked(f0, 4e-4, 12, |k| 3.0 / (k as f32).sqrt(), 2.0);
+            let file = recordings.join("test").join(format!("Test.ff.{name}.wav"));
+            audio::write_wav(&file, SR as u32, &signal).unwrap();
+        }
+        let manifest = library.join("test.json");
+        fs::write(
+            &manifest,
+            r#"{
+                "name": "Test",
+                "sources": [{ "files": "test/Test.{layer}.{key}.wav" }],
+                "layers": [{ "name": "ff", "velocities": [0.0, 1.0], "velocity": 0.9 }],
+                "zone_spacing": 2,
+                "partials": 0,
+                "made": true,
+                "voice": { "unison": 3, "detune_cents": 1.5 }
+            }"#,
+        )
+        .unwrap();
+
+        let built = build(&manifest, &recordings).unwrap();
+
+        // The fitted zones cover B3 to F4; the instrument plays a made zone on each key,
+        // its partials as drawn, its keyframe silent.
+        let fitted: Vec<_> = built.fits.iter().map(|f| f.planned.keys).collect();
+        assert_eq!(fitted, [(59, 61), (62, 63), (64, 65)]);
+        let zones: Vec<_> = (built.instrument.zones().iter())
+            .map(|z| (z.keys, z.root))
+            .collect();
+        let expected: Vec<_> = (59..=65).map(|k| ((k, k), k)).collect();
+        assert_eq!(zones, expected);
+        for z in built.instrument.zones() {
+            assert!(z.sound.partials.is_some() && z.sound.tone_gain == 0.0);
+        }
+        // As played through the voice, whose unison plays the fitted zones' keyframes three
+        // times, a third of a cycle apart, and the made zones' partials once, no key is a
+        // step you'd hear from the next in loudness, and the made zones play as loud as the
+        // fitted ones.
+        let made = built.made.as_ref().unwrap();
+        let [fitted, played] = &made.played;
+        assert_eq!(played.len(), 7);
+        let read = Manifest::read(&manifest).unwrap();
+        assert_eq!(ring::evenness(&read, played)[0][4].2, 0);
+        let loudness = |p: &[ring::Rung]| median(p.iter().map(|r| r.loudness_db).collect());
+        let (fitted, played) = (loudness(fitted).unwrap(), loudness(played).unwrap());
+        assert!((played - fitted).abs() < 1.0, "{fitted} {played}");
+        assert!(built.report.contains("## Made"), "{}", built.report);
         fs::remove_dir_all(&root).unwrap();
     }
 

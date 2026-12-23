@@ -139,7 +139,36 @@ pub fn render(
     held: Option<f32>,
     len: usize,
 ) -> Result<Vec<f32>, String> {
+    render_through(
+        zone,
+        VoiceSettings::default(),
+        (key, velocity),
+        sample_rate,
+        held,
+        len,
+    )
+}
+
+/// [`render`] through `voice` (its unison and velocity curve), but for its attack, legato,
+/// variation and place in stereo: a zone renders alike every time, from its own onset, in
+/// the centre, whose left channel it returns as `render` does.
+pub fn render_through(
+    zone: &Zone,
+    voice: VoiceSettings,
+    (key, velocity): (u8, f32),
+    sample_rate: f32,
+    held: Option<f32>,
+    len: usize,
+) -> Result<Vec<f32>, String> {
     let mut instrument = alone(zone, key)?;
+    instrument.voice = VoiceSettings {
+        attack: 0.0,
+        legato: false,
+        variation: 0.0,
+        key_pan: 0.0,
+        spread: 0.0,
+        ..voice
+    };
     // 36 dB down, then back up (exactly for an unboosted zone, by a power of two): a zone
     // whose noise bands' gains pass 1, or that is boosted, can sum over full scale, which
     // the limiter would hold down.
@@ -617,6 +646,28 @@ mod tests {
         assert_eq!(start_ends(&tone, 1000.0, 10, 1.0, 300), 300);
         // A tone at its level at once still starts over 0.1 s.
         assert_eq!(start_ends(&[1.0; 1000], 1000.0, 10, 1.0, 800), 100);
+    }
+
+    #[test]
+    fn a_zone_rendered_through_a_voice_plays_its_unison_in_the_centre() {
+        // A key far up, placed by its key and its unison copies spread: rendered to be
+        // measured, its left channel plays as it would in the centre.
+        let mut zone = Zone::everywhere(Sound::init());
+        zone.root = 69;
+        let play = |voice| render_through(&zone, voice, (110, 0.8), 44_100.0, None, 4410);
+        let unison = VoiceSettings {
+            unison: 2,
+            detune_cents: 10.0,
+            ..VoiceSettings::default()
+        };
+        let placed = VoiceSettings {
+            key_pan: 1.0,
+            spread: 1.0,
+            ..unison
+        };
+        let centred = play(unison).unwrap();
+        assert!(centred.iter().any(|s| s.abs() > 0.01));
+        assert_eq!(play(placed).unwrap(), centred);
     }
 
     /// A4 held from 0.05 s, looping over 0.4–0.9 s and let go there, its noise following
