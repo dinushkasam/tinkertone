@@ -75,6 +75,20 @@ Capped: these zones play short of their level, either because their sound is too
 |---|---|---|
 | ff Bb4 | -13.1 dBFS | 1.5 dB |
 
+## Made
+
+The instrument plays a zone on every key, 135 in all (T19.10, T19.11), each made from smooth curves over the keys alone, one per layer, fitted from all 113 notes the recordings give. A made zone's overtones are partials: each starts between the model's level and its own curve's, and falls as its curves do. Its attack noise is the fitted zones' as played, smoothed over the keys, and its loudness the recordings', A-weighted over its first 0.4 s. The tables above are the fitted zones'.
+
+Every key as played at each layer's velocity, held 1.5 s, against the next key: the steps one hears, over 3 dB of level, 6 dB of start, 10 dB/s of fall, 6 dB of attack noise and 3 dB of loudness. Fitted zones → made.
+
+| Layer | Level | Start | Fall | Attack noise | Loudness |
+|---|---|---|---|---|---|
+| pp | 13 → 0 | 14 → 1 | 9 → 1 | 9 → 17 | 12 → 0 |
+| mf | 9 → 0 | 13 → 0 | 11 → 8 | 6 → 15 | 7 → 0 |
+| ff | 11 → 1 | 14 → 0 | 9 → 1 | 10 → 7 | 12 → 0 |
+
+A made zone's loudness lies 2.3 dB from that of the recording whose zone played its key before, at the median, and 23.6 dB at most.
+
 ## Noise held to the instrument
 
 Each zone's noise and tone are rendered apart, and the noise measured against the tone over the zone's loop (or its recording's sustain) and above 2000 Hz. A zone whose noise comes closer to its tone than its layer's median zone's, either way, has its noise lowered to that median, by the further of the two; no zone is raised (#46). A note that loops also has its noise capped as it starts, until its tone comes within 3 dB of its level over the loop and for at least 0.1 s: no louder against the tone than over 9 in 10 of the loop's moments. Hiss counts only where the tone has something above 2000 Hz within 40 dB of its whole (– where it hasn't). The Overtones and Noise columns check each zone as fitted, before its noise was held: the hold changes only the noise, which both read.
