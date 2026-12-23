@@ -20,6 +20,7 @@ pub mod noise;
 pub mod pitch;
 pub mod report;
 pub mod resynth;
+pub mod ring;
 pub mod sound;
 pub mod spectrum;
 #[cfg(test)]

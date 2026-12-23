@@ -21,13 +21,15 @@ use crate::manifest::Manifest;
 use crate::measure::{Measures, mean};
 use crate::model::{Evenness, JUMP_DB, MOST_DB, Modelled, Unseen};
 use crate::pitch::cents;
+use crate::ring::{self, Laid};
 use crate::sound::{Carrier, Hold, PARTIAL_CENTS, PARTIAL_SECONDS};
 use crate::spectrum::{REFINE_HARMONICS, overtone_freq};
 
 /// The report for an instrument built from `manifest` (read from `manifest_path`) with
 /// `fits`, one per recorded zone, each zone's onset as played (`onsets`, ms), its
 /// `levels`, its `designed` pieces, one per [`Manifest::designed`], its model if it has
-/// one (`modelled`), and `notes` on what was left out.
+/// one (`modelled`), its made zones if it is made (`made`), and `notes` on what was left
+/// out.
 // Each is a part of the build the report shows, and the build calls it once.
 #[allow(clippy::too_many_arguments)]
 pub fn write(
@@ -38,6 +40,7 @@ pub fn write(
     levels: &Levels,
     designed: &[DesignedPiece],
     modelled: Option<&Modelled>,
+    made: Option<&Laid>,
     notes: &[String],
 ) -> String {
     let mut r = String::new();
@@ -360,6 +363,9 @@ pub fn write(
     }
     if let Some(m) = modelled {
         model_section(w, manifest, m);
+    }
+    if let Some(m) = made {
+        made_section(w, manifest, m);
     }
 
     if fits.iter().any(|f| f.noise.is_some()) {
@@ -782,6 +788,59 @@ fn model_section(w: &mut String, manifest: &Manifest, m: &Modelled) {
             size.iter().copied().fold(0.0, f32::max),
             size.iter().filter(|&&d| d >= MOST_DB - 1e-3).count(),
             size.len()
+        ),
+    );
+    line(w, "");
+}
+
+/// The made zones' section (T19.11): what they are, how evenly the fitted zones and the
+/// made ones play, and how far the made ones' loudness lies from the recordings'.
+fn made_section(w: &mut String, manifest: &Manifest, made: &Laid) {
+    line(w, "## Made");
+    line(w, "");
+    line(
+        w,
+        &format!(
+            "The instrument plays a zone on every key, {} in all (T19.10, T19.11), each made \
+             from smooth curves over the keys alone, one per layer, fitted from all {} notes \
+             the recordings give. A made zone's overtones are partials: each starts between \
+             the model's level and its own curve's, and falls as its curves do. Its attack \
+             noise is the fitted zones' as played, smoothed over the keys, and its loudness \
+             the recordings', A-weighted over its first 0.4 s. The tables above are the \
+             fitted zones'.",
+            made.instrument.zones().len(),
+            made.rungs.len()
+        ),
+    );
+    line(w, "");
+    line(
+        w,
+        "Every key as played at each layer's velocity, held 1.5 s, against the next key: \
+         the steps one hears, over 3 dB of level, 6 dB of start, 10 dB/s of fall, 6 dB of \
+         attack noise and 3 dB of loudness. Fitted zones → made.",
+    );
+    line(w, "");
+    line(
+        w,
+        "| Layer | Level | Start | Fall | Attack noise | Loudness |",
+    );
+    line(w, "|---|---|---|---|---|---|");
+    let [fitted, laid] = made.played.each_ref().map(|p| ring::evenness(manifest, p));
+    for (l, layer) in manifest.layers.iter().enumerate() {
+        let steps: Vec<String> = (0..5)
+            .map(|m| format!("{} → {}", fitted[l][m].2, laid[l][m].2))
+            .collect();
+        line(w, &format!("| {} | {} |", layer.name, steps.join(" | ")));
+    }
+    line(w, "");
+    let size: Vec<f32> = made.moved.iter().map(|d| d.abs()).collect();
+    line(
+        w,
+        &format!(
+            "A made zone's loudness lies {:.1} dB from that of the recording whose zone played \
+             its key before, at the median, and {:.1} dB at most.",
+            median(size.clone()).unwrap_or(0.0),
+            size.iter().copied().fold(0.0, f32::max)
         ),
     );
     line(w, "");

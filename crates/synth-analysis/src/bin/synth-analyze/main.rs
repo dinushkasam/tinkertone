@@ -16,14 +16,16 @@
 //!   list, every zone is made from the curves alone instead (T19.10).
 //!
 //! The instrument model spike's `model` command (T19.4) became the build's model (T19.6,
-//! `synth_analysis::model`), which a manifest opts into.
+//! `synth_analysis::model`), which a manifest opts into; so did the made zones (T19.11,
+//! `synth_analysis::ring`).
 
 mod check;
-mod ring;
 mod spike;
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+
+use synth_analysis::ring;
 
 const USAGE: &str = "usage: synth-analyze build MANIFEST [--recordings DIR]\n       \
                      synth-analyze spike [--recordings DIR] [--out DIR]\n       \
