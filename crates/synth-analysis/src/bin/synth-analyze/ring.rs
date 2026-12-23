@@ -8,6 +8,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use realfft::RealFftPlanner;
 use synth_analysis::analysis::{Note, Tracking, analyse, key_name, levels_db, median};
 use synth_analysis::audio;
 use synth_analysis::build::{Recorded, gather, measure_note, parallel, plan, scale_sound};
@@ -49,6 +50,9 @@ pub struct Rung {
     pub group: usize,
     /// Its loudest frame, dBFS.
     pub level_db: f32,
+    /// Its loudness over its first [`LOUDNESS_SECONDS`] ([`first_loudness`]), dB; NaN where
+    /// only its analysis was measured.
+    pub loudness_db: f32,
     /// Its overtones over its first 30 ms from its loudest frame, dB against their total.
     pub start: Vec<f32>,
     /// How fast each of its overtones falls over its first second, dB/s; NaN where too few
@@ -72,7 +76,10 @@ pub fn measure(recorded: &Recorded, note: &Note) -> Rung {
         recorded.layer,
         recorded.source,
     );
-    measure_as(name, key, layer, group, note)
+    Rung {
+        loudness_db: first_loudness(&recorded.signal, recorded.sample_rate),
+        ..measure_as(name, key, layer, group, note)
+    }
 }
 
 /// `note` measured, under the name, key, layer and group given.
@@ -141,6 +148,7 @@ fn measure_as(name: &str, key: u8, layer: usize, group: usize, note: &Note) -> R
         layer,
         group,
         level_db: levels[peak],
+        loudness_db: f32::NAN,
         start,
         decay,
         late,
@@ -356,6 +364,46 @@ fn peak_db(zone: &Zone, key: u8, velocity: f32) -> Result<f32, String> {
         .fold(f32::NEG_INFINITY, f32::max))
 }
 
+/// How long from its start a note's loudness is heard over, s: about as long as a note of
+/// a quick scale.
+const LOUDNESS_SECONDS: f32 = 0.4;
+
+/// `signal`'s loudness over its first [`LOUDNESS_SECONDS`] at `rate`, silent past its end:
+/// its energy A-weighted, dB. Not K-weighted, as BS.1770 is: that counts a low note's
+/// fundamental as the ear hears 1 kHz, and matched by it, the made guitar's mf scale still
+/// climbed 2.6 dB an octave A-weighted, against today's 1.6, and you heard it climb.
+fn first_loudness(signal: &[f32], rate: f32) -> f32 {
+    let len = (LOUDNESS_SECONDS * rate) as usize;
+    let fft = RealFftPlanner::<f64>::new().plan_fft_forward(len);
+    let mut input = fft.make_input_vec();
+    (input.iter_mut().zip(signal)).for_each(|(x, &s)| *x = f64::from(s));
+    let mut output = fft.make_output_vec();
+    if fft.process(&mut input, &mut output).is_err() {
+        return f32::NAN;
+    }
+    let energy: f64 = (output.iter().enumerate())
+        .map(|(i, c)| c.norm_sqr() * a_weighting(i as f64 * f64::from(rate) / len as f64))
+        .sum();
+    (10.0 * (energy / len as f64).max(1e-30).log10()) as f32
+}
+
+/// The A-weighting's gain in power at `hz` (IEC 61672), 1 at 1 kHz.
+fn a_weighting(hz: f64) -> f64 {
+    let f2 = hz * hz;
+    let r = 12_194.0_f64.powi(2) * f2 * f2
+        / ((f2 + 20.6_f64.powi(2))
+            * ((f2 + 107.7_f64.powi(2)) * (f2 + 737.9_f64.powi(2))).sqrt()
+            * (f2 + 12_194.0_f64.powi(2)));
+    (r / 0.794_33).powi(2)
+}
+
+/// `zone` played at `key` and `velocity`: its loudness ([`first_loudness`]), dB.
+fn loudness_db(zone: &Zone, key: u8, velocity: f32) -> Result<f32, String> {
+    let len = (LOUDNESS_SECONDS * RATE) as usize;
+    let played = check::render(zone, key, velocity, RATE, Some(1.5), len)?;
+    Ok(first_loudness(&played, RATE))
+}
+
 /// `zone`, its recording measured as `from`, moved to `layer`'s curves (fitted to
 /// `rungs`, the start's to `start`) at `key` and `group`, to be played at `velocity` (its
 /// recording's layer's being `own`): its keyframes' and partials' overtones to the start's
@@ -503,8 +551,8 @@ const MADE_STEADY_HZ: f32 = 2000.0;
 /// [`MAX_PARTIALS`] overtones between the start's model and their curves, stretched by the
 /// stretch's curve, falling at their early and then their late curves, and its attack
 /// noise at the curve of today's instrument's `played`; then fitted in `settings`, the form
-/// every made zone shares. It plays the level's curve at `key`, `anchor` dB over it, its
-/// layer's. Returns how far its level moved from its recording's, dB.
+/// every made zone shares. It plays the loudness's curve at `key`, `anchor` dB over it,
+/// its layer's. Returns how far its loudness moved from its recording's, dB.
 fn make_zone(
     zone: &mut Zone,
     from: &Rung,
@@ -656,7 +704,10 @@ fn make_zone(
         1.0
     };
     signal.iter_mut().for_each(|s| *s *= scale);
-    let level = at(&|r| r.level_db);
+    // By its loudness, not its loudest 10 ms: the recordings' low notes are louder for
+    // their loudest 10 ms than the made ones (the guitar's mf E2, by 5 dB), and matched by
+    // those, the made mf and ff scales grew louder as they climbed.
+    let level = at(&|r| r.loudness_db);
     let fitted = fit_sound(&measured(&signal), key, settings)
         .map_err(|e| format!("{} in layer {layer}: {e}", key_name(key)))?;
     // The fit gives its pitch, its noise and where it ends; its partials are set as drawn,
@@ -691,16 +742,16 @@ fn make_zone(
     sound.tone_level = None;
     zone.sound = sound;
     zone.root = key;
-    let level_db = level - from.level_db;
+    let level_db = level - from.loudness_db;
     let level_db = if level_db.is_finite() {
         level_db.clamp(-MOST_LEVEL_DB, MOST_LEVEL_DB)
     } else {
         0.0
     };
-    let after = peak_db(zone, key, velocity)?;
+    let after = loudness_db(zone, key, velocity)?;
     scale_sound(
         &mut zone.sound,
-        10.0_f32.powf((anchor + from.level_db + level_db - after) / 20.0),
+        10.0_f32.powf((anchor + from.loudness_db + level_db - after) / 20.0),
     )?;
     Ok(level_db)
 }
@@ -764,10 +815,10 @@ pub fn lay(
     }
     let made = moves.made.then(|| made_settings(manifest));
     let played: Vec<&Rung> = played.iter().collect();
-    // Each layer's anchor for its made zones' levels: how far today's zones play at their
-    // root over their recordings, the median of the layer's. Today's own zone at a key, as
-    // a moved zone's anchor, would keep its quirks: the guitar's mf C3–D3, 18 dB under its
-    // neighbours.
+    // Each layer's anchor for its made zones' loudness: how much louder today's zones play
+    // at their root than their recordings, the median of the layer's. Today's own zone at
+    // a key, as a moved zone's anchor, would keep its quirks: the guitar's mf C3–D3, 18 dB
+    // under its neighbours.
     let anchors: Vec<f32> = match made {
         Some(_) => (0..manifest.layers.len())
             .map(|layer| {
@@ -777,8 +828,8 @@ pub fn lay(
                     .filter_map(|(z, p)| {
                         let mut at_root = zones[z].clone();
                         at_root.keys = (at_root.root, at_root.root);
-                        let peak = peak_db(&at_root, at_root.root, velocity).ok()?;
-                        Some(peak - rungs[p.recorded].level_db)
+                        let heard = loudness_db(&at_root, at_root.root, velocity).ok()?;
+                        Some(heard - rungs[p.recorded].loudness_db)
                     })
                     .collect();
                 median(over).unwrap_or(0.0)
@@ -888,7 +939,7 @@ pub fn run(
     );
     let b = as_played(&manifest, &model, &group_of)?;
     let (ea, eb) = (evenness(&manifest, &a), evenness(&manifest, &b));
-    out += "As played, key to key on a string: median, most, steps over 3 dB / 6 dB / 10 dB/s / 6 dB (today -> the model)\n";
+    out += "As played, key to key on a string: median, most, steps over 3 dB / 6 dB / 10 dB/s / 6 dB / 3 dB (today -> the model)\n";
     for (l, layer) in manifest.layers.iter().enumerate() {
         let cell = |x: (f32, f32, usize), y: (f32, f32, usize)| {
             format!(
@@ -897,12 +948,13 @@ pub fn run(
             )
         };
         out += &format!(
-            "  {}: level {} | start {} | fall {} | noise {}\n",
+            "  {}: level {} | start {} | fall {} | noise {} | loudness {}\n",
             layer.name,
             cell(ea[l][0], eb[l][0]),
             cell(ea[l][1], eb[l][1]),
             cell(ea[l][2], eb[l][2]),
             cell(ea[l][3], eb[l][3]),
+            cell(ea[l][4], eb[l][4]),
         );
     }
     if let Some(kit_dir) = kit_dir {
@@ -954,7 +1006,10 @@ pub fn as_played(
             check::render(zone, key, velocity, RATE, Some(1.5), (2.0 * RATE) as usize)?;
         played.iter_mut().for_each(|s| *s *= instrument.gain);
         let note = analyse(&played, RATE, key_freq(key) as f32);
-        Ok(measure_as(&key_name(key), key, layer, group, &note))
+        Ok(Rung {
+            loudness_db: first_loudness(&played, RATE),
+            ..measure_as(&key_name(key), key, layer, group, &note)
+        })
     })
     .into_iter()
     .collect()
@@ -962,8 +1017,8 @@ pub fn as_played(
 
 /// Per layer, each measure's steps from key to key on the same string as played: the
 /// median, the most, and how many pass a step one hears (3 dB of level, 6 dB of start,
-/// 10 dB/s of fall, 6 dB of noise).
-pub fn evenness(manifest: &Manifest, played: &[Rung]) -> Vec<[(f32, f32, usize); 4]> {
+/// 10 dB/s of fall, 6 dB of noise, 3 dB of loudness).
+pub fn evenness(manifest: &Manifest, played: &[Rung]) -> Vec<[(f32, f32, usize); 5]> {
     (0..manifest.layers.len())
         .map(|layer| {
             let mut notes: Vec<&Rung> = played.iter().filter(|r| r.layer == layer).collect();
@@ -991,6 +1046,7 @@ pub fn evenness(manifest: &Manifest, played: &[Rung]) -> Vec<[(f32, f32, usize);
                 of(&|a, b| spectrum_difference_db(&a.start, &b.start), 6.0),
                 of(&|a, b| decay_difference(&a.decay, &b.decay), 10.0),
                 of(&|a, b| (a.noise_db - b.noise_db).abs(), 6.0),
+                of(&|a, b| (a.loudness_db - b.loudness_db).abs(), 3.0),
             ]
         })
         .collect()
