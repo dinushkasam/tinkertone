@@ -760,7 +760,7 @@ Closed on 2026-12-18, with T18.4 deferred.
 
 ## M19 — Cleaner sounds
 
-Exit: each zone's noise is held to its instrument's level, and you approve the rebuilt instruments by ear (T19.1); the two known flaky tests are fixed (T19.2, T19.3); the instrument model's spike is done, and you've chosen B, C or stop (T19.4); the Drums have a bass drum you approve by ear (T19.5); the violin and the flute build with the model, and you approve them by ear (T19.6); the guitar's and the piano's model spike is done, and you've decided (T19.7); a pitched note's noise under its pitch is left out, and you approve the rebuilt instruments by ear (T19.8); every guitar and piano note is fitted as stretched, and you've listened blind and decided (T19.9); every guitar note is made from one model's curves, and you've listened blind and decided (T19.10); the build makes the guitar so, and you approve it by ear (T19.11); every piano note is made from one model's curves, and you've listened blind and decided (T19.12).
+Exit: each zone's noise is held to its instrument's level, and you approve the rebuilt instruments by ear (T19.1); the two known flaky tests are fixed (T19.2, T19.3); the instrument model's spike is done, and you've chosen B, C or stop (T19.4); the Drums have a bass drum you approve by ear (T19.5); the violin and the flute build with the model, and you approve them by ear (T19.6); the guitar's and the piano's model spike is done, and you've decided (T19.7); a pitched note's noise under its pitch is left out, and you approve the rebuilt instruments by ear (T19.8); every guitar and piano note is fitted as stretched, and you've listened blind and decided (T19.9); every guitar note is made from one model's curves, and you've listened blind and decided (T19.10); the build makes the guitar so, and you approve it by ear (T19.11); every piano note is made from one model's curves, and you've listened blind and decided (T19.12); what distorts the lowest piano notes is found, and you've listened blind and decided (T19.13); the build makes the piano so, and you approve it by ear (T19.14).
 
 0.4's first tasks, agreed from 2026-12-19 to 2026-12-23. The rest of 0.4 isn't planned yet.
 
@@ -803,9 +803,15 @@ Exit: each zone's noise is held to its instrument's level, and you approve the r
 - [x] **T19.11 The made guitar in the build** (needs T19.10) — [#68](https://github.com/dinushkasam/tinkertone/issues/68)
   - The build makes the guitar's zones as T19.10's spike does, from smooth curves over the keys alone: a manifest option sets it, as T19.6's did for the violin and flute. Each part gets its tests, and the Library's guitar is rebuilt with it.
   - Done when: the guitar builds made, and you approve it by ear. It builds 135 made zones in 0.87 MB, the spike's last kit's to 2 parts per million, and you approved it, in the app too (2026-12-23).
-- [ ] **T19.12 Spike: every piano note from one model** (needs T19.11) — [#69](https://github.com/dinushkasam/tinkertone/issues/69)
+- [x] **T19.12 Spike: every piano note from one model** (needs T19.11) — [#69](https://github.com/dinushkasam/tinkertone/issues/69)
   - The piano still changes every 2 keys. T19.10's method on it, as T19.11's build makes the guitar, minding what the piano has and the guitar hasn't: one recording every two keys, long rings, and a two-string unison.
+  - Done when: you've listened blind and decided. In both rounds you chose the made piano in all five sets; only today's changes every 2 keys. You heard a tap in the first, which was the made attack noise; shaped like the recordings', it left you the clearest and most even piano so far. You chose to find out first what distorts the lowest notes, then to put the made piano into the build (T19.13, T19.14), and to rebuild the guitar with the new attack noise, which was done here (2026-12-23). The results are in `docs/piano-made-spike.md`.
+- [ ] **T19.13 Spike: what distorts the lowest piano notes** (needs T19.12) — [#71](https://github.com/dinushkasam/tinkertone/issues/71)
+  - The lowest notes distort, in today's piano and the made one. Two suspects: every partial starts in the same phase at the same instant, which makes a low note's start peaky; and their noise, which carries over 5 kHz what their recordings don't. Starting each partial at a phase of its own would change every instrument with partials.
   - Done when: you've listened blind and decided.
+- [ ] **T19.14 The made piano in the build** (needs T19.13) — [#72](https://github.com/dinushkasam/tinkertone/issues/72)
+  - The piano's manifest sets `made`, as the guitar's does, and the Library's piano is rebuilt with it.
+  - Done when: the piano builds made, and you approve it by ear.
 
 ## After 0.3
 

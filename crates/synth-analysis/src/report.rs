@@ -813,9 +813,9 @@ fn made_section(w: &mut String, manifest: &Manifest, made: &Laid) {
              curves over the keys alone, one per layer, fitted from all {} notes the \
              recordings give. A made zone's overtones are partials: each starts between the \
              model's level and its own curve's, and falls as its curves do. Its attack noise \
-             is the fitted zones' as played, smoothed over the keys, and its loudness the \
-             recordings', A-weighted over its first 0.4 s. The tables above are the fitted \
-             zones'.",
+             is shaped octave by octave like the recordings' (T19.12), at the fitted zones' \
+             level as played, smoothed over the keys; its loudness is the recordings', \
+             A-weighted over its first 0.4 s. The tables above are the fitted zones'.",
             made.instrument.zones().len(),
             made.rungs.len()
         ),

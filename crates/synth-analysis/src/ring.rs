@@ -69,6 +69,9 @@ pub struct Rung {
     pub late: Vec<f32>,
     /// Its noise against its tone over the same 30 ms, dB.
     pub noise_db: f32,
+    /// That noise in each of [`NOISE_OCTAVES`] against the same tone, dB; NaN in an octave
+    /// with no gap between overtones in it.
+    pub noise_octaves: Vec<f32>,
     /// Its string's stretch, B, as the analysis fits it.
     pub stretch: f32,
     /// Its length as cut, s.
@@ -148,7 +151,21 @@ fn measure_as(name: &str, key: u8, layer: usize, group: usize, note: &Note) -> R
             .clone()
             .map(|j| note.noise[j].iter().sum::<f32>() * f0),
     );
-    let tone = mean(frames.map(|j| amps[j].iter().map(|a| a * a / 2.0).sum::<f32>()));
+    let tone = mean((frames.clone()).map(|j| amps[j].iter().map(|a| a * a / 2.0).sum::<f32>()));
+    let noise_octaves = (NOISE_OCTAVES.iter())
+        .map(|&lo| {
+            let within: Vec<usize> = (note.noise_freqs.iter().enumerate())
+                .filter(|&(_, f)| (lo..2.0 * lo).contains(f))
+                .map(|(i, _)| i)
+                .collect();
+            let density =
+                mean((frames.clone()).flat_map(|j| within.iter().map(move |&i| note.noise[j][i])));
+            match density.is_nan() {
+                true => f32::NAN,
+                false => 10.0 * (density * lo / tone.max(1e-30)).max(1e-12).log10(),
+            }
+        })
+        .collect();
     Rung {
         name: name.to_owned(),
         key,
@@ -160,6 +177,7 @@ fn measure_as(name: &str, key: u8, layer: usize, group: usize, note: &Note) -> R
         decay,
         late,
         noise_db: 10.0 * (noise / tone.max(1e-30)).max(1e-12).log10(),
+        noise_octaves,
         stretch: match note.tracking {
             Tracking::Harmonic { stretch } => stretch,
             Tracking::Modes(_) => 0.0,
@@ -535,9 +553,54 @@ fn made_settings(manifest: &Manifest) -> Settings {
 const MADE_PEAK_DB: f32 = -3.0;
 /// How fast a made note's attack noise dies away: 1/e every this many seconds.
 const MADE_NOISE_SECONDS: f32 = 0.03;
-/// A made note's attack noise is white noise low-passed here, 6 dB an octave, Hz: a
-/// pluck's is darker than white, which left the made guitar very noisy.
-const MADE_NOISE_HZ: f32 = 2000.0;
+/// The octaves a note's attack noise is measured and a made note's shaped in, their
+/// lowest edges, Hz: white noise darkened above 2 kHz, 6 dB an octave, carried up to 34 dB
+/// more over 4 kHz than the piano's hammers (C3–E4), and you heard it as a tap apart from
+/// the note.
+pub const NOISE_OCTAVES: [f32; 6] = [250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0];
+
+/// `len` samples of white noise (from `seed`), shaped to the levels `octaves` gives in
+/// [`NOISE_OCTAVES`], dB: each at its octave's middle, straight in dB between them over
+/// the octaves, held under the lowest and over the highest. An octave not measured takes
+/// its nearest measured one's level; with none, the noise stays white.
+fn shaped_noise(len: usize, mut seed: u32, octaves: &[f32]) -> Vec<f32> {
+    let measured: Vec<usize> = (0..octaves.len())
+        .filter(|&o| octaves[o].is_finite())
+        .collect();
+    let levels: Vec<f32> = (0..octaves.len())
+        .map(|o| {
+            (measured.iter())
+                .min_by_key(|&&m| m.abs_diff(o))
+                .map_or(0.0, |&m| octaves[m])
+        })
+        .collect();
+    let mut planner = RealFftPlanner::<f32>::new();
+    let (forward, inverse) = (planner.plan_fft_forward(len), planner.plan_fft_inverse(len));
+    let mut noise = forward.make_input_vec();
+    for s in &mut noise {
+        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        *s = (seed >> 8) as f32 / (1 << 23) as f32 - 1.0;
+    }
+    let mut spectrum = forward.make_output_vec();
+    if forward.process(&mut noise, &mut spectrum).is_err() {
+        return vec![0.0; len];
+    }
+    let first_middle = NOISE_OCTAVES[0] * std::f32::consts::SQRT_2;
+    for (i, c) in spectrum.iter_mut().enumerate() {
+        let hz = i as f32 * RATE / len as f32;
+        let at = (hz.max(1.0) / first_middle)
+            .log2()
+            .clamp(0.0, (levels.len() - 1) as f32);
+        let (o, frac) = (at.floor() as usize, at.fract());
+        let db = levels[o] + frac * (levels[(o + 1).min(levels.len() - 1)] - levels[o]);
+        *c *= 10.0_f32.powf(db / 20.0) / len as f32;
+    }
+    if inverse.process(&mut spectrum, &mut noise).is_err() {
+        return vec![0.0; len];
+    }
+    noise
+}
+
 /// The faintest overtone a made note has, dB under its strongest at the start: the
 /// recordings' faintest are mostly their attack's noise, which drawn as overtones rang
 /// through a made note as hiss (the guitar's G4, a noise band at 18 kHz).
@@ -669,15 +732,20 @@ fn make_zone(
     for (i, s) in tone.iter_mut().take(ramp).enumerate() {
         *s *= i as f32 / ramp as f32;
     }
-    let mut seed = 0x9E37_79B9_u32 ^ u32::from(key);
-    let smooth = 1.0 - (-std::f32::consts::TAU * MADE_NOISE_HZ / RATE).exp();
-    let mut dark = 0.0_f32;
+    // The attack noise shaped as the recordings' is, octave by octave, by its curves; it
+    // has died 70 dB away by 0.5 s.
+    let octaves: Vec<f32> = (0..NOISE_OCTAVES.len())
+        .map(|o| at(&|r| r.noise_octaves.get(o).copied().unwrap_or(f32::NAN)))
+        .collect();
+    let shaped = shaped_noise(
+        n.min((0.5 * RATE) as usize),
+        0x9E37_79B9 ^ u32::from(key),
+        &octaves,
+    );
     let burst: Vec<f32> = (0..n)
         .map(|i| {
-            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-            let white = (seed >> 8) as f32 / (1 << 23) as f32 - 1.0;
-            dark += smooth * (white - dark);
-            dark * (-(i as f32) / (MADE_NOISE_SECONDS * RATE)).exp()
+            shaped.get(i).copied().unwrap_or(0.0)
+                * (-(i as f32) / (MADE_NOISE_SECONDS * RATE)).exp()
         })
         .collect();
     // Measured at the stretch it was drawn with: the analysis fits a smaller one (the
@@ -1514,6 +1582,45 @@ mod tests {
         // The stray 7th falls as those around it; the 10th, never measured, stays out.
         assert_eq!(steadied[6], -120.0);
         assert!(steadied[9].is_nan());
+    }
+
+    #[test]
+    fn noise_is_shaped_octave_by_octave_and_an_unmeasured_octave_takes_its_neighbours() {
+        // Flat up to 2–4 kHz, 20 dB down in 4–8 kHz, and 8–16 kHz not measured.
+        let noise = shaped_noise(44_100, 1, &[0.0, 0.0, 0.0, 0.0, -20.0, f32::NAN]);
+        let mut planner = RealFftPlanner::<f32>::new();
+        let fft = planner.plan_fft_forward(noise.len());
+        let (mut input, mut spectrum) = (noise.clone(), fft.make_output_vec());
+        fft.process(&mut input, &mut spectrum).unwrap();
+        // The power per Hz from `lo` to `hi` Hz (a bin a Hz), against that from 400 Hz to
+        // 2.5 kHz, where it's flat, dB.
+        let band = |lo: usize, hi: usize| mean(spectrum[lo..hi].iter().map(|c| c.norm_sqr()));
+        let at = |lo, hi| 10.0 * (band(lo, hi) / band(400, 2500)).log10();
+        // 4 kHz is halfway, over the octaves, from the 2–4 kHz octave's middle to the next's.
+        assert!((at(3900, 4100) + 10.0).abs() < 1.0, "{}", at(3900, 4100));
+        assert!(
+            (at(6000, 16_000) + 20.0).abs() < 0.5,
+            "{}",
+            at(6000, 16_000)
+        );
+    }
+
+    #[test]
+    fn an_attacks_noise_is_read_octave_by_octave() {
+        // A3 in noise whose power per Hz falls 5 dB an octave: each octave, twice as wide as
+        // the one under it, holds 2 dB less. (The lowest and highest octaves are left out:
+        // the noise's level holds under the first's middle and over the last's.)
+        let (rate, f0) = (44_100.0_f32, 220.0_f32);
+        let noise = shaped_noise(rate as usize, 7, &[0.0, -5.0, -10.0, -15.0, -20.0, -25.0]);
+        let scale = 0.006 / mean(noise.iter().map(|x| x * x)).sqrt();
+        let signal: Vec<f32> = (noise.iter().enumerate())
+            .map(|(i, n)| 0.5 * (std::f32::consts::TAU * f0 * i as f32 / rate).sin() + scale * n)
+            .collect();
+        let rung = measure_as("A3", 57, 0, 0, &analyse(&signal, rate, f0));
+        let octaves = &rung.noise_octaves[1..5];
+        for w in octaves.windows(2) {
+            assert!((w[1] - w[0] + 2.0).abs() < 1.5, "{:?}", rung.noise_octaves);
+        }
     }
 
     #[test]
