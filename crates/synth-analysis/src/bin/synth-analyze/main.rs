@@ -12,7 +12,8 @@
 //! - `ring MANIFEST... [--recordings DIR] [--kit DIR] [--moves LIST]`: the ringing
 //!   instruments' spike, T19.7: how uneven each manifest's notes are from key to key, and
 //!   its zones laid on smooth curves over the keys (on `level`, `start`, `fall` and
-//!   `noise`, or those listed), compared as played and in a blind kit.
+//!   `noise`, or those listed), compared as played and in a blind kit. With `made` in the
+//!   list, every zone is made from the curves alone instead (T19.10).
 //!
 //! The instrument model spike's `model` command (T19.4) became the build's model (T19.6,
 //! `synth_analysis::model`), which a manifest opts into.
