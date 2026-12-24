@@ -14,7 +14,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::analysis::{Note, Tracking, analyse, key_name, levels_db, median};
 use crate::audio;
-use crate::build::{Recorded, gather, measure_note, parallel, plan, scale_sound};
+use crate::build::{Planned, Recorded, gather, measure_note, parallel, plan, scale_sound};
 use crate::check;
 use crate::manifest::Manifest;
 use crate::measure::{mean, spectrum_difference_db};
@@ -648,9 +648,10 @@ fn steady(curves: &[f32], f0: f32, stretch: f32) -> Vec<f32> {
 /// played at `velocity` (T19.10). A note is drawn from the curves: its first
 /// [`MAX_PARTIALS`] overtones between the start's model and their curves, stretched by the
 /// stretch's curve, falling at their early and then their late curves, and its attack
-/// noise at the curve of today's instrument's `played`; then fitted in `settings`, the form
-/// every made zone shares. It plays the loudness's curve at `key`, `anchor` dB over it,
-/// its layer's. Returns how far its loudness moved from its recording's, dB.
+/// noise set by today's instrument's `played` (T19.7's noise measure, a proxy: see below);
+/// then fitted in `settings`, the form every made zone shares. It plays the loudness's
+/// curve at `key`, `anchor` dB over it, its layer's. Returns how far its loudness moved
+/// from its recording's, dB.
 fn make_zone(
     zone: &mut Zone,
     from: &Rung,
@@ -752,7 +753,7 @@ fn make_zone(
         tone
     } else {
         // The attack noise shaped as the recordings' is, octave by octave, by its curves;
-        // it has died 70 dB away by 0.5 s.
+        // it is about 145 dB down by 0.5 s, where it ends.
         let octaves: Vec<f32> = (0..NOISE_OCTAVES.len())
             .map(|o| at(&|r| r.noise_octaves.get(o).copied().unwrap_or(f32::NAN)))
             .collect();
@@ -770,8 +771,12 @@ fn make_zone(
         // The noise set to its curve's level against the tone, as the analysis reads it: a
         // first guess from their powers over the start, then once more from the reading.
         let power = |s: &[f32]| mean(s.iter().take((0.03 * RATE) as usize).map(|x| x * x));
-        // At today's instrument's level as played, smoothed over the keys: at the
+        // At today's instrument's noise as played, smoothed over the keys: at the
         // recordings', 8 dB over it on the guitar's G4, you heard the pluck as too loud.
+        // A proxy, kept because it gives the guitar you approved: T19.7's measure between
+        // the overtones reads mostly a made note's own tone (T19.13). Rendered apart, the
+        // made guitar's noise plays from 8 dB under today's to 2.5 dB over it at the
+        // median from E2 to B3, and under it above.
         let want = curve_of(played, layer, group, key, |r| r.noise_db);
         let mut noise = (power(&tone) / power(&burst).max(1e-30)).sqrt()
             * 10.0_f32.powf(if want.is_finite() { want } else { -40.0 } / 20.0);
@@ -851,6 +856,18 @@ fn make_zone(
     Ok(level_db)
 }
 
+/// The planned zone a zone at `key` in `layer` starts from: the layer's own there, or
+/// failing one, the zone playing the layer's check `velocity` there. By velocity alone,
+/// two layers whose check velocities both lie where their ranges overlap would both start
+/// from the softer one.
+fn starting_zone(planned: &[Planned], key: u8, layer: usize, velocity: f32) -> Option<usize> {
+    let covers = |p: &Planned| (p.keys.0..=p.keys.1).contains(&key);
+    (planned.iter().position(|p| p.layer == layer && covers(p))).or_else(|| {
+        (planned.iter())
+            .position(|p| covers(p) && (p.velocities.0..=p.velocities.1).contains(&velocity))
+    })
+}
+
 /// `instrument`'s zones (fitted as `manifest` plans them from `recorded`) moved to curves
 /// fitted to every note in `rungs`: a zone on every key its zones cover, in each layer,
 /// each the zone playing that layer there moved at that key to that layer's curves, over
@@ -871,7 +888,8 @@ pub fn lay(
     let zones = instrument.zones();
     if zones.len() != planned.len() {
         return Err(format!(
-            "{} zones, {} planned: rebuild the instrument",
+            "{} zones where the build plans {}: the instrument must be the build's fitted \
+             zones, not made or modelled ones",
             zones.len(),
             planned.len()
         ));
@@ -893,11 +911,7 @@ pub fn lay(
     });
     for key in lo..=hi {
         for (layer, l) in manifest.layers.iter().enumerate() {
-            let velocity = l.check_velocity();
-            if let Some(z) = planned.iter().position(|p| {
-                (p.keys.0..=p.keys.1).contains(&key)
-                    && (p.velocities.0..=p.velocities.1).contains(&velocity)
-            }) {
+            if let Some(z) = starting_zone(&planned, key, layer, l.check_velocity()) {
                 jobs.push((z, key, layer));
             }
         }
@@ -1537,6 +1551,23 @@ pub fn report(manifest: &Manifest, rungs: &[Rung]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_layer_starts_from_its_own_zone_where_layers_overlap() {
+        // Two layers over C4, their ranges overlapping at 0.4–0.6, both checked in there.
+        let zone = |layer, velocities| Planned {
+            keys: (59, 61),
+            velocities,
+            layer,
+            recorded: layer,
+        };
+        let planned = [zone(0, (0.0, 0.6)), zone(1, (0.4, 1.0))];
+        assert_eq!(starting_zone(&planned, 60, 0, 0.5), Some(0));
+        assert_eq!(starting_zone(&planned, 60, 1, 0.55), Some(1));
+        // A layer not recorded at a key starts from the zone playing its velocity there.
+        assert_eq!(starting_zone(&planned[..1], 60, 1, 0.55), Some(0));
+        assert_eq!(starting_zone(&planned, 62, 0, 0.5), None);
+    }
 
     #[test]
     fn a_tone_reads_its_mean_square_at_1_khz_whatever_its_rate() {

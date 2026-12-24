@@ -57,7 +57,7 @@ pub fn write(
         w,
         &format!(
             "Written by `synth-analyze build {}` from the recordings that \
-             `tools/fetch-recordings.sh` downloads (MVP design §5). Each zone's note is \
+             `tools/fetch-recordings.sh` downloads (MVP design §5). Each fitted zone's note is \
              rendered through the engine at its key, velocity and sample rate, the key let go \
              where the player let go, and measured against its recording over its first 3 s \
              (§5.3). ✓ meets the target, ✗ misses it.",
@@ -77,12 +77,15 @@ pub fn write(
     }
     let summary = if held > 0 {
         format!(
-            "**{met} of {} zones meet every target**, {held} of them held to their ceiling for \
-             a measure it misses too (*Held to the ceiling*).",
+            "**{met} of {} fitted zones meet every target**, {held} of them held to their \
+             ceiling for a measure it misses too (*Held to the ceiling*).",
             fits.len()
         )
     } else {
-        format!("**{met} of {} zones meet every target.**", fits.len())
+        format!(
+            "**{met} of {} fitted zones meet every target.**",
+            fits.len()
+        )
     };
     line(w, &summary);
     line(w, "");
@@ -806,17 +809,20 @@ fn made_section(w: &mut String, manifest: &Manifest, made: &Laid) {
             made.on_every_key
         ),
     };
-    let noise = match manifest.made_noise {
-        true => {
-            "Its attack noise is shaped octave by octave like the recordings' (T19.12), at \
-             the fitted zones' level as played, smoothed over the keys"
+    let noise = match (manifest.made_noise, manifest.noise_bands > 0) {
+        (true, true) => {
+            "Its attack noise is shaped octave by octave like the recordings' (T19.12), set \
+             by the fitted zones' noise as played, smoothed over the keys, as T19.7's \
+             measure reads it between the overtones (on a made note, mostly its own tone: \
+             T19.13)"
         }
-        false => "It plays no attack noise (T19.13)",
+        (true, false) => "It plays no attack noise: the manifest gives it no noise bands",
+        (false, _) => "It plays no attack noise (T19.13)",
     };
     line(
         w,
         &format!(
-            "The instrument plays {laid}, {} in all (T19.10, T19.11), each made from smooth \
+            "The instrument plays {laid}, {} in all, each made from smooth \
              curves over the keys alone, one per layer, fitted from all {} notes the \
              recordings give. A made zone's overtones are partials: each starts between the \
              model's level and its own curve's, and falls as its curves do. {noise}; its \

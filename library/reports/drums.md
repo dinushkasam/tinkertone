@@ -1,8 +1,8 @@
 # Drums: analysis report
 
-Written by `synth-analyze build library/drums.json` from the recordings that `tools/fetch-recordings.sh` downloads (MVP design §5). Each zone's note is rendered through the engine at its key, velocity and sample rate, the key let go where the player let go, and measured against its recording over its first 3 s (§5.3). ✓ meets the target, ✗ misses it.
+Written by `synth-analyze build library/drums.json` from the recordings that `tools/fetch-recordings.sh` downloads (MVP design §5). Each fitted zone's note is rendered through the engine at its key, velocity and sample rate, the key let go where the player let go, and measured against its recording over its first 3 s (§5.3). ✓ meets the target, ✗ misses it.
 
-**23 of 30 zones meet every target**, 2 of them held to their ceiling for a measure it misses too (*Held to the ceiling*).
+**23 of 30 fitted zones meet every target**, 2 of them held to their ceiling for a measure it misses too (*Held to the ceiling*).
 
 ## Zones
 
