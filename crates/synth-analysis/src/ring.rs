@@ -18,7 +18,7 @@ use crate::build::{Planned, Recorded, gather, measure_note, parallel, plan, scal
 use crate::check;
 use crate::manifest::Manifest;
 use crate::measure::{mean, spectrum_difference_db};
-use crate::model::{Measured, Model, delta, retimbre};
+use crate::model::{Groups, Measured, Model, delta, retimbre};
 use crate::sound::{Carrier, Hold, Settings, fit_sound};
 use crate::spectrum::overtone_freq;
 use realfft::RealFftPlanner;
@@ -1078,20 +1078,28 @@ pub fn run(
     let recorded = gather(&manifest, recordings, &mut Vec::new())?;
     // Only the build's fitted zones can be laid: a modelled or made instrument is
     // measured as it plays, with nothing laid and no kit.
-    if today.zones().len() != plan(&manifest, &recorded, &mut Vec::new()).len() {
+    if manifest.model.is_some() || manifest.made {
         let mut rungs = measure_recorded(&manifest, &recorded);
         // As the build's made path counts it (`laid`): every key on one string.
         if manifest.made {
             rungs.iter_mut().for_each(|r| r.group = 0);
         }
-        let a = played(&manifest, &recorded, &rungs, &today)?;
+        let a = match &manifest.model {
+            // Each key in the group the model built it in: the flute's registers split at
+            // D5 and D6, where its recordings' groups don't.
+            Some(settings) => {
+                let groups = Groups::new(settings.starts()?);
+                as_played(&manifest, &today, &|_, key| Some(groups.of_key(key)))?
+            }
+            None => played(&manifest, &recorded, &rungs, &today)?,
+        };
         let mut out = report(&manifest, &rungs);
         out += &unseen(&manifest, &recorded, &rungs);
         out += &format!(
-            "{}: {} zones, not the build's fitted ones (modelled or made): measured as it \
-             plays, nothing laid{}\n",
+            "{}: {} zones, {}: measured as it plays, nothing laid{}\n",
             manifest.name,
             today.zones().len(),
+            if manifest.made { "made" } else { "modelled" },
             if kit_dir.is_some() { ", no kit" } else { "" },
         );
         out += &evenness_table(&manifest, &evenness(&manifest, &a), None);
