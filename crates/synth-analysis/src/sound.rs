@@ -1040,7 +1040,7 @@ fn unpitched_noise(
     count: usize,
     band_levels: bool,
 ) -> Option<UnpitchedNoise> {
-    let profile = note.noise_profile();
+    let profile = note.noise_profile(0.0);
     if !profile.mean.iter().any(|&d| d > 0.0) {
         return None;
     }
@@ -2101,7 +2101,8 @@ struct NoiseFit {
     /// ceiling: 1 if it needn't, or the noise follows the amp. `wanted` and `norm` are
     /// in the units it leaves.
     excess: f32,
-    /// The noise's power over the note's sustain, in the recording's units.
+    /// The noise's power over the note's sustain from where it counts
+    /// ([`noise_from_hz`]), in the recording's units.
     power: f32,
 }
 
@@ -2130,7 +2131,15 @@ fn fit_noise(
     count: usize,
     follows_amp: bool,
 ) -> Option<NoiseFit> {
-    let profile = note.noise_profile();
+    // Pitched notes only: unpitched ones are fitted by `fit_unpitched`. The noise under
+    // the note's pitch is left out (#60, #78). It is left out of the noise's level and
+    // power, or a breath there would swell what's played above. And it is a ceiling to
+    // the bands, cut after the points under the overtones, so the one under the
+    // fundamental keeps its gaps' mean. None is left in the octaves the candidates are
+    // compared over, so one playing noise there plays what the recording is taken not to
+    // have.
+    let from = noise_from_hz(note);
+    let profile = note.noise_profile(from);
     if !profile.mean.iter().any(|&d| d > 0.0) {
         return None;
     }
@@ -2152,15 +2161,8 @@ fn fit_noise(
     held.sort_by(f32::total_cmp);
     let sustain: Vec<usize> = note.sustain().filter(|&j| j < n).collect();
     let sr = note.sample_rate;
-    // Pitched notes only: unpitched ones are fitted by `fit_unpitched`. The noise under
-    // the note's pitch is left out (#60): a ceiling to the bands, cut after the points
-    // under the overtones so the one under the fundamental keeps its gaps' mean, and none
-    // in the octaves the candidates are compared over, so one playing noise there plays
-    // what the recording is taken not to have.
-    let from = noise_from_hz(note);
-    let counted = from_hz(&note.noise_freqs, &profile.mean, from);
-    let recorded = octave_bands(&counted, &note.noise_freqs).map(|d| d.map(db_power));
-    let (freqs, densities) = under_overtones(&note.noise_freqs, &profile.mean);
+    let recorded = octave_bands(&profile.mean, &note.noise_freqs).map(|d| d.map(db_power));
+    let (freqs, densities) = under_overtones(&note.noise_freqs, &note.noise_mean(note.sustain()));
     let densities = from_hz(&freqs, &densities, from);
     // At its own level the bands' gains are free, and the amp comes down instead where
     // they pass their ceiling (below): one share, every frame reached. Following the amp,
@@ -2834,6 +2836,66 @@ mod tests {
         // them on the many gaps up high and leaves the octave under the fundamental 7 dB
         // short, and as much with gains held within 16 alone, not 1 too.
         assert!(noise_db < 1.5, "{noise_db} dB");
+    }
+
+    /// The flute's note with a breath under its pitch, low-passed at 100 Hz, `gain` loud,
+    /// rising `swell_db` from start to release; and the noise fitted to it at its own
+    /// level over every frame.
+    fn breath_under_the_pitch(gain: f32, swell_db: f32) -> (Note, NoiseFit) {
+        let flute = Sustained::flute();
+        let mut signal = flute.signal();
+        let breath = Band {
+            filter: NoiseFilter {
+                mode: FilterMode::LowPass,
+                cutoff_hz: 100.0,
+                q: 0.71,
+            },
+            gain,
+        };
+        let levels: Vec<f32> = (0..signal.len() / 441 + 2)
+            .map(|j| {
+                let t = j as f32 * 441.0 / SR;
+                10.0_f32.powf(swell_db * ((t / flute.release).min(1.0) - 1.0) / 20.0)
+            })
+            .collect();
+        let breathed = crate::resynth::noise(&[breath], &levels, 441, SR, signal.len(), 13);
+        signal.iter_mut().zip(breathed).for_each(|(s, b)| *s += b);
+        let note = analyse(&signal, SR, 440.0);
+        let n = note.noise.len();
+        let fit = fit_noise(&note, n, &vec![1.0; n], 1.0, 3, false).unwrap();
+        (note, fit)
+    }
+
+    #[test]
+    fn a_breath_swelling_under_the_pitch_leaves_the_noise_level_steady() {
+        // The noise level's rise over the sustain, from its first 0.1 s to the last before
+        // the note is let go at 1.5 s, dB.
+        let swell = |gain: f32| {
+            let (note, fit) = breath_under_the_pitch(gain, 20.0);
+            let start = note.sustain().start;
+            let db =
+                |frames: std::ops::Range<usize>| mean(frames.map(|j| 20.0 * fit.wanted[j].log10()));
+            db(140..150) - db(start..start + 10)
+        };
+        // A breath swelling 20 dB, against next to none: the noise from the pitch up
+        // swells as the flute's does either way.
+        let (breathed, plain) = (swell(0.1), swell(1e-5));
+        // Measured: 4.9 dB against 4.8; with the breath counted in the level, 11.7.
+        assert!(
+            (breathed - plain).abs() < 1.0,
+            "{breathed} dB against {plain} dB"
+        );
+    }
+
+    #[test]
+    fn the_noise_power_counts_from_the_pitch_up() {
+        // A breath under the pitch louder than the noise above it, and next to none.
+        let (_, loud) = breath_under_the_pitch(0.1, 0.0);
+        let (_, faint) = breath_under_the_pitch(1e-5, 0.0);
+        let more = 10.0 * (loud.power / faint.power).log10();
+        // Measured: 0.3 dB, what the breath's skirt puts above the pitch; with the breath
+        // counted, 9.2.
+        assert!(more.abs() < 0.5, "{more} dB");
     }
 
     #[test]
