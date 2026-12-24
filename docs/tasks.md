@@ -806,11 +806,11 @@ Exit: each zone's noise is held to its instrument's level, and you approve the r
 - [x] **T19.12 Spike: every piano note from one model** (needs T19.11) — [#69](https://github.com/dinushkasam/tinkertone/issues/69)
   - The piano still changes every 2 keys. T19.10's method on it, as T19.11's build makes the guitar, minding what the piano has and the guitar hasn't: one recording every two keys, long rings, and a two-string unison.
   - Done when: you've listened blind and decided. In all three rounds you chose the made piano in all five sets; only today's changes every 2 keys. You heard a tap in the first, which was the made attack noise; shaped like the recordings', it left you the clearest and most even piano so far, which you approved for the Library's build. You chose to find out first what distorts the lowest notes, then to put the made piano into the build (T19.13, T19.14), and to rebuild the guitar with the new attack noise, which was done here and which you approved (2026-12-23). The results are in `docs/piano-made-spike.md`.
-- [ ] **T19.13 Spike: what distorts the lowest piano notes** (needs T19.12) — [#71](https://github.com/dinushkasam/tinkertone/issues/71)
+- [x] **T19.13 Spike: what distorts the lowest piano notes** (needs T19.12) — [#71](https://github.com/dinushkasam/tinkertone/issues/71)
   - The lowest notes distort, in today's piano and the made one. Two suspects: every partial starts in the same phase at the same instant, which makes a low note's start peaky; and their noise, which carries over 5 kHz what their recordings don't. Starting each partial at a phase of its own would change every instrument with partials.
-  - Done when: you've listened blind and decided.
+  - Done when: you've listened blind and decided. It was the made piano's attack noise, 16–18 dB louder than today's from A0 to B1: blind, with it taken off, you heard the lowest notes "crystal clear" in all four sets, and over the whole range you never chose it back. Spreading the partials' phases helped slightly; darkening the noise didn't clearly help. You chose a made piano with no attack noise on any key (T19.14), to leave the made guitar as it is, its noise no louder than today's, and to leave the phases as they are (2026-12-24). The results are in `docs/low-notes-spike.md`.
 - [ ] **T19.14 The made piano in the build** (needs T19.13) — [#72](https://github.com/dinushkasam/tinkertone/issues/72)
-  - The piano's manifest sets `made`, as the guitar's does, and the Library's piano is rebuilt with it.
+  - The piano's manifest sets `made`, as the guitar's does, with no attack noise on any key (T19.13), and the Library's piano is rebuilt with it.
   - Done when: the piano builds made, and you approve it by ear.
 
 ## After 0.3
