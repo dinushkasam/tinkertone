@@ -821,9 +821,9 @@ Exit: every pitched instrument is measured key to key as played (T20.1); a pitch
 
 Planned in v0.4-design §2 (2026-12-24). The spikes' decisions add their build tasks here.
 
-- [ ] **T20.1 Measure every instrument key to key** (needs nothing) — [#77](https://github.com/dinushkasam/tinkertone/issues/77)
+- [x] **T20.1 Measure every instrument key to key** (needs nothing) — [#77](https://github.com/dinushkasam/tinkertone/issues/77)
   - T19.7's measure takes only an instrument as the build fits it. It learns to take any instrument as it plays, modelled or made, so all nine pitched instruments are counted the same way.
-  - Done when: every instrument's steps as played are counted, and the table is in v0.4-design §2.
+  - Done when: every instrument's steps as played are counted, and the table is in v0.4-design §2. All nine are (2026-12-24): the violin and flute, built with the model, step in loudness 5–9 times a layer, as often as the cello; the made guitar and piano don't.
 - [ ] **T20.2 The noise under the pitch left out of the noise's level** (needs nothing) — [#78](https://github.com/dinushkasam/tinkertone/issues/78)
   - From M19's review (#76): T19.8 left a note's noise under its pitch out of the bands, but not out of the noise's level over time, the power used for a breath before the tone, or the ceiling. One profile from the pitch up serves them all. Every pitched instrument is rebuilt with it, one build at a time.
   - Done when: you approve each rebuilt instrument by ear.
