@@ -18,6 +18,7 @@ The instruments in this library are measured from these recordings (MVP design �
   - Cello: 73 files.
     - single notes bowed at ff, C2–A5, one file per note: C string to Ab2, G string A2–Db3, D string D3–Ab3, A string A3–A5, 45 files (`Cello.arco.ff.sul*.*.stereo.aif`), Iowa's 2014 edits like the flute's and violin's. Iowa's file named F5 sounds at Gb5 and is used as Gb5; its file named Gb5 sounds at G5 and is left out. Performed by Yoo-Jung Chang on a Charles Quenoil cello (1923), recorded on 11 May 2012 in an anechoic chamber. <https://theremin.music.uiowa.edu/MIS-Pitches-2012/MISCello2012.html>
     - bowed scale runs per string at pp and mf, C2–Ab5, 28 files (`Cello.arco.{pp,mf}.sul*.*.aiff`). Performed by Jean Montes on a 1736 Stradivarius cello, recorded on 16 November 2001 in an anechoic chamber. <https://theremin.music.uiowa.edu/MIScello.html>
+  - Double bass: performed by Alison Mann on a Wurlitzer upright, recorded on 20 November 2001 in an anechoic chamber; pizzicato scale runs per string at pp, mf and ff, E1–G4, 36 files (`Bass.pizz.{pp,mf,ff}.sul*.*.aiff`). <https://theremin.music.uiowa.edu/MISdoublebass.html>
   - The flute and violin single notes are Iowa's 2014 edits ("MIS Pitches - 2014"), not the raw recordings: normalised to −0.4 dB, high-pass filtered (30–200 Hz, by instrument), mostly denoised with iZotope RX 2, and faded in and out. <https://theremin.music.uiowa.edu/MISPost2012Intro.html>
 
 ## Versilian Community Sample Library (VCSL)
