@@ -1,0 +1,17 @@
+{
+  "name": "Trumpet, harmon mute",
+  "category": "Brass",
+  "sources": [{ "files": "vsco2ce/trumpet/harmonM_{key}_{layer}.wav" }],
+  "layers": [
+    { "name": "p", "aliases": ["v1"], "velocities": [0.0, 0.6], "velocity": 0.3 },
+    { "name": "f", "aliases": ["v3"], "velocities": [0.45, 1.0], "velocity": 0.85 }
+  ],
+  "zone_spacing": 3,
+  "keyframes": 4,
+  "partials": 0,
+  "hold": "loop",
+  "release": 0.2,
+  "tune": true,
+  "recorded_dynamics": true,
+  "voice": { "legato": true, "glide": 0.05, "attack": 0.05 }
+}
