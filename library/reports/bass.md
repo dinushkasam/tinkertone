@@ -1,8 +1,8 @@
 # Electric bass: analysis report
 
-Written by `synth-analyze build library/bass.json` from the recordings that `tools/fetch-recordings.sh` downloads (MVP design §5). Each zone's note is rendered through the engine at its key, velocity and sample rate, the key let go where the player let go, and measured against its recording over its first 3 s (§5.3). ✓ meets the target, ✗ misses it.
+Written by `synth-analyze build library/bass.json` from the recordings that `tools/fetch-recordings.sh` downloads (MVP design §5). Each fitted zone's note is rendered through the engine at its key, velocity and sample rate, the key let go where the player let go, and measured against its recording over its first 3 s (§5.3). ✓ meets the target, ✗ misses it.
 
-**44 of 56 zones meet every target**, 3 of them held to their ceiling for a measure it misses too (*Held to the ceiling*).
+**44 of 56 fitted zones meet every target**, 3 of them held to their ceiling for a measure it misses too (*Held to the ceiling*).
 
 ## Zones
 

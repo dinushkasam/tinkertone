@@ -2213,7 +2213,7 @@ mod tests {
         let section = &section[..section.find("## Ceiling").unwrap()];
         assert!(section.contains("| ff D4 |"), "{section}");
         assert!(
-            report.contains("**3 of 3 zones meet every target.**"),
+            report.contains("**3 of 3 fitted zones meet every target.**"),
             "{report}"
         );
         fs::remove_dir_all(&root).unwrap();
@@ -2458,7 +2458,7 @@ mod tests {
             assert!(report.contains(&format!("| {zone} |")), "{zone}:\n{report}");
         }
         assert!(
-            report.contains("**5 of 5 zones meet every target.**"),
+            report.contains("**5 of 5 fitted zones meet every target.**"),
             "{report}"
         );
         assert!(report.contains("D4: no ff recording"), "{report}");

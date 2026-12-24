@@ -57,6 +57,20 @@ impl Groups {
     }
 }
 
+/// Refuses a group's start (`starts`) at or under the lowest key the zones cover (`lo`),
+/// or past the highest (`hi`): its group, or the one before it, would hold no key.
+fn starts_within(starts: &[u8], lo: u8, hi: u8) -> Result<(), String> {
+    match starts.iter().find(|&&s| s <= lo || s > hi) {
+        Some(&s) => Err(format!(
+            "the model's group starting at {} holds no key: the zones cover {} to {}",
+            key_name(s),
+            key_name(lo),
+            key_name(hi)
+        )),
+        None => Ok(()),
+    }
+}
+
 /// One recorded note, measured.
 #[derive(Clone, Debug)]
 pub struct Measured {
@@ -288,7 +302,12 @@ pub fn lay(
     gain: f32,
 ) -> Result<Modelled, String> {
     refuse_partials(zones)?;
-    let groups = Groups::new(settings.starts()?);
+    let (lo, hi) = (planned.iter()).fold((u8::MAX, 0), |(lo, hi), p| {
+        (lo.min(p.keys.0), hi.max(p.keys.1))
+    });
+    let starts = settings.starts()?;
+    starts_within(&starts, lo, hi)?;
+    let groups = Groups::new(starts);
     let notes: Vec<Measured> = parallel(recorded.len(), |i| measure(&recorded[i], &groups));
     let used: Vec<bool> = (0..notes.len())
         .map(|i| planned.iter().any(|p| p.recorded == i))
@@ -322,9 +341,6 @@ pub fn lay(
     .flatten()
     .collect();
 
-    let (lo, hi) = (planned.iter()).fold((u8::MAX, 0), |(lo, hi), p| {
-        (lo.min(p.keys.0), hi.max(p.keys.1))
-    });
     let mut laid = Vec::new();
     let mut moves = Vec::new();
     for key in lo..=hi {
@@ -509,6 +525,17 @@ fn smooth(levels: &[f32]) -> Vec<f32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_group_starts_within_the_keys_the_zones_cover() {
+        // Zones covering G3 to E7.
+        assert!(starts_within(&[66, 84], 55, 100).is_ok());
+        // The first group, from G3, would hold nothing.
+        assert!(starts_within(&[55], 55, 100).is_err());
+        // From E7 the last group holds that key alone; past it, nothing.
+        assert!(starts_within(&[100], 55, 100).is_ok());
+        assert!(starts_within(&[101], 55, 100).is_err());
+    }
 
     #[test]
     fn a_key_is_in_the_group_starting_at_or_below_it() {
