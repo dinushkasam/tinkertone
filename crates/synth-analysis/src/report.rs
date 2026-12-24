@@ -809,14 +809,15 @@ fn made_section(w: &mut String, manifest: &Manifest, made: &Laid) {
             made.on_every_key
         ),
     };
-    let noise = match manifest.made_noise && manifest.noise_bands > 0 {
-        true => {
+    let noise = match (manifest.made_noise, manifest.noise_bands > 0) {
+        (true, true) => {
             "Its attack noise is shaped octave by octave like the recordings' (T19.12), set \
              by the fitted zones' noise as played, smoothed over the keys, as T19.7's \
              measure reads it between the overtones (on a made note, mostly its own tone: \
              T19.13)"
         }
-        false => "It plays no attack noise (T19.13)",
+        (true, false) => "It plays no attack noise: the manifest gives it no noise bands",
+        (false, _) => "It plays no attack noise (T19.13)",
     };
     line(
         w,
