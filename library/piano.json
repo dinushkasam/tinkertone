@@ -15,5 +15,7 @@
   "hold": "ring",
   "keyframes": 4,
   "partials": 32,
+  "made": true,
+  "made_noise": false,
   "voice": { "unison": 2, "detune_cents": 1.5, "spread": 0.2, "key_pan": 0.5 }
 }
