@@ -1,8 +1,8 @@
 # Acoustic guitar: analysis report
 
-Written by `synth-analyze build library/guitar.json` from the recordings that `tools/fetch-recordings.sh` downloads (MVP design §5). Each zone's note is rendered through the engine at its key, velocity and sample rate, the key let go where the player let go, and measured against its recording over its first 3 s (§5.3). ✓ meets the target, ✗ misses it.
+Written by `synth-analyze build library/guitar.json` from the recordings that `tools/fetch-recordings.sh` downloads (MVP design §5). Each fitted zone's note is rendered through the engine at its key, velocity and sample rate, the key let go where the player let go, and measured against its recording over its first 3 s (§5.3). ✓ meets the target, ✗ misses it.
 
-**41 of 44 zones meet every target**, 1 of them held to their ceiling for a measure it misses too (*Held to the ceiling*).
+**41 of 44 fitted zones meet every target**, 1 of them held to their ceiling for a measure it misses too (*Held to the ceiling*).
 
 ## Zones
 
@@ -77,7 +77,7 @@ Capped: these zones play short of their level, either because their sound is too
 
 ## Made
 
-The instrument plays a zone on every key, 135 in all (T19.10, T19.11), each made from smooth curves over the keys alone, one per layer, fitted from all 113 notes the recordings give. A made zone's overtones are partials: each starts between the model's level and its own curve's, and falls as its curves do. Its attack noise is shaped octave by octave like the recordings' (T19.12), at the fitted zones' level as played, smoothed over the keys; its loudness is the recordings', A-weighted over its first 0.4 s. The tables above are the fitted zones'.
+The instrument plays a zone on every key, 135 in all, each made from smooth curves over the keys alone, one per layer, fitted from all 113 notes the recordings give. A made zone's overtones are partials: each starts between the model's level and its own curve's, and falls as its curves do. Its attack noise is shaped octave by octave like the recordings' (T19.12), set by the fitted zones' noise as played, smoothed over the keys, as T19.7's measure reads it between the overtones (on a made note, mostly its own tone: T19.13); its loudness is the recordings', A-weighted over its first 0.4 s. The tables above are the fitted zones'.
 
 Every key as played at each layer's velocity, held 1.5 s, against the next key: the steps one hears, over 3 dB of level, 6 dB of start, 10 dB/s of fall, 6 dB of attack noise and 3 dB of loudness. Fitted zones → made.
 

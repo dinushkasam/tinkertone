@@ -1,10 +1,10 @@
 # Cello: analysis report
 
-Written by `synth-analyze build library/cello.json` from the recordings that `tools/fetch-recordings.sh` downloads (MVP design §5). Each zone's note is rendered through the engine at its key, velocity and sample rate, the key let go where the player let go, and measured against its recording over its first 3 s (§5.3). ✓ meets the target, ✗ misses it.
+Written by `synth-analyze build library/cello.json` from the recordings that `tools/fetch-recordings.sh` downloads (MVP design §5). Each fitted zone's note is rendered through the engine at its key, velocity and sample rate, the key let go where the player let go, and measured against its recording over its first 3 s (§5.3). ✓ meets the target, ✗ misses it.
 
 Each zone is tuned to its key (`tune`): its pitch envelope is shifted so the median pitch over its note's sustain sits on its root, its vibrato and drift kept, and its pitch is checked against the recording shifted the same way. The Fits table lists each shift.
 
-**41 of 48 zones meet every target**, 2 of them held to their ceiling for a measure it misses too (*Held to the ceiling*).
+**41 of 48 fitted zones meet every target**, 2 of them held to their ceiling for a measure it misses too (*Held to the ceiling*).
 
 ## Zones
 
