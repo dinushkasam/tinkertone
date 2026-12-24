@@ -1,0 +1,14 @@
+{
+  "name": "Pipe organ, quiet",
+  "category": "Keys",
+  "sources": [
+    { "files": "vcsl/Aerophones/Edge-blown Aerophones/Pipe Organ/Quiet/NT5_Man3Quiet_{key}.wav" }
+  ],
+  "zone_spacing": 3,
+  "keyframes": 4,
+  "partials": 0,
+  "hold": "loop",
+  "release": 0.3,
+  "tune": true,
+  "voice": { "velocity_curve": 0.0 }
+}
