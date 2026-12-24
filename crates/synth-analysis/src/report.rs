@@ -813,7 +813,8 @@ fn made_section(w: &mut String, manifest: &Manifest, made: &Laid) {
         (true, true) => {
             "Its attack noise is shaped octave by octave like the recordings' (T19.12), set \
              by the fitted zones' noise against their tone as played, smoothed over the keys, \
-             with the noise and the tone rendered apart over a note's first 30 ms (T20.3)"
+             with the noise and the tone rendered apart over a note's first 30 ms, and set \
+             again so the made zone plays it (T20.3)"
         }
         (true, false) => "It plays no attack noise: the manifest gives it no noise bands",
         (false, _) => "It plays no attack noise (T19.13)",

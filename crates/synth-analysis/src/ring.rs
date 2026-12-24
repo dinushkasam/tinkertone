@@ -217,6 +217,57 @@ fn made_noise_db(played: &[&Rung], layer: usize, group: usize, key: u8) -> f32 {
     if want.is_finite() { want } else { -40.0 }
 }
 
+/// `zone`'s noise against its tone played apart through `voice` at `key` and `velocity`
+/// ([`noise_over_tone_db`]), dB: the noise without the keyframes and the partials, the tone
+/// without the noise, as `check::noise_against_tone` splits a zone. NaN with no noise.
+fn noise_apart_db(zone: &Zone, voice: VoiceSettings, played: (u8, f32)) -> Result<f32, String> {
+    if zone.sound.noise.is_none() {
+        return Ok(f32::NAN);
+    }
+    let mut noise = zone.clone();
+    noise.sound.tone_gain = 0.0;
+    noise.sound.partials = None;
+    let mut tone = zone.clone();
+    tone.sound.noise = None;
+    let len = (APART_SECONDS * RATE) as usize;
+    let [noise, tone] =
+        [noise, tone].map(|z| check::render_through(&z, voice, played, RATE, Some(1.5), len));
+    Ok(noise_over_tone_db(&noise?, &tone?))
+}
+
+/// `zone`'s noise bands scaled so its noise against its tone, played apart
+/// ([`noise_apart_db`]), reads `want` dB. Past [`MAX_NOISE_GAIN`] the rest comes off its
+/// tone instead; its loudness is set after.
+fn set_noise_apart(
+    zone: &mut Zone,
+    voice: VoiceSettings,
+    played: (u8, f32),
+    want: f32,
+) -> Result<(), String> {
+    let read = noise_apart_db(zone, voice, played)?;
+    let Some(noise) = zone.sound.noise.as_mut().filter(|_| read.is_finite()) else {
+        return Ok(());
+    };
+    let scale = 10.0_f32.powf((want - read) / 20.0);
+    let loudest = (noise.bands().iter()).fold(0.0_f32, |m, b| m.max(b.gain));
+    let bands = scale.min(MAX_NOISE_GAIN / loudest);
+    for band in noise.bands_mut() {
+        band.gain = (band.gain * bands).min(MAX_NOISE_GAIN);
+    }
+    let rest = scale / bands;
+    if rest > 1.0 {
+        zone.sound.tone_gain /= rest;
+        if let Some(partials) = zone.sound.partials.as_mut() {
+            for i in 0..partials.partials().len() {
+                let mut p = partials.partials()[i];
+                p.gain /= rest;
+                partials.set(i, p).map_err(|e| e.to_string())?;
+            }
+        }
+    }
+    Ok(())
+}
+
 /// How far `burst` must be scaled for it, against `tone`, to read `want` dB apart.
 fn noise_gain(tone: &[f32], burst: &[f32], want: f32) -> f32 {
     10.0_f32.powf((want - noise_over_tone_db(burst, tone)) / 20.0)
@@ -686,9 +737,9 @@ fn steady(curves: &[f32], f0: f32, stretch: f32) -> Vec<f32> {
 /// stretch's curve, falling at their early and then their late curves, and its attack
 /// noise set by today's instrument's `played`, its noise against its tone with the two
 /// apart ([`made_noise_db`]); then fitted in `settings`, the form every made zone shares,
-/// which can move its noise ([`made_noise_gaps`]). It plays the loudness's curve at `key`,
-/// `anchor` dB over it, its layer's. Returns how far its loudness moved
-/// from its recording's, dB.
+/// and its noise set to the same once more as the zone plays ([`set_noise_apart`]). It
+/// plays the loudness's curve at `key`, `anchor` dB over it, its layer's. Returns how far
+/// its loudness moved from its recording's, dB.
 fn make_zone(
     zone: &mut Zone,
     from: &Rung,
@@ -699,6 +750,7 @@ fn make_zone(
     settings: &Settings,
 ) -> Result<f32, String> {
     let at = |value: &dyn Fn(&Rung) -> f32| curve_of(rungs, layer, group, key, value);
+    let want = made_noise_db(played, layer, group, key);
     let f0 = key_freq(key) as f32;
     let stretch = at(&|r| r.stretch).max(0.0);
     // At least as long as the early fall: read past the recordings, as at the guitar's pp
@@ -809,7 +861,7 @@ fn make_zone(
         // keys: at the recordings', 8 dB over it on the guitar's G4, you heard the pluck as
         // too loud. Read apart, not between the overtones, where a made note's own tone
         // reads as noise (T19.13).
-        let noise = noise_gain(&tone, &burst, made_noise_db(played, layer, group, key));
+        let noise = noise_gain(&tone, &burst, want);
         tone.iter()
             .zip(&burst)
             .map(|(t, b)| t + noise * b)
@@ -863,6 +915,10 @@ fn make_zone(
     sound.tone_level = None;
     zone.sound = sound;
     zone.root = key;
+    // The fit keeps its noise in its own units, which render some 10 dB under the drawn
+    // note, while the partials go in as drawn: the noise landed that far under its want
+    // (the electric piano's spike, T20.4). Set it again as the zone plays.
+    set_noise_apart(zone, voice, (key, velocity), want)?;
     let level_db = level - from.loudness_db;
     let level_db = if level_db.is_finite() {
         level_db.clamp(-MOST_LEVEL_DB, MOST_LEVEL_DB)
@@ -1199,33 +1255,9 @@ pub fn as_played(
         )?;
         played.iter_mut().for_each(|s| *s *= instrument.gain);
         let note = analyse(&played, RATE, key_freq(key) as f32);
-        // The noise without the tone's keyframes and partials, the tone without the noise,
-        // as `check::noise_against_tone` splits a zone.
-        let noise_apart_db = match zone.sound.noise {
-            None => f32::NAN,
-            Some(_) => {
-                let start = (APART_SECONDS * RATE) as usize;
-                let mut noise = zone.clone();
-                noise.sound.tone_gain = 0.0;
-                noise.sound.partials = None;
-                let mut tone = zone.clone();
-                tone.sound.noise = None;
-                let [noise, tone] = [noise, tone].map(|z| {
-                    check::render_through(
-                        &z,
-                        instrument.voice,
-                        (key, velocity),
-                        RATE,
-                        Some(1.5),
-                        start,
-                    )
-                });
-                noise_over_tone_db(&noise?, &tone?)
-            }
-        };
         Ok(Rung {
             loudness_db: first_loudness(&played, RATE),
-            noise_apart_db,
+            noise_apart_db: noise_apart_db(zone, instrument.voice, (key, velocity))?,
             ..measure_as(&key_name(key), key, layer, group, &note)
         })
     })
@@ -1749,6 +1781,50 @@ mod tests {
             let scaled: Vec<f32> = burst.iter().map(|b| gain * b).collect();
             let read = noise_over_tone_db(&scaled, &tone);
             assert!((read - want).abs() < 0.01, "{read} dB for {want}");
+        }
+    }
+
+    #[test]
+    fn a_made_zones_noise_off_its_want_is_set_to_it_as_it_plays() {
+        use crate::envelopes;
+        use synth_core::instrument::{FilterMode, NoiseBand, NoiseFilter, NoiseLayer, Sound};
+        // G3 as a made zone is: one partial under a flat amp, its noise at its own level
+        // through one band at `gain`.
+        let zone = |gain: f32| {
+            let mut sound = Sound::init();
+            sound.tone_gain = 0.0;
+            let flat = || envelopes::envelope(&[(0.0, 1.0), (2.0, 1.0)], None).unwrap();
+            let partial = Partial {
+                ratio: 1.0,
+                gain: 0.5,
+                attack: 0.0,
+                decay: 3.0,
+                knee: None,
+                decay2: None,
+                beat: None,
+            };
+            sound.partials = Some(Partials::new(flat(), vec![partial]).unwrap());
+            let filter = NoiseFilter {
+                mode: FilterMode::BandPass,
+                cutoff_hz: 2000.0,
+                q: 0.707,
+            };
+            let mut noise = NoiseLayer::new(flat(), vec![NoiseBand::new(filter, gain)]).unwrap();
+            noise.follows_amp = false;
+            sound.noise = Some(noise);
+            let mut zone = Zone::everywhere(sound);
+            zone.root = 55;
+            zone
+        };
+        let (voice, played) = (VoiceSettings::default(), (55, 0.8));
+        // 9 dB up within the bands' reach, 9 dB down, and 18 dB up past it, which the
+        // tone gives up instead.
+        for (gain, by) in [(1.0, 9.0), (1.0, -9.0), (8.0, 18.0)] {
+            let mut zone = zone(gain);
+            let want = noise_apart_db(&zone, voice, played).unwrap() + by;
+            set_noise_apart(&mut zone, voice, played, want).unwrap();
+            let read = noise_apart_db(&zone, voice, played).unwrap();
+            assert!((read - want).abs() < 0.5, "{read} dB for {want}");
         }
     }
 
