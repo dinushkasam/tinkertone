@@ -2,7 +2,7 @@
 
 Status: done (2026-12-24). The distortion in the made piano's lowest notes was their attack noise. With it taken off, you heard them "crystal clear". You chose a made piano with no attack noise on any key (T19.14), to leave the made guitar as it is, and to leave the partials' phases as they are.
 
-The spike asks what distorts the lowest piano notes, in today's piano and in the made one ([#71](https://github.com/dinushkasam/tinkertone/issues/71)). T19.12 left two suspects: every partial starting in the same phase at the same instant, and the notes' noise.
+The spike asks what distorts the lowest piano notes ([#71](https://github.com/dinushkasam/tinkertone/issues/71)). You heard it in today's piano and the made one; only the made one was tested, as T19.14 builds it to replace today's. T19.12 left two suspects: every partial starting in the same phase at the same instant, and the notes' noise.
 
 ## What was done
 
@@ -44,7 +44,7 @@ The noise against the tone as each note starts, the two rendered apart (`check::
 | C4–B4 | −26.4, −13.5 | −20.3, −9.7 | −18.4, −8.8 |
 | C5–C8 | −34.0, −19.1 | −30.1, −16.5 | −27.1, −13.4 |
 
-The made piano's lowest notes carry 16–18 dB more attack noise than today's. On the mf B♭0, the noise is fitted with a band-pass filter at 100 Hz at a gain of 11 and seven low-pass ones. It is still within 1.4 dB of its start at 50 ms, where the drawn noise is 14.5 dB down. Rendered apart in the same way, the made guitar's noise is not louder than today's guitar's: from E2 to B3 it plays 8 dB quieter to 2.5 dB louder at the median, depending on the layer, and above that 7–19 dB quieter.
+The made piano's lowest notes carry 16–18 dB more attack noise than today's. On the mf B♭0, the noise is fitted with a band-pass filter at 100 Hz at a gain of 11 and seven low-pass ones. It is still within 1.4 dB of its start at 50 ms, where the drawn noise is 14.5 dB down. Rendered apart in the same way, the made guitar's noise is close to today's guitar's: from E2 to B3 it plays from 8 dB quieter to 2.5 dB louder at the median, depending on the layer, and above that 7–19 dB quieter.
 
 The made notes' noise level is set by the noise measure that T19.7 uses, reading between the overtones. On a made note, that measure mostly reads the note's own tone: played without their noise, many made guitar notes read the same, and the made piano's notes read −11 dB at the lowest keys and −16 to −24 dB above. This spike first took those readings as the noise, and wrongly found the made guitar's noise louder than meant.
 
@@ -66,7 +66,7 @@ With the phases spread you heard the distortion slightly better. With the noise 
 2. **Nothing is lost without it** over the whole range: you never chose the made piano with its noise over the one without.
 3. **The partials' phases** make a low note's wave peakier than its recording's. Spread, you heard a slight gain, and chose to leave them as they are for now. Every instrument with partials would change: the guitar, the piano, the bass, the electric piano and the drums.
 4. **Darker noise over 4 kHz** didn't clearly help: the noise is loud as a whole, not only bright.
-5. **The noise measure can't tell a made note's noise from its tone.** Rendered apart, the made guitar's noise is no louder than today's, so the guitar needs nothing.
+5. **The noise measure can't tell a made note's noise from its tone.** Rendered apart, the made guitar's noise is at most 2.5 dB louder than today's at the median, from E2 to B3, and quieter above, so the guitar needs nothing.
 
 ## Decision
 
