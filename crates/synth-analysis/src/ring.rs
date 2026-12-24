@@ -72,6 +72,10 @@ pub struct Rung {
     /// That noise in each of [`NOISE_OCTAVES`] against the same tone, dB; NaN in an octave
     /// with no gap between overtones in it.
     pub noise_octaves: Vec<f32>,
+    /// Its noise against its tone with the two rendered apart ([`noise_over_tone_db`]), as
+    /// [`as_played`] plays a zone, dB; NaN where its zone has no noise or only its
+    /// recording was measured.
+    pub noise_apart_db: f32,
     /// Its string's stretch, B, as the analysis fits it.
     pub stretch: f32,
     /// Its length as cut, s.
@@ -178,12 +182,44 @@ fn measure_as(name: &str, key: u8, layer: usize, group: usize, note: &Note) -> R
         late,
         noise_db: 10.0 * (noise / tone.max(1e-30)).max(1e-12).log10(),
         noise_octaves,
+        noise_apart_db: f32::NAN,
         stretch: match note.tracking {
             Tracking::Harmonic { stretch } => stretch,
             Tracking::Modes(_) => 0.0,
         },
         seconds: levels.len() as f32 / rate,
     }
+}
+
+/// How long from a note's start its noise is read against its tone with the two apart, s:
+/// the 30 ms [`START_FRAMES`] reads.
+const APART_SECONDS: f32 = 0.03;
+
+/// A note's noise against its tone, each rendered or drawn alone from the note's start:
+/// the noise's power over the tone's over the first [`APART_SECONDS`], dB.
+pub fn noise_over_tone_db(noise: &[f32], tone: &[f32]) -> f32 {
+    let power = |s: &[f32]| {
+        mean(
+            s.iter()
+                .take((APART_SECONDS * RATE) as usize)
+                .map(|x| x * x),
+        )
+        .max(1e-30)
+    };
+    10.0 * (power(noise) / power(tone)).log10()
+}
+
+/// What a made note's attack noise is set to against its tone, apart, at `key` in `layer`
+/// and `group`, dB: today's instrument's (`played`) smoothed over the keys, or -40 where
+/// that can't be read.
+fn made_noise_db(played: &[&Rung], layer: usize, group: usize, key: u8) -> f32 {
+    let want = curve_of(played, layer, group, key, |r| r.noise_apart_db);
+    if want.is_finite() { want } else { -40.0 }
+}
+
+/// How far `burst` must be scaled for it, against `tone`, to read `want` dB apart.
+fn noise_gain(tone: &[f32], burst: &[f32], want: f32) -> f32 {
+    10.0_f32.powf((want - noise_over_tone_db(burst, tone)) / 20.0)
 }
 
 /// The least-squares slope of `points`, NaN under 5 of them.
@@ -648,9 +684,10 @@ fn steady(curves: &[f32], f0: f32, stretch: f32) -> Vec<f32> {
 /// played at `velocity` (T19.10). A note is drawn from the curves: its first
 /// [`MAX_PARTIALS`] overtones between the start's model and their curves, stretched by the
 /// stretch's curve, falling at their early and then their late curves, and its attack
-/// noise set by today's instrument's `played` (T19.7's noise measure, a proxy: see below);
-/// then fitted in `settings`, the form every made zone shares. It plays the loudness's
-/// curve at `key`, `anchor` dB over it, its layer's. Returns how far its loudness moved
+/// noise set by today's instrument's `played`, its noise against its tone with the two
+/// apart ([`made_noise_db`]); then fitted in `settings`, the form every made zone shares,
+/// which can move its noise ([`made_noise_gaps`]). It plays the loudness's curve at `key`,
+/// `anchor` dB over it, its layer's. Returns how far its loudness moved
 /// from its recording's, dB.
 fn make_zone(
     zone: &mut Zone,
@@ -768,31 +805,15 @@ fn make_zone(
                     * (-(i as f32) / (MADE_NOISE_SECONDS * RATE)).exp()
             })
             .collect();
-        // The noise set to its curve's level against the tone, as the analysis reads it: a
-        // first guess from their powers over the start, then once more from the reading.
-        let power = |s: &[f32]| mean(s.iter().take((0.03 * RATE) as usize).map(|x| x * x));
-        // At today's instrument's noise as played, smoothed over the keys: at the
-        // recordings', 8 dB over it on the guitar's G4, you heard the pluck as too loud.
-        // A proxy, kept because it gives the guitar you approved: T19.7's measure between
-        // the overtones reads mostly a made note's own tone (T19.13). Rendered apart, the
-        // made guitar's noise plays from 8 dB under today's to 2.5 dB over it at the
-        // median from E2 to B3, and under it above.
-        let want = curve_of(played, layer, group, key, |r| r.noise_db);
-        let mut noise = (power(&tone) / power(&burst).max(1e-30)).sqrt()
-            * 10.0_f32.powf(if want.is_finite() { want } else { -40.0 } / 20.0);
-        let mix = |noise: f32| -> Vec<f32> {
-            tone.iter()
-                .zip(&burst)
-                .map(|(t, b)| t + noise * b)
-                .collect()
-        };
-        if want.is_finite() {
-            let read = measure_as("", key, layer, group, &measured(&mix(noise))).noise_db;
-            if read.is_finite() {
-                noise *= 10.0_f32.powf((want - read) / 20.0);
-            }
-        }
-        mix(noise)
+        // At today's instrument's noise against its tone, both apart, smoothed over the
+        // keys: at the recordings', 8 dB over it on the guitar's G4, you heard the pluck as
+        // too loud. Read apart, not between the overtones, where a made note's own tone
+        // reads as noise (T19.13).
+        let noise = noise_gain(&tone, &burst, made_noise_db(played, layer, group, key));
+        tone.iter()
+            .zip(&burst)
+            .map(|(t, b)| t + noise * b)
+            .collect()
     };
     // The whole drawn at one level: its level as played is set below.
     let loudest = levels_db(&signal, (RATE / 100.0) as usize)
@@ -1110,6 +1131,13 @@ pub fn run(
             cell(ea[l][4], eb[l][4]),
         );
     }
+    if moves.made {
+        out += "Made attack noise apart, once fitted, against what it was set to: median, largest gap\n";
+        let gaps = made_noise_gaps(&manifest, &a, &b);
+        for (layer, (mid, most)) in manifest.layers.iter().zip(gaps) {
+            out += &format!("  {}: {mid:+.1} dB, {most:+.1} dB\n", layer.name);
+        }
+    }
     if let Some(kit_dir) = kit_dir {
         kit(kit_dir, stem, &manifest, [&today, &model])?;
         recordings_kit(
@@ -1127,7 +1155,8 @@ pub fn run(
 
 /// Every key `instrument` plays in each of `manifest`'s layers, alone at the layer's
 /// velocity through its voice ([`check::render_through`]), held 1.5 s, measured as a
-/// recording is; each under the string (`group_of`) its key's zone was recorded on.
+/// recording is, and its noise and tone rendered apart likewise ([`Rung::noise_apart_db`]);
+/// each under the string (`group_of`) its key's zone was recorded on.
 pub fn as_played(
     manifest: &Manifest,
     instrument: &Instrument,
@@ -1166,13 +1195,58 @@ pub fn as_played(
         )?;
         played.iter_mut().for_each(|s| *s *= instrument.gain);
         let note = analyse(&played, RATE, key_freq(key) as f32);
+        // The noise without the tone's keyframes and partials, the tone without the noise,
+        // as `check::noise_against_tone` splits a zone.
+        let noise_apart_db = match zone.sound.noise {
+            None => f32::NAN,
+            Some(_) => {
+                let start = (APART_SECONDS * RATE) as usize;
+                let mut noise = zone.clone();
+                noise.sound.tone_gain = 0.0;
+                noise.sound.partials = None;
+                let mut tone = zone.clone();
+                tone.sound.noise = None;
+                let [noise, tone] = [noise, tone].map(|z| {
+                    check::render_through(
+                        &z,
+                        instrument.voice,
+                        (key, velocity),
+                        RATE,
+                        Some(1.5),
+                        start,
+                    )
+                });
+                noise_over_tone_db(&noise?, &tone?)
+            }
+        };
         Ok(Rung {
             loudness_db: first_loudness(&played, RATE),
+            noise_apart_db,
             ..measure_as(&key_name(key), key, layer, group, &note)
         })
     })
     .into_iter()
     .collect()
+}
+
+/// Per layer, how far the made zones' attack noise against their tone, played apart once
+/// fitted (`made`, [`as_played`]), lands from what it was set to by `today`'s
+/// ([`made_noise_db`]), dB: the median gap and the largest, signed; NaN where no made zone
+/// has noise.
+pub fn made_noise_gaps(manifest: &Manifest, today: &[Rung], made: &[Rung]) -> Vec<(f32, f32)> {
+    let today: Vec<&Rung> = today.iter().collect();
+    (0..manifest.layers.len())
+        .map(|layer| {
+            let gaps: Vec<f32> = (made.iter())
+                .filter(|r| r.layer == layer && r.noise_apart_db.is_finite())
+                .map(|r| r.noise_apart_db - made_noise_db(&today, layer, r.group, r.key))
+                .collect();
+            let largest = (gaps.iter().copied())
+                .max_by(|a, b| a.abs().total_cmp(&b.abs()))
+                .unwrap_or(f32::NAN);
+            (median(gaps).unwrap_or(f32::NAN), largest)
+        })
+        .collect()
 }
 
 /// Per layer, each measure's steps from key to key on the same string as played: the
@@ -1624,6 +1698,54 @@ mod tests {
         // The stray 7th falls as those around it; the 10th, never measured, stays out.
         assert_eq!(steadied[6], -120.0);
         assert!(steadied[9].is_nan());
+    }
+
+    #[test]
+    fn noise_apart_reads_its_power_over_the_tones_at_the_start() {
+        let n = RATE as usize;
+        let tone: Vec<f32> = (0..n)
+            .map(|i| (std::f32::consts::TAU * 440.0 * i as f32 / RATE).sin())
+            .collect();
+        // White noise 20 dB under the sine's 0.5, then far louder past the start.
+        let mut seed = 7_u32;
+        let noise: Vec<f32> = (0..n)
+            .map(|i| {
+                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                let white = (seed >> 8) as f32 / (1 << 23) as f32 - 1.0;
+                let gain = if i < (APART_SECONDS * RATE) as usize {
+                    0.015_f32.sqrt()
+                } else {
+                    10.0
+                };
+                gain * white
+            })
+            .collect();
+        let read = noise_over_tone_db(&noise, &tone);
+        assert!((read + 20.0).abs() < 0.5, "{read} dB");
+    }
+
+    #[test]
+    fn a_made_notes_noise_is_set_to_read_its_want_apart() {
+        let n = RATE as usize;
+        let tone: Vec<f32> = (0..n)
+            .map(|i| {
+                0.3 * (std::f32::consts::TAU * 196.0 * i as f32 / RATE).sin()
+                    * (i as f32 / (0.002 * RATE)).min(1.0)
+            })
+            .collect();
+        let shaped = shaped_noise(n / 2, 3, &[-20.0, -25.0, -30.0, -36.0, -42.0, -48.0]);
+        let burst: Vec<f32> = (0..n)
+            .map(|i| {
+                shaped.get(i).copied().unwrap_or(0.0)
+                    * (-(i as f32) / (MADE_NOISE_SECONDS * RATE)).exp()
+            })
+            .collect();
+        for want in [-30.0, -12.0, 3.0] {
+            let gain = noise_gain(&tone, &burst, want);
+            let scaled: Vec<f32> = burst.iter().map(|b| gain * b).collect();
+            let read = noise_over_tone_db(&scaled, &tone);
+            assert!((read - want).abs() < 0.01, "{read} dB for {want}");
+        }
     }
 
     #[test]
