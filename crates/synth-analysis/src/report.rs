@@ -806,16 +806,22 @@ fn made_section(w: &mut String, manifest: &Manifest, made: &Laid) {
             made.on_every_key
         ),
     };
+    let noise = match manifest.made_noise {
+        true => {
+            "Its attack noise is shaped octave by octave like the recordings' (T19.12), at \
+             the fitted zones' level as played, smoothed over the keys"
+        }
+        false => "It plays no attack noise (T19.13)",
+    };
     line(
         w,
         &format!(
             "The instrument plays {laid}, {} in all (T19.10, T19.11), each made from smooth \
              curves over the keys alone, one per layer, fitted from all {} notes the \
              recordings give. A made zone's overtones are partials: each starts between the \
-             model's level and its own curve's, and falls as its curves do. Its attack noise \
-             is shaped octave by octave like the recordings' (T19.12), at the fitted zones' \
-             level as played, smoothed over the keys; its loudness is the recordings', \
-             A-weighted over its first 0.4 s. The tables above are the fitted zones'.",
+             model's level and its own curve's, and falls as its curves do. {noise}; its \
+             loudness is the recordings', A-weighted over its first 0.4 s. The tables above \
+             are the fitted zones'.",
             made.instrument.zones().len(),
             made.rungs.len()
         ),

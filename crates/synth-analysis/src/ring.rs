@@ -536,7 +536,11 @@ fn made_settings(manifest: &Manifest) -> Settings {
         keyframes: 1,
         partials: MAX_PARTIALS,
         stretched: true,
-        noise_bands: manifest.noise_bands,
+        noise_bands: if manifest.made_noise {
+            manifest.noise_bands
+        } else {
+            0
+        },
         hold: Hold::Ring,
         release: manifest.release,
         tune: false,
@@ -734,22 +738,6 @@ fn make_zone(
     for (i, s) in tone.iter_mut().take(ramp).enumerate() {
         *s *= i as f32 / ramp as f32;
     }
-    // The attack noise shaped as the recordings' is, octave by octave, by its curves; it
-    // has died 70 dB away by 0.5 s.
-    let octaves: Vec<f32> = (0..NOISE_OCTAVES.len())
-        .map(|o| at(&|r| r.noise_octaves.get(o).copied().unwrap_or(f32::NAN)))
-        .collect();
-    let shaped = shaped_noise(
-        n.min((0.5 * RATE) as usize),
-        0x9E37_79B9 ^ u32::from(key),
-        &octaves,
-    );
-    let burst: Vec<f32> = (0..n)
-        .map(|i| {
-            shaped.get(i).copied().unwrap_or(0.0)
-                * (-(i as f32) / (MADE_NOISE_SECONDS * RATE)).exp()
-        })
-        .collect();
     // Measured at the stretch it was drawn with: the analysis fits a smaller one (the
     // guitar's mf G4 drawn at 8.1e-5, fitted at 6.5e-5; its E3 at half) and looks for the
     // high overtones short of where they are, reading them as noise that rang through the
@@ -759,27 +747,48 @@ fn make_zone(
         note.tracking = Tracking::Harmonic { stretch };
         note.measure_render(signal)
     };
-    // The noise set to its curve's level against the tone, as the analysis reads it: a
-    // first guess from their powers over the start, then once more from the reading.
-    let power = |s: &[f32]| mean(s.iter().take((0.03 * RATE) as usize).map(|x| x * x));
-    // At today's instrument's level as played, smoothed over the keys: at the recordings',
-    // 8 dB over it on the guitar's G4, you heard the pluck as too loud.
-    let want = curve_of(played, layer, group, key, |r| r.noise_db);
-    let mut noise = (power(&tone) / power(&burst).max(1e-30)).sqrt()
-        * 10.0_f32.powf(if want.is_finite() { want } else { -40.0 } / 20.0);
-    let mix = |noise: f32| -> Vec<f32> {
-        tone.iter()
-            .zip(&burst)
-            .map(|(t, b)| t + noise * b)
-            .collect()
-    };
-    if want.is_finite() {
-        let read = measure_as("", key, layer, group, &measured(&mix(noise))).noise_db;
-        if read.is_finite() {
-            noise *= 10.0_f32.powf((want - read) / 20.0);
+    // No attack noise where the manifest leaves it out (`made_noise`, T19.13).
+    let mut signal = if settings.noise_bands == 0 {
+        tone
+    } else {
+        // The attack noise shaped as the recordings' is, octave by octave, by its curves;
+        // it has died 70 dB away by 0.5 s.
+        let octaves: Vec<f32> = (0..NOISE_OCTAVES.len())
+            .map(|o| at(&|r| r.noise_octaves.get(o).copied().unwrap_or(f32::NAN)))
+            .collect();
+        let shaped = shaped_noise(
+            n.min((0.5 * RATE) as usize),
+            0x9E37_79B9 ^ u32::from(key),
+            &octaves,
+        );
+        let burst: Vec<f32> = (0..n)
+            .map(|i| {
+                shaped.get(i).copied().unwrap_or(0.0)
+                    * (-(i as f32) / (MADE_NOISE_SECONDS * RATE)).exp()
+            })
+            .collect();
+        // The noise set to its curve's level against the tone, as the analysis reads it: a
+        // first guess from their powers over the start, then once more from the reading.
+        let power = |s: &[f32]| mean(s.iter().take((0.03 * RATE) as usize).map(|x| x * x));
+        // At today's instrument's level as played, smoothed over the keys: at the
+        // recordings', 8 dB over it on the guitar's G4, you heard the pluck as too loud.
+        let want = curve_of(played, layer, group, key, |r| r.noise_db);
+        let mut noise = (power(&tone) / power(&burst).max(1e-30)).sqrt()
+            * 10.0_f32.powf(if want.is_finite() { want } else { -40.0 } / 20.0);
+        let mix = |noise: f32| -> Vec<f32> {
+            tone.iter()
+                .zip(&burst)
+                .map(|(t, b)| t + noise * b)
+                .collect()
+        };
+        if want.is_finite() {
+            let read = measure_as("", key, layer, group, &measured(&mix(noise))).noise_db;
+            if read.is_finite() {
+                noise *= 10.0_f32.powf((want - read) / 20.0);
+            }
         }
-    }
-    let mut signal = mix(noise);
+        mix(noise)
+    };
     // The whole drawn at one level: its level as played is set below.
     let loudest = levels_db(&signal, (RATE / 100.0) as usize)
         .into_iter()

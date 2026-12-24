@@ -41,6 +41,11 @@ pub struct Manifest {
     /// its zones jumped every three keys, a zone's width. Default off.
     #[serde(default)]
     pub made: bool,
+    /// With `made`, whether its zones play an attack noise. Off, none does: the made
+    /// piano's lowest notes' noise, 16–18 dB louder than today's, distorted them, and you
+    /// heard them clear without it (T19.13). Default on.
+    #[serde(default = "Manifest::on")]
+    pub made_noise: bool,
     /// The velocity layers, softest first. Default: one layer over every velocity. A
     /// source may have its own instead ([`Source::layers`]).
     #[serde(default = "Manifest::one_layer")]
@@ -205,6 +210,10 @@ impl Manifest {
         }]
     }
 
+    fn on() -> bool {
+        true
+    }
+
     fn default_keyframes() -> usize {
         4
     }
@@ -301,6 +310,9 @@ impl Manifest {
         }
         if self.made && (self.unpitched || self.model.is_some()) {
             return Err("only a pitched instrument without a model may be made".to_owned());
+        }
+        if !self.made_noise && !self.made {
+            return Err("only a made instrument may leave out its attack noise".to_owned());
         }
         for designed in &self.designed {
             if !self.unpitched {
@@ -749,5 +761,14 @@ mod tests {
         let mut kit = guitar.clone();
         kit.unpitched = true;
         assert!(kit.check().is_err());
+    }
+
+    #[test]
+    fn only_a_made_instrument_leaves_out_its_attack_noise() {
+        let mut piano = flute();
+        piano.made_noise = false;
+        assert!(piano.check().is_err());
+        piano.made = true;
+        assert!(piano.check().is_ok());
     }
 }

@@ -157,6 +157,20 @@ Capped: these zones play short of their level, either because their sound is too
 |---|---|---|
 | ff E1 | -6.8 dBFS | 1.0 dB |
 
+## Made
+
+The instrument plays a zone on every key, 255 in all (T19.10, T19.11), each made from smooth curves over the keys alone, one per layer, fitted from all 126 notes the recordings give. A made zone's overtones are partials: each starts between the model's level and its own curve's, and falls as its curves do. It plays no attack noise (T19.13); its loudness is the recordings', A-weighted over its first 0.4 s. The tables above are the fitted zones'.
+
+Every key as played at each layer's velocity, held 1.5 s, against the next key: the steps one hears, over 3 dB of level, 6 dB of start, 10 dB/s of fall, 6 dB of attack noise and 3 dB of loudness. Fitted zones → made.
+
+| Layer | Level | Start | Fall | Attack noise | Loudness |
+|---|---|---|---|---|---|
+| pp | 19 → 0 | 21 → 1 | 24 → 1 | 17 → 30 | 20 → 0 |
+| mf | 17 → 1 | 25 → 5 | 12 → 3 | 28 → 35 | 17 → 0 |
+| ff | 16 → 1 | 26 → 2 | 15 → 2 | 25 → 33 | 14 → 0 |
+
+A made zone's loudness lies 1.3 dB from that of the recording whose zone played its key before, at the median, and 6.9 dB at most.
+
 ## Noise held to the instrument
 
 Each zone's noise and tone are rendered apart, and the noise measured against the tone over the zone's loop (or its recording's sustain) and above 2000 Hz. A zone whose noise comes closer to its tone than its layer's median zone's, either way, has its noise lowered to that median, by the further of the two; no zone is raised (#46). A note that loops also has its noise capped as it starts, until its tone comes within 3 dB of its level over the loop and for at least 0.1 s: no louder against the tone than over 9 in 10 of the loop's moments. Hiss counts only where the tone has something above 2000 Hz within 40 dB of its whole (– where it hasn't). The Overtones and Noise columns check each zone as fitted, before its noise was held: the hold changes only the noise, which both read.
