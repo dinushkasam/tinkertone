@@ -1,6 +1,6 @@
 # TinkerTone — Tasks
 
-Design: [design.md](design.md) for the POC and what exists, [mvp-design.md](mvp-design.md) for the MVP, [beta-design.md](beta-design.md) for the beta, [v0.3-design.md](v0.3-design.md) for 0.3. Each task has a GitHub issue, linked after its name, and each milestone a GitHub milestone. A task's PR ticks its box; "Done when" items only you can check (listening, another app, a sign-off) stay open checkboxes in that PR until you confirm them.
+Design: [design.md](design.md) for the POC and what exists, [mvp-design.md](mvp-design.md) for the MVP, [beta-design.md](beta-design.md) for the beta, [v0.3-design.md](v0.3-design.md) for 0.3, [v0.4-design.md](v0.4-design.md) for 0.4. Each task has a GitHub issue, linked after its name, and each milestone a GitHub milestone. A task's PR ticks its box; "Done when" items only you can check (listening, another app, a sign-off) stay open checkboxes in that PR until you confirm them.
 
 Conventions:
 
@@ -813,6 +813,61 @@ Exit: each zone's noise is held to its instrument's level, and you approve the r
   - The piano's manifest sets `made`, as the guitar's does, with no attack noise on any key (T19.13), and the Library's piano is rebuilt with it.
   - Done when: the piano builds made, and you approve it by ear. It builds 255 made zones in 1.12 MB, against today's 126 in 5.20 MB, none with a noise layer (`made_noise` off). Blind against today's piano you chose it in all five sets, and approved it (2026-12-24).
 
-## After 0.3
+## M20 — More even instruments
 
-Later items are in v0.3-design §10, which keeps beta-design §10's.
+Exit: every instrument is measured key to key as played (T20.1); a pitched note's noise under its pitch is left out of its noise's level too, and you approve every rebuilt instrument by ear (T20.2); a made note's noise is set as it plays, and you've chosen the guitar to keep (T20.3); the electric piano's and the cello's spikes are done, and you've decided (T20.4, T20.5).
+
+Planned in v0.4-design §2 (2026-12-24). The spikes' decisions add their build tasks here.
+
+- [ ] **T20.1 Measure every instrument key to key** (needs nothing) — [#77](https://github.com/dinushkasam/tinkertone/issues/77)
+  - T19.7's measure takes only an instrument as the build fits it. It learns to take any instrument as it plays, modelled or made, so all ten pitched instruments are counted the same way.
+  - Done when: every instrument's steps as played are counted, and the table is in v0.4-design §2.
+- [ ] **T20.2 The noise under the pitch left out of the noise's level** (needs nothing) — [#78](https://github.com/dinushkasam/tinkertone/issues/78)
+  - From M19's review (#76): T19.8 left a note's noise under its pitch out of the bands, but not out of the noise's level over time, the power used for a breath before the tone, or the ceiling. One profile from the pitch up serves them all. Every pitched instrument is rebuilt with it, one build at a time.
+  - Done when: you approve each rebuilt instrument by ear.
+- [ ] **T20.3 Made notes' noise measured apart from their tone** (needs T20.2) — [#79](https://github.com/dinushkasam/tinkertone/issues/79)
+  - T19.13 found T19.7's measure reads mostly a made note's own tone. The noise and the tone are rendered apart instead, for today's zones and the made ones, and the made noise is set by that. The guitar is rebuilt.
+  - Done when: you've listened blind and chosen the guitar to keep.
+- [ ] **T20.4 Spike: the electric piano made** (needs T20.1) — [#80](https://github.com/dinushkasam/tinkertone/issues/80)
+  - The least even instrument: 4–7 loudness steps you'd hear per layer. Made on every key it would take 365 zones, past the 256 an instrument holds, so the spike tries fewer layers or a zone every two keys.
+  - Done when: you've listened blind and decided.
+- [ ] **T20.5 Spike: the cello with the model** (needs T20.1) — [#81](https://github.com/dinushkasam/tinkertone/issues/81)
+  - 6 loudness steps you'd hear per layer. It is sustained, as the violin is, which the model evened.
+  - Done when: you've listened blind and decided.
+
+## M21 — New instruments
+
+Exit: the bowed and plucked double basses, the trumpet's two mutes, the quiet pipe organ and the drawbar organ are in the Library, built from pinned recordings or a designed file and credited, and you approve each by ear (T21.1–T21.5).
+
+Planned in v0.4-design §3 (2026-12-24). Each recorded one is built after T20.2 lands, so it has that fix.
+
+- [ ] **T21.1 The bowed double bass** (needs nothing) — [#82](https://github.com/dinushkasam/tinkertone/issues/82)
+  - Karoryfer's Meatbass, arco, CC0 once its `LICENSE` file confirms it; otherwise Iowa's arco stands in. Built as the cello is: sustained, looping, tuned.
+  - Done when: you approve it by ear.
+- [ ] **T21.2 The plucked double bass** (needs T20.1) — [#83](https://github.com/dinushkasam/tinkertone/issues/83)
+  - Iowa's pizzicato at pp, mf and ff. Built as the electric bass is, ringing; made from curves over the keys if it steps.
+  - Done when: you approve it by ear.
+- [ ] **T21.3 The trumpet's mutes** (needs nothing) — [#84](https://github.com/dinushkasam/tinkertone/issues/84)
+  - VSCO 2 Community Edition's harmon and straight mutes, CC0: two instruments built as the trumpet is.
+  - Done when: you approve both by ear.
+- [ ] **T21.4 The quiet pipe organ** (needs nothing) — [#85](https://github.com/dinushkasam/tinkertone/issues/85)
+  - VCSL's quiet registration of the Library's organ, built as the loud one is.
+  - Done when: you approve it by ear.
+- [ ] **T21.5 The drawbar organ** (needs nothing) — [#86](https://github.com/dinushkasam/tinkertone/issues/86)
+  - Designed by hand: one zone of harmonic keyframes, the nine drawbars as harmonics 1, 3, 2, 4, 6, 8, 10, 12 and 16 of the lowest. A few registrations drawn; you choose one.
+  - Done when: you choose its registration and approve it by ear.
+
+## M22 — Release 0.4
+
+Exit: you sign off 0.4's exit criteria (T22.1), and `v0.4.0` installs from the Microsoft Store and the site (T22.2).
+
+- [ ] **T22.1 The 0.4 exit check** (needs M20, M21) — [#87](https://github.com/dinushkasam/tinkertone/issues/87)
+  - As T17.3 did 0.3's: each of v0.4-design §1's criteria checked.
+  - Done when: you sign off the exit criteria.
+- [ ] **T22.2 0.4.0 on the site and the Microsoft Store** (needs T22.1) — [#88](https://github.com/dinushkasam/tinkertone/issues/88)
+  - The release run, the Store submission, and release notes saying a song carrying 0.4's larger instruments doesn't open in 0.3.
+  - Done when: `v0.4.0` installs from both, and plays, saves and sends a report from there.
+
+## After 0.4
+
+Later items are in v0.4-design §8, which keeps 0.3's and the beta's. 0.5's are its D31.
