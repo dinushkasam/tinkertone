@@ -1131,9 +1131,13 @@ pub fn run(
             cell(ea[l][4], eb[l][4]),
         );
     }
-    if moves.made {
+    // As the report's Made section: nothing where no made zone has noise (the piano's).
+    let gaps = match moves.made {
+        true => made_noise_gaps(&manifest, &a, &b),
+        false => Vec::new(),
+    };
+    if gaps.iter().any(|g| g.0.is_finite()) {
         out += "Made attack noise apart, once fitted, against what it was set to: median, largest gap\n";
-        let gaps = made_noise_gaps(&manifest, &a, &b);
         for (layer, (mid, most)) in manifest.layers.iter().zip(gaps) {
             out += &format!("  {}: {mid:+.1} dB, {most:+.1} dB\n", layer.name);
         }
