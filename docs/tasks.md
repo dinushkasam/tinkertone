@@ -817,12 +817,12 @@ Closed on 2026-12-24, every task done. The milestone's code review is on [#76](h
 
 ## M20 — More even instruments
 
-Exit: every instrument is measured key to key as played (T20.1); a pitched note's noise under its pitch is left out of its noise's level too, and you approve every rebuilt instrument by ear (T20.2); a made note's noise is set as it plays, and you've chosen the guitar to keep (T20.3); the electric piano's and the cello's spikes are done, and you've decided (T20.4, T20.5).
+Exit: every pitched instrument is measured key to key as played (T20.1); a pitched note's noise under its pitch is left out of its noise's level too, and you approve every rebuilt instrument by ear (T20.2); a made note's noise is set as it plays, and you've chosen the guitar to keep (T20.3); the electric piano's and the cello's spikes are done, and you've decided (T20.4, T20.5).
 
 Planned in v0.4-design §2 (2026-12-24). The spikes' decisions add their build tasks here.
 
 - [ ] **T20.1 Measure every instrument key to key** (needs nothing) — [#77](https://github.com/dinushkasam/tinkertone/issues/77)
-  - T19.7's measure takes only an instrument as the build fits it. It learns to take any instrument as it plays, modelled or made, so all ten pitched instruments are counted the same way.
+  - T19.7's measure takes only an instrument as the build fits it. It learns to take any instrument as it plays, modelled or made, so all nine pitched instruments are counted the same way.
   - Done when: every instrument's steps as played are counted, and the table is in v0.4-design §2.
 - [ ] **T20.2 The noise under the pitch left out of the noise's level** (needs nothing) — [#78](https://github.com/dinushkasam/tinkertone/issues/78)
   - From M19's review (#76): T19.8 left a note's noise under its pitch out of the bands, but not out of the noise's level over time, the power used for a breath before the tone, or the ceiling. One profile from the pitch up serves them all. Every pitched instrument is rebuilt with it, one build at a time.
