@@ -1,0 +1,18 @@
+{
+  "name": "Double bass, bowed",
+  "category": "Strings",
+  "sources": [{ "files": "karoryfer/meatbass/meatbass_{key}_{layer}.wav" }],
+  "layers": [
+    { "name": "pp", "aliases": ["vl1"], "velocities": [0.0, 0.45], "velocity": 0.25 },
+    { "name": "mf", "aliases": ["vl3"], "velocities": [0.3, 0.8], "velocity": 0.55 },
+    { "name": "ff", "aliases": ["vl5"], "velocities": [0.65, 1.0], "velocity": 0.9 }
+  ],
+  "zone_spacing": 3,
+  "keyframes": 4,
+  "partials": 0,
+  "hold": "loop",
+  "release": 0.3,
+  "tune": true,
+  "recorded_dynamics": true,
+  "voice": { "legato": true, "glide": 0.05, "attack": 0.05 }
+}
