@@ -1155,7 +1155,7 @@ type Evenness = [(f32, f32, usize); 5];
 /// [`evenness`] per layer, today's, and `model`'s beside it where one was laid.
 fn evenness_table(manifest: &Manifest, today: &[Evenness], model: Option<&[Evenness]>) -> String {
     let mut out = format!(
-        "As played, key to key on a string: median, most, steps over 3 dB / 6 dB / 10 dB/s / 6 dB / 3 dB ({})\n",
+        "As played, key to key within a string or model group: median, most, steps over 3 dB / 6 dB / 10 dB/s / 6 dB / 3 dB ({})\n",
         if model.is_some() {
             "today -> the model"
         } else {
