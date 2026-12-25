@@ -321,7 +321,8 @@ pub fn build(manifest_path: &Path, recordings: &Path) -> Result<Built, String> {
         None => None,
     };
     // Made (T19.11): every key's zone made from curves over the keys alone, laid on the
-    // fitted zones, which give each layer's loudness and the attack noise as played.
+    // fitted zones, which give each layer's loudness and the attack noise as played. A
+    // looping manifest's are held notes, fitted in its own form (T20.7, `ring::held`).
     let made = match manifest.made {
         true => {
             eprintln!("Making the zones from {} recorded notes...", recorded.len());
@@ -2330,6 +2331,60 @@ mod tests {
         let (fitted, played) = (loudness(fitted).unwrap(), loudness(played).unwrap());
         assert!((played - fitted).abs() < 1.0, "{fitted} {played}");
         assert!(built.report.contains("## Made"), "{}", built.report);
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_looping_made_manifest_makes_a_held_note_on_every_key() {
+        let root = std::env::temp_dir().join(format!("synth-analysis-held-{}", std::process::id()));
+        let recordings = root.join("recordings");
+        let library = root.join("library");
+        fs::create_dir_all(recordings.join("test")).unwrap();
+        fs::create_dir_all(&library).unwrap();
+        // A run of held notes on C4, D4 and E4, its zones every other key.
+        let signal = run(&[60, 62, 64], 10, 1.0);
+        let file = recordings.join("test").join("Test.ff.C4E4.wav");
+        audio::write_wav(&file, SR as u32, &signal).unwrap();
+        let manifest = library.join("test.json");
+        fs::write(
+            &manifest,
+            r#"{
+                "name": "Test",
+                "sources": [{ "files": "test/Test.{layer}.{range}.wav" }],
+                "layers": [{ "name": "ff", "velocities": [0.0, 1.0], "velocity": 0.9 }],
+                "zone_spacing": 2,
+                "keyframes": 3,
+                "partials": 0,
+                "hold": "loop",
+                "tune": true,
+                "made": true,
+                "made_noise": false
+            }"#,
+        )
+        .unwrap();
+
+        let built = build(&manifest, &recordings).unwrap();
+
+        // A made zone on every key from B3 to F4, each a held note: keyframes looping
+        // while the key is down, no partials, and no noise, which the manifest leaves out.
+        let zones: Vec<_> = (built.instrument.zones().iter())
+            .map(|z| (z.keys, z.root))
+            .collect();
+        let expected: Vec<_> = (59..=65).map(|k| ((k, k), k)).collect();
+        assert_eq!(zones, expected);
+        for z in built.instrument.zones() {
+            let held = matches!(z.sound.amp.sustain(), Some(Sustain::Loop(..)));
+            assert!(held && z.sound.partials.is_none(), "{:?}", z.keys);
+            assert!(z.sound.noise.is_none(), "{:?}", z.keys);
+        }
+        // No key is a loudness step you'd hear from the next as played, and the report
+        // says what a held note is drawn from, its held spectrum's steps beside the rest.
+        let made = built.made.as_ref().unwrap();
+        let read = Manifest::read(&manifest).unwrap();
+        assert_eq!(ring::evenness(&read, &made.played[1])[0][4].2, 0);
+        let report = &built.report;
+        assert!(report.contains("each a held note made"), "{report}");
+        assert!(report.contains("| Held spectrum |"), "{report}");
         fs::remove_dir_all(&root).unwrap();
     }
 

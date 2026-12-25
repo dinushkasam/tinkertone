@@ -32,7 +32,7 @@ use synth_core::loudness;
 use synth_core::offline::Offline;
 use synth_core::partials::{MAX_PARTIALS, Partial, Partials};
 
-mod held;
+pub mod held;
 
 /// Frames from the peak the start is read over: 30 ms at the analysis's 10 ms.
 const START_FRAMES: usize = 3;
@@ -893,7 +893,7 @@ pub fn lay(
     let zones = instrument.zones();
     // A looping instrument's made zones are held notes (T20.5), their model of the held
     // spectrum.
-    let sustained = moves.made && manifest.hold == Hold::Loop;
+    let sustained = moves.made && held::sustained(manifest);
     // A modelled instrument has a zone on every key, not the build's fitted ones. A made
     // held zone's sound is drawn anew, so it may start from the one playing its key there.
     let fitted = zones.len() == planned.len();
@@ -1127,7 +1127,7 @@ pub fn run(
     // Only the build's fitted zones can be laid: a modelled or made instrument is
     // measured as it plays, with nothing laid and no kit; but a modelled looping one may
     // be made, its held zones drawn anew (T20.5).
-    let held_made = moves.made && manifest.hold == Hold::Loop && manifest.model.is_some();
+    let held_made = moves.made && held::sustained(&manifest) && manifest.model.is_some();
     if (manifest.model.is_some() && !held_made) || manifest.made {
         let mut rungs = measure_recorded(&manifest, &recorded);
         // As the build's made path counts it (`laid`): every key on one string.
@@ -1176,7 +1176,7 @@ pub fn run(
         &evenness(&manifest, &a),
         Some(&evenness(&manifest, &b)),
     );
-    if moves.made && manifest.hold == Hold::Loop {
+    if moves.made && held::sustained(&manifest) {
         out += &held::steps(&manifest, [&a, &b]);
     }
     if let Some(kit_dir) = kit_dir {
