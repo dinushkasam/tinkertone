@@ -12,5 +12,6 @@
   "release": 0.2,
   "tune": true,
   "recorded_dynamics": true,
+  "made": true,
   "voice": { "legato": true, "glide": 0.05, "attack": 0.05 }
 }
