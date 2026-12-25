@@ -817,7 +817,7 @@ Closed on 2026-12-24, every task done. The milestone's code review is on [#76](h
 
 ## M20 — More even instruments
 
-Exit: every pitched instrument is measured key to key as played (T20.1); a pitched note's noise under its pitch is left out of its noise's level too, and you approve every rebuilt instrument by ear (T20.2); a made note's noise is set as it plays, and you've chosen the guitar to keep (T20.3); the electric piano's and the cello's spikes are done, and you've decided (T20.4, T20.5).
+Exit: every pitched instrument is measured key to key as played (T20.1); the spikes' decisions are built (T20.7 and those still to come); a pitched note's noise under its pitch is left out of its noise's level too, and you approve every rebuilt instrument by ear (T20.2); a made note's noise is set as it plays, and you've chosen the guitar to keep (T20.3); the spikes are done, and you've decided (T20.4–T20.6).
 
 Planned in v0.4-design §2 (2026-12-24). The spikes' decisions add their build tasks here.
 
@@ -833,9 +833,15 @@ Planned in v0.4-design §2 (2026-12-24). The spikes' decisions add their build t
 - [ ] **T20.4 Spike: the electric piano made** (needs T20.1) — [#80](https://github.com/dinushkasam/tinkertone/issues/80)
   - The least even instrument: 4–7 loudness steps you'd hear per layer. Made on every key it would take 365 zones, past the 256 an instrument holds, so the spike tries fewer layers or a zone every two keys.
   - Done when: you've listened blind and decided.
-- [ ] **T20.5 Spike: the cello with the model** (needs T20.1) — [#81](https://github.com/dinushkasam/tinkertone/issues/81)
-  - 6 loudness steps you'd hear per layer. It is sustained, as the violin is, which the model evened.
+- [x] **T20.5 Spike: the cello, the pipe organ and the violin made** (needs T20.1) — [#81](https://github.com/dinushkasam/tinkertone/issues/81)
+  - Planned as the cello with the model. Widened at your request (2026-12-24): you heard the pipe organ and the cello change sound every 3 notes, then asked for the violin too, whose model leaves it stepping 6–9 times a layer in loudness (T20.1). A held note drawn from curves over the keys on every key, fitted with the instrument's own sustained settings. Report: [held-made-spike.md](held-made-spike.md).
+  - Done when: you've listened blind and decided. Made, all three step 0 times a layer in level and loudness, from 2–9; their held notes hold still where the recordings swell. Blind, you chose the made instrument in every set you compared, the organ's 2, the cello's 5 and the violin's 5 (2026-12-25): into the build (T20.7).
+- [ ] **T20.6 Spike: the electric bass made** (needs T20.1, T20.3, T20.4's fix) — [#98](https://github.com/dinushkasam/tinkertone/issues/98)
+  - Added at your request (2026-12-24): it steps 6–10 times a layer in its start. It rings, so the guitar's made path applies; on every key it takes 168 zones.
   - Done when: you've listened blind and decided.
+- [ ] **T20.7 The held made instruments in the build** (needs T20.5) — [#99](https://github.com/dinushkasam/tinkertone/issues/99)
+  - The build makes a looping manifest's zones as T20.5's spike does (`made`); the pipe organ, the cello and the violin set it (the violin instead of the model), and are rebuilt one at a time.
+  - Done when: the three build made, measured key to key as played, and you approve each by ear.
 
 ## M21 — New instruments
 
