@@ -32,6 +32,8 @@ use synth_core::loudness;
 use synth_core::offline::Offline;
 use synth_core::partials::{MAX_PARTIALS, Partial, Partials};
 
+mod held;
+
 /// Frames from the peak the start is read over: 30 ms at the analysis's 10 ms.
 const START_FRAMES: usize = 3;
 /// Overtones whose fall is compared and moved (T19.7); every overtone's is measured, for
@@ -76,6 +78,8 @@ pub struct Rung {
     pub stretch: f32,
     /// Its length as cut, s.
     pub seconds: f32,
+    /// Its held part and its attack, for a sustained note (T20.5).
+    pub held: held::Held,
 }
 
 /// `note`, from `recorded`, measured.
@@ -183,6 +187,7 @@ fn measure_as(name: &str, key: u8, layer: usize, group: usize, note: &Note) -> R
             Tracking::Modes(_) => 0.0,
         },
         seconds: levels.len() as f32 / rate,
+        held: held::measure(note),
     }
 }
 
@@ -886,7 +891,13 @@ pub fn lay(
 ) -> Result<(Instrument, Vec<f32>, usize), String> {
     let planned = plan(manifest, recorded, &mut Vec::new());
     let zones = instrument.zones();
-    if zones.len() != planned.len() {
+    // A looping instrument's made zones are held notes (T20.5), their model of the held
+    // spectrum.
+    let sustained = moves.made && manifest.hold == Hold::Loop;
+    // A modelled instrument has a zone on every key, not the build's fitted ones. A made
+    // held zone's sound is drawn anew, so it may start from the one playing its key there.
+    let fitted = zones.len() == planned.len();
+    if !fitted && !(sustained && manifest.model.is_some()) {
         return Err(format!(
             "{} zones where the build plans {}: the instrument must be the build's fitted \
              zones, not made or modelled ones",
@@ -894,11 +905,28 @@ pub fn lay(
             planned.len()
         ));
     }
+    // Today's zone planned as `z`, or for a modelled instrument the one playing `key` at
+    // `velocity`.
+    let today_at = |z: usize, key: u8, velocity: f32| -> Result<&Zone, String> {
+        if fitted {
+            return Ok(&zones[z]);
+        }
+        (zones.iter())
+            .find(|zone| {
+                (zone.keys.0..=zone.keys.1).contains(&key)
+                    && (zone.velocities.0..=zone.velocities.1).contains(&velocity)
+            })
+            .ok_or_else(|| format!("no zone plays {} at {velocity}", key_name(key)))
+    };
     let all: Vec<&Rung> = rungs.iter().collect();
     let start = Model::fit(
         &rungs
             .iter()
-            .map(as_measured)
+            .map(if sustained {
+                held::as_held
+            } else {
+                as_measured
+            })
             .collect::<Vec<_>>()
             .iter()
             .collect::<Vec<_>>(),
@@ -918,12 +946,21 @@ pub fn lay(
     }
     let on_every_key = jobs.len();
     let every_key = on_every_key <= MAX_ZONES;
+    if !every_key && !fitted {
+        return Err(format!(
+            "a zone on every key takes {on_every_key}, past {MAX_ZONES}: a modelled \
+             instrument can't be laid at its roots"
+        ));
+    }
     if !every_key {
         jobs = (0..zones.len())
             .map(|z| (z, zones[z].root, planned[z].layer))
             .collect();
     }
-    let made = moves.made.then(|| made_settings(manifest));
+    let made = moves.made.then(|| match sustained {
+        true => held::settings(manifest),
+        false => made_settings(manifest),
+    });
     let played: Vec<&Rung> = played.iter().collect();
     // Each layer's anchor for its made zones' loudness: how much louder today's zones play
     // at their root than their recordings, the median of the layer's. Today's own zone at
@@ -936,7 +973,8 @@ pub fn lay(
                 let over: Vec<f32> = (planned.iter().enumerate())
                     .filter(|(_, p)| p.layer == layer)
                     .filter_map(|(z, p)| {
-                        let mut at_root = zones[z].clone();
+                        let key = rungs[p.recorded].key;
+                        let mut at_root = today_at(z, key, velocity).ok()?.clone();
                         at_root.keys = (at_root.root, at_root.root);
                         let heard =
                             loudness_db(&at_root, instrument.voice, at_root.root, velocity).ok()?;
@@ -951,7 +989,7 @@ pub fn lay(
     let laid = parallel(jobs.len(), |j| {
         let (z, key, layer) = jobs[j];
         let from = &rungs[planned[z].recorded];
-        let mut zone = zones[z].clone();
+        let mut zone = today_at(z, key, manifest.layers[layer].check_velocity())?.clone();
         if every_key {
             zone.keys = (key, key);
             let [soft, loud] = manifest.layers[layer].velocities;
@@ -963,6 +1001,10 @@ pub fn lay(
             manifest.layers[layer].check_velocity(),
         );
         let moved = match &made {
+            Some(settings) if sustained => {
+                let level = (velocities.1, anchors[layer], instrument.voice);
+                held::make_zone(&mut zone, from, &all, &start, at, level, settings)?
+            }
             Some(settings) => {
                 let level = (velocities.1, anchors[layer], instrument.voice);
                 make_zone(
@@ -1036,13 +1078,19 @@ pub fn laid(
 
 /// Every key `instrument` plays, as [`as_played`], each under the string of the zone the
 /// build plans there at the layer's velocity; where a layer wasn't recorded at a key,
-/// another layer's zone spreads over its velocities.
+/// another layer's zone spreads over its velocities. For a modelled manifest, each key in
+/// the group the model builds it in, its made rival's too (T20.5): the flute's registers
+/// split at D5 and D6, where its recordings' groups don't.
 fn played(
     manifest: &Manifest,
     recorded: &[Recorded],
     rungs: &[Rung],
     instrument: &Instrument,
 ) -> Result<Vec<Rung>, String> {
+    if let Some(settings) = &manifest.model {
+        let groups = Groups::new(settings.starts()?);
+        return as_played(manifest, instrument, &|_, key| Some(groups.of_key(key)));
+    }
     let planned = plan(manifest, recorded, &mut Vec::new());
     let group_of = |layer: usize, key: u8| {
         let velocity = manifest.layers[layer].check_velocity();
@@ -1077,22 +1125,16 @@ pub fn run(
     let today = synth_core::file::instrument_from_json(&text).map_err(|e| e.to_string())?;
     let recorded = gather(&manifest, recordings, &mut Vec::new())?;
     // Only the build's fitted zones can be laid: a modelled or made instrument is
-    // measured as it plays, with nothing laid and no kit.
-    if manifest.model.is_some() || manifest.made {
+    // measured as it plays, with nothing laid and no kit; but a modelled looping one may
+    // be made, its held zones drawn anew (T20.5).
+    let held_made = moves.made && manifest.hold == Hold::Loop && manifest.model.is_some();
+    if (manifest.model.is_some() && !held_made) || manifest.made {
         let mut rungs = measure_recorded(&manifest, &recorded);
         // As the build's made path counts it (`laid`): every key on one string.
         if manifest.made {
             rungs.iter_mut().for_each(|r| r.group = 0);
         }
-        let a = match &manifest.model {
-            // Each key in the group the model built it in: the flute's registers split at
-            // D5 and D6, where its recordings' groups don't.
-            Some(settings) => {
-                let groups = Groups::new(settings.starts()?);
-                as_played(&manifest, &today, &|_, key| Some(groups.of_key(key)))?
-            }
-            None => played(&manifest, &recorded, &rungs, &today)?,
-        };
+        let a = played(&manifest, &recorded, &rungs, &today)?;
         let mut out = report(&manifest, &rungs);
         out += &unseen(&manifest, &recorded, &rungs);
         out += &format!(
@@ -1134,6 +1176,9 @@ pub fn run(
         &evenness(&manifest, &a),
         Some(&evenness(&manifest, &b)),
     );
+    if moves.made && manifest.hold == Hold::Loop {
+        out += &held::steps(&manifest, [&a, &b]);
+    }
     if let Some(kit_dir) = kit_dir {
         kit(kit_dir, stem, &manifest, [&today, &model])?;
         recordings_kit(
