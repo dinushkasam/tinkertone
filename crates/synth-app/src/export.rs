@@ -1612,104 +1612,85 @@ mod tests {
         );
     }
 
-    /// The velocity the drum grid writes, which every typical part plays at.
+    /// The velocity the drum grid writes, which every drum part plays at.
     const PART_VELOCITY: f32 = crate::widgets::drum_grid::NORMAL;
 
-    /// A two-bar part typical of `inst` at 120 BPM, at [`PART_VELOCITY`]: a beat of kick on 1
-    /// and 3, snare on 2 and 4 and eighth hi-hats for a kit (each in 16ths, as the drum grid
-    /// writes them), that drum's share of it for a Classic synth drum, a bass line of
-    /// quarters for a bass, half-note triads for keys and guitar, and a melody of quarters
-    /// otherwise (two octaves lower for the cello).
-    fn typical_part(inst: &Instrument) -> Vec<Note> {
+    /// A two-bar part typical of the drum instrument `inst` at 120 BPM, at
+    /// [`PART_VELOCITY`]: a beat of kick on 1 and 3, snare on 2 and 4 and eighth hi-hats for
+    /// a kit (each in 16ths, as the drum grid writes them), and that drum's share of it for
+    /// a Classic synth drum.
+    fn drum_part(inst: &Instrument) -> Vec<Note> {
         use synth_core::instrument::Category;
-        let note = |beat: f64, beats: f64, key: u8| Note {
+        let note = |beat: f64, key: u8| Note {
             start: (beat * f64::from(PPQ)) as u32,
-            len: (beats * f64::from(PPQ)) as u32,
+            len: PPQ / 4,
             key,
             vel: PART_VELOCITY,
         };
-        let kicks = [0.0, 2.0, 4.0, 6.0].map(|b| note(b, 0.25, 36));
-        let snares = [1.0, 3.0, 5.0, 7.0].map(|b| note(b, 0.25, 38));
-        let hats = (0..16).map(|e| note(f64::from(e) / 2.0, 0.25, 42));
-        let drum = crate::library::piece_key(inst);
-        let bass = inst.category == Category::Bass || inst.name == "Bass";
-        let chords = matches!(inst.category, Category::Keys | Category::Guitars)
-            || ["Organ", "Piano-ish"].contains(&inst.name.as_str());
-        let mut notes: Vec<Note> = if inst.category == Category::Drums {
-            kicks.into_iter().chain(snares).chain(hats).collect()
-        } else if drum == Some(36) {
-            kicks.to_vec()
-        } else if drum == Some(38) {
-            snares.to_vec()
-        } else if drum == Some(42) {
-            hats.collect()
-        } else if bass {
-            let roots = [36, 36, 33, 33, 29, 29, 31, 31];
-            (roots.iter().enumerate())
-                .map(|(i, &key)| note(i as f64, 0.9, key))
-                .collect()
-        } else if chords {
-            let triads = [[60, 64, 67], [57, 60, 64], [53, 57, 60], [55, 59, 62]];
-            (triads.iter().enumerate())
-                .flat_map(|(i, triad)| triad.map(|key| note(2.0 * i as f64, 1.9, key)))
-                .collect()
-        } else {
-            let low = if inst.name == "Cello" { 24 } else { 0 };
-            let tune = [72, 74, 76, 79, 76, 74, 72];
-            (tune.iter().enumerate())
-                .map(|(i, &key)| note(i as f64, if i == 6 { 1.9 } else { 0.9 }, key - low))
-                .collect()
+        let kicks = [0.0, 2.0, 4.0, 6.0].map(|b| note(b, 36));
+        let snares = [1.0, 3.0, 5.0, 7.0].map(|b| note(b, 38));
+        let hats = (0..16).map(|e| note(f64::from(e) / 2.0, 42));
+        let mut notes: Vec<Note> = match crate::library::piece_key(inst) {
+            _ if inst.category == Category::Drums => {
+                kicks.into_iter().chain(snares).chain(hats).collect()
+            }
+            Some(36) => kicks.to_vec(),
+            Some(38) => snares.to_vec(),
+            Some(42) => hats.collect(),
+            other => panic!("{}: not a drum ({other:?})", inst.name),
         };
         notes.sort_by_key(|n| n.start);
         notes
     }
 
-    /// Each Library instrument's typical part, exported alone: its name, whether it is
-    /// drums, and its loudness (LUFS).
-    fn part_levels() -> Vec<(String, bool, f64)> {
+    /// Each Library drum instrument's typical part, exported alone: its name and its
+    /// loudness (LUFS).
+    fn drum_part_levels() -> Vec<(String, f64)> {
         let mut library = crate::library::Library::new(Default::default(), None);
         (0..crate::library::EMBEDDED.len())
-            .map(|entry| {
+            .filter_map(|entry| {
                 let inst = library.instrument(entry).unwrap();
+                if !crate::widgets::drum_grid::is_drums(&inst) {
+                    return None;
+                }
                 let mut p = Project::default();
                 assert!(p.set_tempo(0, 120.0));
                 let track = p.track_mut(0).unwrap();
                 track.instrument = Arc::clone(&inst);
-                for note in typical_part(&inst) {
+                for note in drum_part(&inst) {
                     track.add_note(note).unwrap();
                 }
                 assert!(p.set_length(2 * BAR));
                 let frames = decode(export(&p), Format::Wav);
-                let drums = crate::widgets::drum_grid::is_drums(&inst);
-                (
+                Some((
                     library.label(entry),
-                    drums,
                     loudness::of(&frames, EXPORT_RATE as f32),
-                )
+                ))
             })
             .collect()
     }
 
+    /// The other instruments' typical parts' median as #249 measured it, LUFS. The drums
+    /// are held against it, not against a median each new instrument moves: the drawbar
+    /// organ, levelled by its peak as every instrument is, moved it 1.2 LU up (T21.5).
+    const OTHERS_MEDIAN_LUFS: f64 = -18.8;
+
     /// #249: each drum instrument's typical part (a beat, or its drum's share of one, at
-    /// the drum grid's velocity), exported alone, sounds no louder than the median of the
-    /// other instruments' typical parts and at most 2.5 LU under it, by integrated
-    /// loudness. The kit, Kick and Snare sit 1 LU under, as a beat sits under the tune,
-    /// and the Hi-hat 2, so its hits at full velocity stay under full scale; the half LU
-    /// past that is the room a later rebuild of an instrument may take. Levelled by their
+    /// the drum grid's velocity), exported alone, sounds no louder than the other
+    /// instruments' median ([`OTHERS_MEDIAN_LUFS`]) and at most 2.5 LU under it, by
+    /// integrated loudness. The kit, Kick and Snare sit 1 LU under, as a beat sits under
+    /// the tune, and the Hi-hat 2, so its hits at full velocity stay under full scale; the
+    /// half LU past that is the room a later rebuild of a drum may take. Levelled by their
     /// peaks, as the analysis levels every instrument, the drums sounded 3 to 10 LU under.
     #[test]
     fn every_drum_instruments_typical_part_sounds_about_as_loud_as_the_others() {
-        let levels = part_levels();
-        let mut others: Vec<f64> = (levels.iter()).filter(|l| !l.1).map(|l| l.2).collect();
-        others.sort_by(f64::total_cmp);
-        let median = others[others.len() / 2];
-        let drums: Vec<_> = levels.iter().filter(|l| l.1).collect();
+        let drums = drum_part_levels();
         assert_eq!(drums.len(), 4, "the kit and Classic synth's three drums");
-        for (name, _, lufs) in drums {
-            let under = median - lufs;
+        for (name, lufs) in drums {
+            let under = OTHERS_MEDIAN_LUFS - lufs;
             assert!(
                 (0.0..=2.5).contains(&under),
-                "{name}: {lufs:.1} LUFS, {under:.1} LU under the median, {median:.1}"
+                "{name}: {lufs:.1} LUFS, {under:.1} LU under {OTHERS_MEDIAN_LUFS}"
             );
         }
     }

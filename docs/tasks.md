@@ -817,25 +817,31 @@ Closed on 2026-12-24, every task done. The milestone's code review is on [#76](h
 
 ## M20 — More even instruments
 
-Exit: every pitched instrument is measured key to key as played (T20.1); a pitched note's noise under its pitch is left out of its noise's level too, and you approve every rebuilt instrument by ear (T20.2); a made note's noise is set as it plays, and you've chosen the guitar to keep (T20.3); the electric piano's and the cello's spikes are done, and you've decided (T20.4, T20.5).
+Exit: every pitched instrument is measured key to key as played (T20.1); the spikes' decisions are built (T20.7 and those still to come); a pitched note's noise under its pitch is left out of its noise's level too, and you approve every rebuilt instrument by ear (T20.2); a made note's noise is set as it plays, and you've chosen the guitar to keep (T20.3); the spikes are done, and you've decided (T20.4–T20.6).
 
 Planned in v0.4-design §2 (2026-12-24). The spikes' decisions add their build tasks here.
 
-- [ ] **T20.1 Measure every instrument key to key** (needs nothing) — [#77](https://github.com/dinushkasam/tinkertone/issues/77)
+- [x] **T20.1 Measure every instrument key to key** (needs nothing) — [#77](https://github.com/dinushkasam/tinkertone/issues/77)
   - T19.7's measure takes only an instrument as the build fits it. It learns to take any instrument as it plays, modelled or made, so all nine pitched instruments are counted the same way.
-  - Done when: every instrument's steps as played are counted, and the table is in v0.4-design §2.
-- [ ] **T20.2 The noise under the pitch left out of the noise's level** (needs nothing) — [#78](https://github.com/dinushkasam/tinkertone/issues/78)
+  - Done when: every instrument's steps as played are counted, and the table is in v0.4-design §2. All nine are (2026-12-24): the violin and flute, built with the model, step in loudness 5–9 times a layer, as often as the cello; the made guitar and piano don't.
+- [x] **T20.2 The noise under the pitch left out of the noise's level** (needs nothing) — [#78](https://github.com/dinushkasam/tinkertone/issues/78)
   - From M19's review (#76): T19.8 left a note's noise under its pitch out of the bands, but not out of the noise's level over time, the power used for a breath before the tone, or the ceiling. One profile from the pitch up serves them all. Every pitched instrument is rebuilt with it, one build at a time.
-  - Done when: you approve each rebuilt instrument by ear.
+  - Done when: you approve each rebuilt instrument by ear. Blind against today's, you heard no difference in the organ, trumpet, cello, bass, flute, violin and piano, and approved them (2026-12-24 and 25). The rebuilt electric piano played clicks, its attack noise up to 5 dB louder at C♯4–D♯4 (p), and you found today's closer to its recording, so it keeps today's file; its made spike (T20.4) may replace it. The guitar is rebuilt in T20.3.
 - [ ] **T20.3 Made notes' noise measured apart from their tone** (needs T20.2) — [#79](https://github.com/dinushkasam/tinkertone/issues/79)
   - T19.13 found T19.7's measure reads mostly a made note's own tone. The noise and the tone are rendered apart instead, for today's zones and the made ones, and the made noise is set by that. The guitar is rebuilt.
   - Done when: you've listened blind and chosen the guitar to keep.
 - [ ] **T20.4 Spike: the electric piano made** (needs T20.1) — [#80](https://github.com/dinushkasam/tinkertone/issues/80)
   - The least even instrument: 4–7 loudness steps you'd hear per layer. Made on every key it would take 365 zones, past the 256 an instrument holds, so the spike tries fewer layers or a zone every two keys.
   - Done when: you've listened blind and decided.
-- [ ] **T20.5 Spike: the cello with the model** (needs T20.1) — [#81](https://github.com/dinushkasam/tinkertone/issues/81)
-  - 6 loudness steps you'd hear per layer. It is sustained, as the violin is, which the model evened.
+- [x] **T20.5 Spike: the cello, the pipe organ and the violin made** (needs T20.1) — [#81](https://github.com/dinushkasam/tinkertone/issues/81)
+  - Planned as the cello with the model. Widened at your request (2026-12-24): you heard the pipe organ and the cello change sound every 3 notes, then asked for the violin too, whose model leaves it stepping 6–9 times a layer in loudness (T20.1). A held note drawn from curves over the keys on every key, fitted with the instrument's own sustained settings. Report: [held-made-spike.md](held-made-spike.md).
+  - Done when: you've listened blind and decided. Made, all three step 0 times a layer in level and loudness, from 2–9; their held notes hold still where the recordings swell. Blind, you chose the made instrument in every set you compared, the organ's 2, the cello's 5 and the violin's 5 (2026-12-25): into the build (T20.7).
+- [ ] **T20.6 Spike: the electric bass made** (needs T20.1, T20.3, T20.4's fix) — [#98](https://github.com/dinushkasam/tinkertone/issues/98)
+  - Added at your request (2026-12-24): it steps 6–10 times a layer in its start. It rings, so the guitar's made path applies; on every key it takes 168 zones.
   - Done when: you've listened blind and decided.
+- [x] **T20.7 The held made instruments in the build** (needs T20.5) — [#99](https://github.com/dinushkasam/tinkertone/issues/99)
+  - The build makes a looping manifest's zones as T20.5's spike does (`made`); the pipe organ, the cello and the violin set it (the violin instead of the model), and are rebuilt one at a time.
+  - Done when: the three build made, measured key to key as played, and you approve each by ear. Built made, none of the three steps in level or loudness from key to key in any layer, from 2–9. The organ's start, noise and held-spectrum counts read 6; in the spike, the measure misread two of its low notes' stretch there. Blind against today's you chose the made violin in all 5 sets, the organ in all 3 and the cello in all 5 (2026-12-25). The Library is 11.5 MB.
 
 ## M21 — New instruments
 
@@ -855,9 +861,9 @@ Planned in v0.4-design §3 (2026-12-24). Each recorded one is built after T20.2 
 - [ ] **T21.4 The quiet pipe organ** (needs nothing) — [#85](https://github.com/dinushkasam/tinkertone/issues/85)
   - VCSL's quiet registration of the Library's organ, built as the loud one is.
   - Done when: you approve it by ear.
-- [ ] **T21.5 The drawbar organ** (needs nothing) — [#86](https://github.com/dinushkasam/tinkertone/issues/86)
+- [x] **T21.5 The drawbar organ** (needs nothing) — [#86](https://github.com/dinushkasam/tinkertone/issues/86)
   - Designed by hand: one zone of harmonic keyframes, the nine drawbars as harmonics 1, 3, 2, 4, 6, 8, 10, 12 and 16 of the lowest. A few registrations drawn; you choose one.
-  - Done when: you choose its registration and approve it by ear.
+  - Done when: you choose its registration and approve it by ear. From five registrations in Hammond's *Drawbars & Percussion*, rendered through the engine and matched in loudness, you chose 80 8605 004, the Tibia (Theatre) 16′, and approved it from that kit (2026-12-24).
 
 ## M22 — Release 0.4
 
