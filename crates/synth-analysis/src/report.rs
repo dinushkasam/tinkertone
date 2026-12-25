@@ -262,17 +262,36 @@ pub fn write(
     line(w, "## Levels");
     line(w, "");
     let at_peak = |v: f32| mark((v - PEAK_DBFS).abs(), LEVELS_DB, |_| format!("{v:.1} dBFS"));
+    // A made instrument is levelled by its made zones (T20.7); its fitted zones' steps
+    // and caps below are as they were fitted.
+    let levelled = match levels.made_boost {
+        Some(boost) => format!(
+            "The instrument is levelled by its made zones (*Made*): the top layer's median \
+             made zone peaks at {} at velocity {REFERENCE_VELOCITY} (target {PEAK_DBFS} dBFS, \
+             within ±{LEVELS_DB} dB), at the instrument's gain {:.2}{}. The layer steps that \
+             follow, and the caps, are the fitted zones'.",
+            at_peak(levels.peak_dbfs),
+            levels.gain,
+            match boost > 1.0 {
+                true => format!(", every made zone boosted {:.1} dB", 20.0 * boost.log10()),
+                false => String::new(),
+            }
+        ),
+        None => format!(
+            "The top layer's median zone peaks at {} at velocity {REFERENCE_VELOCITY} \
+             (target {PEAK_DBFS} dBFS, within ±{LEVELS_DB} dB), at the instrument's gain \
+             {:.2}.",
+            at_peak(levels.peak_dbfs),
+            levels.gain
+        ),
+    };
     line(
         w,
         &format!(
-            "Levels. The top layer's median zone peaks \
-             at {} at velocity {REFERENCE_VELOCITY} (target {PEAK_DBFS} dBFS, within \
-             ±{LEVELS_DB} dB), at the instrument's gain {:.2}. Each layer plays under the next \
+            "Levels. {levelled} Each layer plays under the next \
              louder one at the same velocity, on top of the velocity curve, by {}; the step is \
              the median over the keys both have of the difference in the zones' peaks (within \
              ±{LEVELS_DB} dB of the step set).",
-            at_peak(levels.peak_dbfs),
-            levels.gain,
             if manifest.recorded_dynamics {
                 "as much as its recordings do (`recorded_dynamics`), less what the velocity \
                  curve gives between the layers' velocities, and never less than 0"
