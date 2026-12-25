@@ -257,10 +257,25 @@ fn with_noise(f0: f32, tone: &[f32], noise: &[f32], octaves: &[f32]) -> Vec<f32>
     })
 }
 
+/// Whether `manifest`'s made zones are held notes: it loops. Made, any other is a ringing
+/// one ([`super::make_zone`]).
+pub fn sustained(manifest: &Manifest) -> bool {
+    manifest.hold == Hold::Loop
+}
+
 /// The form a made sustained zone is fitted in: the manifest's own, as its build first
-/// tries it.
+/// tries it, with no noise where `made_noise` leaves it out, as a made ringing zone has
+/// none.
 pub(super) fn settings(manifest: &Manifest) -> Settings {
-    attempts(manifest)[0]
+    let settings = attempts(manifest)[0];
+    Settings {
+        noise_bands: if manifest.made_noise {
+            settings.noise_bands
+        } else {
+            0
+        },
+        ..settings
+    }
 }
 
 /// `r` measured over its held part, for the model.
@@ -342,16 +357,15 @@ pub(super) fn make_zone(
     Ok(level_db)
 }
 
-/// Per layer, the held spectrum's steps from key to key as played, today's (`played[0]`)
-/// and the made instrument's: the median, the most, and how many pass 6 dB, as the
-/// start's do.
-pub(super) fn steps(manifest: &Manifest, played: [&[Rung]; 2]) -> String {
-    let mut out =
-        "Held spectrum as played, key to key: median, most, steps over 6 dB (today -> made)\n"
-            .to_owned();
-    for (l, layer) in manifest.layers.iter().enumerate() {
-        let [a, b] = played.map(|p| {
-            let mut notes: Vec<&Rung> = p.iter().filter(|r| r.layer == l).collect();
+/// The held spectrum's step one hears from key to key, dB, as the start's.
+pub const HELD_STEP_DB: f32 = 6.0;
+
+/// Per layer, the held spectrum's steps from key to key on the same string as `played`:
+/// the median, the most, and how many pass [`HELD_STEP_DB`].
+pub fn evenness(manifest: &Manifest, played: &[Rung]) -> Vec<(f32, f32, usize)> {
+    (0..manifest.layers.len())
+        .map(|l| {
+            let mut notes: Vec<&Rung> = played.iter().filter(|r| r.layer == l).collect();
             notes.sort_by_key(|r| (r.group, r.key));
             let mut v: Vec<f32> = (notes.windows(2))
                 .filter(|w| w[0].group == w[1].group && w[1].key == w[0].key + 1)
@@ -359,13 +373,23 @@ pub(super) fn steps(manifest: &Manifest, played: [&[Rung]; 2]) -> String {
                 .filter(|x| x.is_finite())
                 .collect();
             v.sort_by(f32::total_cmp);
-            format!(
-                "{:.1}, {:.1}, {}",
+            (
                 v.get(v.len() / 2).copied().unwrap_or(f32::NAN),
                 v.last().copied().unwrap_or(f32::NAN),
-                v.iter().filter(|&&x| x > 6.0).count()
+                v.iter().filter(|&&x| x > HELD_STEP_DB).count(),
             )
-        });
+        })
+        .collect()
+}
+
+/// [`evenness`] per layer, today's (`played[0]`) and the made instrument's.
+pub(super) fn steps(manifest: &Manifest, played: [&[Rung]; 2]) -> String {
+    let mut out =
+        "Held spectrum as played, key to key: median, most, steps over 6 dB (today -> made)\n"
+            .to_owned();
+    let [a, b] = played.map(|p| evenness(manifest, p));
+    for (l, layer) in manifest.layers.iter().enumerate() {
+        let [a, b] = [a[l], b[l]].map(|(median, most, n)| format!("{median:.1}, {most:.1}, {n}"));
         out += &format!("  {}: {a} -> {b}\n", layer.name);
     }
     out

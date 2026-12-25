@@ -262,17 +262,36 @@ pub fn write(
     line(w, "## Levels");
     line(w, "");
     let at_peak = |v: f32| mark((v - PEAK_DBFS).abs(), LEVELS_DB, |_| format!("{v:.1} dBFS"));
+    // A made instrument is levelled by its made zones (T20.7); its fitted zones' steps
+    // and caps below are as they were fitted.
+    let levelled = match levels.made_boost {
+        Some(boost) => format!(
+            "The instrument is levelled by its made zones (*Made*): the top layer's median \
+             made zone peaks at {} at velocity {REFERENCE_VELOCITY} (target {PEAK_DBFS} dBFS, \
+             within ±{LEVELS_DB} dB), at the instrument's gain {:.2}{}. The layer steps that \
+             follow, and the caps, are the fitted zones'.",
+            at_peak(levels.peak_dbfs),
+            levels.gain,
+            match boost > 1.0 {
+                true => format!(", every made zone boosted {:.1} dB", 20.0 * boost.log10()),
+                false => String::new(),
+            }
+        ),
+        None => format!(
+            "The top layer's median zone peaks at {} at velocity {REFERENCE_VELOCITY} \
+             (target {PEAK_DBFS} dBFS, within ±{LEVELS_DB} dB), at the instrument's gain \
+             {:.2}.",
+            at_peak(levels.peak_dbfs),
+            levels.gain
+        ),
+    };
     line(
         w,
         &format!(
-            "Levels. The top layer's median zone peaks \
-             at {} at velocity {REFERENCE_VELOCITY} (target {PEAK_DBFS} dBFS, within \
-             ±{LEVELS_DB} dB), at the instrument's gain {:.2}. Each layer plays under the next \
+            "Levels. {levelled} Each layer plays under the next \
              louder one at the same velocity, on top of the velocity curve, by {}; the step is \
              the median over the keys both have of the difference in the zones' peaks (within \
              ±{LEVELS_DB} dB of the step set).",
-            at_peak(levels.peak_dbfs),
-            levels.gain,
             if manifest.recorded_dynamics {
                 "as much as its recordings do (`recorded_dynamics`), less what the velocity \
                  curve gives between the layers' velocities, and never less than 0"
@@ -797,18 +816,105 @@ fn model_section(w: &mut String, manifest: &Manifest, m: &Modelled) {
 }
 
 /// The made zones' section (T19.11): what they are, how evenly the fitted zones and the
-/// made ones play, and how far the made ones' loudness lies from the recordings'.
+/// made ones play, and how far the made ones' loudness lies from the recordings'. A
+/// looping manifest's are held notes (T20.7).
 fn made_section(w: &mut String, manifest: &Manifest, made: &Laid) {
     line(w, "## Made");
     line(w, "");
-    let laid = match made.on_every_key <= MAX_ZONES {
+    if ring::held::sustained(manifest) {
+        held_made(w, manifest, made);
+    } else {
+        ringing_made(w, manifest, made);
+    }
+    let size: Vec<f32> = made.moved.iter().map(|d| d.abs()).collect();
+    line(
+        w,
+        &format!(
+            "A made zone's loudness lies {:.1} dB from that of the recording whose zone played \
+             its key before, at the median, and {:.1} dB at most.",
+            median(size.clone()).unwrap_or(0.0),
+            size.iter().copied().fold(0.0, f32::max)
+        ),
+    );
+    line(w, "");
+}
+
+/// Where the made zones lie, in words: on every key, or past [`MAX_ZONES`] at the fitted
+/// zones' roots.
+fn made_laid(made: &Laid) -> String {
+    match made.on_every_key <= MAX_ZONES {
         true => "a zone on every key".to_owned(),
         false => format!(
             "a zone at each fitted zone's root over its keys (one on every key would take \
              {}, past the {MAX_ZONES} an instrument holds)",
             made.on_every_key
         ),
+    }
+}
+
+/// A looping manifest's made zones (T20.5, T20.7): what each held note is drawn from and
+/// what's left out, and its steps as played, the held spectrum's beside the others; a
+/// held note has no fall to step.
+fn held_made(w: &mut String, manifest: &Manifest, made: &Laid) {
+    let noise = match (manifest.made_noise, manifest.noise_bands > 0) {
+        (true, true) => {
+            "its noise over the held part, octave by octave from 250 Hz to 16 kHz against \
+             its tone, following the tone's level"
+        }
+        _ => "no noise (the manifest leaves it out)",
     };
+    line(
+        w,
+        &format!(
+            "The instrument plays {}, {} in all, each a held note made from smooth curves \
+             over the keys alone, one per layer, fitted from all {} notes the recordings \
+             give ([held-made-spike.md](../../docs/held-made-spike.md)). Each is drawn from: \
+             its held spectrum, each overtone between the model's level and its own curve's; \
+             its attack, the time its level takes to rise to 20, 10 and 3 dB under its held \
+             level, and its overtones over that rise; its vibrato, where the curves give 5 \
+             cents or more; and {noise}. It is then fitted as the manifest's first fit is, \
+             with its keyframes, a loop and its tuning. Left out: the slow changes over a \
+             held note (its swells and beating: a made note holds still once its attack \
+             ends), the attack's own noise (a bow's scrape, a pipe's chiff), each overtone \
+             rising at a time of its own, and each string's own timbre (one curve runs \
+             across the strings). Its loudness is the recordings', A-weighted over its first \
+             0.4 s. The tables above are the fitted zones'.",
+            made_laid(made),
+            made.instrument.zones().len(),
+            made.rungs.len()
+        ),
+    );
+    line(w, "");
+    line(
+        w,
+        "Every key as played at each layer's velocity, held 1.5 s, against the next key: \
+         the steps one hears, over 3 dB of level, 6 dB of start, 6 dB of noise, 3 dB of \
+         loudness and 6 dB of held spectrum. Fitted zones → made.",
+    );
+    line(w, "");
+    line(
+        w,
+        "| Layer | Level | Start | Noise | Loudness | Held spectrum |",
+    );
+    line(w, "|---|---|---|---|---|---|");
+    let [fitted, laid] = made.played.each_ref().map(|p| ring::evenness(manifest, p));
+    let [held_fitted, held_laid] =
+        (made.played.each_ref()).map(|p| ring::held::evenness(manifest, p));
+    for (l, layer) in manifest.layers.iter().enumerate() {
+        let mut steps: Vec<String> = [0, 1, 3, 4]
+            .iter()
+            .map(|&m| format!("{} → {}", fitted[l][m].2, laid[l][m].2))
+            .collect();
+        steps.push(format!("{} → {}", held_fitted[l].2, held_laid[l].2));
+        line(w, &format!("| {} | {} |", layer.name, steps.join(" | ")));
+    }
+    line(w, "");
+}
+
+/// A ringing manifest's made zones (T19.11): what they're made from, and their steps as
+/// played.
+fn ringing_made(w: &mut String, manifest: &Manifest, made: &Laid) {
+    let laid = made_laid(made);
     let noise = match (manifest.made_noise, manifest.noise_bands > 0) {
         (true, true) => {
             "Its attack noise is shaped octave by octave like the recordings' (T19.12), set \
@@ -852,17 +958,6 @@ fn made_section(w: &mut String, manifest: &Manifest, made: &Laid) {
             .collect();
         line(w, &format!("| {} | {} |", layer.name, steps.join(" | ")));
     }
-    line(w, "");
-    let size: Vec<f32> = made.moved.iter().map(|d| d.abs()).collect();
-    line(
-        w,
-        &format!(
-            "A made zone's loudness lies {:.1} dB from that of the recording whose zone played \
-             its key before, at the median, and {:.1} dB at most.",
-            median(size.clone()).unwrap_or(0.0),
-            size.iter().copied().fold(0.0, f32::max)
-        ),
-    );
     line(w, "");
     let gaps = ring::made_noise_gaps(manifest, &made.played[0], &made.played[1]);
     if gaps.iter().any(|g| g.0.is_finite()) {
