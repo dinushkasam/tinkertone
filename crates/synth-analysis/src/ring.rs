@@ -32,7 +32,7 @@ use synth_core::loudness;
 use synth_core::offline::Offline;
 use synth_core::partials::{MAX_PARTIALS, Partial, Partials};
 
-mod held;
+pub mod held;
 
 /// Frames from the peak the start is read over: 30 ms at the analysis's 10 ms.
 const START_FRAMES: usize = 3;
@@ -879,8 +879,8 @@ fn starting_zone(planned: &[Planned], key: u8, layer: usize, velocity: f32) -> O
 /// the layer's own velocities, where those fit in [`MAX_ZONES`]; otherwise each zone moved
 /// at its root. Where a layer wasn't recorded at a key, the zone playing it there today
 /// is another layer's, spread over its velocities. The instrument, how far each zone's
-/// level moved (its loudness, for made zones; dB), and how many zones a zone on every key
-/// takes.
+/// level moved (its loudness, for made zones; dB), each zone's layer, and how many zones
+/// a zone on every key takes.
 pub fn lay(
     manifest: &Manifest,
     recorded: &[Recorded],
@@ -888,12 +888,12 @@ pub fn lay(
     played: &[Rung],
     instrument: &Instrument,
     moves: Moves,
-) -> Result<(Instrument, Vec<f32>, usize), String> {
+) -> Result<(Instrument, Vec<f32>, Vec<usize>, usize), String> {
     let planned = plan(manifest, recorded, &mut Vec::new());
     let zones = instrument.zones();
     // A looping instrument's made zones are held notes (T20.5), their model of the held
     // spectrum.
-    let sustained = moves.made && manifest.hold == Hold::Loop;
+    let sustained = moves.made && held::sustained(manifest);
     // A modelled instrument has a zone on every key, not the build's fitted ones. A made
     // held zone's sound is drawn anew, so it may start from the one playing its key there.
     let fitted = zones.len() == planned.len();
@@ -1024,12 +1024,13 @@ pub fn lay(
     .into_iter()
     .collect::<Result<Vec<(Zone, f32)>, String>>()?;
     let (zones, moves): (Vec<Zone>, Vec<f32>) = laid.into_iter().unzip();
+    let layers = jobs.iter().map(|&(_, _, layer)| layer).collect();
     let mut out =
         Instrument::from_zones(instrument.name.clone(), zones).map_err(|e| e.to_string())?;
     out.voice = instrument.voice;
     out.category = instrument.category;
     out.gain = instrument.gain;
-    Ok((out, moves, on_every_key))
+    Ok((out, moves, layers, on_every_key))
 }
 
 /// `today`'s zones laid on the curves ([`lay`]), with what it took.
@@ -1041,6 +1042,9 @@ pub struct Laid {
     pub instrument: Instrument,
     /// How far each zone's level moved, dB: its loudness, for made zones.
     pub moved: Vec<f32>,
+    /// Each zone's layer, by its place in the manifest's: velocity ranges overlap where
+    /// layers crossfade, so a zone's range doesn't tell it.
+    pub layers: Vec<usize>,
     /// How many zones a zone on every key takes.
     pub on_every_key: usize,
     /// Every key as played ([`as_played`]): today's, and the laid instrument's.
@@ -1065,12 +1069,14 @@ pub fn laid(
         rungs.iter_mut().for_each(|r| r.group = 0);
     }
     let a = played(manifest, recorded, &rungs, today)?;
-    let (instrument, moved, on_every_key) = lay(manifest, recorded, &rungs, &a, today, moves)?;
+    let (instrument, moved, layers, on_every_key) =
+        lay(manifest, recorded, &rungs, &a, today, moves)?;
     let b = played(manifest, recorded, &rungs, &instrument)?;
     Ok(Laid {
         rungs,
         instrument,
         moved,
+        layers,
         on_every_key,
         played: [a, b],
     })
@@ -1127,7 +1133,7 @@ pub fn run(
     // Only the build's fitted zones can be laid: a modelled or made instrument is
     // measured as it plays, with nothing laid and no kit; but a modelled looping one may
     // be made, its held zones drawn anew (T20.5).
-    let held_made = moves.made && manifest.hold == Hold::Loop && manifest.model.is_some();
+    let held_made = moves.made && held::sustained(&manifest) && manifest.model.is_some();
     if (manifest.model.is_some() && !held_made) || manifest.made {
         let mut rungs = measure_recorded(&manifest, &recorded);
         // As the build's made path counts it (`laid`): every key on one string.
@@ -1153,6 +1159,7 @@ pub fn run(
         moved,
         on_every_key,
         played: [a, b],
+        ..
     } = laid(&manifest, &recorded, &today, moves)?;
     let mut out = report(&manifest, &rungs);
     out += &unseen(&manifest, &recorded, &rungs);
@@ -1176,7 +1183,7 @@ pub fn run(
         &evenness(&manifest, &a),
         Some(&evenness(&manifest, &b)),
     );
-    if moves.made && manifest.hold == Hold::Loop {
+    if moves.made && held::sustained(&manifest) {
         out += &held::steps(&manifest, [&a, &b]);
     }
     if let Some(kit_dir) = kit_dir {
