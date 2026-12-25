@@ -1371,7 +1371,7 @@ fn layer_label(fits: &[Fit], ranks: &[usize], rank: usize) -> String {
 /// its partials leave; with its bands at one level, then each at its own; and with
 /// [`FEWEST_NOISE_BANDS`] bands, then as many as the manifest allows. Each with partials
 /// is tried as it is, then with partials that may beat ([`Settings::beats`]).
-fn attempts(manifest: &Manifest) -> Vec<Settings> {
+pub(crate) fn attempts(manifest: &Manifest) -> Vec<Settings> {
     let settings = |keyframes, partials, noise_past_partials, noise_band_levels| Settings {
         keyframes,
         partials,
