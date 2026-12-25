@@ -2073,6 +2073,7 @@ mod tests {
             late: (0..8).map(|k| -4.0 - 2.0 * k as f32).collect(),
             noise_db: -40.0,
             noise_octaves: vec![f32::NAN; NOISE_OCTAVES.len()],
+            held: held::Held::none(),
             noise_apart_db: f32::NAN,
             stretch: 0.0,
             seconds: 2.0,
@@ -2114,7 +2115,10 @@ mod tests {
         let fundamental = of(1.0).expect("the swelling fundamental drawn");
         // At the slowest fall over its first second, then its late one.
         let (decay, decay2) = (fundamental.decay, fundamental.decay2.unwrap());
-        assert!((decay - 60.0 / -MADE_SLOWEST_FALL).abs() < 0.01, "{fundamental:?}");
+        assert!(
+            (decay - 60.0 / -MADE_SLOWEST_FALL).abs() < 0.01,
+            "{fundamental:?}"
+        );
         assert!((decay2 - 15.0).abs() < 0.01, "{fundamental:?}");
         assert!(of(5.0).is_none(), "the steep rise left out");
         assert!(of(2.0).is_some());
