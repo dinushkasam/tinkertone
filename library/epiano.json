@@ -15,5 +15,7 @@
   "release": 0.3,
   "keyframes": 4,
   "partials": 32,
-  "layer_step_db": 3
+  "layer_step_db": 3,
+  "made": true,
+  "made_noise": false
 }
