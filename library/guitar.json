@@ -22,5 +22,6 @@
   "keyframes": 4,
   "partials": 32,
   "recorded_dynamics": true,
-  "made": true
+  "made": true,
+  "made_noise": false
 }
