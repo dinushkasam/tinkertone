@@ -855,9 +855,9 @@ Planned in v0.4-design §3 (2026-12-24). Each recorded one is built after T20.2 
 - [ ] **T21.4 The quiet pipe organ** (needs nothing) — [#85](https://github.com/dinushkasam/tinkertone/issues/85)
   - VCSL's quiet registration of the Library's organ, built as the loud one is.
   - Done when: you approve it by ear.
-- [ ] **T21.5 The drawbar organ** (needs nothing) — [#86](https://github.com/dinushkasam/tinkertone/issues/86)
+- [x] **T21.5 The drawbar organ** (needs nothing) — [#86](https://github.com/dinushkasam/tinkertone/issues/86)
   - Designed by hand: one zone of harmonic keyframes, the nine drawbars as harmonics 1, 3, 2, 4, 6, 8, 10, 12 and 16 of the lowest. A few registrations drawn; you choose one.
-  - Done when: you choose its registration and approve it by ear.
+  - Done when: you choose its registration and approve it by ear. From five registrations in Hammond's *Drawbars & Percussion*, rendered through the engine and matched in loudness, you chose 80 8605 004, the Tibia (Theatre) 16′, and approved it from that kit (2026-12-24).
 
 ## M22 — Release 0.4
 
