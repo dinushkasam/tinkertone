@@ -3,7 +3,7 @@
 
 use std::ops::Range;
 
-use crate::noise::{gap_centre, track_noise};
+use crate::noise::{from_hz, gap_centre, track_noise};
 use crate::pitch;
 use crate::spectrum::{
     Overtones, Spectra, blackman_harris, fit_stretch, peak, refine_f0, track_overtones,
@@ -250,17 +250,25 @@ impl Note {
         }
     }
 
-    /// The noise over the sustain: its mean density at each of [`Note::noise_freqs`], and
-    /// how loud each frame's noise is relative to that mean.
-    pub fn noise_profile(&self) -> NoiseProfile {
-        let mean = self.noise_mean(self.sustain());
-        let total: f32 = mean.iter().sum();
+    /// The noise over the sustain from `from` Hz up ([`crate::noise::noise_from_hz`]): its
+    /// mean density at each of [`Note::noise_freqs`], those under `from` held to next to
+    /// nothing ([`from_hz`]), and how loud each frame's noise from `from` up is relative to
+    /// that mean. A breath under a note's pitch then moves neither.
+    pub fn noise_profile(&self, from: f32) -> NoiseProfile {
+        let heard = |frame: &[f32]| -> f32 {
+            (frame.iter().zip(&self.noise_freqs))
+                .filter(|&(_, &f)| f >= from)
+                .map(|(d, _)| d)
+                .sum()
+        };
+        let mean = from_hz(&self.noise_freqs, &self.noise_mean(self.sustain()), from);
+        let total = heard(&mean);
         let envelope = self
             .noise
             .iter()
             .map(|frame| {
                 if total > 0.0 {
-                    frame.iter().sum::<f32>() / total
+                    heard(frame) / total
                 } else {
                     0.0
                 }
@@ -288,9 +296,9 @@ impl Note {
 #[derive(Clone, Debug, PartialEq)]
 pub struct NoiseProfile {
     /// Mean density at each of the note's noise frequencies over the sustain, power per
-    /// Hz.
+    /// Hz, next to nothing under where the noise counts from.
     pub mean: Vec<f32>,
-    /// Each frame's noise power over the sustain's mean.
+    /// Each frame's noise power over the sustain's mean, from where the noise counts.
     pub envelope: Vec<f32>,
 }
 
@@ -1373,7 +1381,7 @@ mod tests {
             })
             .collect();
         let note = analyse(&signal, SR, 220.0);
-        let profile = note.noise_profile();
+        let profile = note.noise_profile(0.0);
         let fit = fit_bands(
             &note.noise_freqs,
             &profile.mean,

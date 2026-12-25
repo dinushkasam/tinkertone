@@ -1082,7 +1082,7 @@ mod tests {
     fn the_engine_playing_a_fitted_instrument_measures_close_to_the_note() {
         let signal = changing_note();
         let note = analyse(&signal, SR, 440.0);
-        let fit = fit_poc(&note, 69, 4, quiet_band(), &note.noise_profile()).unwrap();
+        let fit = fit_poc(&note, 69, 4, quiet_band(), &note.noise_profile(0.0)).unwrap();
         assert_eq!(fit.instrument.zones()[0].sound.waves().len(), 4);
         let rendered = render(&fit.instrument, 69, SR, signal.len());
         let m = compare(&note, &analyse(&rendered, SR, 440.0));
