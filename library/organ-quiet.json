@@ -10,5 +10,6 @@
   "hold": "loop",
   "release": 0.3,
   "tune": true,
+  "made": true,
   "voice": { "velocity_curve": 0.0 }
 }
