@@ -23,6 +23,6 @@
   "hold": "loop",
   "release": 0.3,
   "tune": true,
-  "model": { "groups": ["Gb4", "C6", "A6"] },
+  "made": true,
   "voice": { "legato": true, "glide": 0.05, "attack": 0.05 }
 }

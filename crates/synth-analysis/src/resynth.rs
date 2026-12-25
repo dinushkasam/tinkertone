@@ -8,7 +8,7 @@ use synth_core::instrument::{FilterMode, MAX_NOISE_BANDS};
 
 use crate::analysis::Note;
 use crate::measure::{Measures, compare};
-use crate::noise::{Band, fit_bands, from_hz, noise_from_hz};
+use crate::noise::{Band, fit_bands, noise_from_hz};
 use crate::sound::FEWEST_NOISE_BANDS;
 use crate::spectrum::Overtones;
 
@@ -23,15 +23,15 @@ const CEILING_SEED: u32 = 41;
 /// can play the octaves the noise measure compares further off. Measured as a render is,
 /// it shows how close any fit could come with the analysis as it stands.
 pub fn ceiling(note: &Note, len: usize) -> (Vec<f32>, Measures) {
-    let profile = note.noise_profile();
+    // Without the noise under a pitched note's pitch, as a fit leaves it out (#60, #78).
+    let from = noise_from_hz(note);
+    let profile = note.noise_profile(from);
     let modes = [
         FilterMode::LowPass,
         FilterMode::BandPass,
         FilterMode::HighPass,
     ];
     let sr = note.sample_rate;
-    // Without the noise under a pitched note's pitch, as a fit leaves it out (#60).
-    let heard = from_hz(&note.noise_freqs, &profile.mean, noise_from_hz(note));
     let tone = additive(&note.overtones, note.hop, sr, len);
     let ways = [
         (FEWEST_NOISE_BANDS, false),
@@ -40,13 +40,14 @@ pub fn ceiling(note: &Note, len: usize) -> (Vec<f32>, Measures) {
     ];
     (ways.into_iter())
         .map(|(count, own)| {
-            let fit = fit_bands(&note.noise_freqs, &heard, sr, count, &modes);
+            let fit = fit_bands(&note.noise_freqs, &profile.mean, sr, count, &modes);
             let mut out = tone.clone();
             if own {
                 for (b, band) in fit.bands.iter().enumerate() {
                     // The band's share of each frame's noise, against its share of the mean.
                     let weighed = |densities: &[f32]| -> f32 {
                         (densities.iter().zip(&note.noise_freqs))
+                            .filter(|&(_, &f)| f >= from)
                             .map(|(d, &f)| d * band.density(f, sr))
                             .sum()
                     };

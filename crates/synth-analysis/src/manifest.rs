@@ -38,7 +38,9 @@ pub struct Manifest {
     /// build measures every note the recordings give, fits one curve per layer for each
     /// measure, and makes a zone on every key and layer from them (`ring::made`), nothing
     /// of a recording's own detail left in it. For a ringing instrument, as the guitar:
-    /// its zones jumped every three keys, a zone's width. Default off.
+    /// its zones jumped every three keys, a zone's width. A looping one (`hold: loop`)
+    /// makes a held note on every key instead (T20.5, T20.7), as the organ, cello and
+    /// violin, which changed sound every three keys too. Default off.
     #[serde(default)]
     pub made: bool,
     /// With `made`, whether its zones play an attack noise. Off, none does: the made
@@ -755,6 +757,10 @@ mod tests {
         let mut guitar = flute();
         guitar.made = true;
         assert!(guitar.check().is_ok());
+        // A looping one too, its zones held notes (T20.7): the violin, once modelled.
+        let mut violin = guitar.clone();
+        violin.hold = Hold::Loop;
+        assert!(violin.check().is_ok());
         let mut modelled = guitar.clone();
         modelled.model = Some(ModelSettings::default());
         assert!(modelled.check().is_err());
