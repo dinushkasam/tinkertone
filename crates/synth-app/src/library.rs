@@ -78,9 +78,9 @@ const fn classic(name: &'static str, phrase: Phrase, json: &'static str) -> Embe
     }
 }
 
-/// An instrument analysed from recordings (MVP design §5), an instrument file in
-/// `library/` whose category is `category`; `detail` says where it comes from
-/// ("Recorded · Iowa"), and its preview plays its category's phrase.
+/// An instrument analysed from recordings (MVP design §5) or designed by hand, an
+/// instrument file in `library/` whose category is `category`; `detail` says where it
+/// comes from ("Recorded · Iowa"), and its preview plays its category's phrase.
 const fn recorded(
     name: &'static str,
     category: Category,
@@ -222,6 +222,12 @@ pub const EMBEDDED: &[Embedded] = &[
         Category::Keys,
         "Recorded · jRhodes3d",
         include_str!("../../../library/epiano.instrument.json"),
+    ),
+    recorded(
+        "Drawbar organ",
+        Category::Keys,
+        "Designed · TinkerTone",
+        include_str!("../../../library/designed/drawbar-organ.instrument.json"),
     ),
 ];
 

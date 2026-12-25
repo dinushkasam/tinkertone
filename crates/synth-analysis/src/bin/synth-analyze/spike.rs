@@ -163,7 +163,7 @@ fn study(recorded: Recorded, out: &Path) -> Result<Study, String> {
     let fs = recorded.sample_rate;
     let signal = recorded.a4()?.to_vec();
     let note = analyse(&signal, fs, key_freq(A4) as f32);
-    let profile = note.noise_profile();
+    let profile = note.noise_profile(0.0);
     let freqs = &note.noise_freqs;
     let modes = [
         FilterMode::LowPass,
