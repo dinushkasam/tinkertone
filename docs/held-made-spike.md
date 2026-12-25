@@ -78,7 +78,7 @@ These test `start` (30 ms from the loudest frame), not the held spectrum.
 | Cello | 48 → 144 | 0.67 → 1.97 MB |
 | Violin | 144 → 144 | 2.98 → 1.47 MB |
 
-The Library grows by 0.5 MB for all three.
+The three files together stay about 4.5 MB.
 
 ### What was measured to listen for
 

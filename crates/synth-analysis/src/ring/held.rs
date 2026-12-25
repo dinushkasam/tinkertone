@@ -11,7 +11,7 @@ use super::{MOST_LEVEL_DB, NOISE_OCTAVES, RATE, Rung, as_measured, curve_of, lou
 use crate::analysis::{Note, analyse_harmonic, key_name, median};
 use crate::build::{attempts, scale_sound};
 use crate::manifest::Manifest;
-use crate::measure::{mean, spectrum_difference_db};
+use crate::measure::{mean, pitch_over, spectrum_difference_db};
 use crate::model::{Measured, Model};
 use crate::pitch;
 use crate::sound::{Hold, Settings, fit_sound};
@@ -26,8 +26,9 @@ const RISE_FROM_DB: f32 = 30.0;
 /// and violin's runs, 0.2–1.1 s) played its first 0.4 s far quieter than its recording,
 /// and the loudness matched there left the violin's mf held 13 dB over today's.
 const RISE_DB: [f32; 3] = [20.0, 10.0, 3.0];
-/// How long a made note is drawn held, s: room for the longest loop, 1.2 s of vibrato
-/// cycles, and the half as long again its crossfade needs before it.
+/// How long a made note is drawn held once its spectrum has settled, s: room for the
+/// longest loop, 1.2 s of vibrato cycles, and the half as long again its crossfade needs
+/// before it.
 const HELD_SECONDS: f32 = 2.0;
 /// How long a drawn note takes to stop once held, s.
 const STOP_SECONDS: f32 = 0.05;
@@ -78,15 +79,15 @@ pub fn measure(note: &Note) -> Held {
     let reached = rises[2];
     let held = reached..sustain.end;
     let fr = note.frame_rate();
-    let cents: Vec<f32> = (held.clone())
-        .map(|j| note.f0[j].map_or(0.0, |f| pitch::cents(f, note.nominal_f0)))
-        .collect();
+    // A frame without a pitch carries the last one's, as the build reads a vibrato: read
+    // at 0 cents, untracked frames damped a vibrato or made one up.
+    let vibrato = pitch_over(note, held.clone()).and_then(|p| p.vibrato());
     Held {
         spectrum: spectrum_db(note, held.clone()),
         onset: spectrum_db(note, first..reached.max(first + 1)),
         rise: rises.map(|j| j.saturating_sub(first) as f32 / fr),
         noise_octaves: noise_octaves(note, held),
-        vibrato: pitch::vibrato(&cents, fr).map_or((f32::NAN, 0.0), |v| (v.rate_hz, v.depth_cents)),
+        vibrato: vibrato.map_or((f32::NAN, 0.0), |v| (v.rate_hz, v.depth_cents)),
     }
 }
 
@@ -137,7 +138,9 @@ fn normalised(db: &[f32]) -> Vec<f32> {
 /// its held level through each of [`RISE_DB`] under it when its rise gives, straight in
 /// dB between them and on at the last one's slope to the held level, its
 /// overtones at their onset's levels until the last, then moving to their held ones over as
-/// long again, its vibrato growing in with them; held [`HELD_SECONDS`], then stopped. The
+/// long again, its vibrato growing in with them; held [`HELD_SECONDS`] from then, then
+/// stopped: from the rise's end, a slow attack (1.1 s) left a loop (up to 1.2 s) the
+/// overtones' move into the held spectrum to take in. The
 /// onset is measured weighed by power, so mostly over the attack's loudest end: moving
 /// over the rise itself, it read back less than half as far from the held spectrum as
 /// drawn. Its tone, and its noise
@@ -163,7 +166,7 @@ fn draw(f0: f32, h: &Held, seed: u32) -> [Vec<f32>; 2] {
         let slope = (RISE_DB[1] - RISE_DB[2]) / (points[2] - points[1]);
         (from.1 + slope * (t - from.0)).min(0.0)
     };
-    let end = ((rise + HELD_SECONDS) * RATE) as usize;
+    let end = ((2.0 * rise + HELD_SECONDS) * RATE) as usize;
     let stop = (STOP_SECONDS * RATE) as usize;
     // Room after the stop for the analysis's last window.
     let len = end + stop + (0.1 * RATE) as usize;
@@ -413,5 +416,55 @@ mod tests {
         for o in &mixed.noise_octaves[1..5] {
             assert!((o + 30.0).abs() < 3.0, "{:?}", mixed.noise_octaves);
         }
+    }
+
+    #[test]
+    fn a_slow_attack_still_leaves_the_whole_held_part_steady() {
+        // A3 rising over 1 s, the slowest the cello's and violin's runs rise, its onset
+        // brighter: its overtones move into the held spectrum until 2 s, and from there it
+        // holds that spectrum, at its level, for all of the held part.
+        let ramp = |db: f32| normalised(&(0..40).map(|k| -db * k as f32).collect::<Vec<_>>());
+        let h = Held {
+            spectrum: ramp(1.5),
+            onset: ramp(0.5),
+            rise: [0.3, 0.6, 1.0],
+            noise_octaves: vec![f32::NAN; NOISE_OCTAVES.len()],
+            vibrato: (f32::NAN, 0.0),
+        };
+        let [tone, _] = draw(220.0, &h, 1);
+        let note = analyse_harmonic(&tone, RATE, 220.0);
+        let frame = |t: f32| (t * note.frame_rate()) as usize;
+        // Ended short, the note stops within the window: kept within the note, its level
+        // then falls away there.
+        let steady = frame(2.0 + 0.05)..frame(2.0 + HELD_SECONDS - 0.05).min(note.levels_db.len());
+        let held = spectrum_db(&note, steady.clone());
+        let off = spectrum_difference_db(&held, &h.spectrum);
+        assert!(off < 1.0, "{off}");
+        let levels = &note.levels_db[steady];
+        let spread = levels.iter().copied().fold(f32::MIN, f32::max)
+            - levels.iter().copied().fold(f32::MAX, f32::min);
+        assert!(spread < 1.0, "{spread}");
+    }
+
+    #[test]
+    fn untracked_frames_neither_damp_a_vibrato_nor_make_one_up() {
+        // A3 with ±20 cents at 6 Hz, every third frame of its held part left untracked, as
+        // a bow's scratch can leave frames without a clear period.
+        let h = Held {
+            spectrum: normalised(&(0..40).map(|k| -1.5 * k as f32).collect::<Vec<_>>()),
+            onset: Vec::new(),
+            rise: [0.03, 0.08, 0.15],
+            noise_octaves: vec![f32::NAN; NOISE_OCTAVES.len()],
+            vibrato: (6.0, 20.0),
+        };
+        let [tone, _] = draw(220.0, &h, 1);
+        let mut note = analyse_harmonic(&tone, RATE, 220.0);
+        let sustain = note.sustain();
+        (sustain.step_by(3)).for_each(|j| note.f0[j] = None);
+        let (rate, depth) = measure(&note).vibrato;
+        assert!(
+            (rate - 6.0).abs() < 0.3 && (depth - 20.0).abs() < 3.0,
+            "{rate} Hz, {depth} cents"
+        );
     }
 }
