@@ -61,3 +61,4 @@ The instruments in this library are measured from these recordings (MVP design �
 ## Designed, not recorded
 
 - The Drums' bass drum on B1 (`designed/bass-drum.json`, #49) comes from no recording: a sine falling from 147 Hz to 50 Hz, with a click of high-passed noise. It is part of TinkerTone, under its licence.
+- The Drawbar organ (`designed/drawbar-organ.instrument.json`, #86) comes from no recording: a tonewheel organ's nine drawbars as harmonics 1, 3, 2, 4, 6, 8, 10, 12 and 16 of the 16′ tone, each step 3 dB, as Stefan Vorkoetter's *The Science of Hammond Organ Drawbar Registration* gives it (https://www.stefanv.com/electronics/hammond_drawbar_science.html). It plays 80 8605 004, the Tibia (Theatre) 16′ in Hammond's own manual, *Drawbars & Percussion* (https://hammondorganco.com/wp-content/uploads/2015/06/03-DRAWBARS-PERCUSSION-corrected.pdf). It is part of TinkerTone, under its licence.

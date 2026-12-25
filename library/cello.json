@@ -23,5 +23,6 @@
   "hold": "loop",
   "release": 0.3,
   "tune": true,
+  "made": true,
   "voice": { "legato": true, "glide": 0.05, "attack": 0.05 }
 }
