@@ -336,7 +336,7 @@ pub fn build(manifest_path: &Path, recordings: &Path) -> Result<Built, String> {
             fitted.gain = levels.gain;
             let laid = ring::laid(&manifest, &recorded, &fitted, Moves::parse("made")?)?;
             zones = laid.instrument.zones().to_vec();
-            level_made(&manifest, &mut zones, &mut levels)?;
+            level_made(&manifest, &mut zones, &laid.layers, &mut levels)?;
             Some(laid)
         }
         false => None,
@@ -808,17 +808,24 @@ fn set_levels(
     })
 }
 
-/// A made instrument levelled by its made `zones`, as every instrument is by its own:
-/// the top layer's median zone (of those playing its check velocity) at [`PEAK_DBFS`] at
+/// A made instrument levelled by its made `zones` (each in its layer of `layers`), as
+/// every instrument is by its own: the top layer's median zone at [`PEAK_DBFS`] at
 /// [`REFERENCE_VELOCITY`]. Laid by loudness on the fitted zones' levels, a made note peaks
 /// lower than a fitted one as loud (the made organ's G4 at −18.2 dBFS, past the Library's
 /// −16). One scale over every zone, so they keep their steps: the instrument's gain up to
-/// 1, then a boost to every zone, at most what the most boosted allows.
-fn level_made(manifest: &Manifest, zones: &mut [Zone], levels: &mut Levels) -> Result<(), String> {
+/// 1, then a boost to every zone, at most what the most boosted allows. The top layer's
+/// zones by their layer, not by playing its check velocity: where layers overlap there,
+/// the one under it would pull the median down, and the top layer play too loud.
+fn level_made(
+    manifest: &Manifest,
+    zones: &mut [Zone],
+    layers: &[usize],
+    levels: &mut Levels,
+) -> Result<(), String> {
     let top = manifest.layers.len() - 1;
-    let velocity = manifest.layers[top].check_velocity();
-    let tops: Vec<&Zone> = (zones.iter())
-        .filter(|z| (z.velocities.0..=z.velocities.1).contains(&velocity))
+    let tops: Vec<&Zone> = (zones.iter().zip(layers))
+        .filter(|&(_, &layer)| layer == top)
+        .map(|(z, _)| z)
         .collect();
     let peaks = parallel(tops.len(), |i| {
         check::peak_db(tops[i], manifest.voice, REFERENCE_VELOCITY)
@@ -2436,9 +2443,10 @@ mod tests {
     /// peaked 2.3 dB under.
     fn assert_made_level(built: &Built) {
         let instrument = &built.instrument;
-        let peaks: Vec<f32> = (instrument.zones().iter())
-            .filter(|z| (z.velocities.0..=z.velocities.1).contains(&0.9))
-            .map(|z| check::peak_db(z, instrument.voice, REFERENCE_VELOCITY).unwrap())
+        let layers = &built.made.as_ref().unwrap().layers;
+        let peaks: Vec<f32> = (instrument.zones().iter().zip(layers))
+            .filter(|&(_, &layer)| layer == 0)
+            .map(|(z, _)| check::peak_db(z, instrument.voice, REFERENCE_VELOCITY).unwrap())
             .collect();
         let peak = median(peaks).unwrap() + db(instrument.gain);
         assert!((peak - PEAK_DBFS).abs() < 1.0, "{peak}");
@@ -2458,14 +2466,16 @@ mod tests {
     fn made_zones_too_quiet_for_the_gain_are_all_boosted_alike_within_the_most() {
         // Two layers of Init's sound on C4–E4, the loud one 6 dB under where the
         // instrument peaks: its gain at 1 can't bring it up, so every zone is boosted by
-        // the same, soft ones too, so the layers keep their step.
+        // the same, soft ones too, so the layers keep their step. The layers overlap where
+        // the loud one is checked, so only their own layer tells its zones: counted by
+        // playing 0.7, the soft ones, 10 dB under, pulled the median down.
         let manifest: Manifest = serde_json::from_str(
             r#"{
                 "name": "Test",
                 "sources": [],
                 "layers": [
-                    { "name": "pp", "velocities": [0.0, 0.5] },
-                    { "name": "ff", "velocities": [0.5, 1.0], "velocity": 0.9 }
+                    { "name": "pp", "velocities": [0.0, 0.8] },
+                    { "name": "ff", "velocities": [0.6, 1.0], "velocity": 0.7 }
                 ]
             }"#,
         )
@@ -2492,8 +2502,9 @@ mod tests {
         let under = 6.0;
         let loud = PEAK_DBFS - under - full;
         let mut zones: Vec<Zone> = (60..=64)
-            .flat_map(|k| [zone(k, (0.0, 0.5), loud - 10.0), zone(k, (0.5, 1.0), loud)])
+            .flat_map(|k| [zone(k, (0.0, 0.8), loud - 10.0), zone(k, (0.6, 1.0), loud)])
             .collect();
+        let layers: Vec<usize> = (0..zones.len()).map(|i| i % 2).collect();
         let step = step_of(&zones);
         let mut levels = Levels {
             gain: 0.5,
@@ -2502,7 +2513,7 @@ mod tests {
             capped: Vec::new(),
             made_boost: None,
         };
-        level_made(&manifest, &mut zones, &mut levels).unwrap();
+        level_made(&manifest, &mut zones, &layers, &mut levels).unwrap();
         assert_eq!(levels.gain, 1.0);
         let boost = levels.made_boost.unwrap();
         assert!((db(boost) - under).abs() < 0.2, "{boost}");
@@ -2513,7 +2524,7 @@ mod tests {
         // room for: the instrument then plays short of its peak, its zones still alike.
         let mut zones: Vec<Zone> = (60..=64).map(|k| zone(k, (0.0, 1.0), -30.0)).collect();
         zones[4].sound.boost = MAX_BOOST / 2.0;
-        level_made(&manifest, &mut zones, &mut levels).unwrap();
+        level_made(&manifest, &mut zones, &[1; 5], &mut levels).unwrap();
         assert_eq!(levels.made_boost, Some(2.0));
         assert_eq!(zones[4].sound.boost, MAX_BOOST);
         assert!(levels.peak_dbfs < PEAK_DBFS - 1.0, "{levels:?}");
