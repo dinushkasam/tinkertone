@@ -839,9 +839,9 @@ Planned in v0.4-design §2 (2026-12-24). The spikes' decisions add their build t
 - [ ] **T20.6 Spike: the electric bass made** (needs T20.1, T20.3, T20.4's fix) — [#98](https://github.com/dinushkasam/tinkertone/issues/98)
   - Added at your request (2026-12-24): it steps 6–10 times a layer in its start. It rings, so the guitar's made path applies; on every key it takes 168 zones.
   - Done when: you've listened blind and decided.
-- [ ] **T20.7 The held made instruments in the build** (needs T20.5) — [#99](https://github.com/dinushkasam/tinkertone/issues/99)
+- [x] **T20.7 The held made instruments in the build** (needs T20.5) — [#99](https://github.com/dinushkasam/tinkertone/issues/99)
   - The build makes a looping manifest's zones as T20.5's spike does (`made`); the pipe organ, the cello and the violin set it (the violin instead of the model), and are rebuilt one at a time.
-  - Done when: the three build made, measured key to key as played, and you approve each by ear.
+  - Done when: the three build made, measured key to key as played, and you approve each by ear. Built made, none of the three steps in level or loudness from key to key in any layer, from 2–9. The organ's start, noise and held-spectrum counts read 6; in the spike, the measure misread two of its low notes' stretch there. Blind against today's you chose the made violin in all 5 sets, the organ in all 3 and the cello in all 5 (2026-12-25). The Library is 11.5 MB.
 
 ## M21 — New instruments
 

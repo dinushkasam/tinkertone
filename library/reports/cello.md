@@ -75,6 +75,20 @@ Levels. The top layer's median zone peaks at -10.0 dBFS ✓ at velocity 0.9 (tar
 | mf | 6.0 dB | 6.0 dB ✓ |
 | pp | 6.0 dB | 6.0 dB ✓ |
 
+## Made
+
+The instrument plays a zone on every key, 144 in all, each a held note made from smooth curves over the keys alone, one per layer, fitted from all 128 notes the recordings give ([held-made-spike.md](../../docs/held-made-spike.md)). Each is drawn from: its held spectrum, each overtone between the model's level and its own curve's; its attack, the time its level takes to rise to 20, 10 and 3 dB under its held level, and its overtones over that rise; its vibrato, where the curves give 5 cents or more; and its noise over the held part, octave by octave from 250 Hz to 16 kHz against its tone, following the tone's level. It is then fitted as the manifest's first fit is, with its keyframes, a loop and its tuning. Left out: the slow changes over a held note (its swells and beating: a made note holds still once its attack ends), the attack's own noise (a bow's scrape, a pipe's chiff), each overtone rising at a time of its own, and each string's own timbre (one curve runs across the strings). Its loudness is the recordings', A-weighted over its first 0.4 s. The tables above are the fitted zones'.
+
+Every key as played at each layer's velocity, held 1.5 s, against the next key: the steps one hears, over 3 dB of level, 6 dB of start, 6 dB of noise, 3 dB of loudness and 6 dB of held spectrum. Fitted zones → made.
+
+| Layer | Level | Start | Noise | Loudness | Held spectrum |
+|---|---|---|---|---|---|
+| pp | 9 → 0 | 13 → 0 | 5 → 0 | 9 → 0 | 13 → 0 |
+| mf | 3 → 0 | 9 → 0 | 4 → 0 | 6 → 0 | 9 → 0 |
+| ff | 2 → 0 | 6 → 0 | 12 → 0 | 7 → 0 | 6 → 0 |
+
+A made zone's loudness lies 1.3 dB from that of the recording whose zone played its key before, at the median, and 8.6 dB at most.
+
 ## Noise held to the instrument
 
 Each zone's noise and tone are rendered apart, and the noise measured against the tone over the zone's loop (or its recording's sustain) and above 2000 Hz. A zone whose noise comes closer to its tone than its layer's median zone's, either way, has its noise lowered to that median, by the further of the two; no zone is raised (#46). A note that loops also has its noise capped as it starts, until its tone comes within 3 dB of its level over the loop and for at least 0.1 s: no louder against the tone than over 9 in 10 of the loop's moments. Hiss counts only where the tone has something above 2000 Hz within 40 dB of its whole (– where it hasn't). The Overtones and Noise columns check each zone as fitted, before its noise was held: the hold changes only the noise, which both read.
