@@ -18,7 +18,7 @@ use crate::build::{Planned, Recorded, gather, measure_note, parallel, plan, scal
 use crate::check;
 use crate::manifest::Manifest;
 use crate::measure::{mean, spectrum_difference_db};
-use crate::model::{Measured, Model, delta, retimbre};
+use crate::model::{Groups, Measured, Model, delta, retimbre};
 use crate::sound::{Carrier, Hold, Settings, fit_sound};
 use crate::spectrum::overtone_freq;
 use realfft::RealFftPlanner;
@@ -1022,9 +1022,27 @@ pub fn laid(
     if moves.made {
         rungs.iter_mut().for_each(|r| r.group = 0);
     }
-    // Each key's string: that of the zone playing it today at the layer's velocity, as
-    // `as_played` picks it; where a layer wasn't recorded at a key, another layer's zone
-    // spreads over its velocities.
+    let a = played(manifest, recorded, &rungs, today)?;
+    let (instrument, moved, on_every_key) = lay(manifest, recorded, &rungs, &a, today, moves)?;
+    let b = played(manifest, recorded, &rungs, &instrument)?;
+    Ok(Laid {
+        rungs,
+        instrument,
+        moved,
+        on_every_key,
+        played: [a, b],
+    })
+}
+
+/// Every key `instrument` plays, as [`as_played`], each under the string of the zone the
+/// build plans there at the layer's velocity; where a layer wasn't recorded at a key,
+/// another layer's zone spreads over its velocities.
+fn played(
+    manifest: &Manifest,
+    recorded: &[Recorded],
+    rungs: &[Rung],
+    instrument: &Instrument,
+) -> Result<Vec<Rung>, String> {
     let planned = plan(manifest, recorded, &mut Vec::new());
     let group_of = |layer: usize, key: u8| {
         let velocity = manifest.layers[layer].check_velocity();
@@ -1035,22 +1053,13 @@ pub fn laid(
             })
             .map(|p| rungs[p.recorded].group)
     };
-    let a = as_played(manifest, today, &group_of)?;
-    let (instrument, moved, on_every_key) = lay(manifest, recorded, &rungs, &a, today, moves)?;
-    let b = as_played(manifest, &instrument, &group_of)?;
-    Ok(Laid {
-        rungs,
-        instrument,
-        moved,
-        on_every_key,
-        played: [a, b],
-    })
+    as_played(manifest, instrument, &group_of)
 }
 
 /// The spike for one manifest: its notes measured, the curves tested on those no zone
 /// plays, its zones laid on them, both instruments played key by key and compared, and,
 /// given `kit`, a blind listening kit, the recordings' own kit and the model's instrument
-/// written there.
+/// written there. A modelled or made instrument is only measured as it plays.
 pub fn run(
     manifest_path: &Path,
     recordings: &Path,
@@ -1067,6 +1076,35 @@ pub fn run(
         .map_err(|e| e.to_string())?;
     let today = synth_core::file::instrument_from_json(&text).map_err(|e| e.to_string())?;
     let recorded = gather(&manifest, recordings, &mut Vec::new())?;
+    // Only the build's fitted zones can be laid: a modelled or made instrument is
+    // measured as it plays, with nothing laid and no kit.
+    if manifest.model.is_some() || manifest.made {
+        let mut rungs = measure_recorded(&manifest, &recorded);
+        // As the build's made path counts it (`laid`): every key on one string.
+        if manifest.made {
+            rungs.iter_mut().for_each(|r| r.group = 0);
+        }
+        let a = match &manifest.model {
+            // Each key in the group the model built it in: the flute's registers split at
+            // D5 and D6, where its recordings' groups don't.
+            Some(settings) => {
+                let groups = Groups::new(settings.starts()?);
+                as_played(&manifest, &today, &|_, key| Some(groups.of_key(key)))?
+            }
+            None => played(&manifest, &recorded, &rungs, &today)?,
+        };
+        let mut out = report(&manifest, &rungs);
+        out += &unseen(&manifest, &recorded, &rungs);
+        out += &format!(
+            "{}: {} zones, {}: measured as it plays, nothing laid{}\n",
+            manifest.name,
+            today.zones().len(),
+            if manifest.made { "made" } else { "modelled" },
+            if kit_dir.is_some() { ", no kit" } else { "" },
+        );
+        out += &evenness_table(&manifest, &evenness(&manifest, &a), None);
+        return Ok(out);
+    }
     let Laid {
         rungs,
         instrument: model,
@@ -1091,25 +1129,11 @@ pub fn run(
         abs.get(abs.len() / 2).copied().unwrap_or(0.0),
         abs.last().copied().unwrap_or(0.0),
     );
-    let (ea, eb) = (evenness(&manifest, &a), evenness(&manifest, &b));
-    out += "As played, key to key on a string: median, most, steps over 3 dB / 6 dB / 10 dB/s / 6 dB / 3 dB (today -> the model)\n";
-    for (l, layer) in manifest.layers.iter().enumerate() {
-        let cell = |x: (f32, f32, usize), y: (f32, f32, usize)| {
-            format!(
-                "{:.1}, {:.1}, {} -> {:.1}, {:.1}, {}",
-                x.0, x.1, x.2, y.0, y.1, y.2
-            )
-        };
-        out += &format!(
-            "  {}: level {} | start {} | fall {} | noise {} | loudness {}\n",
-            layer.name,
-            cell(ea[l][0], eb[l][0]),
-            cell(ea[l][1], eb[l][1]),
-            cell(ea[l][2], eb[l][2]),
-            cell(ea[l][3], eb[l][3]),
-            cell(ea[l][4], eb[l][4]),
-        );
-    }
+    out += &evenness_table(
+        &manifest,
+        &evenness(&manifest, &a),
+        Some(&evenness(&manifest, &b)),
+    );
     if let Some(kit_dir) = kit_dir {
         kit(kit_dir, stem, &manifest, [&today, &model])?;
         recordings_kit(
@@ -1123,6 +1147,41 @@ pub fn run(
             .map_err(|e| e.to_string())?;
     }
     Ok(out)
+}
+
+/// One layer's [`evenness`]: per measure, the median step, the most, and how many are heard.
+type Evenness = [(f32, f32, usize); 5];
+
+/// [`evenness`] per layer, today's, and `model`'s beside it where one was laid.
+fn evenness_table(manifest: &Manifest, today: &[Evenness], model: Option<&[Evenness]>) -> String {
+    let mut out = format!(
+        "As played, key to key within a string or model group: median, most, steps over 3 dB / 6 dB / 10 dB/s / 6 dB / 3 dB ({})\n",
+        if model.is_some() {
+            "today -> the model"
+        } else {
+            "today"
+        }
+    );
+    for (l, layer) in manifest.layers.iter().enumerate() {
+        let cell = |m: usize| {
+            let x = today[l][m];
+            let mut c = format!("{:.1}, {:.1}, {}", x.0, x.1, x.2);
+            if let Some(y) = model.map(|e| e[l][m]) {
+                c += &format!(" -> {:.1}, {:.1}, {}", y.0, y.1, y.2);
+            }
+            c
+        };
+        out += &format!(
+            "  {}: level {} | start {} | fall {} | noise {} | loudness {}\n",
+            layer.name,
+            cell(0),
+            cell(1),
+            cell(2),
+            cell(3),
+            cell(4),
+        );
+    }
+    out
 }
 
 /// Every key `instrument` plays in each of `manifest`'s layers, alone at the layer's
@@ -1178,7 +1237,7 @@ pub fn as_played(
 /// Per layer, each measure's steps from key to key on the same string as played: the
 /// median, the most, and how many pass a step one hears (3 dB of level, 6 dB of start,
 /// 10 dB/s of fall, 6 dB of noise, 3 dB of loudness).
-pub fn evenness(manifest: &Manifest, played: &[Rung]) -> Vec<[(f32, f32, usize); 5]> {
+pub fn evenness(manifest: &Manifest, played: &[Rung]) -> Vec<Evenness> {
     (0..manifest.layers.len())
         .map(|layer| {
             let mut notes: Vec<&Rung> = played.iter().filter(|r| r.layer == layer).collect();
