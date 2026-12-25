@@ -853,7 +853,7 @@ fn make_zone(
         if !db.is_finite()
             || db < strongest - MADE_RANGE_DB
             || early.is_nan()
-            || early >= MADE_STEEPEST_RISE
+            || early > MADE_STEEPEST_RISE
             || hz > 0.45 * RATE
         {
             continue;
@@ -2060,8 +2060,8 @@ mod tests {
     #[test]
     fn a_swelling_fundamental_is_drawn_and_a_steep_rise_left_out() {
         // Notes two keys apart around E3 whose fundamental swells 3 dB/s over its first
-        // second, as an electric piano's ff B1 does, and whose 5th rises 40 dB/s, as the
-        // attack's noise reads.
+        // second, as an electric piano's ff B1 does, whose 3rd swells 5.4, just under the
+        // steepest drawn, and whose 5th rises 40 dB/s, as the attack's noise reads.
         let rung = |key: u8| Rung {
             name: key_name(key),
             key,
@@ -2073,6 +2073,7 @@ mod tests {
             decay: (0..8)
                 .map(|k| match k {
                     0 => 3.0,
+                    2 => 5.4,
                     4 => 40.0,
                     _ => -8.0 - 2.0 * k as f32,
                 })
@@ -2127,6 +2128,7 @@ mod tests {
             "{fundamental:?}"
         );
         assert!((decay2 - 15.0).abs() < 0.01, "{fundamental:?}");
+        assert!(of(3.0).is_some(), "the swell just under the steepest drawn");
         assert!(of(5.0).is_none(), "the steep rise left out");
         assert!(of(2.0).is_some());
     }
