@@ -724,6 +724,11 @@ const MADE_RANGE_DB: f32 = 40.0;
 /// dB/s (the guitar's mf, over 8 kHz, 250 to 500 at the median), and held to 60 they rang
 /// on as a hiss, brightest in the highest notes.
 const MADE_SLOWEST_FALL: f32 = -2.0;
+/// The steepest a made overtone may swell over its first second, dB/s, drawn at
+/// [`MADE_SLOWEST_FALL`] there: the electric piano's low overtones swell up to 5.0 on its
+/// curves, while past it is the attack's noise (the guitar's pp D♯2, its 37th overtone
+/// 39 dB down at 5.8; its E2's 29th once at 41).
+const MADE_STEEPEST_RISE: f32 = 5.5;
 /// Over this, Hz, a made overtone falls as the median of its own curve and the two either
 /// side of it: there the recordings' overtones fall fastest and are measured on the fewest
 /// notes, and one note's stray slow fall (the guitar's mf C5, its 19th overtone at 35 dB/s,
@@ -780,8 +785,9 @@ fn make_zone(
     let turn = (DECAY_SECONDS * RATE) as usize;
     // An overtone whose early fall can't be told never stood clear of the noise long enough:
     // it's the noise's, which the attack's burst plays, and is left out; so is one whose
-    // early fall rises, as no string's overtone grows over its first second (the guitar's
-    // E2's 29th overtone, its curve at +41 dB/s).
+    // early fall rises steeply, past `MADE_STEEPEST_RISE`. One that swells gently, as an
+    // electric piano's low overtones do over their first second, is drawn at the slowest
+    // fall: left out, its notes from D1 to G3 lost their fundamental at ff.
     // One whose late fall can't be told keeps its early one. Either from the one under it,
     // the slower fall of a lower overtone left the highest ringing on like a reverb, most
     // in the bass.
@@ -818,7 +824,7 @@ fn make_zone(
         if !db.is_finite()
             || db < strongest - MADE_RANGE_DB
             || early.is_nan()
-            || early >= 0.0
+            || early >= MADE_STEEPEST_RISE
             || hz > 0.45 * RATE
         {
             continue;
@@ -1388,9 +1394,8 @@ pub fn kit(
             )
         })
         .collect();
-    let mf = manifest
-        .layers
-        .get(1)
+    let mf = (manifest.layers.iter().find(|l| l.name == "mf"))
+        .or(manifest.layers.get(1))
         .unwrap_or(&manifest.layers[0])
         .check_velocity();
     sets.push(("held-mf".to_owned(), octave, mf, 1.2, 1.6));
@@ -1935,5 +1940,75 @@ mod tests {
             .collect();
         let rung = measure_as("A3", 57, 0, 0, &analyse(&signal, rate, f0));
         assert!((rung.decay[9] + 100.0).abs() < 15.0, "{:?}", rung.decay);
+    }
+
+    #[test]
+    fn a_swelling_fundamental_is_drawn_and_a_steep_rise_left_out() {
+        // Notes two keys apart around E3 whose fundamental swells 3 dB/s over its first
+        // second, as an electric piano's ff B1 does, and whose 5th rises 40 dB/s, as the
+        // attack's noise reads.
+        let rung = |key: u8| Rung {
+            name: key_name(key),
+            key,
+            layer: 0,
+            group: 0,
+            level_db: -10.0,
+            loudness_db: -20.0,
+            start: (0..8).map(|k| -3.0 - 3.0 * k as f32).collect(),
+            decay: (0..8)
+                .map(|k| match k {
+                    0 => 3.0,
+                    4 => 40.0,
+                    _ => -8.0 - 2.0 * k as f32,
+                })
+                .collect(),
+            late: (0..8).map(|k| -4.0 - 2.0 * k as f32).collect(),
+            noise_db: -40.0,
+            noise_octaves: vec![f32::NAN; NOISE_OCTAVES.len()],
+            noise_apart_db: f32::NAN,
+            stretch: 0.0,
+            seconds: 2.0,
+        };
+        let rungs: Vec<Rung> = (48..=56).step_by(2).map(rung).collect();
+        let all: Vec<&Rung> = rungs.iter().collect();
+        let measured: Vec<Measured> = rungs.iter().map(as_measured).collect();
+        let start = Model::fit(&measured.iter().collect::<Vec<_>>());
+        // `made_settings`' form, with no attack noise.
+        let settings = Settings {
+            keyframes: 1,
+            partials: MAX_PARTIALS,
+            stretched: true,
+            noise_bands: 0,
+            hold: Hold::Ring,
+            release: 0.3,
+            tune: false,
+            noise_past_partials: false,
+            noise_band_levels: false,
+            carrier: Carrier::Own,
+            fine_tables: false,
+            noise_follows_amp: false,
+            beats: false,
+        };
+        let mut zone = Zone::everywhere(synth_core::instrument::Sound::init());
+        let voice = VoiceSettings::default();
+        make_zone(
+            &mut zone,
+            &rungs[2],
+            (&all, &all),
+            &start,
+            (52, 0, 0),
+            (0.55, 0.0, voice),
+            &settings,
+        )
+        .unwrap();
+        let partials = zone.sound.partials.expect("made zones draw partials");
+        let of = |n: f32| (partials.partials().iter()).find(|p| (p.ratio - n).abs() < 0.01);
+        let fundamental = of(1.0).expect("the swelling fundamental drawn");
+        // At the slowest fall over its first second, then its late one.
+        let (decay, decay2) = (fundamental.decay, fundamental.decay2.unwrap());
+        assert!((decay - 60.0 / -MADE_SLOWEST_FALL).abs() < 0.01, "{fundamental:?}");
+        assert!((decay2 - 15.0).abs() < 0.01, "{fundamental:?}");
+        assert!(of(5.0).is_none(), "the steep rise left out");
+        assert!(of(2.0).is_some());
     }
 }
