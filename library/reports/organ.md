@@ -23,9 +23,9 @@ Each zone is tuned to its key (`tune`): its pitch envelope is shifted so the med
 | all Gb3 | F3–G3 | 0.00–1.00 (checked at 0.80) | Rode_Man3Open_F#3 | loop | 16 ms | 4 | 0 | 3.0 dB ✓ | 0.5 dB ✓ | +0.0 cents ✓ | no vibrato | no vibrato | 1.0 dB ✓ | +1.0 dB ✓ | +0.0 dB ✓ |
 | all A3 | Ab3–Bb3 | 0.00–1.00 (checked at 0.80) | Rode_Man3Open_A3 | loop | 17 ms | 8 | 0 | 3.0 dB ✓ | 0.3 dB ✓ | +0.1 cents ✓ | no vibrato | no vibrato | 0.4 dB ✓ | +0.1 dB ✓ | -0.0 dB ✓ |
 | all C4 | B3–Db4 | 0.00–1.00 (checked at 0.80) | Rode_Man3Open_C4 | loop | 15 ms | 4 | 0 | 2.5 dB ✓ | 0.2 dB ✓ | +0.1 cents ✓ | no vibrato | no vibrato | 1.6 dB ✓ | +0.9 dB ✓ | +0.0 dB ✓ |
-| all Eb4 | D4–E4 | 0.00–1.00 (checked at 0.80) | Rode_Man3Open_D#4 | loop | 18 ms | 4 | 0 | 2.9 dB ✓ | 0.4 dB ✓ | -0.2 cents ✓ | no vibrato | no vibrato | 1.3 dB ✓ | +1.0 dB ✓ | +0.0 dB ✓ |
+| all Eb4 | D4–E4 | 0.00–1.00 (checked at 0.80) | Rode_Man3Open_D#4 | loop | 18 ms | 4 | 0 | 2.9 dB ✓ | 0.4 dB ✓ | -0.2 cents ✓ | no vibrato | no vibrato | 1.3 dB ✓ | +0.9 dB ✓ | +0.0 dB ✓ |
 | all Gb4 | F4–G4 | 0.00–1.00 (checked at 0.80) | Rode_Man3Open_F#4 | loop | 16 ms | 4 | 0 | 2.9 dB ✓ | 0.3 dB ✓ | +0.1 cents ✓ | no vibrato | no vibrato | 1.5 dB ✓ | +0.7 dB ✓ | -0.0 dB ✓ |
-| all A4 | Ab4–Bb4 | 0.00–1.00 (checked at 0.80) | Rode_Man3Open_A4 | loop | 9 ms | 6 | 0 | 2.7 dB ✓ | 0.4 dB ✓ | +0.0 cents ✓ | no vibrato | no vibrato | 2.2 dB ✓* | +1.0 dB ✓ | -0.0 dB ✓ |
+| all A4 | Ab4–Bb4 | 0.00–1.00 (checked at 0.80) | Rode_Man3Open_A4 | loop | 9 ms | 6 | 0 | 2.7 dB ✓ | 0.4 dB ✓ | +0.0 cents ✓ | no vibrato | no vibrato | 2.2 dB ✓* | +1.1 dB ✓ | -0.0 dB ✓ |
 | all C5 | B4–Db5 | 0.00–1.00 (checked at 0.80) | Rode_Man3Open_C5 | loop | 9 ms | 4 | 0 | 2.4 dB ✓ | 0.2 dB ✓ | -0.1 cents ✓ | no vibrato | no vibrato | 0.9 dB ✓ | +0.6 dB ✓ | -0.0 dB ✓ |
 | all Eb5 | D5–E5 | 0.00–1.00 (checked at 0.80) | Rode_Man3Open_D#5 | loop | 16 ms | 16 | 0 | 3.0 dB ✓ | 0.3 dB ✓ | +0.1 cents ✓ | no vibrato | no vibrato | 0.6 dB ✓ | +1.1 dB ✓ | -0.0 dB ✓ |
 | all Gb5 | F5–G5 | 0.00–1.00 (checked at 0.80) | Rode_Man3Open_F#5 | loop | 13 ms | 16 | 0 | 3.0 dB ✓ | 0.3 dB ✓ | -0.0 cents ✓ | no vibrato | no vibrato | 1.8 dB ✓ | +0.6 dB ✓ | -0.0 dB ✓ |
@@ -49,18 +49,18 @@ Each zone's noise and tone are rendered apart, and the noise measured against th
 
 | Zone | Noise against tone | Above 2 kHz | Layer's median | Above 2 kHz | Lowered by |
 |---|---|---|---|---|---|
-| all C1 | -20.7 dB | -7.4 dB | -38.5 dB | -32.0 dB | 24.6 dB |
-| all Eb1 | -27.5 dB | -12.1 dB | -38.5 dB | -32.0 dB | 20.0 dB |
-| all Gb1 | -25.4 dB | -14.6 dB | -38.5 dB | -32.0 dB | 17.4 dB |
-| all A1 | -33.0 dB | -23.5 dB | -38.5 dB | -32.0 dB | 8.5 dB |
-| all C2 | -33.4 dB | -24.4 dB | -38.5 dB | -32.0 dB | 7.6 dB |
-| all Eb2 | -32.6 dB | -26.4 dB | -38.5 dB | -32.0 dB | 5.8 dB |
-| all Gb2 | -33.1 dB | -26.9 dB | -38.5 dB | -32.0 dB | 5.3 dB |
-| all A2 | -30.3 dB | -26.1 dB | -38.5 dB | -32.0 dB | 8.2 dB |
-| all Eb3 | -39.5 dB | -31.3 dB | -38.5 dB | -32.0 dB | 0.7 dB |
-| all Gb4 | -39.1 dB | -30.5 dB | -38.5 dB | -32.0 dB | 1.5 dB |
-| all A5 | -35.5 dB | -32.9 dB | -38.5 dB | -32.0 dB | 2.9 dB |
-| all C6 | -36.9 dB | -33.5 dB | -38.5 dB | -32.0 dB | 1.6 dB |
+| all C1 | -20.7 dB | -7.4 dB | -38.5 dB | -32.1 dB | 24.6 dB |
+| all Eb1 | -27.5 dB | -12.1 dB | -38.5 dB | -32.1 dB | 20.0 dB |
+| all Gb1 | -25.4 dB | -14.6 dB | -38.5 dB | -32.1 dB | 17.4 dB |
+| all A1 | -33.1 dB | -23.5 dB | -38.5 dB | -32.1 dB | 8.5 dB |
+| all C2 | -33.4 dB | -24.4 dB | -38.5 dB | -32.1 dB | 7.6 dB |
+| all Eb2 | -32.6 dB | -26.4 dB | -38.5 dB | -32.1 dB | 5.9 dB |
+| all Gb2 | -33.1 dB | -26.9 dB | -38.5 dB | -32.1 dB | 5.3 dB |
+| all A2 | -30.3 dB | -26.1 dB | -38.5 dB | -32.1 dB | 8.2 dB |
+| all Eb3 | -39.5 dB | -31.3 dB | -38.5 dB | -32.1 dB | 0.7 dB |
+| all Gb4 | -39.1 dB | -30.5 dB | -38.5 dB | -32.1 dB | 1.6 dB |
+| all A5 | -35.5 dB | -32.9 dB | -38.5 dB | -32.1 dB | 2.9 dB |
+| all C6 | -36.9 dB | -33.5 dB | -38.5 dB | -32.1 dB | 1.6 dB |
 
 ## Ceiling
 
@@ -105,9 +105,9 @@ Each loop is rendered held through three wraps. A join is seamless when no wrap 
 | all Gb2 | 9.64–10.15 s | no vibrato | 1.71 dB, 1.41 cents, 2.52 cents, 0.26 dB | 2.12 dB, 5.37 cents, 7.01 cents, 0.64 dB | ✓ |
 | all A2 | 9.51–10.02 s | no vibrato | 0.49 dB, 0.84 cents, 2.51 cents, 0.38 dB | 1.35 dB, 2.53 cents, 2.45 cents, 0.61 dB | ✗ |
 | all C3 | 9.50–10.01 s | no vibrato | 0.12 dB, 0.22 cents, 0.74 cents, 0.11 dB | 0.69 dB, 0.91 cents, 0.86 cents, 0.16 dB | ✓ |
-| all Eb3 | 9.50–9.99 s | no vibrato | 0.10 dB, 0.10 cents, 0.20 cents, 0.21 dB | 0.71 dB, 0.65 cents, 0.99 cents, 0.27 dB | ✓ |
+| all Eb3 | 9.50–9.99 s | no vibrato | 0.10 dB, 0.10 cents, 0.20 cents, 0.20 dB | 0.71 dB, 0.65 cents, 0.99 cents, 0.27 dB | ✓ |
 | all Gb3 | 9.50–9.99 s | no vibrato | 0.83 dB, 0.20 cents, 0.55 cents, 0.17 dB | 0.88 dB, 0.36 cents, 0.43 cents, 0.31 dB | ✓ |
-| all A3 | 9.79–10.28 s | no vibrato | 0.52 dB, 1.93 cents, 2.97 cents, 0.17 dB | 1.09 dB, 7.21 cents, 9.98 cents, 0.31 dB | ✓ |
+| all A3 | 9.79–10.28 s | no vibrato | 0.52 dB, 1.93 cents, 2.97 cents, 0.17 dB | 1.09 dB, 7.21 cents, 9.97 cents, 0.31 dB | ✓ |
 | all C4 | 9.73–10.23 s | no vibrato | 1.20 dB, 1.59 cents, 0.92 cents, 0.14 dB | 1.65 dB, 0.51 cents, 1.73 cents, 0.25 dB | ✗ |
 | all Eb4 | 9.49–10.00 s | no vibrato | 0.60 dB, 0.09 cents, 0.73 cents, 0.10 dB | 1.12 dB, 1.20 cents, 1.82 cents, 0.37 dB | ✓ |
 | all Gb4 | 9.45–9.96 s | no vibrato | 0.81 dB, 1.62 cents, 6.30 cents, 0.28 dB | 1.95 dB, 6.86 cents, 12.18 cents, 0.89 dB | ✓ |
@@ -152,20 +152,20 @@ Gain: how far each zone's amp was scaled down to set its level (Levels), or abov
 | all Eb1 | Eb1 (38.9 Hz), tuned -4.2 cents | 2.4 dB | – | 0.24, 9.26, 9.55, 10.04 s | 5, own level | 72, 43, 5, 174 |
 | all Gb1 | Gb1 (46.2 Hz), tuned -4.8 cents | 2.2 dB | – | 0.63, 8.95, 9.73, 10.22 s | 5 | 70, 50, 5, 251 |
 | all A1 | A1 (55.0 Hz), tuned +3.0 cents | -0.9 dB | – | 2.56, 9.08, 9.62, 10.13 s | 6 | 58, 89, 5, 122 |
-| all C2 | C2 (65.4 Hz), tuned -3.5 cents | -0.2 dB | – | 0.51, 7.63, 9.46, 9.97 s | 5, own level | 51, 25, 5, 157 |
+| all C2 | C2 (65.4 Hz), tuned -3.5 cents | -0.2 dB | – | 0.51, 7.63, 9.46, 9.97 s | 5, own level | 51, 25, 5, 158 |
 | all Eb2 | Eb2 (77.8 Hz), tuned -3.2 cents | -0.4 dB | – | 1.08, 2.68, 9.52, 10.01 s | 7, own level | 89, 64, 5, 262 |
-| all Gb2 | Gb2 (92.5 Hz), tuned -4.5 cents | -1.2 dB | – | 0.28, 6.32, 9.64, 10.15 s | 3 | 102, 102, 5, 466 |
-| all A2 | A2 (110.0 Hz), tuned -0.6 cents | -4.3 dB | – | 2.01, 8.45, 9.51, 10.02 s | 6 | 111, 76, 5, 277 |
-| all C3 | C3 (130.8 Hz), tuned +2.4 cents | -3.8 dB | – | 0.30, 0.94, 1.34, 2.34, 2.62, 3.34, 3.82, 4.30, 4.98, 5.78, 6.06, 6.66, 7.34, 7.98, 9.50, 10.01 s | 4 | 75, 77, 17, 236 |
-| all Eb3 | Eb3 (155.6 Hz), tuned +1.6 cents | -7.3 dB | – | 1.30, 1.54, 9.50, 9.99 s | 6 | 57, 117, 5, 294 |
-| all Gb3 | Gb3 (185.0 Hz), tuned -0.4 cents | -6.4 dB | – | 0.60, 9.20, 9.50, 9.99 s | 6, own level | 104, 55, 5, 348 |
-| all A3 | A3 (220.0 Hz), tuned +1.1 cents | -7.8 dB | – | 1.10, 4.90, 9.54, 9.70, 9.79, 10.28, 10.38, 10.70 s | 8 | 157, 155, 7, 469 |
-| all C4 | C4 (261.6 Hz), tuned +1.4 cents | -4.9 dB | – | 8.83, 9.73, 10.23, 10.63 s | 8 | 101, 20, 4, 542 |
-| all Eb4 | Eb4 (311.1 Hz), tuned +1.7 cents | -8.5 dB | – | 1.42, 8.78, 9.49, 10.00 s | 6, own level | 161, 103, 5, 546 |
-| all Gb4 | Gb4 (370.0 Hz), tuned -0.2 cents | -11.3 dB | – | 2.46, 8.18, 9.45, 9.96 s | 8 | 196, 90, 5, 622 |
-| all A4 | A4 (440.0 Hz), tuned -1.5 cents | -12.6 dB | – | 1.46, 2.52, 3.56, 9.49, 9.57, 10.06 s | 8 | 159, 124, 7, 673 |
+| all Gb2 | Gb2 (92.5 Hz), tuned -4.5 cents | -1.2 dB | – | 0.28, 6.32, 9.64, 10.15 s | 3 | 102, 102, 5, 467 |
+| all A2 | A2 (110.0 Hz), tuned -0.6 cents | -4.3 dB | – | 2.01, 8.45, 9.51, 10.02 s | 6 | 111, 76, 5, 279 |
+| all C3 | C3 (130.8 Hz), tuned +2.4 cents | -3.8 dB | – | 0.30, 0.94, 1.34, 2.34, 2.62, 3.34, 3.82, 4.30, 4.98, 5.78, 6.06, 6.66, 7.34, 7.98, 9.50, 10.01 s | 4 | 75, 77, 17, 244 |
+| all Eb3 | Eb3 (155.6 Hz), tuned +1.6 cents | -7.3 dB | – | 1.30, 1.54, 9.50, 9.99 s | 6 | 57, 117, 5, 295 |
+| all Gb3 | Gb3 (185.0 Hz), tuned -0.4 cents | -6.4 dB | – | 0.60, 9.20, 9.50, 9.99 s | 6, own level | 104, 55, 5, 351 |
+| all A3 | A3 (220.0 Hz), tuned +1.1 cents | -7.8 dB | – | 1.10, 4.90, 9.54, 9.70, 9.79, 10.28, 10.38, 10.70 s | 8 | 157, 155, 7, 467 |
+| all C4 | C4 (261.6 Hz), tuned +1.4 cents | -4.9 dB | – | 8.83, 9.73, 10.23, 10.63 s | 8 | 101, 20, 4, 543 |
+| all Eb4 | Eb4 (311.1 Hz), tuned +1.7 cents | -8.5 dB | – | 1.42, 8.78, 9.49, 10.00 s | 6, own level | 161, 103, 5, 542 |
+| all Gb4 | Gb4 (370.0 Hz), tuned -0.2 cents | -11.3 dB | – | 2.46, 8.18, 9.45, 9.96 s | 8 | 196, 90, 5, 619 |
+| all A4 | A4 (440.0 Hz), tuned -1.5 cents | -12.6 dB | – | 1.46, 2.52, 3.56, 9.49, 9.57, 10.06 s | 8 | 159, 124, 7, 672 |
 | all C5 | C5 (523.3 Hz), tuned +0.3 cents | -10.7 dB | – | 1.27, 8.75, 9.55, 10.04 s | 7, own level | 261, 83, 5, 708 |
-| all Eb5 | Eb5 (622.3 Hz), tuned +0.9 cents | -9.2 dB | – | 0.03, 0.23, 1.83, 2.71, 2.95, 2.99, 3.51, 3.63, 3.75, 7.80, 8.96, 9.16, 9.32, 9.40, 9.89, 10.13 s | 8, own level | 272, 131, 16, 703 |
-| all Gb5 | Gb5 (740.0 Hz), tuned +0.7 cents | -10.8 dB | – | 0.01, 0.05, 0.13, 0.37, 6.85, 8.05, 8.21, 8.29, 9.55, 9.81, 10.04, 10.09, 10.21, 10.41, 10.45, 10.73 s | 5 | 230, 110, 12, 712 |
-| all A5 | A5 (880.0 Hz), tuned +2.2 cents | -14.8 dB | – | 0.10, 0.86, 1.10, 2.17, 2.41, 2.69, 5.09, 5.29, 5.57, 8.71, 9.31, 9.57, 9.71, 9.91, 10.08, 10.29 s | 8 | 397, 138, 16, 770 |
+| all Eb5 | Eb5 (622.3 Hz), tuned +0.9 cents | -9.2 dB | – | 0.03, 0.23, 1.83, 2.71, 2.95, 2.99, 3.51, 3.63, 3.75, 7.80, 8.96, 9.16, 9.32, 9.40, 9.89, 10.13 s | 8, own level | 272, 131, 16, 710 |
+| all Gb5 | Gb5 (740.0 Hz), tuned +0.7 cents | -10.8 dB | – | 0.01, 0.05, 0.13, 0.37, 6.85, 8.05, 8.21, 8.29, 9.55, 9.81, 10.04, 10.09, 10.21, 10.41, 10.45, 10.73 s | 5 | 230, 110, 12, 713 |
+| all A5 | A5 (880.0 Hz), tuned +2.2 cents | -14.8 dB | – | 0.10, 0.86, 1.10, 2.17, 2.41, 2.69, 5.09, 5.29, 5.57, 8.71, 9.31, 9.57, 9.71, 9.91, 10.08, 10.29 s | 8 | 397, 138, 16, 776 |
 | all C6 | C6 (1046.5 Hz), tuned +4.2 cents | -13.4 dB | – | 3.84, 9.04, 9.49, 10.00 s | 3, own level | 344, 153, 5, 786 |
