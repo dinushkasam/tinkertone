@@ -49,6 +49,13 @@ The instruments in this library are measured from these recordings (MVP design �
 - **Used** (files pinned to commit 6e7d674):
   - Electric bass: "darkblack", a Washburn AB-95 played with the fingers on the neck pickup, recorded direct; single notes on every key B0–E4 (42 notes) at p, mp, mf and f, the first of four round robins, 168 files (`Samples/darkblack/reg/darkblack_*_{p,mp,mf,f}_rr1.wav`). Karoryfer names each note an octave above its pitch (`darkblack_a2_*` sounds A1, 55 Hz), so the lock saves each under the key it sounds at.
 
+## Karoryfer Meatbass
+
+- **By:** Karoryfer Samples: a 1958 Otto Rubner double bass, tuned in fifths (CGDA), "played and mapped by Drogomir Smolken, recorded by Ludwik Zamenhof". <https://github.com/sfzinstruments/karoryfer.meatbass>
+- **Terms:** Creative Commons CC0 1.0 Universal (public domain), as the repository's `LICENSE` file gives it (commit ac9e859, "Swap to CC0"). Its readme says: "This instrument is open source, and you can do whatever you want with it" and "Royalty-free for all commercial and non-commercial use. Copyright 2016 Karoryfer Lecolds." <https://creativecommons.org/publicdomain/zero/1.0/>
+- **Used** (files pinned to commit ac9e859):
+  - Double bass, bowed: arco with the down bow, the first of two round robins, 17 notes A0–A4 every 3 semitones at the softest, middle and loudest of five layers, 51 files (`Samples/arco/*_{vl1,vl3,vl5}_down.wav`). Karoryfer writes keys in lower case (`a0`), so the lock saves each as `meatbass_A0_vl1.wav`.
+
 ## VS Chamber Orchestra 2: Community Edition (VSCO 2 CE)
 
 - **By:** Versilian Studios: recorded by Sam Gossner and Simon Dalzell, cut by Elan Hickler (Soundemote). <https://github.com/sgossner/VSCO-2-CE>, <http://vis.versilstudios.net/vsco-community.html>
