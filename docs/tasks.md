@@ -849,9 +849,9 @@ Exit: the bowed and plucked double basses, the trumpet's two mutes, the quiet pi
 
 Planned in v0.4-design §3 (2026-12-24). Each recorded one is built after T20.2 lands, so it has that fix.
 
-- [ ] **T21.1 The bowed double bass** (needs nothing) — [#82](https://github.com/dinushkasam/tinkertone/issues/82)
+- [x] **T21.1 The bowed double bass** (needs nothing) — [#82](https://github.com/dinushkasam/tinkertone/issues/82)
   - Karoryfer's Meatbass, arco, CC0 once its `LICENSE` file confirms it; otherwise Iowa's arco stands in. Built as the cello is: sustained, looping, tuned. Its `LICENSE` file gives CC0 (commit ac9e859). Built made from the start, at your choice (2026-12-25): 153 zones, a held note on every key from G♯0 to B♭4, none stepping in level, start or loudness.
-  - Done when: you approve it by ear.
+  - Done when: you approve it by ear. You approved it (2026-12-26).
 - [ ] **T21.2 The plucked double bass** (needs T20.1) — [#83](https://github.com/dinushkasam/tinkertone/issues/83)
   - Iowa's pizzicato at pp, mf and ff. Built as the electric bass is, ringing; made from curves over the keys if it steps.
   - Done when: you approve it by ear.
