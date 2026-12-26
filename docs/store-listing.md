@@ -43,7 +43,7 @@ If you have used TinkerTone's zip from the website on this PC, the Store's app s
 
 Partner Center takes up to 1,500 characters.
 
-Instruments that sound even from key to key: the piano, guitar, bass, violin, cello and pipe organ now play a note made for every key, and the electric piano one made at each of its notes. New instruments: a double bass, bowed and plucked; the trumpet with a straight and a harmon mute; the pipe organ's quiet registration; and a drawbar organ. A song that carries one of 0.4's larger instruments, over 128 zones, doesn't open in TinkerTone 0.3.
+Instruments that sound even from key to key: the piano, guitar, bass, violin, cello and pipe organ now play a note made for every key, and the electric piano one made from each note recorded, over the keys around it. New instruments: a double bass, bowed and plucked; the trumpet with a straight and a harmon mute; the pipe organ's quiet registration; and a drawbar organ. A song that carries one of 0.4's larger instruments, over 128 zones, doesn't open in TinkerTone 0.3.
 
 ## Features
 
