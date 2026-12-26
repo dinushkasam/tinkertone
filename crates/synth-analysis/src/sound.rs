@@ -2300,7 +2300,7 @@ fn raise_unpitched(
 }
 
 /// The filters noise bands are fitted with.
-const FILTER_MODES: [FilterMode; 3] = [
+pub(crate) const FILTER_MODES: [FilterMode; 3] = [
     FilterMode::LowPass,
     FilterMode::BandPass,
     FilterMode::HighPass,
@@ -2315,7 +2315,7 @@ const MORE_BANDS_DB: f32 = 0.1;
 /// The fit, of those `fit` makes with [`FEWEST_NOISE_BANDS`] to `most` bands, with the
 /// fewest bands whose error (the first of what `fit` returns) is within [`MORE_BANDS_DB`]
 /// of the least.
-fn fewest_bands<T>(most: usize, fit: impl Fn(usize) -> (f32, T)) -> (f32, T) {
+pub(crate) fn fewest_bands<T>(most: usize, fit: impl Fn(usize) -> (f32, T)) -> (f32, T) {
     let most = most.min(MAX_NOISE_BANDS);
     let fits: Vec<(f32, T)> = (FEWEST_NOISE_BANDS.min(most)..=most).map(fit).collect();
     let least = fits.iter().map(|f| f.0).fold(f32::INFINITY, f32::min);
@@ -2325,7 +2325,7 @@ fn fewest_bands<T>(most: usize, fit: impl Fn(usize) -> (f32, T)) -> (f32, T) {
 }
 
 /// A noise band through `filter`, kept within the engine's cutoffs and resonances.
-fn band(filter: NoiseFilter, gain: f32) -> NoiseBand {
+pub(crate) fn band(filter: NoiseFilter, gain: f32) -> NoiseBand {
     NoiseBand::new(
         NoiseFilter {
             mode: filter.mode,

@@ -16,17 +16,19 @@ use crate::analysis::{Note, Tracking, analyse, key_name, levels_db, median};
 use crate::audio;
 use crate::build::{Planned, Recorded, gather, measure_note, parallel, plan, scale_sound};
 use crate::check;
+use crate::envelopes;
 use crate::manifest::Manifest;
 use crate::measure::{mean, spectrum_difference_db};
 use crate::model::{Groups, Measured, Model, delta, retimbre};
-use crate::sound::{Carrier, Hold, Settings, fit_sound};
+use crate::noise::fit_bands;
+use crate::sound::{Carrier, FILTER_MODES, Hold, Settings, band, fewest_bands, fit_sound};
 use crate::spectrum::overtone_freq;
 use realfft::RealFftPlanner;
 use synth_core::curve::{Curve, Interp, Point};
 use synth_core::engine::{Command, key_freq};
 use synth_core::envelope::Envelope;
 use synth_core::instrument::{
-    Instrument, InstrumentBaker, MAX_NOISE_GAIN, MAX_ZONES, VoiceSettings, Zone,
+    Instrument, InstrumentBaker, MAX_NOISE_GAIN, MAX_ZONES, NoiseLayer, VoiceSettings, Zone,
 };
 use synth_core::loudness;
 use synth_core::offline::Offline;
@@ -74,6 +76,10 @@ pub struct Rung {
     /// That noise in each of [`NOISE_OCTAVES`] against the same tone, dB; NaN in an octave
     /// with no gap between overtones in it.
     pub noise_octaves: Vec<f32>,
+    /// Its noise against its tone with the two rendered apart ([`noise_over_tone_db`]), as
+    /// [`as_played`] plays a zone, dB; NaN where its zone has no noise or only its
+    /// recording was measured.
+    pub noise_apart_db: f32,
     /// Its string's stretch, B, as the analysis fits it.
     pub stretch: f32,
     /// Its length as cut, s.
@@ -182,6 +188,7 @@ fn measure_as(name: &str, key: u8, layer: usize, group: usize, note: &Note) -> R
         late,
         noise_db: 10.0 * (noise / tone.max(1e-30)).max(1e-12).log10(),
         noise_octaves,
+        noise_apart_db: f32::NAN,
         stretch: match note.tracking {
             Tracking::Harmonic { stretch } => stretch,
             Tracking::Modes(_) => 0.0,
@@ -189,6 +196,83 @@ fn measure_as(name: &str, key: u8, layer: usize, group: usize, note: &Note) -> R
         seconds: levels.len() as f32 / rate,
         held: held::measure(note),
     }
+}
+
+/// How long from a note's start its noise is read against its tone with the two apart, s:
+/// the 30 ms [`START_FRAMES`] reads.
+const APART_SECONDS: f32 = 0.03;
+
+/// A note's noise against its tone, each rendered or drawn alone from the note's start:
+/// the noise's power over the tone's over the first [`APART_SECONDS`], dB.
+pub fn noise_over_tone_db(noise: &[f32], tone: &[f32]) -> f32 {
+    let power = |s: &[f32]| {
+        mean(
+            s.iter()
+                .take((APART_SECONDS * RATE) as usize)
+                .map(|x| x * x),
+        )
+        .max(1e-30)
+    };
+    10.0 * (power(noise) / power(tone)).log10()
+}
+
+/// What a made note's attack noise is set to against its tone, apart, at `key` in `layer`
+/// and `group`, dB: today's instrument's (`played`) smoothed over the keys, or -40 where
+/// that can't be read.
+fn made_noise_db(played: &[&Rung], layer: usize, group: usize, key: u8) -> f32 {
+    let want = curve_of(played, layer, group, key, |r| r.noise_apart_db);
+    if want.is_finite() { want } else { -40.0 }
+}
+
+/// `zone`'s noise against its tone played apart through `voice` at `key` and `velocity`
+/// ([`noise_over_tone_db`]), dB: the noise without the keyframes and the partials, the tone
+/// without the noise, as `check::noise_against_tone` splits a zone. NaN with no noise.
+fn noise_apart_db(zone: &Zone, voice: VoiceSettings, played: (u8, f32)) -> Result<f32, String> {
+    if zone.sound.noise.is_none() {
+        return Ok(f32::NAN);
+    }
+    let mut noise = zone.clone();
+    noise.sound.tone_gain = 0.0;
+    noise.sound.partials = None;
+    let mut tone = zone.clone();
+    tone.sound.noise = None;
+    let len = (APART_SECONDS * RATE) as usize;
+    let [noise, tone] =
+        [noise, tone].map(|z| check::render_through(&z, voice, played, RATE, Some(1.5), len));
+    Ok(noise_over_tone_db(&noise?, &tone?))
+}
+
+/// `zone`'s noise bands scaled so its noise against its tone, played apart
+/// ([`noise_apart_db`]), reads `want` dB. Past [`MAX_NOISE_GAIN`] the rest comes off its
+/// tone instead; its loudness is set after.
+fn set_noise_apart(
+    zone: &mut Zone,
+    voice: VoiceSettings,
+    played: (u8, f32),
+    want: f32,
+) -> Result<(), String> {
+    let read = noise_apart_db(zone, voice, played)?;
+    let Some(noise) = zone.sound.noise.as_mut().filter(|_| read.is_finite()) else {
+        return Ok(());
+    };
+    let scale = 10.0_f32.powf((want - read) / 20.0);
+    let loudest = (noise.bands().iter()).fold(0.0_f32, |m, b| m.max(b.gain));
+    let bands = scale.min(MAX_NOISE_GAIN / loudest);
+    for band in noise.bands_mut() {
+        band.gain = (band.gain * bands).min(MAX_NOISE_GAIN);
+    }
+    let rest = scale / bands;
+    if rest > 1.0 {
+        zone.sound.tone_gain /= rest;
+        if let Some(partials) = zone.sound.partials.as_mut() {
+            for i in 0..partials.partials().len() {
+                let mut p = partials.partials()[i];
+                p.gain /= rest;
+                partials.set(i, p).map_err(|e| e.to_string())?;
+            }
+        }
+    }
+    Ok(())
 }
 
 /// The least-squares slope of `points`, NaN under 5 of them.
@@ -568,12 +652,13 @@ const MADE_NOISE_SECONDS: f32 = 0.03;
 /// the note.
 pub const NOISE_OCTAVES: [f32; 6] = [250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0];
 
-/// `len` samples of white noise (from `seed`), shaped so each of [`NOISE_OCTAVES`] holds
-/// the power `octaves` gives it, dB, as [`Rung::noise_octaves`] reads it: per Hz, that
-/// over the octave's width, at its middle, straight in dB between the middles over the
-/// octaves, held under the lowest and over the highest. An octave not measured takes its
-/// nearest measured one's level; with none, every octave holds the same.
-fn shaped_noise(len: usize, mut seed: u32, octaves: &[f32]) -> Vec<f32> {
+/// The density a made note's attack noise has at a frequency, Hz, dB per Hz, shaped so
+/// each of [`NOISE_OCTAVES`] holds the power `octaves` gives it, dB, as
+/// [`Rung::noise_octaves`] reads it: per Hz, that over the octave's width, at its middle,
+/// straight in dB between the middles over the octaves, held under the lowest and over the
+/// highest. An octave not measured takes its nearest measured one's level; with none,
+/// every octave holds the same.
+fn noise_shape(octaves: &[f32]) -> impl Fn(f32) -> f32 {
     let measured: Vec<usize> = (0..octaves.len())
         .filter(|&o| octaves[o].is_finite())
         .collect();
@@ -585,6 +670,20 @@ fn shaped_noise(len: usize, mut seed: u32, octaves: &[f32]) -> Vec<f32> {
             level - 10.0 * NOISE_OCTAVES[o].log10()
         })
         .collect();
+    let first_middle = NOISE_OCTAVES[0] * std::f32::consts::SQRT_2;
+    move |hz| {
+        let at = (hz.max(1.0) / first_middle)
+            .log2()
+            .clamp(0.0, (levels.len() - 1) as f32);
+        let (o, frac) = (at.floor() as usize, at.fract());
+        levels[o] + frac * (levels[(o + 1).min(levels.len() - 1)] - levels[o])
+    }
+}
+
+/// `len` samples of white noise (from `seed`), shaped as [`noise_shape`] shapes `octaves`:
+/// a made held note's noise is drawn with it ([`held`]).
+fn shaped_noise(len: usize, mut seed: u32, octaves: &[f32]) -> Vec<f32> {
+    let shape = noise_shape(octaves);
     let mut planner = RealFftPlanner::<f32>::new();
     let (forward, inverse) = (planner.plan_fft_forward(len), planner.plan_fft_inverse(len));
     let mut noise = forward.make_input_vec();
@@ -596,20 +695,52 @@ fn shaped_noise(len: usize, mut seed: u32, octaves: &[f32]) -> Vec<f32> {
     if forward.process(&mut noise, &mut spectrum).is_err() {
         return vec![0.0; len];
     }
-    let first_middle = NOISE_OCTAVES[0] * std::f32::consts::SQRT_2;
     for (i, c) in spectrum.iter_mut().enumerate() {
-        let hz = i as f32 * RATE / len as f32;
-        let at = (hz.max(1.0) / first_middle)
-            .log2()
-            .clamp(0.0, (levels.len() - 1) as f32);
-        let (o, frac) = (at.floor() as usize, at.fract());
-        let db = levels[o] + frac * (levels[(o + 1).min(levels.len() - 1)] - levels[o]);
-        *c *= 10.0_f32.powf(db / 20.0) / len as f32;
+        *c *= 10.0_f32.powf(shape(i as f32 * RATE / len as f32) / 20.0) / len as f32;
     }
     if inverse.process(&mut spectrum, &mut noise).is_err() {
         return vec![0.0; len];
     }
     noise
+}
+
+/// Points an octave a made note's noise bands are fitted at.
+const MADE_NOISE_POINTS: f32 = 6.0;
+
+/// A made note's attack noise: up to `count` bands fitted to the shape `octaves` gives it
+/// ([`noise_shape`]) from 100 Hz up to 18 kHz, at its own level, dying away 1/e every
+/// [`MADE_NOISE_SECONDS`] and ending at 0.5 s. Its loudest band's gain is 1: its level
+/// against the tone is set as the zone plays ([`set_noise_apart`]).
+fn made_noise(octaves: &[f32], count: usize) -> Result<NoiseLayer, String> {
+    let shape = noise_shape(octaves);
+    let points = ((18_000.0_f32 / 100.0).log2() * MADE_NOISE_POINTS) as usize;
+    let freqs: Vec<f32> = (0..=points)
+        .map(|i| 100.0 * 2.0_f32.powf(i as f32 / MADE_NOISE_POINTS))
+        .collect();
+    let densities: Vec<f32> = (freqs.iter())
+        .map(|&f| 10.0_f32.powf(shape(f) / 10.0))
+        .collect();
+    let (_, fit) = fewest_bands(count, |c| {
+        let fit = fit_bands(&freqs, &densities, RATE, c, &FILTER_MODES);
+        (fit.error_db, fit)
+    });
+    let loudest = (fit.bands.iter()).fold(0.0_f32, |m, b| m.max(b.gain));
+    let bands = (fit.bands.iter())
+        .map(|b| band(b.filter, b.gain / loudest.max(1e-30)))
+        .collect();
+    // Thinned as the engine draws it, within 0.5 dB down to 80 dB under its start.
+    let mut decay: Vec<(f32, f32)> = (0..500)
+        .map(|ms| {
+            let t = ms as f32 / 1000.0;
+            (t, (-t / MADE_NOISE_SECONDS).exp())
+        })
+        .collect();
+    decay.push((0.5, 0.0));
+    let kept = envelopes::thin_level(&decay, 0.5, 1e-4, &[]);
+    let level = envelopes::envelope(&kept.iter().map(|&i| decay[i]).collect::<Vec<_>>(), None)?;
+    let mut noise = NoiseLayer::new(level, bands).map_err(|e| e.to_string())?;
+    noise.follows_amp = false;
+    Ok(noise)
 }
 
 /// The faintest overtone a made note has, dB under its strongest at the start: the
@@ -622,6 +753,11 @@ const MADE_RANGE_DB: f32 = 40.0;
 /// dB/s (the guitar's mf, over 8 kHz, 250 to 500 at the median), and held to 60 they rang
 /// on as a hiss, brightest in the highest notes.
 const MADE_SLOWEST_FALL: f32 = -2.0;
+/// The steepest a made overtone may swell over its first second, dB/s, drawn at
+/// [`MADE_SLOWEST_FALL`] there: the electric piano's low overtones swell up to 5.0 on its
+/// curves, while past it is the attack's noise (the guitar's pp D♯2, its 37th overtone
+/// 39 dB down at 5.8; its E2's 29th once at 41).
+const MADE_STEEPEST_RISE: f32 = 5.5;
 /// Over this, Hz, a made overtone falls as the median of its own curve and the two either
 /// side of it: there the recordings' overtones fall fastest and are measured on the fewest
 /// notes, and one note's stray slow fall (the guitar's mf C5, its 19th overtone at 35 dB/s,
@@ -653,10 +789,11 @@ fn steady(curves: &[f32], f0: f32, stretch: f32) -> Vec<f32> {
 /// played at `velocity` (T19.10). A note is drawn from the curves: its first
 /// [`MAX_PARTIALS`] overtones between the start's model and their curves, stretched by the
 /// stretch's curve, falling at their early and then their late curves, and its attack
-/// noise set by today's instrument's `played` (T19.7's noise measure, a proxy: see below);
-/// then fitted in `settings`, the form every made zone shares. It plays the loudness's
-/// curve at `key`, `anchor` dB over it, its layer's. Returns how far its loudness moved
-/// from its recording's, dB.
+/// noise's bands fitted to its octaves' curves ([`made_noise`]); its tone fitted in
+/// `settings`, the form every made zone shares; and its noise set against its tone, the two
+/// played apart, at today's instrument's `played` ([`made_noise_db`], [`set_noise_apart`]).
+/// It plays the loudness's curve at `key`, `anchor` dB over it, its layer's. Returns how
+/// far its loudness moved from its recording's, dB.
 fn make_zone(
     zone: &mut Zone,
     from: &Rung,
@@ -667,6 +804,7 @@ fn make_zone(
     settings: &Settings,
 ) -> Result<f32, String> {
     let at = |value: &dyn Fn(&Rung) -> f32| curve_of(rungs, layer, group, key, value);
+    let want = made_noise_db(played, layer, group, key);
     let f0 = key_freq(key) as f32;
     let stretch = at(&|r| r.stretch).max(0.0);
     // At least as long as the early fall: read past the recordings, as at the guitar's pp
@@ -676,8 +814,9 @@ fn make_zone(
     let turn = (DECAY_SECONDS * RATE) as usize;
     // An overtone whose early fall can't be told never stood clear of the noise long enough:
     // it's the noise's, which the attack's burst plays, and is left out; so is one whose
-    // early fall rises, as no string's overtone grows over its first second (the guitar's
-    // E2's 29th overtone, its curve at +41 dB/s).
+    // early fall rises steeply, past `MADE_STEEPEST_RISE`. One that swells gently, as an
+    // electric piano's low overtones do over their first second, is drawn at the slowest
+    // fall: left out, its notes from D1 to G3 lost their fundamental at ff.
     // One whose late fall can't be told keeps its early one. Either from the one under it,
     // the slower fall of a lower overtone left the highest ringing on like a reverb, most
     // in the bass.
@@ -714,7 +853,7 @@ fn make_zone(
         if !db.is_finite()
             || db < strongest - MADE_RANGE_DB
             || early.is_nan()
-            || early >= 0.0
+            || early > MADE_STEEPEST_RISE
             || hz > 0.45 * RATE
         {
             continue;
@@ -753,52 +892,7 @@ fn make_zone(
         note.tracking = Tracking::Harmonic { stretch };
         note.measure_render(signal)
     };
-    // No attack noise where the manifest leaves it out (`made_noise`, T19.13).
-    let mut signal = if settings.noise_bands == 0 {
-        tone
-    } else {
-        // The attack noise shaped as the recordings' is, octave by octave, by its curves;
-        // it is about 145 dB down by 0.5 s, where it ends.
-        let octaves: Vec<f32> = (0..NOISE_OCTAVES.len())
-            .map(|o| at(&|r| r.noise_octaves.get(o).copied().unwrap_or(f32::NAN)))
-            .collect();
-        let shaped = shaped_noise(
-            n.min((0.5 * RATE) as usize),
-            0x9E37_79B9 ^ u32::from(key),
-            &octaves,
-        );
-        let burst: Vec<f32> = (0..n)
-            .map(|i| {
-                shaped.get(i).copied().unwrap_or(0.0)
-                    * (-(i as f32) / (MADE_NOISE_SECONDS * RATE)).exp()
-            })
-            .collect();
-        // The noise set to its curve's level against the tone, as the analysis reads it: a
-        // first guess from their powers over the start, then once more from the reading.
-        let power = |s: &[f32]| mean(s.iter().take((0.03 * RATE) as usize).map(|x| x * x));
-        // At today's instrument's noise as played, smoothed over the keys: at the
-        // recordings', 8 dB over it on the guitar's G4, you heard the pluck as too loud.
-        // A proxy, kept because it gives the guitar you approved: T19.7's measure between
-        // the overtones reads mostly a made note's own tone (T19.13). Rendered apart, the
-        // made guitar's noise plays from 8 dB under today's to 2.5 dB over it at the
-        // median from E2 to B3, and under it above.
-        let want = curve_of(played, layer, group, key, |r| r.noise_db);
-        let mut noise = (power(&tone) / power(&burst).max(1e-30)).sqrt()
-            * 10.0_f32.powf(if want.is_finite() { want } else { -40.0 } / 20.0);
-        let mix = |noise: f32| -> Vec<f32> {
-            tone.iter()
-                .zip(&burst)
-                .map(|(t, b)| t + noise * b)
-                .collect()
-        };
-        if want.is_finite() {
-            let read = measure_as("", key, layer, group, &measured(&mix(noise))).noise_db;
-            if read.is_finite() {
-                noise *= 10.0_f32.powf((want - read) / 20.0);
-            }
-        }
-        mix(noise)
-    };
+    let mut signal = tone;
     // The whole drawn at one level: its level as played is set below.
     let loudest = levels_db(&signal, (RATE / 100.0) as usize)
         .into_iter()
@@ -813,9 +907,16 @@ fn make_zone(
     // their loudest 10 ms than the made ones (the guitar's mf E2, by 5 dB), and matched by
     // those, the made mf and ff scales grew louder as they climbed.
     let level = at(&|r| r.loudness_db);
-    let fitted = fit_sound(&measured(&signal), key, settings)
+    // The tone alone: fitted from the drawn note, its noise came out from the note's
+    // sustain, after the burst had died, 8 to 22 dB too heavy under 250 Hz and 7 to 12 dB
+    // too light over 1 kHz from A3 down (the electric piano's spike, T20.4).
+    let tone_only = Settings {
+        noise_bands: 0,
+        ..*settings
+    };
+    let fitted = fit_sound(&measured(&signal), key, &tone_only)
         .map_err(|e| format!("{} in layer {layer}: {e}", key_name(key)))?;
-    // The fit gives its pitch, its noise and where it ends; its partials are set as drawn,
+    // The fit gives its pitch and where it ends; its partials are set as drawn,
     // under an amp and a shared level holding at 1, its keyframe silent. The fit's own split
     // of a note's fall, between each partial's and their shared level, failed on some drawn
     // notes: on the guitar's F2 pp, its partials falling 23 dB/s and their level rising
@@ -845,8 +946,21 @@ fn make_zone(
     sound.partials = Some(Partials::new(shared, drawn).map_err(|e| err(&e))?);
     sound.tone_gain = 0.0;
     sound.tone_level = None;
+    // No attack noise where the manifest leaves it out (`made_noise`, T19.13). Otherwise
+    // shaped as the recordings' is, octave by octave, by its curves, and set at today's
+    // instrument's noise against its tone, both apart, smoothed over the keys, as the zone
+    // plays: at the recordings', 8 dB over it on the guitar's G4, you heard the pluck as
+    // too loud; read between the overtones, a made note's own tone reads as noise
+    // (T19.13).
+    if settings.noise_bands > 0 {
+        let octaves: Vec<f32> = (0..NOISE_OCTAVES.len())
+            .map(|o| at(&|r| r.noise_octaves.get(o).copied().unwrap_or(f32::NAN)))
+            .collect();
+        sound.noise = Some(made_noise(&octaves, settings.noise_bands).map_err(|e| err(&e))?);
+    }
     zone.sound = sound;
     zone.root = key;
+    set_noise_apart(zone, voice, (key, velocity), want)?;
     let level_db = level - from.loudness_db;
     let level_db = if level_db.is_finite() {
         level_db.clamp(-MOST_LEVEL_DB, MOST_LEVEL_DB)
@@ -1186,6 +1300,17 @@ pub fn run(
     if moves.made && held::sustained(&manifest) {
         out += &held::steps(&manifest, [&a, &b]);
     }
+    // As the report's Made section: nothing where no made zone has noise (the piano's).
+    let gaps = match moves.made {
+        true => made_noise_gaps(&manifest, &a, &b),
+        false => Vec::new(),
+    };
+    if gaps.iter().any(|g| g.0.is_finite()) {
+        out += "Made attack noise apart, once fitted, against what it was set to: median, largest gap\n";
+        for (layer, (mid, most)) in manifest.layers.iter().zip(gaps) {
+            out += &format!("  {}: {mid:+.1} dB, {most:+.1} dB\n", layer.name);
+        }
+    }
     if let Some(kit_dir) = kit_dir {
         kit(kit_dir, stem, &manifest, [&today, &model])?;
         recordings_kit(
@@ -1238,7 +1363,8 @@ fn evenness_table(manifest: &Manifest, today: &[Evenness], model: Option<&[Evenn
 
 /// Every key `instrument` plays in each of `manifest`'s layers, alone at the layer's
 /// velocity through its voice ([`check::render_through`]), held 1.5 s, measured as a
-/// recording is; each under the string (`group_of`) its key's zone was recorded on.
+/// recording is, and its noise and tone rendered apart likewise ([`Rung::noise_apart_db`]);
+/// each under the string (`group_of`) its key's zone was recorded on.
 pub fn as_played(
     manifest: &Manifest,
     instrument: &Instrument,
@@ -1279,11 +1405,32 @@ pub fn as_played(
         let note = analyse(&played, RATE, key_freq(key) as f32);
         Ok(Rung {
             loudness_db: first_loudness(&played, RATE),
+            noise_apart_db: noise_apart_db(zone, instrument.voice, (key, velocity))?,
             ..measure_as(&key_name(key), key, layer, group, &note)
         })
     })
     .into_iter()
     .collect()
+}
+
+/// Per layer, how far the made zones' attack noise against their tone, played apart once
+/// fitted (`made`, [`as_played`]), lands from what it was set to by `today`'s
+/// ([`made_noise_db`]), dB: the median gap and the largest, signed; NaN where no made zone
+/// has noise.
+pub fn made_noise_gaps(manifest: &Manifest, today: &[Rung], made: &[Rung]) -> Vec<(f32, f32)> {
+    let today: Vec<&Rung> = today.iter().collect();
+    (0..manifest.layers.len())
+        .map(|layer| {
+            let gaps: Vec<f32> = (made.iter())
+                .filter(|r| r.layer == layer && r.noise_apart_db.is_finite())
+                .map(|r| r.noise_apart_db - made_noise_db(&today, layer, r.group, r.key))
+                .collect();
+            let largest = (gaps.iter().copied())
+                .max_by(|a, b| a.abs().total_cmp(&b.abs()))
+                .unwrap_or(f32::NAN);
+            (median(gaps).unwrap_or(f32::NAN), largest)
+        })
+        .collect()
 }
 
 /// Per layer, each measure's steps from key to key on the same string as played: the
@@ -1382,9 +1529,8 @@ pub fn kit(
             )
         })
         .collect();
-    let mf = manifest
-        .layers
-        .get(1)
+    let mf = (manifest.layers.iter().find(|l| l.name == "mf"))
+        .or(manifest.layers.get(1))
         .unwrap_or(&manifest.layers[0])
         .check_velocity();
     sets.push(("held-mf".to_owned(), octave, mf, 1.2, 1.6));
@@ -1738,6 +1884,109 @@ mod tests {
     }
 
     #[test]
+    fn noise_apart_reads_its_power_over_the_tones_at_the_start() {
+        let n = RATE as usize;
+        let tone: Vec<f32> = (0..n)
+            .map(|i| (std::f32::consts::TAU * 440.0 * i as f32 / RATE).sin())
+            .collect();
+        // White noise 20 dB under the sine's 0.5, then far louder past the start.
+        let mut seed = 7_u32;
+        let noise: Vec<f32> = (0..n)
+            .map(|i| {
+                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                let white = (seed >> 8) as f32 / (1 << 23) as f32 - 1.0;
+                let gain = if i < (APART_SECONDS * RATE) as usize {
+                    0.015_f32.sqrt()
+                } else {
+                    10.0
+                };
+                gain * white
+            })
+            .collect();
+        let read = noise_over_tone_db(&noise, &tone);
+        assert!((read + 20.0).abs() < 0.5, "{read} dB");
+    }
+
+    #[test]
+    fn a_made_notes_noise_bands_follow_its_octaves() {
+        use synth_core::instrument::MAX_NOISE_BANDS;
+        // Each octave's power as the bands play it, by its density at its middle, as
+        // `noise_shape` sets it.
+        let played = |noise: &NoiseLayer, lo: f32| {
+            let density: f32 = (noise.bands().iter())
+                .map(|b| {
+                    let band = crate::noise::Band {
+                        filter: b.filter,
+                        gain: b.gain,
+                    };
+                    band.density(lo * std::f32::consts::SQRT_2, RATE)
+                })
+                .sum();
+            10.0 * (density * lo).log10()
+        };
+        // Flat per Hz, then darkening 6 dB an octave over 2 kHz, as the recordings' attack
+        // noise is; and darkening from the start, 40 dB over the six octaves.
+        for octaves in [
+            [-30.0, -27.0, -24.0, -21.0, -24.0, -27.0],
+            [-10.0, -15.0, -22.0, -30.0, -40.0, -50.0],
+        ] {
+            let noise = made_noise(&octaves, MAX_NOISE_BANDS).unwrap();
+            let off: Vec<f32> = (NOISE_OCTAVES.iter().zip(octaves))
+                .map(|(&lo, want)| played(&noise, lo) - want)
+                .collect();
+            // Its level is set as it plays: only the shape counts.
+            let level = median(off.clone()).unwrap();
+            assert!(
+                off.iter().all(|o| (o - level).abs() < 3.0),
+                "{octaves:?}: {off:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_made_zones_noise_off_its_want_is_set_to_it_as_it_plays() {
+        use synth_core::instrument::{FilterMode, NoiseBand, NoiseFilter, Sound};
+        // G3 as a made zone is: one partial under a flat amp, its noise at its own level
+        // through one band at `gain`.
+        let zone = |gain: f32| {
+            let mut sound = Sound::init();
+            sound.tone_gain = 0.0;
+            let flat = || envelopes::envelope(&[(0.0, 1.0), (2.0, 1.0)], None).unwrap();
+            let partial = Partial {
+                ratio: 1.0,
+                gain: 0.5,
+                attack: 0.0,
+                decay: 3.0,
+                knee: None,
+                decay2: None,
+                beat: None,
+            };
+            sound.partials = Some(Partials::new(flat(), vec![partial]).unwrap());
+            let filter = NoiseFilter {
+                mode: FilterMode::BandPass,
+                cutoff_hz: 2000.0,
+                q: 0.707,
+            };
+            let mut noise = NoiseLayer::new(flat(), vec![NoiseBand::new(filter, gain)]).unwrap();
+            noise.follows_amp = false;
+            sound.noise = Some(noise);
+            let mut zone = Zone::everywhere(sound);
+            zone.root = 55;
+            zone
+        };
+        let (voice, played) = (VoiceSettings::default(), (55, 0.8));
+        // 9 dB up within the bands' reach, 9 dB down, and 18 dB up past it, which the
+        // tone gives up instead.
+        for (gain, by) in [(1.0, 9.0), (1.0, -9.0), (8.0, 18.0)] {
+            let mut zone = zone(gain);
+            let want = noise_apart_db(&zone, voice, played).unwrap() + by;
+            set_noise_apart(&mut zone, voice, played, want).unwrap();
+            let read = noise_apart_db(&zone, voice, played).unwrap();
+            assert!((read - want).abs() < 0.5, "{read} dB for {want}");
+        }
+    }
+
+    #[test]
     fn noise_is_shaped_octave_by_octave_and_an_unmeasured_octave_takes_its_neighbours() {
         // Its power in each bin, a bin a Hz.
         let spectrum = |octaves: &[f32]| {
@@ -1806,5 +2055,81 @@ mod tests {
             .collect();
         let rung = measure_as("A3", 57, 0, 0, &analyse(&signal, rate, f0));
         assert!((rung.decay[9] + 100.0).abs() < 15.0, "{:?}", rung.decay);
+    }
+
+    #[test]
+    fn a_swelling_fundamental_is_drawn_and_a_steep_rise_left_out() {
+        // Notes two keys apart around E3 whose fundamental swells 3 dB/s over its first
+        // second, as an electric piano's ff B1 does, whose 3rd swells 5.4, just under the
+        // steepest drawn, and whose 5th rises 40 dB/s, as the attack's noise reads.
+        let rung = |key: u8| Rung {
+            name: key_name(key),
+            key,
+            layer: 0,
+            group: 0,
+            level_db: -10.0,
+            loudness_db: -20.0,
+            start: (0..8).map(|k| -3.0 - 3.0 * k as f32).collect(),
+            decay: (0..8)
+                .map(|k| match k {
+                    0 => 3.0,
+                    2 => 5.4,
+                    4 => 40.0,
+                    _ => -8.0 - 2.0 * k as f32,
+                })
+                .collect(),
+            late: (0..8).map(|k| -4.0 - 2.0 * k as f32).collect(),
+            noise_db: -40.0,
+            noise_octaves: vec![f32::NAN; NOISE_OCTAVES.len()],
+            held: held::Held::none(),
+            noise_apart_db: f32::NAN,
+            stretch: 0.0,
+            seconds: 2.0,
+        };
+        let rungs: Vec<Rung> = (48..=56).step_by(2).map(rung).collect();
+        let all: Vec<&Rung> = rungs.iter().collect();
+        let measured: Vec<Measured> = rungs.iter().map(as_measured).collect();
+        let start = Model::fit(&measured.iter().collect::<Vec<_>>());
+        // `made_settings`' form, with no attack noise.
+        let settings = Settings {
+            keyframes: 1,
+            partials: MAX_PARTIALS,
+            stretched: true,
+            noise_bands: 0,
+            hold: Hold::Ring,
+            release: 0.3,
+            tune: false,
+            noise_past_partials: false,
+            noise_band_levels: false,
+            carrier: Carrier::Own,
+            fine_tables: false,
+            noise_follows_amp: false,
+            beats: false,
+        };
+        let mut zone = Zone::everywhere(synth_core::instrument::Sound::init());
+        let voice = VoiceSettings::default();
+        make_zone(
+            &mut zone,
+            &rungs[2],
+            (&all, &all),
+            &start,
+            (52, 0, 0),
+            (0.55, 0.0, voice),
+            &settings,
+        )
+        .unwrap();
+        let partials = zone.sound.partials.expect("made zones draw partials");
+        let of = |n: f32| (partials.partials().iter()).find(|p| (p.ratio - n).abs() < 0.01);
+        let fundamental = of(1.0).expect("the swelling fundamental drawn");
+        // At the slowest fall over its first second, then its late one.
+        let (decay, decay2) = (fundamental.decay, fundamental.decay2.unwrap());
+        assert!(
+            (decay - 60.0 / -MADE_SLOWEST_FALL).abs() < 0.01,
+            "{fundamental:?}"
+        );
+        assert!((decay2 - 15.0).abs() < 0.01, "{fundamental:?}");
+        assert!(of(3.0).is_some(), "the swell just under the steepest drawn");
+        assert!(of(5.0).is_none(), "the steep rise left out");
+        assert!(of(2.0).is_some());
     }
 }
