@@ -869,9 +869,10 @@ Planned in v0.4-design §3 (2026-12-24). Each recorded one is built after T20.2 
 
 Exit: you sign off 0.4's exit criteria (T22.1), and `v0.4.0` installs from the Microsoft Store and the site (T22.2).
 
-- [ ] **T22.1 The 0.4 exit check** (needs M20, M21) — [#87](https://github.com/dinushkasam/tinkertone/issues/87)
+- [x] **T22.1 The 0.4 exit check** (needs M20, M21) — [#87](https://github.com/dinushkasam/tinkertone/issues/87)
   - As T17.3 did 0.3's: each of v0.4-design §1's criteria checked.
   - Done when: you sign off the exit criteria.
+  - Done on 2026-12-26. You signed off the 0.4 exit criteria with v0.4.0 released and its Store submission in certification; T22.2 finishes criterion 4. The evidence is on [#87](https://github.com/dinushkasam/tinkertone/issues/87#issuecomment-8094291458).
 - [ ] **T22.2 0.4.0 on the site and the Microsoft Store** (needs T22.1, T22.3) — [#88](https://github.com/dinushkasam/tinkertone/issues/88)
   - The release run, the Store submission, and release notes saying a song carrying 0.4's larger instruments doesn't open in 0.3.
   - Done when: `v0.4.0` installs from both, and plays, saves and sends a report from there.
