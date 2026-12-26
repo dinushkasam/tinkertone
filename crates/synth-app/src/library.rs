@@ -182,6 +182,18 @@ pub const EMBEDDED: &[Embedded] = &[
         include_str!("../../../library/trumpet.instrument.json"),
     ),
     recorded(
+        "Trumpet, straight mute",
+        Category::Brass,
+        "Recorded · VSCO 2",
+        include_str!("../../../library/trumpet-straight.instrument.json"),
+    ),
+    recorded(
+        "Trumpet, harmon mute",
+        Category::Brass,
+        "Recorded · VSCO 2",
+        include_str!("../../../library/trumpet-harmon.instrument.json"),
+    ),
+    recorded(
         "Violin",
         Category::Strings,
         "Recorded · Iowa",

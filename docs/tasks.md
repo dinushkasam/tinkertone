@@ -856,7 +856,7 @@ Planned in v0.4-design §3 (2026-12-24). Each recorded one is built after T20.2 
   - Iowa's pizzicato at pp, mf and ff. Built as the electric bass is, ringing; made from curves over the keys if it steps.
   - Done when: you approve it by ear.
 - [ ] **T21.3 The trumpet's mutes** (needs nothing) — [#84](https://github.com/dinushkasam/tinkertone/issues/84)
-  - VSCO 2 Community Edition's harmon and straight mutes, CC0: two instruments built as the trumpet is.
+  - VSCO 2 Community Edition's harmon and straight mutes, CC0: two instruments built as the trumpet is. Built made from the start, at your choice (2026-12-25): 54 zones each, a held note on every key from A3 to B5, none stepping in level, start or loudness.
   - Done when: you approve both by ear.
 - [ ] **T21.4 The quiet pipe organ** (needs nothing) — [#85](https://github.com/dinushkasam/tinkertone/issues/85)
   - VCSL's quiet registration of the Library's organ, built as the loud one is.
