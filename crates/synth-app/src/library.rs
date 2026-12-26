@@ -1852,10 +1852,7 @@ mod tests {
         let sr = 48_000.0;
         for embedded in EMBEDDED {
             let instrument = embedded.load().unwrap();
-            // G4 is above the bass, so it plays F2, its middle zone's root. Its G2 plays the
-            // Ab2 zone, whose f layer Karoryfer recorded about 2.5 dB softer than its
-            // neighbours in all four round robins: 0.6 to 0.9 grows only 0.1-0.6 dB on keys
-            // 43-45 (and 2.6-3.1 dB on B1's zone, keys 34-36).
+            // G4 is above a bass, so it plays F2, the electric bass's middle zone's root.
             let key = match embedded.category {
                 Category::Drums => 38,
                 Category::Bass => 41,

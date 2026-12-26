@@ -918,9 +918,9 @@ fn ringing_made(w: &mut String, manifest: &Manifest, made: &Laid) {
     let noise = match (manifest.made_noise, manifest.noise_bands > 0) {
         (true, true) => {
             "Its attack noise is shaped octave by octave like the recordings' (T19.12), set \
-             by the fitted zones' noise as played, smoothed over the keys, as T19.7's \
-             measure reads it between the overtones (on a made note, mostly its own tone: \
-             T19.13)"
+             by the fitted zones' noise against their tone as played, smoothed over the keys, \
+             with the noise and the tone rendered apart over a note's first 30 ms, and set \
+             again so the made zone plays it (T20.3)"
         }
         (true, false) => "It plays no attack noise: the manifest gives it no noise bands",
         (false, _) => "It plays no attack noise (T19.13)",
@@ -959,6 +959,19 @@ fn ringing_made(w: &mut String, manifest: &Manifest, made: &Laid) {
         line(w, &format!("| {} | {} |", layer.name, steps.join(" | ")));
     }
     line(w, "");
+    let gaps = ring::made_noise_gaps(manifest, &made.played[0], &made.played[1]);
+    if gaps.iter().any(|g| g.0.is_finite()) {
+        line(
+            w,
+            "Once fitted, a made zone's attack noise against its tone, apart, lands this far \
+             from what it was set to (median, largest gap):",
+        );
+        line(w, "");
+        for (layer, (mid, most)) in manifest.layers.iter().zip(gaps) {
+            line(w, &format!("- {}: {mid:+.1} dB, {most:+.1} dB", layer.name));
+        }
+        line(w, "");
+    }
 }
 
 /// A zone's noise bands, and whether they play at their own level.
