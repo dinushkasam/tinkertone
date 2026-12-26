@@ -55,18 +55,25 @@ pub struct Held {
     pub vibrato: (f32, f32),
 }
 
-/// `note`'s held part and attack ([`Held`]).
-pub fn measure(note: &Note) -> Held {
-    let levels = &note.levels_db;
-    let sustain = note.sustain();
-    let Some(level) = median(levels[sustain.clone()].to_vec()) else {
-        return Held {
+impl Held {
+    /// A note with no held part: nothing measured.
+    pub fn none() -> Held {
+        Held {
             spectrum: Vec::new(),
             onset: Vec::new(),
             rise: [f32::NAN; 3],
             noise_octaves: vec![f32::NAN; NOISE_OCTAVES.len()],
             vibrato: (f32::NAN, 0.0),
-        };
+        }
+    }
+}
+
+/// `note`'s held part and attack ([`Held`]).
+pub fn measure(note: &Note) -> Held {
+    let levels = &note.levels_db;
+    let sustain = note.sustain();
+    let Some(level) = median(levels[sustain.clone()].to_vec()) else {
+        return Held::none();
     };
     let first = (0..sustain.end)
         .find(|&j| levels[j] >= level - RISE_FROM_DB)
