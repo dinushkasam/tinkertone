@@ -859,7 +859,7 @@ Planned in v0.4-design §3 (2026-12-24). Each recorded one is built after T20.2 
   - VSCO 2 Community Edition's harmon and straight mutes, CC0: two instruments built as the trumpet is.
   - Done when: you approve both by ear.
 - [ ] **T21.4 The quiet pipe organ** (needs nothing) — [#85](https://github.com/dinushkasam/tinkertone/issues/85)
-  - VCSL's quiet registration of the Library's organ, built as the loud one is.
+  - VCSL's quiet registration of the Library's organ, built as the loud one is. Built made from the start, at your choice (2026-12-25): 63 zones, a held note on every key from B1 to C♯7, none stepping in level, start or loudness.
   - Done when: you approve it by ear.
 - [x] **T21.5 The drawbar organ** (needs nothing) — [#86](https://github.com/dinushkasam/tinkertone/issues/86)
   - Designed by hand: one zone of harmonic keyframes, the nine drawbars as harmonics 1, 3, 2, 4, 6, 8, 10, 12 and 16 of the lowest. A few registrations drawn; you choose one.
