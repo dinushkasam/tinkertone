@@ -144,7 +144,7 @@ Onset noise: for a note that loops, how much closer its noise comes to its tone 
 
 ## Levels
 
-Levels. The top layer's median zone peaks at -10.0 dBFS ✓ at velocity 0.9 (target -10 dBFS, within ±1 dB), at the instrument's gain 1.00. Each layer plays under the next louder one at the same velocity, on top of the velocity curve, by 6 dB (`layer_step_db`); the step is the median over the keys both have of the difference in the zones' peaks (within ±1 dB of the step set).
+Levels. The instrument is levelled by its made zones (*Made*): the top layer's median made zone peaks at -10.0 dBFS ✓ at velocity 0.9 (target -10 dBFS, within ±1 dB), at the instrument's gain 1.00, every made zone boosted 1.5 dB. The layer steps that follow, and the caps, are the fitted zones'. Each layer plays under the next louder one at the same velocity, on top of the velocity curve, by 6 dB (`layer_step_db`); the step is the median over the keys both have of the difference in the zones' peaks (within ±1 dB of the step set).
 
 | Layer | Step set | Step played |
 |---|---|---|
@@ -166,7 +166,7 @@ Every key as played at each layer's velocity, held 1.5 s, against the next key: 
 | Layer | Level | Start | Fall | Attack noise | Loudness |
 |---|---|---|---|---|---|
 | pp | 19 → 0 | 20 → 1 | 24 → 1 | 20 → 30 | 20 → 0 |
-| mf | 17 → 1 | 24 → 5 | 11 → 3 | 28 → 35 | 17 → 0 |
+| mf | 17 → 1 | 24 → 4 | 11 → 3 | 28 → 34 | 17 → 0 |
 | ff | 16 → 1 | 26 → 2 | 16 → 2 | 30 → 33 | 14 → 0 |
 
 A made zone's loudness lies 1.3 dB from that of the recording whose zone played its key before, at the median, and 6.9 dB at most.
