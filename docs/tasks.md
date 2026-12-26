@@ -872,9 +872,12 @@ Exit: you sign off 0.4's exit criteria (T22.1), and `v0.4.0` installs from the M
 - [ ] **T22.1 The 0.4 exit check** (needs M20, M21) — [#87](https://github.com/dinushkasam/tinkertone/issues/87)
   - As T17.3 did 0.3's: each of v0.4-design §1's criteria checked.
   - Done when: you sign off the exit criteria.
-- [ ] **T22.2 0.4.0 on the site and the Microsoft Store** (needs T22.1) — [#88](https://github.com/dinushkasam/tinkertone/issues/88)
+- [ ] **T22.2 0.4.0 on the site and the Microsoft Store** (needs T22.1, T22.3) — [#88](https://github.com/dinushkasam/tinkertone/issues/88)
   - The release run, the Store submission, and release notes saying a song carrying 0.4's larger instruments doesn't open in 0.3.
   - Done when: `v0.4.0` installs from both, and plays, saves and sends a report from there.
+- [x] **T22.3 Example songs for 0.4** (needs M20, M21) — [#105](https://github.com/dinushkasam/tinkertone/issues/105)
+  - Added at your request (2026-12-26), before the release. The three demo songs carried 0.3's instruments, as a song keeps the instruments it was saved with: they're re-voiced with 0.4's, each track kept as loud as it sounded. New example songs show a genre or a feel each with 0.4's instruments: pop, rock, a jazz combo, ambient, epic, a string trio and an organ chorale; the band demo covers band.
+  - Done when: you approve each by ear. Blind against the demo songs as they were, you chose the re-voiced ones, all three; and you approved all seven new songs (2026-12-26).
 
 ## After 0.4
 

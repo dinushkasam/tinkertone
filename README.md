@@ -24,11 +24,18 @@ MP3 export needs LAME, the MP3 encoder, as a library beside the app: `tools/buil
 
 Play notes from the computer keyboard (A W S E D F T G Y H U J K play C up to the next C, Z and X change the octave), pick a sound in the Library (click to hear it, double-click to use it), shape it in the instrument editor, write notes in the piano roll, and press Space to play. The [tutorial](docs/tutorial.md) walks through all of it.
 
-Four songs are in `examples/`; the first three are also the start screen's demo songs. Open one with **File → Open…** and press Space:
+Eleven songs are in `examples/`; the first three are also the start screen's demo songs. Open one with **File → Open…** and press Space:
 
 - `canon-in-d.synth.json`: Pachelbel's Canon in D, for the recorded violin, flute and pipe organ in canon, over a ground bass (Classic synth) and a continuo on the recorded grand piano;
 - `the-lantern-road.synth.json`: an original medieval fantasy jig in D Dorian, for the recorded flute and violin (the fiddle), a drone on the recorded pipe organ, a bass (Classic synth), and frame drum, tambourine and tabor on the recorded drum kit;
 - `band-demo.synth.json`: an original groove in A minor at 100 BPM, for the recorded grand piano, acoustic guitar, electric bass and drums;
+- `sunlit-avenue.synth.json`: an original pop song in G major at 112 BPM, for the recorded flute, grand piano, acoustic guitar, electric bass and drums;
+- `iron-engine.synth.json`: an original rock song in E minor at 136 BPM, for the drawbar organ, the recorded trumpet, acoustic guitar, electric bass and drums;
+- `late-set.synth.json`: an original small-hours jazz blues in B♭ at 128 BPM, swung, for the recorded harmon-muted trumpet, plucked double bass and drums, and the drawbar organ;
+- `still-water.synth.json`: an original ambient piece in D Lydian at 68 BPM, for the recorded quiet pipe organ, electric piano, cello, flute and bowed double bass;
+- `last-stand.synth.json`: an original final showdown in D minor that lifts to E minor, at 150 BPM, for the recorded violin, cello, bowed double bass, trumpet, straight-muted trumpet, pipe organ, grand piano and drums;
+- `evening-in-d.synth.json`: an original string trio in D major at 66 BPM, for the recorded violin, cello and bowed double bass;
+- `quiet-chorale.synth.json`: an original four-part chorale in G major at 66 BPM, for the recorded quiet pipe organ, with the straight-muted trumpet on the tune in the second verse;
 - `effects-tour.synth.json`: a piano phrase heard dry, then through the EQ, the compressor, the reverb and the delay in turn, and loud organ chords held under the limiter's ceiling.
 
 `examples/menuet-in-g.mid` is J. S. Bach's Menuet in G (BWV Anh. 114) as a MIDI file, engraved by Allen Garvin for the [Mutopia Project](https://www.mutopiaproject.org/cgibin/piece-info.cgi?id=75) and placed in the public domain; bring it in with **File → Import MIDI…**.
