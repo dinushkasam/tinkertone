@@ -91,6 +91,11 @@
   </supports>
 
   <releases>
+    <release version="0.4.0" date="2026-12-26">
+      <description>
+        <p>Instruments that sound even from key to key: the piano, guitar, bass, violin, cello and pipe organ now play a note made for every key, and the electric piano one made from each note recorded, over the keys around it. New instruments: a double bass, bowed and plucked; the trumpet with a straight and a harmon mute; the pipe organ's quiet registration; and a drawbar organ. A song that carries one of 0.4's larger instruments, over 128 zones, doesn't open in 0.3.</p>
+      </description>
+    </release>
     <release version="0.3.0" date="2026-12-18">
       <description>
         <p>Nineteen new lessons: making your own sounds, and mixing a song into a finished file. The Master strip now shows the song's loudness in LUFS.</p>

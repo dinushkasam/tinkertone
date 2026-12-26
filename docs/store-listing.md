@@ -1,6 +1,6 @@
 # TinkerTone in the Microsoft Store: the listing
 
-A draft to paste into Partner Center (T18.3, v0.3-design §6.1). Each heading is a field of the submission. It describes the app as it is at 0.3.
+A draft to paste into Partner Center (T18.3, v0.3-design §6.1). Each heading is a field of the submission. It describes the app as it is at 0.4.
 
 Partner Center's pages, and the headings each takes ([Create an app submission](https://learn.microsoft.com/en-us/windows/apps/publish/publish-your-app/msix/create-app-submission)):
 
@@ -27,7 +27,7 @@ Make music from sounds you shape yourself: draw a wave, build an instrument from
 
 TinkerTone is a desktop app for making music, and for learning how music is made.
 
-Draw a sound wave from points and curves, shape how each note starts, holds and fades, and turn it into an instrument. Or start from recorded instruments: grand piano, electric piano, violin, cello, flute, trumpet, pipe organ, acoustic guitar, electric bass and a drum kit. Write notes on the piano roll or the drum grid, play them in from your computer's keyboard or a MIDI keyboard, and mix the tracks with volume, pan, EQ, a compressor, reverb, delay and a limiter on the master, which shows the song's loudness in LUFS.
+Draw a sound wave from points and curves, shape how each note starts, holds and fades, and turn it into an instrument. Or start from recorded instruments: grand piano, electric piano, pipe organ (loud and quiet), violin, cello, double bass (bowed and plucked), flute, trumpet (open, or with a straight or harmon mute), acoustic guitar, electric bass and a drum kit, or a drawbar organ designed by hand. Most play a note made for every key, so they sound even from one key to the next. Write notes on the piano roll or the drum grid, play them in from your computer's keyboard or a MIDI keyboard, and mix the tracks with volume, pan, EQ, a compressor, reverb, delay and a limiter on the master, which shows the song's loudness in LUFS.
 
 New to music? The Learn tab has lessons that take you from your first note to a finished song: beat and tempo, bars, drum beats, scales and melodies in First music; keys, chords, progressions, bass lines and song sections in Songwriting; waves, harmonics, envelopes, filters and noise in Making sounds, up to an instrument of your own; then balance, pan, EQ, compression, space and loudness in Mixing, up to a song exported to share. Each lesson is a few minutes long and checks your work as you go. Guided tours show the app itself, and three help levels, from Beginner to Pro, decide how much the app helps: Beginner keeps new notes in the song's key and rings ones that may sound wrong.
 
@@ -39,12 +39,18 @@ Feedback goes only when you send it. After a crash, the next launch shows the re
 
 If you have used TinkerTone's zip from the website on this PC, the Store's app starts with the zip's settings, favourites, My instruments and autosaves. On Windows 10 1903 or later, changes to those are shared with the zip, and what the Store's app saves new is its own. On earlier versions of Windows 10, everything the Store's app saves stays its own, changes included, so the zip never sees them. Songs you saved elsewhere open in both.
 
+## What's new in this version
+
+Partner Center takes up to 1,500 characters.
+
+Instruments that sound even from key to key: the piano, guitar, bass, violin, cello and pipe organ now play a note made for every key, and the electric piano one made from each note recorded, over the keys around it. New instruments: a double bass, bowed and plucked; the trumpet with a straight and a harmon mute; the pipe organ's quiet registration; and a drawbar organ. A song that carries one of 0.4's larger instruments, over 128 zones, doesn't open in TinkerTone 0.3.
+
 ## Features
 
 Partner Center takes up to 20, each up to 200 characters.
 
 - Draw waveforms and envelopes from points, with straight, curved or held segments
-- Build instruments from your own waves, or start from ten recorded ones
+- Build instruments from your own waves, or start from fifteen recorded ones and a drawbar organ
 - Write notes on a piano roll, and beats on a drum grid
 - Play from your computer's keyboard or a MIDI keyboard
 - Mix with volume, pan, EQ, compressor, reverb and delay, and a limiter on the master

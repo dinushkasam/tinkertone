@@ -2206,7 +2206,7 @@ dependencies = [
 
 [[package]]
 name = "lame"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "libloading",
 ]
@@ -4226,7 +4226,7 @@ dependencies = [
 
 [[package]]
 name = "synth-analysis"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "hound",
  "proptest",
@@ -4239,7 +4239,7 @@ dependencies = [
 
 [[package]]
 name = "synth-app"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "assert_no_alloc",
  "cpal",
@@ -4269,7 +4269,7 @@ dependencies = [
 
 [[package]]
 name = "synth-core"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "assert_no_alloc",
  "flate2",
