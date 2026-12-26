@@ -853,7 +853,7 @@ Planned in v0.4-design §3 (2026-12-24). Each recorded one is built after T20.2 
   - Karoryfer's Meatbass, arco, CC0 once its `LICENSE` file confirms it; otherwise Iowa's arco stands in. Built as the cello is: sustained, looping, tuned.
   - Done when: you approve it by ear.
 - [ ] **T21.2 The plucked double bass** (needs T20.1) — [#83](https://github.com/dinushkasam/tinkertone/issues/83)
-  - Iowa's pizzicato at pp, mf and ff. Built as the electric bass is, ringing; made from curves over the keys if it steps.
+  - Iowa's pizzicato at pp, mf and ff. Built as the electric bass is, ringing; made from curves over the keys if it steps. Built made from the start, at your choice (2026-12-25), with no attack noise: 117 zones on every key from E♭1 to F4, none stepping in level or loudness. Iowa's pp C4 on the G string is left out: no frame of it can be fitted.
   - Done when: you approve it by ear.
 - [ ] **T21.3 The trumpet's mutes** (needs nothing) — [#84](https://github.com/dinushkasam/tinkertone/issues/84)
   - VSCO 2 Community Edition's harmon and straight mutes, CC0: two instruments built as the trumpet is.
