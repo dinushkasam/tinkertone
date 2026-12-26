@@ -194,6 +194,12 @@ pub const EMBEDDED: &[Embedded] = &[
         include_str!("../../../library/cello.instrument.json"),
     ),
     recorded(
+        "Double bass, bowed",
+        Category::Strings,
+        "Recorded · Karoryfer",
+        include_str!("../../../library/double-bass-bowed.instrument.json"),
+    ),
+    recorded(
         "Acoustic guitar",
         Category::Guitars,
         "Recorded · Iowa",
