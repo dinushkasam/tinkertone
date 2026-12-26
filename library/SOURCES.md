@@ -34,6 +34,7 @@ The instruments in this library are measured from these recordings (MVP design �
     - hi-hat: closed hits in four layers, open hits and pedal closes, with two round robins, 12 files (`HiHat_HitC_*.wav`, `HiHat_HitO_*.wav`, `HiHat_Close_*.wav`).
     - cymbals: stick and bell hits on Suspended Cymbal 1 and stick hits on Suspended Cymbal 2, three layers each, 9 files (`susCymb1_hit_stick_*.wav`, `susCymb1_hit_bell_*.wav`, `susCymb2_hit_stick_*.wav`).
   - Pipe organ: sampled by Simon Dalzell of Ivy Audio, winter 2015–16. The loud manual registration (`Man3Open`) on the Rode mic, held notes with their release into the room, 21 notes C1–C6 every 3 semitones, 21 files (`Pipe Organ/Loud/Rode_Man3Open_*.wav`). Its `Info.txt` says: "Bearer is granted right to redistribute this sample set by Versilian Studios LLC. Credit to both original author and Versilian Studios is encouraged." So: organ samples by Simon Dalzell (Ivy Audio) and Versilian Studios.
+  - Pipe organ, quiet: the same organ's quiet manual registration (`Man3Quiet`) on the NT5 mic, held notes of about 12 s, 21 notes every 3 semitones, 21 files (`Pipe Organ/Quiet/NT5_Man3Quiet_*_rr1.wav`). VCSL names them C1–C6 by the organ's keys, but they sound an octave higher (C2–C7), so the lock saves each under the key it sounds at. The organ's one `Info.txt`, beside both registrations' folders, names no stop.
 
 ## jRhodes3d
 

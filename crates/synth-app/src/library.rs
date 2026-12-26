@@ -242,6 +242,12 @@ pub const EMBEDDED: &[Embedded] = &[
         include_str!("../../../library/organ.instrument.json"),
     ),
     recorded(
+        "Pipe organ, quiet",
+        Category::Keys,
+        "Recorded · VCSL",
+        include_str!("../../../library/organ-quiet.instrument.json"),
+    ),
+    recorded(
         "Electric piano",
         Category::Keys,
         "Recorded · jRhodes3d",
