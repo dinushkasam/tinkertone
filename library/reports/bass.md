@@ -74,13 +74,28 @@ Onset noise: for a note that loops, how much closer its noise comes to its tone 
 
 ## Levels
 
-Levels. The top layer's median zone peaks at -10.0 dBFS ✓ at velocity 0.9 (target -10 dBFS, within ±1 dB), at the instrument's gain 1.00. Each layer plays under the next louder one at the same velocity, on top of the velocity curve, by as much as its recordings do (`recorded_dynamics`), less what the velocity curve gives between the layers' velocities, and never less than 0; the step is the median over the keys both have of the difference in the zones' peaks (within ±1 dB of the step set).
+Levels. The instrument is levelled by its made zones (*Made*): the top layer's median made zone peaks at -10.0 dBFS ✓ at velocity 0.9 (target -10 dBFS, within ±1 dB), at the instrument's gain 0.99. The layer steps that follow, and the caps, are the fitted zones'. Each layer plays under the next louder one at the same velocity, on top of the velocity curve, by as much as its recordings do (`recorded_dynamics`), less what the velocity curve gives between the layers' velocities, and never less than 0; the step is the median over the keys both have of the difference in the zones' peaks (within ±1 dB of the step set).
 
 | Layer | Step set | Step played |
 |---|---|---|
 | mf | 1.6 dB | 1.4 dB ✓ |
 | mp | 1.6 dB | 1.2 dB ✓ |
 | p | 0.0 dB | -0.0 dB ✓ |
+
+## Made
+
+The instrument plays a zone on every key, 168 in all, each made from smooth curves over the keys alone, one per layer, fitted from all 168 notes the recordings give. A made zone's overtones are partials: each starts between the model's level and its own curve's, and falls as its curves do. It plays no attack noise (T19.13); its loudness is the recordings', A-weighted over its first 0.4 s. The tables above are the fitted zones'.
+
+Every key as played at each layer's velocity, held 1.5 s, against the next key: the steps one hears, over 3 dB of level, 6 dB of start, 10 dB/s of fall, 6 dB of attack noise and 3 dB of loudness. Fitted zones → made.
+
+| Layer | Level | Start | Fall | Attack noise | Loudness |
+|---|---|---|---|---|---|
+| p | 0 → 0 | 6 → 0 | 1 → 0 | 20 → 19 | 0 → 0 |
+| mp | 0 → 0 | 10 → 0 | 4 → 0 | 15 → 21 | 0 → 0 |
+| mf | 0 → 0 | 10 → 0 | 2 → 0 | 12 → 19 | 0 → 0 |
+| f | 2 → 0 | 6 → 0 | 5 → 0 | 8 → 21 | 0 → 0 |
+
+A made zone's loudness lies 0.6 dB from that of the recording whose zone played its key before, at the median, and 2.1 dB at most.
 
 ## Noise held to the instrument
 
