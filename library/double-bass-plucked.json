@@ -1,0 +1,27 @@
+{
+  "name": "Double bass, plucked",
+  "category": "Bass",
+  "sources": [
+    { "files": "iowa/Bass.pizz.pp.sulG.{range}.aiff", "layer": "pp", "keys": ["G2", "B3"] },
+    { "files": "iowa/Bass.pizz.pp.sulG.{range}.aiff", "layer": "pp", "keys": ["Db4", "G4"] },
+    { "files": "iowa/Bass.pizz.mf.sulG.{range}.aiff", "layer": "mf" },
+    { "files": "iowa/Bass.pizz.ff.sulG.{range}.aiff", "layer": "ff" },
+    { "files": "iowa/Bass.pizz.{layer}.sulD.{range}.aiff" },
+    { "files": "iowa/Bass.pizz.{layer}.sulA.{range}.aiff" },
+    { "files": "iowa/Bass.pizz.{layer}.sulE.{range}.aiff" }
+  ],
+  "layers": [
+    { "name": "pp", "velocities": [0.0, 0.45], "velocity": 0.25 },
+    { "name": "mf", "velocities": [0.3, 0.8], "velocity": 0.55 },
+    { "name": "ff", "velocities": [0.65, 1.0], "velocity": 0.9 }
+  ],
+  "zone_spacing": 3,
+  "keys": ["E1", "G4"],
+  "high_pass": true,
+  "hold": "ring",
+  "keyframes": 4,
+  "partials": 32,
+  "recorded_dynamics": true,
+  "made": true,
+  "made_noise": false
+}

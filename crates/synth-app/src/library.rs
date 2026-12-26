@@ -182,6 +182,18 @@ pub const EMBEDDED: &[Embedded] = &[
         include_str!("../../../library/trumpet.instrument.json"),
     ),
     recorded(
+        "Trumpet, straight mute",
+        Category::Brass,
+        "Recorded · VSCO 2",
+        include_str!("../../../library/trumpet-straight.instrument.json"),
+    ),
+    recorded(
+        "Trumpet, harmon mute",
+        Category::Brass,
+        "Recorded · VSCO 2",
+        include_str!("../../../library/trumpet-harmon.instrument.json"),
+    ),
+    recorded(
         "Violin",
         Category::Strings,
         "Recorded · Iowa",
@@ -210,6 +222,12 @@ pub const EMBEDDED: &[Embedded] = &[
         Category::Bass,
         "Recorded · Karoryfer",
         include_str!("../../../library/bass.instrument.json"),
+    ),
+    recorded(
+        "Double bass, plucked",
+        Category::Bass,
+        "Recorded · Iowa",
+        include_str!("../../../library/double-bass-plucked.instrument.json"),
     ),
     recorded(
         "Grand piano",

@@ -18,6 +18,7 @@ The instruments in this library are measured from these recordings (MVP design �
   - Cello: 73 files.
     - single notes bowed at ff, C2–A5, one file per note: C string to Ab2, G string A2–Db3, D string D3–Ab3, A string A3–A5, 45 files (`Cello.arco.ff.sul*.*.stereo.aif`), Iowa's 2014 edits like the flute's and violin's. Iowa's file named F5 sounds at Gb5 and is used as Gb5; its file named Gb5 sounds at G5 and is left out. Performed by Yoo-Jung Chang on a Charles Quenoil cello (1923), recorded on 11 May 2012 in an anechoic chamber. <https://theremin.music.uiowa.edu/MIS-Pitches-2012/MISCello2012.html>
     - bowed scale runs per string at pp and mf, C2–Ab5, 28 files (`Cello.arco.{pp,mf}.sul*.*.aiff`). Performed by Jean Montes on a 1736 Stradivarius cello, recorded on 16 November 2001 in an anechoic chamber. <https://theremin.music.uiowa.edu/MIScello.html>
+  - Double bass: performed by Alison Mann on a Wurlitzer upright, recorded on 20 November 2001 in an anechoic chamber; pizzicato scale runs per string at pp, mf and ff, E1–G4, 36 files (`Bass.pizz.{pp,mf,ff}.sul*.*.aiff`). <https://theremin.music.uiowa.edu/MISdoublebass.html>
   - The flute and violin single notes are Iowa's 2014 edits ("MIS Pitches - 2014"), not the raw recordings: normalised to −0.4 dB, high-pass filtered (30–200 Hz, by instrument), mostly denoised with iZotope RX 2, and faded in and out. <https://theremin.music.uiowa.edu/MISPost2012Intro.html>
 
 ## Versilian Community Sample Library (VCSL)
@@ -56,6 +57,15 @@ The instruments in this library are measured from these recordings (MVP design �
 - **Terms:** Creative Commons CC0 1.0 Universal (public domain), as the repository's `LICENSE` file gives it (commit ac9e859, "Swap to CC0"). Its readme says: "This instrument is open source, and you can do whatever you want with it" and "Royalty-free for all commercial and non-commercial use. Copyright 2016 Karoryfer Lecolds." <https://creativecommons.org/publicdomain/zero/1.0/>
 - **Used** (files pinned to commit ac9e859):
   - Double bass, bowed: arco with the down bow, the first of two round robins, 17 notes A0–A4 every 3 semitones at the softest, middle and loudest of five layers, 51 files (`Samples/arco/*_{vl1,vl3,vl5}_down.wav`). Karoryfer writes keys in lower case (`a0`), so the lock saves each as `meatbass_A0_vl1.wav`.
+
+## VS Chamber Orchestra 2: Community Edition (VSCO 2 CE)
+
+- **By:** Versilian Studios: recorded by Sam Gossner and Simon Dalzell, cut by Elan Hickler (Soundemote). <https://github.com/sgossner/VSCO-2-CE>, <http://vis.versilstudios.net/vsco-community.html>
+- **Terms:** Creative Commons CC0 1.0 Universal (public domain), as the repository's `LICENSE` file gives it. Its `Readme.txt` says: "You are permitted to use these samples for ANY purpose. We ask that you do not sell the samples directly", and asks for "credit to Versilian Studios/Sam Gossner, and/or Ivy Audio/Simon Dalzell where applicable, and link to the VSCO: CE homepage." <https://creativecommons.org/publicdomain/zero/1.0/>
+- **Used** (files pinned to commit 6dd651d, the `SFZ` branch):
+  - Trumpet, harmon mute: sustained notes at concert pitch, 8 notes Bb3–A5 (Bb3, C4, Eb4, Ab4, Bb4, D5, F5, A5) in two velocity layers, round robin 1, 16 files (`Brass/Trumpet/harmonM-sus/*_{v1,v3}_rr1.wav`).
+  - Trumpet, straight mute: the same, 8 notes Bb3–A5 (Bb3, C4, D4, G4, Bb4, D5, F5, A5), 16 files (`Brass/Trumpet/straightM-sus/*_{v1,v3}_rr1.wav`).
+  - VSCO names each note an octave under its pitch (`*_A#2_*` sounds Bb3), so the lock saves each under the key it sounds at.
 
 ## Designed, not recorded
 
