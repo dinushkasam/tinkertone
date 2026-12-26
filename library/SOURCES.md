@@ -57,6 +57,15 @@ The instruments in this library are measured from these recordings (MVP design �
 - **Used** (files pinned to commit ac9e859):
   - Double bass, bowed: arco with the down bow, the first of two round robins, 17 notes A0–A4 every 3 semitones at the softest, middle and loudest of five layers, 51 files (`Samples/arco/*_{vl1,vl3,vl5}_down.wav`). Karoryfer writes keys in lower case (`a0`), so the lock saves each as `meatbass_A0_vl1.wav`.
 
+## VS Chamber Orchestra 2: Community Edition (VSCO 2 CE)
+
+- **By:** Versilian Studios: recorded by Sam Gossner and Simon Dalzell, cut by Elan Hickler (Soundemote). <https://github.com/sgossner/VSCO-2-CE>, <http://vis.versilstudios.net/vsco-community.html>
+- **Terms:** Creative Commons CC0 1.0 Universal (public domain), as the repository's `LICENSE` file gives it. Its `Readme.txt` says: "You are permitted to use these samples for ANY purpose. We ask that you do not sell the samples directly", and asks for "credit to Versilian Studios/Sam Gossner, and/or Ivy Audio/Simon Dalzell where applicable, and link to the VSCO: CE homepage." <https://creativecommons.org/publicdomain/zero/1.0/>
+- **Used** (files pinned to commit 6dd651d, the `SFZ` branch):
+  - Trumpet, harmon mute: sustained notes at concert pitch, 8 notes Bb3–A5 (Bb3, C4, Eb4, Ab4, Bb4, D5, F5, A5) in two velocity layers, round robin 1, 16 files (`Brass/Trumpet/harmonM-sus/*_{v1,v3}_rr1.wav`).
+  - Trumpet, straight mute: the same, 8 notes Bb3–A5 (Bb3, C4, D4, G4, Bb4, D5, F5, A5), 16 files (`Brass/Trumpet/straightM-sus/*_{v1,v3}_rr1.wav`).
+  - VSCO names each note an octave under its pitch (`*_A#2_*` sounds Bb3), so the lock saves each under the key it sounds at.
+
 ## Designed, not recorded
 
 - The Drums' bass drum on B1 (`designed/bass-drum.json`, #49) comes from no recording: a sine falling from 147 Hz to 50 Hz, with a click of high-passed noise. It is part of TinkerTone, under its licence.

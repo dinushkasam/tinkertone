@@ -7129,10 +7129,11 @@ mod tests {
         h.get_by_label("Versilian Community Sample Library (VCSL)");
         h.get_by_label("Karoryfer Black And Blue Basses");
         h.get_by_label("Karoryfer Meatbass");
-        // VCSL and both of Karoryfer's are CC0.
+        h.get_by_label("VS Chamber Orchestra 2: Community Edition (VSCO 2 CE)");
+        // VCSL, both of Karoryfer's and VSCO 2 are CC0.
         assert_eq!(
             h.get_all_by_label_contains("Creative Commons CC0").count(),
-            3
+            4
         );
         h.get_by_label_contains("samples are based on jRhodes3d -");
         h.get_by_label_contains("Creative Commons Attribution 4.0");
