@@ -1156,15 +1156,22 @@ mod tests {
     }
 
     #[test]
-    fn the_demo_songs_open_and_play_below_the_clipper() {
-        let demos: [&[u8]; 3] = [
+    fn the_example_songs_open_and_play_below_the_clipper() {
+        let songs: [&[u8]; 10] = [
             include_bytes!("../../../examples/canon-in-d.synth.json"),
             include_bytes!("../../../examples/the-lantern-road.synth.json"),
             include_bytes!("../../../examples/band-demo.synth.json"),
+            include_bytes!("../../../examples/sunlit-avenue.synth.json"),
+            include_bytes!("../../../examples/iron-engine.synth.json"),
+            include_bytes!("../../../examples/late-set.synth.json"),
+            include_bytes!("../../../examples/still-water.synth.json"),
+            include_bytes!("../../../examples/last-stand.synth.json"),
+            include_bytes!("../../../examples/evening-in-d.synth.json"),
+            include_bytes!("../../../examples/quiet-chorale.synth.json"),
         ];
-        for bytes in demos {
+        for bytes in songs {
             let project = project_from_bytes(bytes).unwrap();
-            assert!(project.tracks().len() >= 4);
+            assert!(project.tracks().len() >= 2);
             let (_, frames) = read(&export(&project));
             assert!(frames.len() > song_end(&project));
             // The mix leaves headroom: the clipper never bends it.
