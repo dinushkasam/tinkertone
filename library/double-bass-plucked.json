@@ -2,7 +2,10 @@
   "name": "Double bass, plucked",
   "category": "Bass",
   "sources": [
-    { "files": "iowa/Bass.pizz.{layer}.sulG.{range}.aiff" },
+    { "files": "iowa/Bass.pizz.pp.sulG.{range}.aiff", "layer": "pp", "keys": ["G2", "B3"] },
+    { "files": "iowa/Bass.pizz.pp.sulG.{range}.aiff", "layer": "pp", "keys": ["Db4", "G4"] },
+    { "files": "iowa/Bass.pizz.mf.sulG.{range}.aiff", "layer": "mf" },
+    { "files": "iowa/Bass.pizz.ff.sulG.{range}.aiff", "layer": "ff" },
     { "files": "iowa/Bass.pizz.{layer}.sulD.{range}.aiff" },
     { "files": "iowa/Bass.pizz.{layer}.sulA.{range}.aiff" },
     { "files": "iowa/Bass.pizz.{layer}.sulE.{range}.aiff" }
