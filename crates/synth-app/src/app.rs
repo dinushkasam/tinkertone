@@ -7128,10 +7128,11 @@ mod tests {
         h.get_by_label_contains("Lawrence Fritts");
         h.get_by_label("Versilian Community Sample Library (VCSL)");
         h.get_by_label("Karoryfer Black And Blue Basses");
-        // VCSL and Karoryfer are both CC0.
+        h.get_by_label("Karoryfer Meatbass");
+        // VCSL and both of Karoryfer's are CC0.
         assert_eq!(
             h.get_all_by_label_contains("Creative Commons CC0").count(),
-            2
+            3
         );
         h.get_by_label_contains("samples are based on jRhodes3d -");
         h.get_by_label_contains("Creative Commons Attribution 4.0");
