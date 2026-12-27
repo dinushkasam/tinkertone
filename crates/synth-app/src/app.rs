@@ -7828,6 +7828,15 @@ mod tests {
     }
 
     #[test]
+    fn the_master_strips_rows_line_up_with_the_tracks() {
+        let (app, _engine) = mixing_app();
+        let h = mixer_window(app);
+        let top = |name| h.get_by_role_and_label(Role::Button, name).rect().top();
+        assert_eq!(top("Master EQ"), top("Track 1 EQ"));
+        assert_eq!(top("Master compressor"), top("Track 1 compressor"));
+    }
+
+    #[test]
     fn every_mixer_control_and_meter_is_named_and_every_control_explained() {
         let (app, _engine) = mixing_app();
         let mut h = mixer_window(app);

@@ -792,7 +792,7 @@ fn delay_time(ui: &mut Ui, row: Rect, id: Id, time: &mut DelayTime, bpm: f64) {
         if actions::describe(response, text, help, Ok(())).clicked() && !on {
             *time = switched(*time, bpm);
         }
-        segment(ui.painter(), &p, rect, text, on);
+        segment(ui.painter(), &p, rect, text, on, true);
     }
 
     let field = Rect::from_min_size(
@@ -887,6 +887,9 @@ impl MasterStrip<'_> {
         card(ui.painter(), &p, rect, p.muted, false);
         let mut s = Sections::new(rect);
         paint_header(ui, &p, s.next(HEADER), "Master", "Output", false);
+        // The master has no rotary speaker: a blank band in its place lines its rows up
+        // with the tracks'.
+        s.next(ROTARY);
         eq_section(ui, s.next(EQ), id.with("eq"), "Master", &mut bus.eq, p.text);
         compressor_section(
             ui,
@@ -897,9 +900,7 @@ impl MasterStrip<'_> {
             meters.reduction.db,
         );
 
-        // The master has no rotary speaker: the limiter takes its height, so the faders
-        // line up.
-        let section = s.next(ROTARY + SENDS + PAN);
+        let section = s.next(SENDS + PAN);
         tours::spot(ui, Spot::Limiter, section);
         separator(ui.painter(), &p, section);
         section_label(ui.painter(), &p, section, "Limiter", true);
@@ -1068,7 +1069,8 @@ fn rotary_section(ui: &mut Ui, rect: Rect, id: Id, strip: &str, rotary: &mut Rot
         if actions::describe(response, text, help, Ok(())).clicked() {
             rotary.fast = speed;
         }
-        segment(ui.painter(), &p, rect, text, on);
+        // The speed chosen greys while it is off, as the label does.
+        segment(ui.painter(), &p, rect, text, on, rotary.on);
     }
     *rotary != before
 }
@@ -1707,10 +1709,13 @@ fn chip_toggle(
     clicked
 }
 
-/// One half of a two-way choice, such as Note or ms.
-fn segment(painter: &Painter, p: &Palette, rect: Rect, text: &str, on: bool) {
-    let (fill, colour, stroke) = if on {
+/// One half of a two-way choice, such as Note or ms: filled while chosen (`on`), and
+/// greyed unless `active`.
+fn segment(painter: &Painter, p: &Palette, rect: Rect, text: &str, on: bool, active: bool) {
+    let (fill, colour, stroke) = if on && active {
         (theme::mix(p.panel, p.accent, 0.28), p.text, Stroke::NONE)
+    } else if on {
+        (theme::mix(p.panel, p.muted, 0.28), p.muted, Stroke::NONE)
     } else {
         (p.background, p.muted, Stroke::new(1.0, p.border))
     };
