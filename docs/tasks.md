@@ -887,6 +887,8 @@ Closed on 2026-12-27, every task done: v0.4.0 is on the site and in the Microsof
 
 Exit: you've decided 0.4's code review's findings, and the ones you approved are fixed (T23.1); the console count, the sheets' header and Export audio's text are fixed (T23.2); the Release and Flathub workflows run on Node 24 (T23.3); 0.5 opens version 3, and saves a song as version 3 only when it needs it (T23.4).
 
+Closed on 2026-12-27, every task done.
+
 Planned in v0.5-design §2 (2026-12-27). Its code is reviewed with M24's (T24.6).
 
 - [x] **T23.1 0.4's code review** (needs nothing) — [#111](https://github.com/dinushkasam/tinkertone/issues/111)
@@ -944,9 +946,10 @@ Exit: songs export as Opus (T25.1); a tempo change can glide to the next (T25.2)
 
 Planned in v0.5-design §4 (2026-12-27).
 
-- [ ] **T25.1 Opus export** (needs nothing) — [#120](https://github.com/dinushkasam/tinkertone/issues/120)
+- [x] **T25.1 Opus export** (needs nothing) — [#120](https://github.com/dinushkasam/tinkertone/issues/120)
   - The fifth format: an Ogg Opus file at 160 kbps from the 48 kHz render, encoded by libopus built from source into the app, as Vorbis is, so no library ships beside the app. symphonia has no Opus decoder, so the tests decode with libopus. Export audio's description names it.
   - Done when: an Opus export decodes to the WAV render, as the OGG Vorbis export is checked, and exports byte-identically twice; and the three platforms' release builds export it.
+  - Done on 2026-12-27. libopus 1.6.1 is built in statically through `opusic-c`, and the Ogg pages are written per RFC 7845. An export decodes to the render's exact length, 21.1 dB above its error, every page's granule position checked; two exports are byte-identical. A draft Release run built it on Linux, macOS and Windows; the export itself runs in the tests on Linux, and the Windows and macOS packages are tried with the release (T27.3).
 - [ ] **T25.2 Tempo ramps** (needs T23.4, T24.2) — [#121](https://github.com/dinushkasam/tinkertone/issues/121)
   - A tempo change can glide to the next, linear in BPM over the beats between them, its timing exact (the integral of 60/BPM). The engine follows it each block (the metronome, a tempo-synced delay or LFO), the tempo lane draws the slope, and MIDI export writes a step each 16th.
   - A synced delay's tap moves on its own each block under a ramp. Today's 20 ms crossfade for a new delay time (`Delay::set_tempo`) holds later changes until it ends, so it would follow a ramp in steps.
