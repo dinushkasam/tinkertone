@@ -58,6 +58,10 @@ impl Default for Voicing {
     /// The voicing chosen by ear (T24.3): a horn at 0.83 and 6.7 turns a second and a
     /// drum at 0.7 and 5.8, as Leslie's 122 is usually given, split at 800 Hz and heard
     /// from either side.
+    ///
+    /// Frozen once released: songs save only `on` and `fast`, so a change here would
+    /// change every song that uses the rotary. Another voicing needs a saved setting of
+    /// its own and a new file version.
     fn default() -> Self {
         Self {
             horn: Rotor {

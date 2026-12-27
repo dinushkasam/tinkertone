@@ -462,9 +462,9 @@ impl Shared {
         load_f32(Some(&self.limiter_reduction))
     }
 
-    /// Whether an effect's tail was still sounding after the last buffer: the EQ of a
-    /// track that can be heard, or the master's, ringing above −140 dBFS, or a return that
-    /// hadn't died away.
+    /// Whether an effect's tail was still sounding after the last buffer: the rotary
+    /// speaker or EQ of a track that can be heard, or the master's EQ, ringing above
+    /// −140 dBFS, or a return that hadn't died away.
     pub fn effects_ringing(&self) -> bool {
         self.effects_ringing.load(Ordering::Relaxed)
     }
@@ -889,7 +889,8 @@ impl Engine {
         self.shared
             .limiter_reduction
             .store(limiter.to_bits(), Ordering::Relaxed);
-        let ringing = (self.channels.iter()).any(|c| c.is_heard() && !c.eq.is_silent())
+        let ringing = (self.channels.iter())
+            .any(|c| c.is_heard() && !(c.rotary.is_silent() && c.eq.is_silent()))
             || self.returns.iter().any(|r| !r.effect.is_silent())
             || !self.master.eq.is_silent();
         self.shared
