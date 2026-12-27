@@ -174,16 +174,20 @@ fn program_for(instrument: &str) -> u8 {
     }
 }
 
-/// The song as a MIDI file: its notes, tempo and time signatures, each track with its name
-/// and its instrument's. The built-in drums play on the drum channel; every other track has
-/// a channel of its own (shared past the 15 there are), with the program nearest its
-/// instrument.
+/// The song as a MIDI file: its notes as they play (swung if the song swings), tempo and
+/// time signatures, each track with its name and its instrument's. The built-in drums play
+/// on the drum channel; every other track has a channel of its own (shared past the 15
+/// there are), with the program nearest its instrument.
 pub fn export(project: &Project) -> Vec<u8> {
     let mut channels = (0..16).filter(|&channel| channel != DRUM_CHANNEL).cycle();
+    let notes: Vec<_> = (0..project.tracks().len())
+        .map(|i| project.played_notes(i))
+        .collect();
     let tracks: Vec<TrackOut> = project
         .tracks()
         .iter()
-        .map(|track| {
+        .zip(&notes)
+        .map(|(track, notes)| {
             let instrument = track.instrument.name.as_str();
             let drums = DRUMS.contains(&instrument);
             TrackOut {
@@ -195,7 +199,7 @@ pub fn export(project: &Project) -> Vec<u8> {
                     channels.next().expect("the channels cycle")
                 },
                 program: (!drums).then(|| program_for(instrument)),
-                notes: track.notes(),
+                notes,
             }
         })
         .collect();
@@ -211,6 +215,7 @@ mod tests {
     use synth_core::meter::Meter;
     use synth_core::offline::Offline;
     use synth_core::song::{BAR, PPQ, TimeSignature};
+    use synth_core::swing::{Swing, SwingUnit};
     use synth_core::tempo::Tempo;
 
     use super::*;
@@ -298,6 +303,32 @@ mod tests {
                 before.name
             );
         }
+    }
+
+    #[test]
+    fn a_swung_song_exports_its_notes_on_the_ticks_they_play() {
+        // In 8ths at 62.5 %, each beat's pair plays 600 ticks then 360: an 8th on the beat,
+        // an 8th from beat 1's last 16th into beat 2, and beat 2's second 8th.
+        let notes = [(0, 60), (3 * PPQ / 4, 62), (3 * PPQ / 2, 64)]
+            .map(|(start, key)| Note::new(start, PPQ / 2, key));
+        let mut project = Project::default();
+        *project.track_mut(0).unwrap() = track("Lead", "Flute", &notes);
+        project.set_swing(Some(Swing {
+            unit: SwingUnit::Eighths,
+            amount: 0.625,
+        }));
+        let song = import(&export(&project)).unwrap().project;
+        let ticks: Vec<_> = (song.tracks()[0].notes().iter())
+            .map(|n| (n.start, n.len, n.key))
+            .collect();
+        // The note across the beat starts 3/4 into the short 8th (600 + 180) and ends a
+        // quarter into the next long one (960 + 300).
+        assert_eq!(ticks, [(0, 600, 60), (780, 480, 62), (1560, 360, 64)]);
+        assert_eq!(
+            project.tracks()[0].notes(),
+            notes,
+            "the song keeps them as written"
+        );
     }
 
     #[test]
