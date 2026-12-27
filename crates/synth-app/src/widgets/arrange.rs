@@ -78,7 +78,7 @@ const NOTE_MARGIN: f32 = 8.0;
 const HINT_ROOM: f32 = 88.0;
 /// The height of each of the Time lane's three rows, the tempo's, the time signature's and
 /// the scale's, between the ruler and the tracks' lanes.
-const TIME_ROW_HEIGHT: f32 = 22.0;
+const TIME_ROW_HEIGHT: f32 = 18.0;
 /// How to use each part, for the status bar while the pointer is over it.
 const LANES_HINT: &str = "Drag across the lanes to select bars · click to select a track · \
                           double-click to open it in the Piano roll · Ctrl+wheel zooms";
