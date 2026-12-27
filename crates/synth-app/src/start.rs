@@ -559,15 +559,7 @@ pub fn header(
         painter.rect_filled(badge, PANEL_RADIUS, soft(p, p.accent, 0.18));
         icon_at(painter, badge.center(), icon, TOOLBAR_ICON_SIZE, p.accent);
         ui.add_space(8.0);
-        ui.vertical(|ui| {
-            ui.spacing_mut().item_spacing.y = 2.0;
-            ui.label(
-                RichText::new(title)
-                    .font(theme::heading_font())
-                    .color(p.text),
-            );
-            ui.label(RichText::new(line).color(p.muted));
-        });
+        // The close button first, so the text wraps in the width it leaves.
         ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
             let close = Button::new(
                 RichText::new(ICON_CLOSE.codepoint)
@@ -575,7 +567,17 @@ pub fn header(
             );
             let close = ui.add(close);
             close.widget_info(|| WidgetInfo::labeled(Role::Button, true, "Close"));
-            actions::describe(close, "Close", close_help, Ok(())).clicked()
+            let clicked = actions::describe(close, "Close", close_help, Ok(())).clicked();
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 2.0;
+                ui.label(
+                    RichText::new(title)
+                        .font(theme::heading_font())
+                        .color(p.text),
+                );
+                ui.label(RichText::new(line).color(p.muted));
+            });
+            clicked
         })
         .inner
     })
