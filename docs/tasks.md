@@ -889,19 +889,19 @@ Exit: you've decided 0.4's code review's findings, and the ones you approved are
 
 Planned in v0.5-design §2 (2026-12-27). Its code is reviewed with M24's (T24.6).
 
-- [ ] **T23.1 0.4's code review** (needs nothing)
+- [ ] **T23.1 0.4's code review** (needs nothing) — [#111](https://github.com/dinushkasam/tinkertone/issues/111)
   - v0.4-design §7 asked for a code review at the end of each milestone, and only M19 had one (#76). Since then, M20–M22 changed 14 files of code, 1,595 lines in and 253 out: most of it the build's made path (`ring.rs`, `ring/held.rs`, `build.rs`, `report.rs`), the rest the app's export and Library.
   - Reviewed in slices side by side, with the changed lines' history and the PRs' earlier reviews. Each finding is checked against the code before it's listed.
   - Done when: you've decided each finding, and the ones you approved are fixed.
-- [ ] **T23.2 The console count, the sheets' header and Export audio's text** (needs nothing)
+- [ ] **T23.2 The console count, the sheets' header and Export audio's text** (needs nothing) — [#112](https://github.com/dinushkasam/tinkertone/issues/112)
   - `synth-analyze build`'s console line counts a zone as meeting every target without checking its onset noise, which the report checks. One check serves both.
   - `start::header` lays a sheet's title and line out at the full width, then places the close button over them. The line wraps before the button instead, in all five sheets.
   - Export audio's description names MP3 too.
   - Done when: a test catches each of the first two (mutation-checked), and you see the sheets' header right in the app.
-- [ ] **T23.3 The workflows on Node 24** (needs nothing)
+- [ ] **T23.3 The workflows on Node 24** (needs nothing) — [#113](https://github.com/dinushkasam/tinkertone/issues/113)
   - Release uses `actions/checkout`, `upload-artifact` and `download-artifact` at v4, and Flathub `actions/checkout` at v4; v4 targets Node 20, and GitHub warned about them in 0.4's release run. They're pinned by commit at their current releases, as Site's and Downloads' actions are, after reading each new major version's notes for what changed.
   - Done when: a Flathub run, and a draft Release run on a test tag, are green with no Node 20 warning. The test tag and its draft are then deleted.
-- [ ] **T23.4 Version 3 when a song needs it** (needs nothing)
+- [ ] **T23.4 Version 3 when a song needs it** (needs nothing) — [#114](https://github.com/dinushkasam/tinkertone/issues/114)
   - v0.5-design §6: 0.5 opens versions 1 to 3, and saves a song or an instrument as version 3 only when it uses one of 0.5's features. Each feature adds its own condition as it lands, with a test.
   - Done when: tests show a version-3 song and instrument opening, and a song and an instrument that 0.4 saved opening and saving again byte for byte, as version 2.
 
@@ -911,26 +911,27 @@ Exit: a song takes up to four returns (T24.1); an instrument takes up to two LFO
 
 Planned in v0.5-design §3 (2026-12-27).
 
-- [ ] **T24.1 Up to four returns** (needs T23.4)
+- [ ] **T24.1 Up to four returns** (needs T23.4) — [#115](https://github.com/dinushkasam/tinkertone/issues/115)
   - The Reverb and the Delay stay returns 1 and 2, as today. Up to two more, each a reverb or a delay, are added and removed in the Mixer, each with its strip and a send on every track. The engine takes four returns (`RETURNS`); in the file, a track's `sends_db` keeps its two numbers, and the sends to the extra returns go in a field of their own, left out when there are none.
   - A song with a third or fourth return saves as version 3.
   - Done when: tests show four returns playing, saving, and exporting whole and as stems; a two-return song that 0.4 saved opens and saves again byte for byte, as version 2; and the bench's case for four reverbs stays under 50 %.
-- [ ] **T24.2 The LFO** (needs T23.4)
+- [ ] **T24.2 The LFO** (needs T23.4) — [#116](https://github.com/dinushkasam/tinkertone/issues/116)
   - Up to two per instrument, in its voice settings: a shape (sine, triangle, square, saw, random), a rate in Hz or in note lengths at the song's tempo, a depth, a fade-in, and a target (the pitch, the volume, the tone filter or the pan). Each note starts its own, or all follow the beat. Applied per voice each 32-frame block, as the envelopes are; set in the Sound tab.
   - An instrument with an LFO saves as version 3, and so does a song carrying one.
   - Done when: tests show each target moving as set, and an instrument with an LFO, alone and in a song, saving as version 3 and opening again; the bench's case for 32 voices with two LFOs each stays under 50 %; and you approve the LFO by ear.
-- [ ] **T24.3 The rotary speaker** (needs T23.4)
+- [ ] **T24.3 The rotary speaker** (needs T23.4) — [#117](https://github.com/dinushkasam/tinkertone/issues/117)
   - An effect first in a track's strip, off by default (D35, D40): a horn and a drum split at a crossover, each turning at its own rate, slow or fast, speeding up and slowing down between them, heard as movement in level, pitch and stereo.
   - A track with it on saves as version 3.
   - Done when: tests show both speeds and the change between them, the bench's case stays under 50 %, and you choose its voicing by ear, from a few drawn, on the drawbar organ.
-- [ ] **T24.4 The spectrum view** (needs nothing)
+- [ ] **T24.4 The spectrum view** (needs nothing) — [#118](https://github.com/dinushkasam/tinkertone/issues/118)
   - While the view is shown, the engine sends the shown strip's sound to the UI through a queue, as it sends the loudness meter's: a track's after its EQ, or the master's. The UI takes its FFT with `realfft`, which synth-core already uses, and draws it behind the EQ curve, 20 Hz to 20 kHz.
   - Done when: a test feeds a sine through a strip and finds the spectrum's peak at its frequency, and you see the view in the app.
 - [ ] **T24.5 Spike: the crash and ride cymbals** (needs nothing) — [#107](https://github.com/dinushkasam/tinkertone/issues/107)
   - You hear noise mainly in the crash and the ride (2026-12-26). The kit draws each zone with at most 16 partials, its manifest's limit (the engine allows 64), and the rest as noise in up to eight bands. The crash's overtones miss their target by 0.8–1.2 dB and the hi-hats' by 0.1–1.7 dB (`library/reports/drums.md`). The ride meets every target, and you still hear noise in it, so the report's measures don't catch what you hear.
   - Measured as played; richer models tried offline: more partials, up to the engine's 64; more noise filters; or a metallic source of dense modes. A blind kit against today's.
   - Done when: you've listened blind and decided. The engine feature it points at, if any, is planned then.
-- [ ] **T24.6 M23's and M24's code review** (needs T23.1–T23.4, T24.1–T24.4)
+- [ ] **T24.6 M23's and M24's code review** (needs T23.1–T23.4, T24.1–T24.4) — [#119](https://github.com/dinushkasam/tinkertone/issues/119)
+  - As T23.1 reviews 0.4's code: in slices side by side, with the changed lines' history and the PRs' earlier reviews, each finding checked against the code before it's listed; the version-3 conditions checked for each feature (v0.5-design §6).
   - Done when: you've decided each finding, and the ones you approved are fixed.
 
 ## M25 — Exports and time
@@ -939,33 +940,34 @@ Exit: songs export as Opus (T25.1); a tempo change can glide to the next (T25.2)
 
 Planned in v0.5-design §4 (2026-12-27).
 
-- [ ] **T25.1 Opus export** (needs nothing)
+- [ ] **T25.1 Opus export** (needs nothing) — [#120](https://github.com/dinushkasam/tinkertone/issues/120)
   - The fifth format: an Ogg Opus file at 160 kbps from the 48 kHz render, encoded by libopus built from source into the app, as Vorbis is, so no library ships beside the app. symphonia has no Opus decoder, so the tests decode with libopus. Export audio's description names it.
   - Done when: an Opus export decodes to the WAV render, as the OGG Vorbis export is checked, and exports byte-identically twice; and the three platforms' release builds export it.
-- [ ] **T25.2 Tempo ramps** (needs T23.4, T24.2)
+- [ ] **T25.2 Tempo ramps** (needs T23.4, T24.2) — [#121](https://github.com/dinushkasam/tinkertone/issues/121)
   - A tempo change can glide to the next, linear in BPM over the beats between them, its timing exact (the integral of 60/BPM). The engine follows it each block (the metronome, a tempo-synced delay or LFO), the tempo lane draws the slope, and MIDI export writes a step each 16th.
   - A synced delay's tap moves on its own each block under a ramp. Today's 20 ms crossfade for a new delay time (`Delay::set_tempo`) holds later changes until it ends, so it would follow a ramp in steps.
   - A song with a ramp saves as version 3.
   - Done when: tests show notes landing on the integral's samples, playing and exporting alike; a delay's echoes of an impulse, the metronome's clicks and a synced LFO's phase all following a ramp; and the MIDI export's steps.
-- [ ] **T25.3 Key changes** (needs T23.4)
+- [ ] **T25.3 Key changes** (needs T23.4) — [#122](https://github.com/dinushkasam/tinkertone/issues/122)
   - Scale changes at bars follow the song's scale, as time-signature changes do. Snap to scale, the roll's shading, the chord helper, the hints, Explain this song and the key guess each read the scale at the bar.
   - A song with a scale change saves as version 3.
   - Done when: tests show each of those reading the scale at its bar.
-- [ ] **T25.4 Swing** (needs T23.4)
+- [ ] **T25.4 Swing** (needs T23.4) — [#123](https://github.com/dinushkasam/tinkertone/issues/123)
   - One setting per song: 8ths or 16ths, and an amount from 50 % (straight) to 75 %. Applied as the song is compiled for playing: each pair is warped so the first takes that share of the pair, and notes in between move in proportion. Export, stems and MIDI export give what you hear; the roll shows the notes where they're written.
   - A song with swing saves as version 3.
   - Done when: tests show the warped times in playback, export and MIDI export, and you hear it in the app.
-- [ ] **T25.5 Automation: the sends and the tone filter** (needs T23.4, T24.1)
+- [ ] **T25.5 Automation: the sends and the tone filter** (needs T23.4, T24.1) — [#124](https://github.com/dinushkasam/tinkertone/issues/124)
   - A lane's target grows from a track's volume and pan to any automatable setting, and the engine moves each by the lane's own path every block, as it moves those two. The effects' 20 ms setting fades, which hold later changes until they end, stay for edits, seeks, and a lane being added or removed. First each send's level, and the tone filter's brightness, an offset in octaves on the track's voices.
   - A song with any of these lanes saves as version 3.
   - Done when: tests show each target at its lane's values, at the lane's points and after a seek, in playback and export.
-- [ ] **T25.6 Automation: the LFOs and the master's volume** (needs T24.2, T25.5)
+- [ ] **T25.6 Automation: the LFOs and the master's volume** (needs T24.2, T25.5) — [#125](https://github.com/dinushkasam/tinkertone/issues/125)
   - Each LFO's rate and depth on the track, and the master's volume on a lane of its own.
   - Done when: tests show each target at its lane's values, at the lane's points and after a seek, in playback and export.
-- [ ] **T25.7 Automation: the effects** (needs T24.3, T25.5)
+- [ ] **T25.7 Automation: the effects** (needs T24.3, T25.5) — [#126](https://github.com/dinushkasam/tinkertone/issues/126)
   - The settings that can move while playing: the EQ bands, the compressor, the reverb's decay, damping and width, the delay's feedback and high cut, and the rotary speaker's speed. The reverb's size and pre-delay and the delay's time move delay lines, so they stay unautomated.
   - Done when: tests show each at its lane's values, at the lane's points and after a seek, without steps in the sound, and the bench's cases stay under 50 %.
-- [ ] **T25.8 M25's code review** (needs T25.1–T25.7)
+- [ ] **T25.8 M25's code review** (needs T25.1–T25.7) — [#127](https://github.com/dinushkasam/tinkertone/issues/127)
+  - As T23.1 reviews 0.4's code: in slices side by side, with the changed lines' history and the PRs' earlier reviews, each finding checked against the code before it's listed; the version-3 conditions checked for each feature (v0.5-design §6).
   - Done when: you've decided each finding, and the ones you approved are fixed.
 
 ## M26 — Further
@@ -974,20 +976,21 @@ Exit: the twelve tier 4 lessons (42–53) and their Learn pages are in, a test d
 
 Planned in v0.5-design §5 (2026-12-27).
 
-- [ ] **T26.1 The lessons' groundwork** (needs nothing)
+- [ ] **T26.1 The lessons' groundwork** (needs nothing) — [#128](https://github.com/dinushkasam/tinkertone/issues/128)
   - The chord helper shows a key's seventh chords at a switch; `theory::key_chords` makes them already.
   - The theory core checks two lines against each other: their motion (contrary, oblique, similar, parallel), and parallel fifths and octaves.
   - Done when: tests show the helper's sevenths and each check (mutation-checked).
-- [ ] **T26.2 Lessons 42–45: sevenths and inversions** (needs T26.1)
+- [ ] **T26.2 Lessons 42–45: sevenths and inversions** (needs T26.1) — [#129](https://github.com/dinushkasam/tinkertone/issues/129)
   - Seventh chords; the dominant seventh; ii–V–I; inversions and the bass. Each with its Learn page and examples.
   - Done when: a test drives each lesson to its end, and you approve each lesson and its page.
-- [ ] **T26.3 Lessons 46–49: modes and key changes** (needs T25.3)
+- [ ] **T26.3 Lessons 46–49: modes and key changes** (needs T25.3) — [#130](https://github.com/dinushkasam/tinkertone/issues/130)
   - Dorian; Mixolydian and Lydian; the lift: up a key; pivot chords. Each with its Learn page and examples.
   - Done when: a test drives each lesson to its end, and you approve each lesson and its page.
-- [ ] **T26.4 Lessons 50–53: counterpoint and swing** (needs T26.1, T25.3, T25.4)
+- [ ] **T26.4 Lessons 50–53: counterpoint and swing** (needs T26.1, T25.3, T25.4) — [#131](https://github.com/dinushkasam/tinkertone/issues/131)
   - Two melodies at once; fifths and octaves; swing; a tune with all of it. Each with its Learn page and examples.
   - Done when: a test drives each lesson to its end, and you approve each lesson and its page.
-- [ ] **T26.5 M26's code review** (needs T26.1–T26.4)
+- [ ] **T26.5 M26's code review** (needs T26.1–T26.4) — [#132](https://github.com/dinushkasam/tinkertone/issues/132)
+  - As T23.1 reviews 0.4's code: in slices side by side, with the changed lines' history and the PRs' earlier reviews, each finding checked against the code before it's listed.
   - Done when: you've decided each finding, and the ones you approved are fixed.
 
 ## M27 — Release 0.5
@@ -996,13 +999,13 @@ Exit: you sign off 0.5's exit criteria (T27.1), and `v0.5.0` installs from the M
 
 Planned in v0.5-design §7 (2026-12-27).
 
-- [ ] **T27.1 The 0.5 exit check** (needs M23–M26)
+- [ ] **T27.1 The 0.5 exit check** (needs M23–M26) — [#133](https://github.com/dinushkasam/tinkertone/issues/133)
   - As T22.1 did 0.4's: each of v0.5-design §1's criteria checked.
   - Done when: you sign off the exit criteria.
-- [ ] **T27.2 Example songs for 0.5** (needs M24, M25)
+- [ ] **T27.2 Example songs for 0.5** (needs M24, M25) — [#134](https://github.com/dinushkasam/tinkertone/issues/134)
   - The example songs take 0.5's tools where they fit, as T22.3 gave them 0.4's instruments: the rotary speaker on the drawbar organ songs, and swing in Late Set.
   - Done when: you approve each changed song by ear.
-- [ ] **T27.3 0.5.0 on the site and the Microsoft Store** (needs T27.1, T27.2)
+- [ ] **T27.3 0.5.0 on the site and the Microsoft Store** (needs T27.1, T27.2) — [#135](https://github.com/dinushkasam/tinkertone/issues/135)
   - The release run, the Store submission, and release notes saying which songs don't open in 0.4 (v0.5-design §6).
   - Done when: `v0.5.0` installs from both, and plays, saves and sends a report from there.
 
