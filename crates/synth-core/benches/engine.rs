@@ -103,6 +103,11 @@ fn main() -> ExitCode {
                 project: with_a_ride_in_eighths(project.clone()),
                 length: Length::Whole,
             });
+            cases.push(Case {
+                name: "band demo with a ride in eighths, sweeping".to_owned(),
+                project: sweeping(with_a_ride_in_eighths(project.clone())),
+                length: Length::Whole,
+            });
         }
         cases.push(Case {
             name: format!("demo song {file}"),
@@ -498,5 +503,24 @@ fn with_a_ride_in_eighths(mut project: Project) -> Project {
         hit.vel = 0.33;
         track.add_note(hit).expect("room for a note");
     }
+    project
+}
+
+/// `project` with its Drums' cymbals, the zones with tones, sweeping up a semitone over
+/// 6 s and back over the next 6, so every block of every ringing hit moves the tones'
+/// pitch: the cost of a pitch that moves, where the kit's own is flat.
+fn sweeping(mut project: Project) -> Project {
+    let drums = (project.tracks().iter())
+        .position(|t| t.name == "Drums")
+        .expect("a drums track");
+    let track = project.track_mut(drums).expect("the drums track");
+    let mut kit = (*track.instrument).clone();
+    for i in 0..kit.zones().len() {
+        let zone = kit.zone_mut(i).expect("a zone");
+        if zone.sound.tones.is_some() {
+            zone.sound.pitch = envelope(&[(0.0, 0.0), (6.0, 1.0), (12.0, 0.0)], None);
+        }
+    }
+    track.instrument = Arc::new(kit);
     project
 }

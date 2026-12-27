@@ -32,6 +32,9 @@ const SILENT_DB: f32 = 90.0;
 /// A group's level never plays below this (−80 dB), so its swell from silence can be a
 /// steady rise in dB across each block.
 const LEAST_LEVEL: f32 = 1e-4;
+/// A tone fading out over a block, past half the sample rate, shrinks this much a sample:
+/// 60 dB over [`BLOCK_LEN`] samples.
+const FADE_STEP: f32 = 0.805_842_2;
 /// Oscillators run in groups of this many, which the compiler turns into vector
 /// instructions.
 const LANES: usize = 8;
@@ -264,14 +267,21 @@ pub(crate) struct Owner {
 pub(crate) struct ToneBank {
     re: Bank,
     im: Bank,
-    /// Each tone's step without its group's level: its turn and decay per sample.
+    /// Each tone's step, without its group's level, in two parts multiplied together each
+    /// block: its turn per sample, and its fall per sample. The turn is worked out again
+    /// only when the note's frequency moves, the fall only when the zone's pace does
+    /// (its seconds per second, above 1 while an onset plays quicker), so a steady note
+    /// costs nothing more, and a moving pitch only a `sin_cos` a tone.
     cos: Bank,
     sin: Bank,
-    /// The note's frequency and the zone's seconds per second (above 1 while an onset
-    /// plays quicker) the steps were worked out for: they are worked out again only when
-    /// either moves, so a steady note costs nothing more.
+    fall: Bank,
     freq: f64,
     pace: f64,
+    /// The tones the pitch has just taken to half the sample rate or above: each plays
+    /// one block more at its last turn below it, fading 60 dB, as a partial fades out
+    /// over a block, and is then silent for good.
+    fading: [[bool; LANES]; BANK_LANES],
+    any_fading: bool,
     /// Each group's tones still sounding, the first ones in it.
     sounding: [usize; MAX_TONE_GROUPS],
     clocks: [EnvelopeClock; MAX_TONE_GROUPS],
@@ -291,8 +301,11 @@ impl ToneBank {
         im: [[0.0; LANES]; BANK_LANES],
         cos: [[0.0; LANES]; BANK_LANES],
         sin: [[0.0; LANES]; BANK_LANES],
+        fall: [[0.0; LANES]; BANK_LANES],
         freq: 0.0,
         pace: 0.0,
+        fading: [[false; LANES]; BANK_LANES],
+        any_fading: false,
         sounding: [0; MAX_TONE_GROUPS],
         clocks: [EnvelopeClock::START; MAX_TONE_GROUPS],
         levels: [0.0; MAX_TONE_GROUPS],
@@ -330,36 +343,67 @@ impl ToneBank {
                 }
             }
         }
-        self.steps(tones, freq, pace, sr);
+        self.fading = [[false; LANES]; BANK_LANES];
+        self.any_fading = false;
+        self.falls(tones, pace, sr);
+        self.turns(tones, freq, sr, true);
         self.elapsed = from;
         self.released = false;
     }
 
-    /// Works each sounding tone's step out for the note at `freq` Hz, its zone's clocks
-    /// moving `pace` seconds a second, at `sample_rate`. A tone at or above half the
-    /// sample rate would alias: it is set to silence for good.
-    fn steps(&mut self, tones: &BakedTones, freq: f64, pace: f64, sample_rate: f32) {
+    /// Works each sounding tone's fall per sample out for its zone's clocks moving `pace`
+    /// seconds a second, at `sample_rate`.
+    fn falls(&mut self, tones: &BakedTones, pace: f64, sample_rate: f32) {
+        let per_sample = pace / f64::from(sample_rate);
+        for (g, group) in tones.groups.iter().enumerate() {
+            for (i, tone) in group.tones[..self.sounding[g]].iter().enumerate() {
+                let at = group.start + i;
+                if !self.fading[at / LANES][at % LANES] {
+                    self.fall[at / LANES][at % LANES] =
+                        (-f64::from(tone.rate) * per_sample).exp() as f32;
+                }
+            }
+        }
+        self.pace = pace;
+    }
+
+    /// Works each sounding tone's turn per sample out for the note at `freq` Hz, at
+    /// `sample_rate`. A tone at or above half the sample rate would alias: as a note
+    /// starts it is silent straight away; taken there while it sounds, it fades out over
+    /// the next block at its last turn ([`ToneBank::fading`]).
+    fn turns(&mut self, tones: &BakedTones, freq: f64, sample_rate: f32, starting: bool) {
         let sr = f64::from(sample_rate);
         for (g, group) in tones.groups.iter().enumerate() {
             for (i, tone) in group.tones[..self.sounding[g]].iter().enumerate() {
                 let (lane, l) = ((group.start + i) / LANES, (group.start + i) % LANES);
-                let turn = TAU * freq * f64::from(tone.ratio) / sr;
-                if turn >= PI {
-                    (self.re[lane][l], self.im[lane][l]) = (0.0, 0.0);
+                let silent = self.re[lane][l] == 0.0 && self.im[lane][l] == 0.0;
+                if silent || self.fading[lane][l] {
+                    continue;
                 }
-                let shrink = (-f64::from(tone.rate) * pace / sr).exp();
-                self.cos[lane][l] = (shrink * turn.cos()) as f32;
-                self.sin[lane][l] = (shrink * turn.sin()) as f32;
+                let turn = TAU * freq * f64::from(tone.ratio) / sr;
+                if turn < PI {
+                    let (sin, cos) = turn.sin_cos();
+                    (self.cos[lane][l], self.sin[lane][l]) = (cos as f32, sin as f32);
+                } else if starting {
+                    (self.re[lane][l], self.im[lane][l]) = (0.0, 0.0);
+                } else {
+                    self.fading[lane][l] = true;
+                    self.fall[lane][l] = FADE_STEP;
+                    self.any_fading = true;
+                }
             }
         }
-        (self.freq, self.pace) = (freq, pace);
+        self.freq = freq;
     }
 
     /// Adds the tones' next `out.len()` samples to `out`, at most [`BLOCK_LEN`], the note
     /// at `freq` Hz and the zone's clocks moving `pace` seconds a second.
     fn render(&mut self, tones: &BakedTones, (freq, pace): (f64, f64), sr: f32, out: &mut [f32]) {
-        if freq != self.freq || pace != self.pace {
-            self.steps(tones, freq, pace, sr);
+        if pace != self.pace {
+            self.falls(tones, pace, sr);
+        }
+        if freq != self.freq {
+            self.turns(tones, freq, sr, false);
         }
         let n = out.len();
         let dt = (n as f64 * pace) as f32 / sr;
@@ -378,8 +422,9 @@ impl ToneBank {
             let lanes = group.start / LANES..(group.start + sounding).div_ceil(LANES);
             for lane in lanes {
                 let (mut re, mut im) = (self.re[lane], self.im[lane]);
-                let cos = self.cos[lane].map(|c| c * shrink);
-                let sin = self.sin[lane].map(|s| s * shrink);
+                let fall = self.fall[lane].map(|f| f * shrink);
+                let cos: [f32; LANES] = std::array::from_fn(|l| self.cos[lane][l] * fall[l]);
+                let sin: [f32; LANES] = std::array::from_fn(|l| self.sin[lane][l] * fall[l]);
                 for sum in sums.iter_mut() {
                     for l in 0..LANES {
                         sum[l] += im[l];
@@ -396,6 +441,14 @@ impl ToneBank {
             *o += sum.iter().sum::<f32>();
         }
         self.elapsed += dt;
+        // Tones that have faded out past half the sample rate are silent for good.
+        if std::mem::take(&mut self.any_fading) {
+            for (lane, fading) in self.fading.iter().enumerate() {
+                for l in (0..LANES).filter(|&l| fading[l]) {
+                    (self.re[lane][l], self.im[lane][l]) = (0.0, 0.0);
+                }
+            }
+        }
         // Tones that have died away stop, set to exactly 0, so the rest of their lane
         // group turns no subnormal numbers.
         for (g, group) in tones.groups.iter().enumerate() {
@@ -606,6 +659,37 @@ mod tests {
         let baked = tones(vec![(flat(1.0), vec![tone(30.0, 1.0, 10.0)])]);
         let out = play(&baked, 1000.0, 100);
         assert!(out.iter().all(|&s| s == 0.0));
+    }
+
+    #[test]
+    fn a_tone_the_pitch_takes_past_half_the_sample_rate_fades_out_over_a_block() {
+        let baked = tones(vec![(flat(1.0), vec![tone(1.0, 1.0, 1_000.0)])]);
+        let mut banks = ToneBanks::new(48_000.0);
+        let mut state = ToneState::Waiting;
+        let owner = Owner { note: 1, zone: 0 };
+        let mut out = vec![0.0; 40 * BLOCK_LEN];
+        // 23 kHz for 20 blocks, then 25 kHz, past half of 48 kHz.
+        for (b, block) in out.chunks_mut(BLOCK_LEN).enumerate() {
+            banks.next_block();
+            let freq = if b < 20 { 23_000.0 } else { 25_000.0 };
+            banks.play(&mut state, owner, &baked, (freq, 1.0, 0.0), false, block);
+        }
+        let last = out.iter().rposition(|&s| s != 0.0).unwrap();
+        assert_eq!(last / BLOCK_LEN, 20, "it plays one block more");
+        // Its last samples fade to nothing rather than stopping at full level.
+        let tail = out[last - 7..=last]
+            .iter()
+            .fold(0.0_f32, |m, s| m.max(s.abs()));
+        let before = out[19 * BLOCK_LEN..20 * BLOCK_LEN]
+            .iter()
+            .fold(0.0_f32, |m, s| m.max(s.abs()));
+        assert!(tail < 0.02 * before, "{tail} after {before}");
+        // At its last turn below half the sample rate, not aliased down: still near
+        // 23 kHz, so each sample has the opposite sign to the last.
+        let flips = (20 * BLOCK_LEN + 1..20 * BLOCK_LEN + 16)
+            .filter(|&i| out[i] * out[i - 1] < 0.0)
+            .count();
+        assert!(flips >= 13, "{flips} sign changes in 15 samples");
     }
 
     #[test]
