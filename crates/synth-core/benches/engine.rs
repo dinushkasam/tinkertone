@@ -28,6 +28,7 @@ use synth_core::instrument::{
     FilterMode, Instrument, InstrumentBaker, NoiseBand, NoiseFilter, NoiseLayer, Sound, ToneFilter,
     VoiceSettings, Zone,
 };
+use synth_core::lfo::{Lfo, LfoRate, LfoShape, LfoSync, LfoTarget};
 use synth_core::mix::{CompressorSettings, MasterBus, Returns};
 use synth_core::partials::{Beat, MAX_PARTIALS, Partial, Partials};
 use synth_core::song::{BAR, Note, PPQ, Project, Track};
@@ -65,6 +66,11 @@ fn main() -> ExitCode {
         Case {
             name: "32 piano voices".to_owned(),
             project: piano_song(),
+            length: Length::Looping,
+        },
+        Case {
+            name: "32 piano voices, two LFOs each".to_owned(),
+            project: with_lfos(piano_song()),
             length: Length::Looping,
         },
         Case {
@@ -360,6 +366,35 @@ fn piano_song() -> Project {
         track.add_note(note).expect("a note");
     }
     assert!(project.set_loop_range(Some((0, 4 * BAR))));
+    project
+}
+
+/// `project` with two LFOs on its first track's instrument, on the two targets that cost
+/// the most: the cutoff, which ramps the tone filter every sample, and the pan, which
+/// places the voice again every block and ramps its copies' gains every sample. One
+/// starts with each note, the other follows the beat.
+fn with_lfos(mut project: Project) -> Project {
+    let track = project.track_mut(0).expect("a track");
+    let mut inst = (*track.instrument).clone();
+    inst.voice.lfos = [
+        Some(Lfo {
+            shape: LfoShape::Sine,
+            rate: LfoRate::Hz(6.0),
+            depth: 2.0,
+            fade_in: 0.2,
+            target: LfoTarget::Filter,
+            sync: LfoSync::Note,
+        }),
+        Some(Lfo {
+            shape: LfoShape::Triangle,
+            rate: LfoRate::Note(0.125),
+            depth: 0.5,
+            fade_in: 0.0,
+            target: LfoTarget::Pan,
+            sync: LfoSync::Beat,
+        }),
+    ];
+    track.instrument = Arc::new(inst);
     project
 }
 

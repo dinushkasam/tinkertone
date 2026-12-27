@@ -27,13 +27,16 @@ use synth_core::instrument::{
     FILTER_OCTAVES_RANGE, FilterMode, GLIDE_RANGE, Instrument, MAX_BOOST, MAX_KEYFRAMES,
     MAX_UNISON, Sound, ToneFilter, VELOCITY_CURVE_RANGE,
 };
+use synth_core::lfo::{
+    LFO_FADE_RANGE, LFO_HZ_RANGE, Lfo, LfoRate, LfoShape, LfoSync, LfoTarget, MAX_LFOS,
+};
 use synth_core::wave::Wave;
 
 use crate::actions::{self, Action, Availability, DIALOG_OPEN, WaveShape};
 use crate::app::AUDITION_VELOCITY;
 use crate::file_menu::{self, Picking};
 use crate::keyboard::{NoteEvent, NoteHolds};
-use crate::mixer::{capitalised, db_text, hz_text, percent, signed};
+use crate::mixer::{NOTE_VALUES, capitalised, db_text, hz_text, nearest_note, percent, signed};
 use crate::presets;
 use crate::theme::{
     self, CHIP_RADIUS, CONTROL_HEIGHT, INLINE_ICON_SIZE, PANEL_RADIUS, Palette, SMALL_SIZE,
@@ -60,9 +63,13 @@ const HEADER_ROW: f32 = 28.0;
 const AUDITION_HEIGHT: f32 = 52.0;
 /// Width of the right column, the whole instrument's settings.
 const INSTRUMENT_WIDTH: f32 = 348.0;
-/// The instrument column's height: beside the zone's sections, the least height they
-/// share; below them, its own.
+/// The instrument column's height, without the LFO section: beside the zone's sections,
+/// the least height they share; below them, its own.
 const INSTRUMENT_HEIGHT: f32 = 526.0;
+/// The LFO section's height, from the rule above it to the one under it: its first row
+/// alone, and with the shown LFO's settings while it is on.
+const LFO_HEIGHT: f32 = 48.0;
+const LFO_ON_HEIGHT: f32 = 196.0;
 /// The least height of Waves and the row of Partials, Noise and Envelopes under it. A
 /// pane shorter than they and the instrument column need scrolls everything above the
 /// audition strip, which stays put.
@@ -118,6 +125,8 @@ pub struct SoundView {
     keyframe: usize,
     partial: usize,
     band: usize,
+    /// The LFO shown.
+    lfo: usize,
     folded: [bool; 4],
     /// Where the file dialogs start: the folder of My instruments, if there is one.
     folder: Option<PathBuf>,
@@ -195,6 +204,7 @@ impl SoundView {
             keyframe: 0,
             partial: 0,
             band: 0,
+            lfo: 0,
             folded: [false; 4],
             folder,
             dialog: None,
@@ -278,7 +288,8 @@ impl SoundView {
                     .zones()
                     .get(self.zone)
                     .map_or(1, |z| z.sound.waves().len());
-                let height = view.height().max(fixed + self.middle_min(width, keyframes));
+                let middle = self.middle_min(width, keyframes, self.instrument_height(inst));
+                let height = view.height().max(fixed + middle);
                 let (content, _) =
                     ui.allocate_exact_size(vec2(view.width(), height), Sense::hover());
                 changed = self.content(ui, content, inst, owner, &axis, &header);
@@ -340,7 +351,10 @@ impl SoundView {
         } else {
             let main = Rect::from_min_max(
                 middle.min,
-                pos2(middle.right(), middle.bottom() - INSTRUMENT_HEIGHT - 12.0),
+                pos2(
+                    middle.right(),
+                    middle.bottom() - self.instrument_height(inst) - 12.0,
+                ),
             );
             (
                 main,
@@ -392,8 +406,8 @@ impl SoundView {
     }
 
     /// The least height of the zone's sections and the instrument column, `width` wide,
-    /// with `keyframes` keyframes in the selected zone.
-    fn middle_min(&self, width: f32, keyframes: usize) -> f32 {
+    /// with `keyframes` keyframes in the selected zone and the column `instrument` high.
+    fn middle_min(&self, width: f32, keyframes: usize, instrument: f32) -> f32 {
         let beside = Self::beside(width);
         let main = if beside {
             width - INSTRUMENT_WIDTH - PAD
@@ -414,9 +428,9 @@ impl SoundView {
             WAVES_MIN + (strip_slots(keyframes).1 - 1) as f32 * THUMB_ROW
         };
         if beside {
-            INSTRUMENT_HEIGHT.max(waves + below)
+            instrument.max(waves + below)
         } else {
-            waves + below + 12.0 + INSTRUMENT_HEIGHT
+            waves + below + 12.0 + instrument
         }
     }
 
@@ -461,6 +475,12 @@ impl SoundView {
             r
         });
         [waves, a, b, c]
+    }
+
+    /// The instrument column's height for `inst`: taller while the LFO shown is on.
+    fn instrument_height(&self, inst: &Instrument) -> f32 {
+        let lfo_on = inst.voice.lfos[self.lfo].is_some();
+        INSTRUMENT_HEIGHT + if lfo_on { LFO_ON_HEIGHT } else { LFO_HEIGHT }
     }
 
     fn is_folded(&self, section: Section) -> bool {
@@ -1329,7 +1349,7 @@ impl SoundView {
     // -----------------------------------------------------------------------------------
     // The whole instrument
 
-    /// The whole instrument (design §2.9): tone filter, voice and gain.
+    /// The whole instrument (design §2.9): tone filter, voice, LFOs and gain.
     fn instrument(
         &mut self,
         ui: &mut Ui,
@@ -1543,9 +1563,243 @@ impl SoundView {
         let voice_rows = Rect::from_x_y_ranges(content.x_range(), voice_top..=y);
         tours::spot(ui, Spot::Voice, voice_rows);
         rule(ui, &p, content, y);
+        y += 12.0;
+
+        let height = self.instrument_height(inst) - INSTRUMENT_HEIGHT;
+        changed |= self.lfos(ui, content, y, &mut inst.voice.lfos);
+        rule(ui, &p, content, y + height - 12.0);
 
         // Gain, at the bottom.
         changed |= gain_row(ui, content, &mut inst.gain);
+        changed
+    }
+
+    /// The LFOs, from `top` across `content`: which one is shown and whether it is on, and
+    /// while it is, its target, its shape, and its rate, depth and fade-in, the rate in Hz
+    /// or as a note value, and whether each note starts it or it follows the beat. True if
+    /// one changed.
+    fn lfos(
+        &mut self,
+        ui: &mut Ui,
+        content: Rect,
+        top: f32,
+        lfos: &mut [Option<Lfo>; MAX_LFOS],
+    ) -> bool {
+        let p = theme::palette(ui.visuals());
+        let mut changed = false;
+        let mut y = top;
+        let font = FontId::proportional(theme::TEXT_SIZE);
+        ui.painter().text(
+            pos2(content.left(), y + 12.0),
+            Align2::LEFT_CENTER,
+            "LFO",
+            font.clone(),
+            p.text,
+        );
+        let x = content.left() + canvas::text_width(ui, "LFO", &font) + 12.0;
+        let seg = Rect::from_min_size(pos2(x, y), vec2(64.0, CONTROL_HEIGHT));
+        let items = [(None, "1", "LFO 1"), (None, "2", "LFO 2")];
+        let responses = canvas::segments(ui, seg, Id::unique("lfo shown"), &items, self.lfo);
+        for (i, response) in responses.into_iter().enumerate() {
+            // A dot marks an LFO that is on.
+            if lfos[i].is_some() {
+                let r = response.rect;
+                ui.painter()
+                    .circle_filled(pos2(r.right() - 7.0, r.top() + 7.0), 2.5, p.accent);
+            }
+            let help = "Which of the instrument's two LFOs to show. Each moves the pitch, \
+                        volume, tone filter or pan of every note, over and over.";
+            if actions::describe(response, &format!("LFO {}", i + 1), help, Ok(())).clicked() {
+                self.lfo = i;
+            }
+        }
+        let lfo = &mut lfos[self.lfo];
+        let mut on = lfo.is_some();
+        let help = "Switches the LFO shown on or off. Off, it moves nothing.";
+        if canvas::switch(
+            ui,
+            pos2(content.right() - 14.0, y + 12.0),
+            Id::unique("lfo on"),
+            &mut on,
+            "LFO on",
+            help,
+        ) {
+            *lfo = on.then(Lfo::default);
+            changed = true;
+        }
+        // Off, it has nothing to set; the column grows to show its settings once on.
+        let Some(mut shown) = *lfo else {
+            return changed;
+        };
+        y += CONTROL_HEIGHT + 8.0;
+        let row =
+            |y: f32| Rect::from_min_size(pos2(content.left(), y), vec2(content.width(), 24.0));
+
+        let targets = [
+            (
+                LfoTarget::Pitch,
+                "Pitch",
+                "Moves the pitch up and down, by its depth in cents: vibrato.",
+            ),
+            (
+                LfoTarget::Volume,
+                "Volume",
+                "Dips the volume, by up to its depth in dB: tremolo.",
+            ),
+            (
+                LfoTarget::Filter,
+                "Filter",
+                "Moves the tone filter's cutoff up and down, by its depth in octaves. Needs \
+                 the tone filter on.",
+            ),
+            (
+                LfoTarget::Pan,
+                "Pan",
+                "Moves each note left and right, by its depth: auto-pan.",
+            ),
+        ];
+        // Named for screen readers apart from the other Pitch, Volume and Pan controls.
+        let names = targets.map(|(_, text, _)| format!("LFO {}", text.to_lowercase()));
+        let items: Vec<_> = (targets.iter().zip(&names))
+            .map(|((_, text, _), name)| (None, *text, name.as_str()))
+            .collect();
+        let on_target = targets
+            .iter()
+            .position(|t| t.0 == shown.target)
+            .unwrap_or(0);
+        let responses = canvas::segments(ui, row(y), Id::unique("lfo target"), &items, on_target);
+        for ((target, text, help), response) in targets.into_iter().zip(responses) {
+            if actions::describe(response, text, help, Ok(())).clicked() && shown.target != target {
+                shown.target = target;
+                shown.depth = target.default_depth();
+            }
+        }
+        y += CONTROL_HEIGHT + 8.0;
+
+        let shapes = [
+            (LfoShape::Sine, "Sine", "A smooth swing."),
+            (LfoShape::Triangle, "Triangle", "Even sweeps up and down."),
+            (LfoShape::Square, "Square", "Jumps between its two ends."),
+            (LfoShape::Saw, "Saw", "Sweeps up, then jumps back down."),
+            (
+                LfoShape::Random,
+                "Random",
+                "A new random value each cycle, held until the next.",
+            ),
+        ];
+        let names = shapes.map(|(_, text, _)| format!("LFO {}", text.to_lowercase()));
+        let items: Vec<_> = (shapes.iter().zip(&names))
+            .map(|((_, text, _), name)| (None, *text, name.as_str()))
+            .collect();
+        let on_shape = shapes.iter().position(|s| s.0 == shown.shape).unwrap_or(0);
+        let responses = canvas::segments(ui, row(y), Id::unique("lfo shape"), &items, on_shape);
+        for ((shape, text, help), response) in shapes.into_iter().zip(responses) {
+            if actions::describe(response, text, help, Ok(())).clicked() {
+                shown.shape = shape;
+            }
+        }
+        y += CONTROL_HEIGHT + 20.0;
+
+        // Rate, depth and fade-in; the rate's unit and the phase under the last two
+        // columns.
+        let step = content.width() / 5.0;
+        let centre = |i: f32| pos2(content.left() + step * (i + 0.5), y + 16.0);
+        match &mut shown.rate {
+            LfoRate::Hz(hz) => {
+                let knob = Knob::new(
+                    hz,
+                    Travel::log(LFO_HZ_RANGE, 5.0),
+                    "Rate",
+                    lfo_hz,
+                    "How many times a second it cycles.",
+                );
+                knob.name("LFO rate")
+                    .show(ui, centre(0.0), Id::unique("lfo rate"));
+            }
+            LfoRate::Note(value) => note_value(ui, centre(0.0), step, value),
+        }
+        let (depth_text, readout): (_, fn(f32) -> String) = match shown.target {
+            LfoTarget::Pitch => ("How far it moves the pitch either way.", cents),
+            LfoTarget::Volume => ("How far it dips the volume.", lfo_db),
+            LfoTarget::Filter => ("How far it moves the cutoff either way.", octaves),
+            LfoTarget::Pan => ("How far it moves each note either way.", percent),
+        };
+        let travel = Travel::linear(shown.target.depth_range(), shown.target.default_depth());
+        let knob = Knob::new(&mut shown.depth, travel, "Depth", readout, depth_text);
+        knob.name("LFO depth")
+            .show(ui, centre(1.0), Id::unique("lfo depth"));
+        let knob = Knob::new(
+            &mut shown.fade_in,
+            Travel::linear(LFO_FADE_RANGE, 0.0),
+            "Fade in",
+            seconds,
+            "How long it takes from each note's start to reach its depth. At 0 it starts at \
+             once.",
+        );
+        knob.show(ui, centre(2.0), Id::unique("lfo fade in"));
+
+        let right = Rect::from_min_size(
+            pos2(content.left() + 3.0 * step + 4.0, y),
+            vec2(2.0 * step - 4.0, CONTROL_HEIGHT),
+        );
+        let in_hz = matches!(shown.rate, LfoRate::Hz(_));
+        let items = [
+            (None, "Hz", "LFO rate in Hz"),
+            (None, "Tempo", "LFO rate as a note value"),
+        ];
+        let responses = canvas::segments(
+            ui,
+            right,
+            Id::unique("lfo rate unit"),
+            &items,
+            usize::from(!in_hz),
+        );
+        let helps = [
+            "The rate is a number of cycles a second, whatever the tempo.",
+            "The rate follows the song's tempo: one cycle each note value.",
+        ];
+        for ((response, help), hz) in responses.into_iter().zip(helps).zip([true, false]) {
+            if actions::describe(response, if hz { "Hz" } else { "Tempo" }, help, Ok(())).clicked()
+                && in_hz != hz
+            {
+                shown.rate = if hz {
+                    LfoRate::Hz(5.0)
+                } else {
+                    LfoRate::Note(0.25)
+                };
+            }
+        }
+        let below = right.translate(vec2(0.0, CONTROL_HEIGHT + 8.0));
+        let items = [
+            (None, "Per note", "LFO starts with each note"),
+            (None, "On beat", "LFO follows the beat"),
+        ];
+        let beat = shown.sync == LfoSync::Beat;
+        let responses =
+            canvas::segments(ui, below, Id::unique("lfo sync"), &items, usize::from(beat));
+        let helps = [
+            "Each note starts its own LFO, from the start of a cycle.",
+            "Every note follows the song's position, so they move together, in time with the \
+             beat; while the song is stopped, they follow the app's own clock.",
+        ];
+        for ((response, help), sync) in responses
+            .into_iter()
+            .zip(helps)
+            .zip([LfoSync::Note, LfoSync::Beat])
+        {
+            let text = if sync == LfoSync::Note {
+                "Per note"
+            } else {
+                "On beat"
+            };
+            if actions::describe(response, text, help, Ok(())).clicked() {
+                shown.sync = sync;
+            }
+        }
+        if *lfo != Some(shown) {
+            *lfo = Some(shown);
+            changed = true;
+        }
         changed
     }
 
@@ -2438,6 +2692,60 @@ fn cents(value: f32) -> String {
     format!("{value:.0} ct")
 }
 
+/// An LFO's rate: "0.50 Hz" below 1 Hz, "5.0 Hz" above.
+fn lfo_hz(hz: f32) -> String {
+    if hz < 1.0 {
+        format!("{hz:.2} Hz")
+    } else {
+        format!("{hz:.1} Hz")
+    }
+}
+
+/// An LFO's dip in volume: "6.0 dB".
+fn lfo_db(db: f32) -> String {
+    format!("{db:.1} dB")
+}
+
+/// Seconds to hundredths: "0.50 s".
+fn seconds(value: f32) -> String {
+    format!("{value:.2} s")
+}
+
+/// An LFO's rate as a note value, chosen from a menu `width` wide centred where a knob
+/// would be at `centre`, with "Rate" under it as a knob's label.
+fn note_value(ui: &mut Ui, centre: Pos2, width: f32, value: &mut f32) {
+    let p = theme::palette(ui.visuals());
+    let field = Rect::from_center_size(centre, vec2(width - 4.0, CONTROL_HEIGHT));
+    let (_, name, _) = nearest_note(*value);
+    let menu = ui.scope_builder(UiBuilder::new().max_rect(field), |ui| {
+        ComboBox::from_id_salt("lfo note value")
+            .selected_text(name)
+            .width(field.width())
+            .height(f32::INFINITY)
+            .show_ui(ui, |ui| {
+                for (v, name, kind) in NOTE_VALUES {
+                    let text = if kind.is_empty() {
+                        name.to_owned()
+                    } else {
+                        format!("{name}  {kind}")
+                    };
+                    ui.selectable_value(value, v, text);
+                }
+            })
+    });
+    let response = menu.inner.response;
+    response.widget_info(|| WidgetInfo::labeled(Role::ComboBox, true, "LFO rate"));
+    let help = "How long each cycle takes, as a note value at the song's tempo.";
+    actions::describe(response, "Rate", help, Ok(()));
+    ui.painter().text(
+        centre + vec2(0.0, RADIUS + 10.0),
+        Align2::CENTER_CENTER,
+        "Rate",
+        FontId::proportional(SMALL_SIZE),
+        p.muted,
+    );
+}
+
 /// Seconds as whole milliseconds.
 fn millis(value: f32) -> String {
     format!("{:.0} ms", value * 1000.0)
@@ -2835,6 +3143,52 @@ mod tests {
         let db = 20.0 * h.state().inst.gain.log10();
         assert!((db + 6.0).abs() < 0.01, "{db} dB");
         h.state().inst.check().unwrap();
+    }
+
+    #[test]
+    fn an_lfo_is_switched_on_and_set_under_the_voice() {
+        let mut h = harness();
+        // The LFO's controls show below the voice's once it is on, scrolled to.
+        let click = |h: &mut Harness<'_, State>, name: &str| {
+            h.get_by_label(name).scroll_to_me();
+            h.run();
+            h.get_by_label(name).click();
+            h.run();
+        };
+        assert!(h.query_by_label("LFO depth").is_none());
+        click(&mut h, "LFO 2");
+        h.get_by_role_and_label(Role::Switch, "LFO on").click();
+        h.run();
+        assert_eq!(h.state().inst.voice.lfos, [None, Some(Lfo::default())]);
+        // A new target brings its own depth.
+        click(&mut h, "LFO volume");
+        assert_eq!(h.state().inst.voice.lfos[1].unwrap().depth, 6.0);
+        click(&mut h, "LFO triangle");
+        h.get_by_label("LFO depth").set_value_accesskit(12.0);
+        h.get_by_label("Fade in").set_value_accesskit(0.5);
+        h.run();
+        click(&mut h, "LFO rate as a note value");
+        click(&mut h, "LFO follows the beat");
+        click(&mut h, "LFO rate");
+        h.get_by_label("1/8").click();
+        h.run();
+        let lfo = Lfo {
+            shape: LfoShape::Triangle,
+            rate: LfoRate::Note(0.125),
+            depth: 12.0,
+            fade_in: 0.5,
+            target: LfoTarget::Volume,
+            sync: LfoSync::Beat,
+        };
+        assert_eq!(h.state().inst.voice.lfos, [None, Some(lfo)]);
+        h.state().inst.check().unwrap();
+        // LFO 1 shows its own, off; LFO 2 switches off.
+        click(&mut h, "LFO 1");
+        assert!(h.query_by_label("LFO depth").is_none());
+        click(&mut h, "LFO 2");
+        h.get_by_role_and_label(Role::Switch, "LFO on").click();
+        h.run();
+        assert_eq!(h.state().inst.voice.lfos, [None, None]);
     }
 
     #[test]

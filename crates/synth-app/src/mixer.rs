@@ -694,7 +694,7 @@ fn delay_strip(
 /// The note values the delay offers, as fractions of a whole note, with their names:
 /// from a whole note to a 64th, each straight, dotted and as a triplet, within
 /// [`DELAY_NOTE_RANGE`].
-const NOTE_VALUES: [(f32, &str, &str); 19] = [
+pub(crate) const NOTE_VALUES: [(f32, &str, &str); 19] = [
     (1.0, "1/1", ""),
     (2.0 / 3.0, "1/1T", "triplet"),
     (3.0 / 4.0, "1/2.", "dotted"),

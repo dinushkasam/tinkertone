@@ -15,9 +15,10 @@ use crate::effects::{
     Limiter, LimiterCoefficients, LimiterParams, QUIET_LEVEL, Reverb, ReverbCoefficients,
 };
 use crate::instrument::{BakedInstrument, ZoneChoice};
+use crate::lfo::LfoClock;
 use crate::loudness::{Meter, Metered};
 use crate::mix::{CompressorSettings, Returns};
-use crate::song::{CompiledSong, DEFAULT_BPM, Event, Note, moved_place};
+use crate::song::{CompiledSong, DEFAULT_BPM, Event, Note, PPQ, moved_place};
 use crate::tempo::TempoMap;
 use crate::voice::Voice;
 
@@ -560,6 +561,9 @@ pub struct Engine {
     loop_range: Option<(u64, u64)>,
     /// The tempo at the playhead, which a delay time set as a note value follows.
     bpm: f64,
+    /// The engine's own clock, which LFOs following the beat follow while the song is
+    /// stopped: the seconds and quarter notes rendered, at the tempo at the playhead.
+    free_clock: LfoClock,
     /// Returns' settings that came in this buffer, to be timed at the tempo at the playhead
     /// once every command is in.
     new_returns: [Option<ReturnParams>; RETURNS],
@@ -658,6 +662,11 @@ impl Engine {
             playhead: 0,
             loop_range: None,
             bpm: DEFAULT_BPM,
+            free_clock: LfoClock {
+                seconds: 0.0,
+                quarters: 0.0,
+                bpm: DEFAULT_BPM,
+            },
             new_returns: [None; RETURNS],
             notes_started: 0,
             // A queue nobody can push into, until a MIDI keyboard gets one.
@@ -844,6 +853,11 @@ impl Engine {
                 c.into += len as u64;
             }
             self.advance_preview(len as u64);
+            self.free_clock = LfoClock {
+                bpm: self.bpm,
+                ..self.free_clock
+            }
+            .after(len as f64 / f64::from(self.sample_rate));
             done += len;
         }
         let mut mixed = (self.preview_mixer.voices.iter()).chain(self.preview_mixer.tails.iter());
@@ -901,6 +915,7 @@ impl Engine {
     /// centre; each track's notes, with their fading tails, through its channel, which
     /// also feeds the returns; then the returns.
     fn mix_block(&mut self, len: usize) {
+        let clock = (self.sample_rate, self.lfo_clock());
         let (left, right) = (&mut self.left[..len], &mut self.right[..len]);
         left.fill(0.0);
         right.fill(0.0);
@@ -919,7 +934,7 @@ impl Engine {
                 sounding = true;
             }
             let inst = self.slots.get(voice.slot).and_then(Option::as_deref);
-            voice.render(inst, self.sample_rate, bus_l, bus_r);
+            voice.render(inst, clock, bus_l, bus_r);
         }
         if sounding {
             add_at(CENTRE, bus_l, bus_r, left, right);
@@ -947,7 +962,7 @@ impl Engine {
                     bus_r.fill(0.0);
                     sounding = true;
                 }
-                voice.render(inst, self.sample_rate, bus_l, bus_r);
+                voice.render(inst, clock, bus_l, bus_r);
             }
             let channel = &mut self.channels[track];
             // Automation, in place of the fader: the line from the block's start toward
@@ -995,6 +1010,7 @@ impl Engine {
     /// mix follows. Returns whether it did: once the mixer rests, with nothing coming into
     /// it, it is left out, its gains gliding on.
     fn preview_block(&mut self, len: usize) -> bool {
+        let clock = (self.sample_rate, self.lfo_clock());
         let mixer = &mut self.preview_mixer;
         let (bus_l, bus_r) = (&mut self.bus_l[..len], &mut self.bus_r[..len]);
         let mut sounding = false;
@@ -1006,7 +1022,7 @@ impl Engine {
                 bus_r.fill(0.0);
                 sounding = true;
             }
-            voice.render(inst, self.sample_rate, bus_l, bus_r);
+            voice.render(inst, clock, bus_l, bus_r);
         }
         // No automation: the level's lines stay at 1.
         let line = [[1.0; 2]; 2];
@@ -1689,6 +1705,22 @@ impl Engine {
             }
         }
         self.bpm = bpm;
+    }
+
+    /// Where LFOs that follow the beat are at the block about to render: the song's
+    /// position while it plays, otherwise the engine's own clock.
+    fn lfo_clock(&self) -> LfoClock {
+        match &self.song {
+            Some(song) if self.playing => LfoClock {
+                seconds: self.playhead as f64 / f64::from(self.sample_rate),
+                quarters: song.tempo().tick(self.playhead) / f64::from(PPQ),
+                bpm: self.bpm,
+            },
+            _ => LfoClock {
+                bpm: self.bpm,
+                ..self.free_clock
+            },
+        }
     }
 
     /// Whether the playhead is at or past the song's end.

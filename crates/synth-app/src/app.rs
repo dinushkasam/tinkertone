@@ -8452,6 +8452,37 @@ mod tests {
         );
     }
 
+    #[test]
+    fn every_lfo_setting_is_heard_and_undone() {
+        let mut inst = filtered_and_doubled();
+        inst.voice.lfos[0] = Some(synth_core::lfo::Lfo::default());
+        let up = |name, step| audible(name, step, drag_control(Role::Slider, name, (0.0, -30.0)));
+        // Below the voice's controls, scrolled to.
+        let click_in = |role, name: &'static str, step| {
+            let make = move |h: &mut Harness<'_, App>| {
+                h.get_by_role_and_label(role, name).scroll_to_me();
+                h.run();
+                click_control(role, name)(h);
+            };
+            audible(name, step, make)
+        };
+        let click = |name, step| click_in(Role::RadioButton, name, step);
+        sound_edits_are_heard_and_undone(
+            inst,
+            &TWO_NOTES,
+            vec![
+                click_in(Role::Switch, "LFO on", "Switch an LFO off"),
+                click("LFO volume", "Change an LFO's target"),
+                click("LFO square", "Change an LFO's shape"),
+                up("LFO rate", "Change an LFO's rate"),
+                click("LFO rate as a note value", "Change an LFO's rate"),
+                up("LFO depth", "Change an LFO's depth"),
+                up("Fade in", "Change an LFO's fade-in"),
+                click("LFO follows the beat", "Make an LFO follow the beat"),
+            ],
+        );
+    }
+
     /// Init swelling in over half a second, played legato.
     fn swelling_legato() -> Instrument {
         let mut inst = Instrument::init();
