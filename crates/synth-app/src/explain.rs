@@ -10,6 +10,9 @@
 //! it, such as passing notes, a drone or a note ringing on over the bar line, follow it in
 //! brackets, "F(E)"; only the test reads them, to account for every note. A bar left empty,
 //! `""`, shows no chord at all: a lesson's song whose chords the lesson has you change.
+//!
+//! The card also names the section's key from the song's scales (v0.5 design §4): "Key: D
+//! major", or where a scale change falls inside it, "Keys: C major, D major from bar 9".
 
 use std::collections::BTreeMap;
 use std::ops::Range;
@@ -20,6 +23,8 @@ use eframe::egui::{
 };
 use serde::Deserialize;
 use synth_core::meter::Meter;
+use synth_core::scales::Scales;
+use synth_core::theory;
 
 use crate::actions;
 use crate::theme;
@@ -113,6 +118,32 @@ impl Explanation {
         }
     }
 
+    /// Section `i`'s keys in words, from the song's `scales`: the scale at its first bar,
+    /// then each change inside it with its bar; none while it has no scale.
+    fn keys(&self, i: usize, scales: &Scales) -> Option<String> {
+        let bars = self.bars(i);
+        let inside = scales
+            .changes()
+            .filter(|c| bars.start < c.bar && c.bar < bars.end);
+        let changes: Vec<_> = std::iter::once(scales.at_bar(bars.start))
+            .chain(inside)
+            .collect();
+        if changes.iter().all(|c| c.scale.is_none()) {
+            return None;
+        }
+        let named: Vec<String> = (changes.iter().enumerate())
+            .map(|(n, c)| {
+                let key = c.scale.map_or("no scale".to_owned(), theory::key_name);
+                match n {
+                    0 => key,
+                    _ => format!("{key} from bar {}", c.bar + 1),
+                }
+            })
+            .collect();
+        let label = if named.len() == 1 { "Key" } else { "Keys" };
+        Some(format!("{label}: {}", named.join(", ")))
+    }
+
     /// Track `name`'s roles as its header shows them, "Harmony, melody", if it has any.
     pub fn roles_shown(&self, name: &str) -> Option<String> {
         let roles = self.roles.get(name).filter(|r| !r.is_empty())?;
@@ -148,7 +179,7 @@ fn parts(meter: &Meter, bar: u32, count: usize) -> Option<Vec<f64>> {
 /// The card about section `shown`, filling `ui`: its name and bars, then what goes on in it
 /// and its chords, scrolling if they are long, with a Hide button. Tab reaches it and a
 /// screen reader reads it whole. Returns whether Hide was clicked.
-pub fn card(ui: &mut Ui, explanation: &Explanation, shown: usize) -> bool {
+pub fn card(ui: &mut Ui, explanation: &Explanation, shown: usize, scales: &Scales) -> bool {
     let p = theme::palette(ui.visuals());
     let shown = shown.min(explanation.sections.len() - 1);
     let section = &explanation.sections[shown];
@@ -164,17 +195,18 @@ pub fn card(ui: &mut Ui, explanation: &Explanation, shown: usize) -> bool {
         .iter()
         .any(|bar| spans(bar).any(|(c, _)| c.is_some())))
     .then(|| format!("Chords, bar by bar: {}", bars.join(" · ")));
+    let keys = explanation.keys(shown, scales);
     let mut hide = false;
     let frame = Frame::new()
         .fill(p.panel)
         .stroke(Stroke::new(1.0, p.border))
         .corner_radius(theme::PANEL_RADIUS)
         .inner_margin(12);
-    let spoken = format!(
-        "{title}. {} {}",
-        section.about,
-        chords.as_deref().unwrap_or("")
-    );
+    // A full stop after the keys, so a screen reader pauses before the chords.
+    let keys_spoken = keys.as_ref().map(|k| format!("{k}."));
+    let parts = [Some(&section.about), keys_spoken.as_ref(), chords.as_ref()];
+    let parts: Vec<&str> = parts.into_iter().flatten().map(String::as_str).collect();
+    let spoken = format!("{title}. {}", parts.join(" "));
     frame.show(ui, |ui| {
         ui.set_min_size(ui.available_size());
         ui.horizontal(|ui| {
@@ -190,6 +222,10 @@ pub fn card(ui: &mut Ui, explanation: &Explanation, shown: usize) -> bool {
         let scroll = ScrollArea::vertical().id_salt(("explanation card", shown));
         let text = scroll.auto_shrink(false).show(ui, |ui| {
             ui.label(&section.about);
+            if let Some(keys) = &keys {
+                ui.add_space(4.0);
+                ui.label(RichText::new(keys).color(p.muted));
+            }
             if let Some(chords) = &chords {
                 ui.add_space(4.0);
                 ui.label(RichText::new(chords).color(p.muted));
@@ -360,7 +396,7 @@ pub fn role(ui: &Ui, painter: &Painter, rect: Rect, id: Id, name: &str, explanat
 mod tests {
     use std::collections::BTreeSet;
 
-    use synth_core::song::{PITCH_CLASSES, Project, Scale};
+    use synth_core::song::{BAR, PITCH_CLASSES, Project, Scale, ScaleKind};
     use synth_core::theory::{self, Chord, Quality};
 
     use super::*;
@@ -395,6 +431,42 @@ mod tests {
         assert_eq!(shown(&[None; 4], 1), ["0 N.C."]);
         assert_eq!(shown(&[None], 4), ["0 N.C."]);
         assert_eq!(shown(&[Some("Cm7b5")], 2), ["0 …"]);
+    }
+
+    #[test]
+    fn the_card_names_each_sections_keys_from_the_songs_scales() {
+        let explanation: Explanation = serde_json::from_value(serde_json::json!({
+            "roles": {},
+            "sections": [
+                {"name": "Verse", "bars": ["", "", "", ""], "about": ""},
+                {"name": "Chorus", "bars": ["", "", "", ""], "about": ""},
+                {"name": "Ending", "bars": [""], "about": ""},
+            ],
+        }))
+        .unwrap();
+        let mut song = Project::default();
+        assert!(song.set_length(9 * BAR));
+        let keys = |song: &Project| -> Vec<Option<String>> {
+            (0..3).map(|i| explanation.keys(i, song.scales())).collect()
+        };
+        assert_eq!(keys(&song), [None, None, None], "no scale");
+        // C major, then D major from the chorus's third bar, then no scale for the ending.
+        let c_major = Scale {
+            root: 0,
+            kind: ScaleKind::Major,
+        };
+        assert!(song.set_scale(0, Some(c_major)));
+        assert!(song.set_scale(6, Some(Scale { root: 2, ..c_major })));
+        assert!(song.set_scale(8, None));
+        let key = |k: &str| Some(k.to_owned());
+        assert_eq!(
+            keys(&song),
+            [
+                key("Key: C major"),
+                key("Keys: C major, D major from bar 7"),
+                None
+            ]
+        );
     }
 
     #[test]
@@ -441,9 +513,10 @@ mod tests {
             for track in explanation.roles.keys() {
                 assert!(tracks.contains(&track.as_str()), "{name}: {track}");
             }
-            let key = theory::song_key(project).map(|k| k.scale);
             let written = explanation.sections.iter().flat_map(|s| &s.bars);
             for (bar, written) in (0..).zip(written) {
+                // Spelt in the key guessed between the scale changes either side.
+                let key = theory::song_key(project, bar).map(|k| k.scale);
                 let spans: Vec<_> = spans(written).collect();
                 let ticks = parts(meter, bar, spans.len()).unwrap();
                 for ((chord, others), part) in spans.iter().zip(ticks.windows(2)) {

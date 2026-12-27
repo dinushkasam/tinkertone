@@ -303,7 +303,13 @@ impl Played {
     /// The note it is in a song timed by `tempo`: its start on the nearest tick, and at
     /// least a tick long.
     pub fn note(&self, tempo: &TempoMap) -> Note {
-        let tick = |sample| tempo.tick(sample).round() as u32;
+        self.note_at(|sample| tempo.tick(sample))
+    }
+
+    /// The note it is with `tick` giving each sample's tick, unrounded: its start on the
+    /// nearest tick, and at least a tick long.
+    pub fn note_at(&self, tick: impl Fn(u64) -> f64) -> Note {
+        let tick = |sample| tick(sample).round() as u32;
         let start = tick(self.start);
         Note {
             vel: self.vel,
@@ -3166,6 +3172,27 @@ mod tests {
         );
         let note = played[0].note(&project.tempo().map(48_000.0));
         assert_eq!((note.start, note.len), (BAR + PPQ, PPQ));
+    }
+
+    #[test]
+    fn swing_leaves_the_metronome_on_the_beat() {
+        // In 6/8 the metronome clicks every 8th, so a swung click would move off its beat.
+        let render = |swing| {
+            let mut project = slowing();
+            assert!(project.set_time_signature(0, TimeSignature { beats: 6, unit: 8 }));
+            project.set_swing(swing);
+            let mut r = Recorder::with(&project);
+            r.tx.push(Command::Metronome(true)).unwrap();
+            r.tx.push(Command::Play).unwrap();
+            r.render(1, 48_000 + 4 * 24_000)
+        };
+        let straight = render(None);
+        assert!(straight.iter().any(|&s| s != 0.0));
+        let hard = crate::swing::Swing {
+            unit: crate::swing::SwingUnit::Eighths,
+            amount: 0.75,
+        };
+        assert!(render(Some(hard)) == straight);
     }
 
     #[test]

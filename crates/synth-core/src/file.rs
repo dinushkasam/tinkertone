@@ -183,9 +183,11 @@ mod tests {
         RATIO_RANGE, RELEASE_MS_RANGE, RETURN_DB_RANGE, Returns, SEND_DB_RANGE, THRESHOLD_DB_RANGE,
     };
     use crate::partials::{Beat, MAX_PARTIALS, Partial, Partials};
+    use crate::scales::Scales;
     use crate::song::{
         BAR, DEFAULT_BARS, Note, PPQ, Scale, ScaleKind, TRACK_COLOURS, TimeSignature, Track,
     };
+    use crate::swing::{Swing, SwingUnit};
     use crate::tempo::Tempo;
     use crate::wave::{Harmonics, MAX_HARMONICS, Wave};
 
@@ -225,7 +227,7 @@ mod tests {
             let v1: Value = serde_json::from_str(demo).unwrap();
             let project = project_from_json(demo).unwrap();
             assert_eq!(project.meter(), &Meter::new(TimeSignature::FOUR_FOUR));
-            assert_eq!(project.scale(), None);
+            assert_eq!(project.scales(), &Scales::default());
             assert_eq!(project.tempo(), &Tempo::new(v1["bpm"].as_f64().unwrap()));
             let last_end = project
                 .tracks()
@@ -328,6 +330,20 @@ mod tests {
     }
 
     #[test]
+    fn a_song_with_a_scale_change_saves_as_version_3_and_opens_again() {
+        let mut song = project_from_json(SONG_V0_4).unwrap();
+        let d_major = Scale {
+            root: 2,
+            kind: ScaleKind::Major,
+        };
+        assert!(song.set_scale(1, Some(d_major)));
+        let saved = project_to_json(&song);
+        let value: Value = serde_json::from_str(&saved).unwrap();
+        assert_eq!(value["version"], 3);
+        assert_eq!(project_from_json(&saved).unwrap(), song);
+    }
+
+    #[test]
     fn version_3_files_open_with_the_same_fields() {
         let mut song: Value = serde_json::from_str(SONG_V0_4).unwrap();
         song["version"] = 3.into();
@@ -341,6 +357,26 @@ mod tests {
             instrument_from_json(&instrument.to_string()).unwrap(),
             instrument_from_json(INSTRUMENT_V0_4).unwrap()
         );
+    }
+
+    #[test]
+    fn a_song_with_swing_saves_as_version_3_and_opens_again() {
+        let mut song = project_from_json(SONG_V0_4).unwrap();
+        song.set_swing(Some(Swing {
+            unit: SwingUnit::Sixteenths,
+            amount: 0.58,
+        }));
+        let saved = project_to_json(&song);
+        let value: Value = serde_json::from_str(&saved).unwrap();
+        assert_eq!(value["version"], 3);
+        assert_eq!(
+            value["swing"],
+            serde_json::json!({"unit": "Sixteenths", "amount": 0.58})
+        );
+        assert_eq!(project_from_json(&saved).unwrap(), song);
+        // Switched off, it saves as 0.4 did.
+        song.set_swing(None);
+        assert_eq!(project_to_json(&song), SONG_V0_4);
     }
 
     #[test]
@@ -1004,7 +1040,7 @@ mod tests {
             prop_assert!(p.set_length(bars * BAR));
             prop_assert!(p.set_loop_range(loop_range.map(|(start, len)| (start, start + len))));
             let scale = scale.map(|(root, kind)| Scale { root, kind: kinds[kind] });
-            prop_assert!(p.set_scale(scale));
+            prop_assert!(p.set_scale(0, scale));
             p.set_master_gain_db(master);
             let (master_bus, returns) = mix;
             prop_assert!(p.set_master_bus(master_bus.unwrap_or_default()));

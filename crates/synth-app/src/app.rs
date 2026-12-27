@@ -714,9 +714,9 @@ impl App {
         }
     }
 
-    /// Adds the notes `played` while recording to the armed track as one undo step, on the
-    /// snap if recordings are quantized. If the Piano roll shows that track, they come in
-    /// selected.
+    /// Adds the notes `played` while recording to the armed track as one undo step, where
+    /// they're written if the song swings, and on the snap if recordings are quantized. If
+    /// the Piano roll shows that track, they come in selected.
     fn add_take(&mut self, played: &[Played]) {
         let Some(armed) = self.tracks.armed else {
             return;
@@ -729,7 +729,7 @@ impl App {
         let notes: Vec<Note> = played
             .iter()
             .map(|played| {
-                let note = played.note(&tempo);
+                let note = self.project.written(played, &tempo);
                 match snap {
                     Some(snap) => Note {
                         start: snap.nearest(self.project.meter(), f64::from(note.start)),
@@ -878,7 +878,8 @@ impl App {
             | Action::LoopStart
             | Action::LoopEnd
             | Action::AddTempoChange
-            | Action::AddSignatureChange => match &self.audio {
+            | Action::AddSignatureChange
+            | Action::AddScaleChange => match &self.audio {
                 Ok(_) => Ok(()),
                 Err(_) => Err("No audio output"),
             },
@@ -903,9 +904,8 @@ impl App {
                 .as_ref()
                 .map(drop)
                 .ok_or("Nothing copied yet"),
-            Action::SnapToScale => self
-                .project
-                .scale()
+            Action::SnapToScale => (self.project.scales().changes())
+                .find_map(|c| c.scale)
                 .map(drop)
                 .ok_or("The song has no scale"),
             Action::InsertBars | Action::DeleteBars => self
@@ -1010,6 +1010,14 @@ impl App {
                     if self.project.add_signature_change(at) {
                         self.send_song();
                     }
+                }
+            }
+            // In the scale already there, so nothing changes until it is set.
+            Action::AddScaleChange => {
+                if let Some(tick) = self.playhead_tick() {
+                    let meter = self.project.meter();
+                    let bar = meter.bar(Snap::Bar.nearest(meter, tick));
+                    self.project.add_scale_change(bar);
                 }
             }
             // At the line's value there (the fader's, before the first), so what plays
@@ -1666,6 +1674,14 @@ impl App {
         Some(tempo.tick(audio.shared.playhead()))
     }
 
+    /// The bar the playhead is in, on the snap step at or before it, where Place chord puts
+    /// a chord: the bar whose key the chord helper and the Scale menu show. Without audio,
+    /// the first.
+    fn playhead_bar(&self) -> u32 {
+        let meter = self.project.meter();
+        (self.playhead_tick()).map_or(0, |t| meter.bar(self.transport.snap.down(meter, t)))
+    }
+
     /// The playhead on the nearest snap step, in ticks; none without audio.
     fn playhead_on_snap(&self) -> Option<u32> {
         let tick = self.playhead_tick()?;
@@ -1732,8 +1748,9 @@ impl App {
                 }
             }
             ui.separator();
+            let bar = self.playhead_bar();
             keep_together(ui, "scale", |ui| {
-                piano_roll::scale_menu(ui, &mut self.project);
+                piano_roll::scale_menu(ui, &mut self.project, bar);
             });
             let snap_to_scale = Action::SnapToScale;
             let available = self.availability(snap_to_scale);
@@ -1836,11 +1853,18 @@ impl App {
     /// strip of the key's chords. Clicking one plays it, picks it and takes up the Draw
     /// tool, which places it. Returns where its row is.
     fn chord_helper(&mut self, ui: &mut egui::Ui) -> egui::Rect {
-        let key = piano_roll::helper_key(&self.project);
-        let keys = self.selected_keys();
+        let key = piano_roll::helper_key(&self.project, self.playhead_bar());
+        let track = &self.project.tracks()[self.selected];
+        let selected = self.roll.copy(track);
+        let keys: Vec<u8> = selected.iter().map(|n| n.key).collect();
+        // The selected chord is named in the key of its own bar.
+        let named = match selected.iter().map(|n| n.start).min() {
+            Some(start) => piano_roll::helper_key(&self.project, self.project.meter().bar(start)),
+            None => key,
+        };
         let row = ui.horizontal_wrapped(|ui| {
             keep_together(ui, "chord", |ui| {
-                piano_roll::chord_name(ui, &keys, key.map(|(scale, _)| scale));
+                piano_roll::chord_name(ui, &keys, named.map(|(scale, _)| scale));
             });
             for action in [Action::PreviousInversion, Action::NextInversion] {
                 if actions::button(ui, action, self.availability(action)) {
@@ -1866,8 +1890,8 @@ impl App {
     /// Names this frame's step for the picked chord placed: "Place C major".
     fn label_placed(&mut self) {
         if let Some(chord) = self.roll.chord {
-            let key = piano_roll::helper_key(&self.project).map(|(scale, _)| scale);
-            let words = piano_roll::chord_words(chord, key);
+            let key = piano_roll::helper_key(&self.project, self.playhead_bar());
+            let words = piano_roll::chord_words(chord, key.map(|(scale, _)| scale));
             self.history.label(format!("Place {words}"));
         }
     }
@@ -2987,6 +3011,7 @@ mod tests {
     };
     use synth_core::partials::{Beat, Partial};
     use synth_core::song::{BAR, Hint, NEW_NOTE_VEL, Note, PPQ, Scale, ScaleKind, TimeSignature};
+    use synth_core::swing::{Swing, SwingUnit};
     use synth_core::tempo::Tempo;
     use synth_core::wave::Wave;
 
@@ -4620,7 +4645,7 @@ mod tests {
                         root: 2,
                         kind: ScaleKind::Dorian,
                     };
-                    assert!(a.project.set_scale(Some(scale)));
+                    assert!(a.project.set_scale(0, Some(scale)));
                 })),
             ),
             (
@@ -4935,20 +4960,20 @@ mod tests {
             root: 6,
             kind: ScaleKind::Major,
         };
-        assert_eq!(h.state().project.scale(), Some(f_sharp_major));
+        assert_eq!(h.state().project.scale_at(0), Some(f_sharp_major));
         h.get_by_label("F# minor pentatonic").click();
         h.run();
         let chosen = Scale {
             root: 6,
             kind: ScaleKind::MinorPentatonic,
         };
-        assert_eq!(h.state().project.scale(), Some(chosen));
+        assert_eq!(h.state().project.scale_at(0), Some(chosen));
         assert_eq!(h.state().history.undo_name(), Some("Change the scale"));
         // Another key keeps the kind.
         h.get_by_label("A").click();
         h.run();
         let a_minor = Scale { root: 9, ..chosen };
-        assert_eq!(h.state().project.scale(), Some(a_minor));
+        assert_eq!(h.state().project.scale_at(0), Some(a_minor));
         // Out of the menu, Snap to scale can switch on; Ghost notes, on at first, off.
         h.key_press(Key::Escape);
         h.run();
@@ -4964,7 +4989,7 @@ mod tests {
         h.run();
         h.get_by_label("None").click();
         h.run();
-        assert_eq!(h.state().project.scale(), None);
+        assert_eq!(h.state().project.scale_at(0), None);
     }
 
     const C_MAJOR: Scale = Scale {
@@ -4996,11 +5021,11 @@ mod tests {
         let mut h = window_with_notes(app, &notes);
         h.get_by_label("none selected");
         // Without a scale, the key is the one guessed from the notes.
-        let guess = theory::song_key(&h.state().project).unwrap().scale;
+        let guess = theory::song_key(&h.state().project, 0).unwrap().scale;
         let guessed = format!("Chords of {} (guessed)", theory::key_name(guess));
         h.get_by_label(&guessed);
         // A scale sets it.
-        assert!(h.state_mut().project.set_scale(Some(C_MAJOR)));
+        assert!(h.state_mut().project.set_scale(0, Some(C_MAJOR)));
         h.state_mut().roll.selected = vec![0, 1, 2];
         h.run();
         h.get_by_label("Chords of C major");
@@ -5018,7 +5043,7 @@ mod tests {
     #[test]
     fn the_chord_helpers_sevenths_switch_shows_the_keys_seventh_chords() {
         let mut app = no_audio();
-        assert!(app.project.set_scale(Some(C_MAJOR)));
+        assert!(app.project.set_scale(0, Some(C_MAJOR)));
         app.roll.chord_helper = true;
         let mut h = window(app);
         let triads = [
@@ -5073,7 +5098,7 @@ mod tests {
         use synth_core::theory;
         let mut app = offline_app(None);
         let mut engine = last_engine();
-        assert!(app.project.set_scale(Some(C_MAJOR)));
+        assert!(app.project.set_scale(0, Some(C_MAJOR)));
         app.history.clear(&app.project);
         app.roll.chord_helper = true;
         let mut h = window(app);
@@ -5124,7 +5149,7 @@ mod tests {
     #[test]
     fn a_chord_picked_goes_with_its_song_on_new() {
         let mut app = no_audio();
-        assert!(app.project.set_scale(Some(C_MAJOR)));
+        assert!(app.project.set_scale(0, Some(C_MAJOR)));
         app.roll.chord_helper = true;
         let mut h = window(app);
         h.get_by_role_and_label(Role::Button, "V G").click();
@@ -5139,7 +5164,7 @@ mod tests {
             answer.click();
             h.run();
         }
-        assert_eq!(h.state().project.scale(), None, "a new song");
+        assert_eq!(h.state().project.scale_at(0), None, "a new song");
         assert_eq!(h.state().roll.chord, None);
         h.key_press_modifiers(Modifiers::COMMAND, Key::Enter);
         h.run();
@@ -5150,7 +5175,7 @@ mod tests {
     fn a_chord_from_the_strip_isnt_shown_as_the_library_trying_its_instrument() {
         let mut app = offline_app(None);
         let mut engine = last_engine();
-        assert!(app.project.set_scale(Some(C_MAJOR)));
+        assert!(app.project.set_scale(0, Some(C_MAJOR)));
         app.roll.chord_helper = true;
         let mut h = window(app);
         let stop = |h: &Harness<'_, App>| h.query_by_role_and_label(Role::Button, "Stop").is_some();
@@ -5180,7 +5205,7 @@ mod tests {
     fn a_strip_chord_plays_from_the_preview_slot_and_ctrl_enter_places_it_at_the_playhead() {
         let mut app = offline_app(None);
         let mut engine = last_engine();
-        assert!(app.project.set_scale(Some(C_MAJOR)));
+        assert!(app.project.set_scale(0, Some(C_MAJOR)));
         app.history.clear(&app.project);
         app.roll.chord_helper = true;
         let instrument = Arc::clone(&app.project.tracks()[0].instrument);
@@ -5292,7 +5317,7 @@ mod tests {
         use egui_kittest::kittest::NodeT;
         let mut app = offline_app(None);
         let mut engine = last_engine();
-        assert!(app.project.set_scale(Some(C_MAJOR)));
+        assert!(app.project.set_scale(0, Some(C_MAJOR)));
         app.roll.chord_helper = true;
         let triad = [60, 64, 67].map(|k| Note::new(0, PPQ, k));
         let mut h = window_with_notes(app, &triad);
@@ -5366,7 +5391,7 @@ mod tests {
         ];
         let other = [Note::new(PPQ, PPQ, 65), Note::new(2 * PPQ, PPQ, 69)];
         let mut app = no_audio();
-        assert!(app.project.set_scale(Some(C_MAJOR)));
+        assert!(app.project.set_scale(0, Some(C_MAJOR)));
         let mut h = window_with_tracks(app, &[&lead, &other]);
         h.state_mut().roll.top = 70.0;
         h.run();
@@ -6247,6 +6272,96 @@ mod tests {
         }
     }
 
+    /// The scales as (bar, scale) pairs, the start's first.
+    fn scales(h: &Harness<'_, App>) -> Vec<(u32, String)> {
+        let changes = h.state().project.scales().changes();
+        let name = |s: Option<Scale>| s.map_or("None".to_owned(), |s| s.to_string());
+        changes.map(|c| (c.bar, name(c.scale))).collect()
+    }
+
+    #[test]
+    fn scale_changes_are_added_set_dragged_and_deleted_in_the_time_lane_one_step_each() {
+        let mut app = offline_app(None);
+        let mut engine = last_engine();
+        assert!(app.project.set_length(8 * BAR));
+        let mut h = window_with_tracks(app, &[&[Note::new(0, PPQ, 60)]]);
+        let lane = h.get_by_role_and_label(Role::Canvas, "Scale lane").rect();
+        let at = |tick: u32| pos2(lane.left() + tick as f32 * 0.02, lane.center().y);
+        let step = |h: &Harness<'_, App>| h.state().history.undo_name().map(str::to_owned);
+        let scale = |bar: u32, scale: &str| (bar, scale.to_owned());
+        // A double-click a little before bar 3 adds a change there, with no scale until set.
+        double_click_at(&mut h, at(2 * BAR - 300));
+        assert_eq!(scales(&h), [scale(0, "None"), scale(2, "None")]);
+        assert_eq!(step(&h).as_deref(), Some("Add scale change"));
+        h.get_by_label("Scale change at bar 3").click();
+        h.run();
+        h.get_by_label("Eb").click();
+        h.run();
+        assert_eq!(scales(&h), [scale(0, "None"), scale(2, "Eb major")]);
+        assert_eq!(step(&h).as_deref(), Some("Change the scale"));
+        click_at(&mut h, at(7 * BAR));
+        // Dragged most of a bar on, it lands on bar 4.
+        let from = at(2 * BAR) + vec2(4.0, 0.0);
+        drag(&mut h, from, from + vec2((BAR - 600) as f32 * 0.02, 0.0));
+        assert_eq!(scales(&h), [scale(0, "None"), scale(3, "Eb major")]);
+        assert_eq!(step(&h).as_deref(), Some("Move scale change"));
+        h.get_by_label("Scale change at bar 4").click();
+        h.run();
+        h.get_by_label("Delete scale change").click();
+        h.run();
+        assert_eq!(scales(&h), [scale(0, "None")]);
+        assert_eq!(step(&h).as_deref(), Some("Delete scale change"));
+        for before in [
+            vec![scale(0, "None"), scale(3, "Eb major")],
+            vec![scale(0, "None"), scale(2, "Eb major")],
+            vec![scale(0, "None"), scale(2, "None")],
+            vec![scale(0, "None")],
+        ] {
+            h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+            h.run();
+            assert_eq!(scales(&h), before);
+        }
+        // Ctrl+Shift+K adds one at the bar line nearest the playhead, a beat before bar 6.
+        let sample = Tempo::new(120.0).map(48_000.0).sample(5 * BAR - PPQ);
+        seek_to(&mut h, &mut engine, sample);
+        h.key_press_modifiers(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::K);
+        h.run();
+        assert_eq!(scales(&h), [scale(0, "None"), scale(5, "None")]);
+        assert_eq!(step(&h).as_deref(), Some("Add scale change"));
+    }
+
+    #[test]
+    fn the_chord_helper_and_the_scale_menu_follow_the_scale_at_the_playheads_bar() {
+        let mut app = offline_app(None);
+        let mut engine = last_engine();
+        let d_major = Scale { root: 2, ..C_MAJOR };
+        assert!(app.project.set_scale(0, Some(C_MAJOR)));
+        assert!(app.project.set_scale(2, Some(d_major)));
+        app.roll.chord_helper = true;
+        // D F# A in bar 3, selected: named in D major, its bar's key, with the playhead in
+        // bar 1.
+        let d = [62, 66, 69].map(|key| Note::new(2 * BAR, PPQ, key));
+        let mut h = window_with_notes(app, &d);
+        h.get_by_label("Chords of C major");
+        h.state_mut().roll.selected = vec![0, 1, 2];
+        h.run();
+        h.get_by_label("D · I");
+        // In bar 3, the strip has D major's chords, and the Scale menu sets its change.
+        let sample = Tempo::new(120.0).map(48_000.0).sample(2 * BAR + PPQ);
+        seek_to(&mut h, &mut engine, sample);
+        h.get_by_label("Chords of D major");
+        h.get_by_role_and_label(Role::ComboBox, "Scale").click();
+        h.run();
+        h.get_by_label("D minor").click();
+        h.run();
+        let d_minor = Scale {
+            kind: ScaleKind::Minor,
+            ..d_major
+        };
+        assert_eq!(h.state().project.scale_at(2 * BAR), Some(d_minor));
+        assert_eq!(h.state().project.scale_at(0), Some(C_MAJOR));
+    }
+
     #[test]
     fn signature_changes_are_added_set_moved_and_deleted_from_the_keyboard_one_step_each() {
         let app = offline_app(None);
@@ -6326,6 +6441,57 @@ mod tests {
             h.state().history.undo_name(),
             Some("Change the time signature")
         );
+    }
+
+    #[test]
+    fn the_swing_menu_switches_swing_on_at_60_percent_and_takes_a_typed_amount() {
+        let mut h = window(offline_app(None));
+        assert!(h.query_by_label("Swing amount").is_none(), "off");
+        h.get_by_label("Swing").click();
+        h.run();
+        h.get_by_label("8ths").click();
+        h.run();
+        let eighths = Swing {
+            unit: SwingUnit::Eighths,
+            amount: 0.6,
+        };
+        assert_eq!(h.state().project.swing(), Some(eighths));
+        assert_eq!(
+            h.get_by_label("Swing amount").value().as_deref(),
+            Some("60 %")
+        );
+        assert_eq!(h.state().history.undo_name(), Some("Change the swing"));
+        h.get_by_label("Swing amount").click();
+        h.run();
+        h.get_by_label("Swing amount").type_text("66 %");
+        h.run();
+        h.key_press(Key::Enter);
+        h.run();
+        let swing = h.state().project.swing().unwrap();
+        assert_eq!((swing.unit, swing.amount), (SwingUnit::Eighths, 0.66));
+    }
+
+    #[test]
+    fn the_swing_button_opens_a_menu_the_arrow_keys_move_through() {
+        use egui_kittest::kittest::NodeT;
+        let mut h = window(offline_app(None));
+        h.get_by_label("Swing").focus();
+        h.run();
+        h.key_press(Key::Enter);
+        h.run();
+        let mut menu = h.get_by_label("Off");
+        while menu.accesskit_node().role() != Role::Menu {
+            menu = menu.parent().expect("the choices are in a menu");
+        }
+        for choice in ["Off", "8ths"] {
+            h.key_press(Key::ArrowDown);
+            h.run();
+            assert!(h.get_by_label(choice).is_focused(), "{choice}");
+        }
+        h.key_press(Key::Enter);
+        h.run();
+        let swing = h.state().project.swing().map(|s| s.unit);
+        assert_eq!(swing, Some(SwingUnit::Eighths));
     }
 
     #[test]
@@ -9544,7 +9710,8 @@ mod tests {
     fn an_empty_songs_hint_sits_below_its_one_lane_where_there_is_room() {
         let mut app = no_audio();
         app.start.close();
-        let h = large(app);
+        // Taller than `large`, whose Arrange the Time lane's three rows leave too short.
+        let h = sized(app, vec2(1440.0, 960.0));
         let hint = h.get_by_label_contains(EMPTY_SONG).rect();
         let lanes = h.get_by_role_and_label(Role::Canvas, "Arrange").rect();
         let headers = h
@@ -10755,7 +10922,7 @@ mod tests {
             .click();
         h.run();
         // The chord strip can't take the focus, so Space plays the song, not a chord.
-        assert!(h.state_mut().project.set_scale(Some(C_MAJOR)));
+        assert!(h.state_mut().project.set_scale(0, Some(C_MAJOR)));
         h.state_mut().roll.chord_helper = true;
         h.run();
         h.get_by_role_and_label(Role::Button, "V G").focus();
