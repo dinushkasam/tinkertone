@@ -331,6 +331,71 @@ fn a_removed_return_fades_out_as_itself() {
     }
 }
 
+/// Sends `p`'s first track's strip and every return to `offline`, as the app does after
+/// a return is added or removed.
+fn send_returns(offline: &mut Offline, p: &Project) {
+    let strip = p.tracks()[0].strip(false, SR);
+    offline.send(Command::SetStrip { track: 0, strip });
+    for (bus, params) in p.return_params(SR).into_iter().enumerate() {
+        offline.send(Command::SetReturn { bus, params });
+    }
+}
+
+#[test]
+fn a_return_replaced_by_another_of_its_effect_starts_afresh() {
+    // A short note sent to Reverb 2, a long reverb, which rings on after it; Reverb 3,
+    // fed nothing, is silent.
+    let mut p = Project::default();
+    p.track_mut(0)
+        .unwrap()
+        .add_note(Note::new(0, PPQ / 4, 57))
+        .unwrap();
+    let mut returns = *p.returns();
+    let mut long = returns.reverb;
+    long.params.decay_s = 5.0;
+    assert!(returns.add(ExtraReturn::Reverb(long)));
+    assert!(returns.add(ExtraReturn::Reverb(long)));
+    assert!(p.set_returns(returns));
+    p.track_mut(0).unwrap().extra_sends_db[0] = 0.0;
+    let ringing = |offline: &mut Offline| {
+        left(offline, SR as usize / 2);
+        assert!(offline.shared().return_peaks(2)[0] > 1e-3, "Reverb 2 rings");
+    };
+    // The meters' peaks are each buffer's: the 20 ms fade-out goes in the first.
+    let quiet_after = |offline: &mut Offline, what: &str| {
+        left(offline, SR as usize / 10);
+        left(offline, SR as usize / 10);
+        assert_eq!(offline.shared().return_peaks(2), [0.0; 2], "{what}");
+    };
+
+    // Reverb 2 removed: Reverb 3, fed nothing, moves into its slot, and is silent there.
+    let mut offline = playing(&p);
+    ringing(&mut offline);
+    let mut removed = p.clone();
+    assert!(removed.remove_return(2));
+    send_returns(&mut offline, &removed);
+    quiet_after(&mut offline, "Reverb 3 doesn't take Reverb 2's tail");
+
+    // The last reverb removed, and another added before its tail has faded out.
+    let mut one = p.clone();
+    assert!(one.remove_return(3));
+    let mut offline = playing(&one);
+    ringing(&mut offline);
+    let mut removed = one.clone();
+    assert!(removed.remove_return(2));
+    send_returns(&mut offline, &removed);
+    left(&mut offline, 240);
+    let mut added = removed.clone();
+    let mut returns = *added.returns();
+    assert!(returns.add(ExtraReturn::Reverb(long)));
+    assert!(added.set_returns(returns));
+    send_returns(&mut offline, &added);
+    quiet_after(
+        &mut offline,
+        "the new reverb doesn't take the old one's tail",
+    );
+}
+
 #[test]
 fn sends_and_return_levels_glide_without_a_step() {
     let mut p = project(&[57], PPQ / 4);

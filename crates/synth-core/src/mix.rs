@@ -10,6 +10,7 @@
 use std::f32::consts::FRAC_PI_4;
 use std::fmt;
 use std::ops::RangeInclusive;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::{Deserialize, Serialize};
 
@@ -159,12 +160,42 @@ pub struct Returns {
 }
 
 /// The returns after the first two: the first `len` of `buses`, the rest at their
-/// default, so equal returns compare equal.
+/// default, so equal returns compare equal; and each one's identity.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(into = "Vec<ExtraReturn>", try_from = "Vec<ExtraReturn>")]
 struct Extras {
     len: usize,
     buses: [ExtraReturn; EXTRA_RETURNS],
+    ids: [ReturnId; EXTRA_RETURNS],
+}
+
+/// Which return a slot holds, so the engine can tell one return replaced by another, of
+/// the same effect or not, from the same return changed: each return added (or opened)
+/// gets one never given before, and a slot without a return has [`ReturnId::NONE`]. It
+/// isn't part of the song: it isn't saved, and returns differing only in it are equal,
+/// so a song with a return removed and added again is the song it was.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ReturnId(u64);
+
+impl ReturnId {
+    /// The reverb's and the delay's, which are never replaced, and an empty slot's.
+    pub const NONE: Self = Self(0);
+
+    fn next() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        Self(NEXT.fetch_add(1, Ordering::Relaxed))
+    }
+
+    /// Whether `self` and `other` are the same return, which `==` doesn't tell.
+    pub fn is(self, other: Self) -> bool {
+        self.0 == other.0
+    }
+}
+
+impl PartialEq for ReturnId {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
 }
 
 impl Extras {
@@ -214,6 +245,7 @@ impl Returns {
             return false;
         };
         *slot = bus;
+        extra.ids[extra.len] = ReturnId::next();
         extra.len += 1;
         true
     }
@@ -226,34 +258,41 @@ impl Returns {
             return false;
         }
         extra.buses[i..extra.len].rotate_left(1);
+        extra.ids[i..extra.len].rotate_left(1);
         extra.len -= 1;
         extra.buses[extra.len] = ExtraReturn::default();
+        extra.ids[extra.len] = ReturnId::NONE;
         true
     }
 
-    /// The engine's settings for every return in its order, at `sample_rate`; a delay's
-    /// time follows `bpm` when it is a note value. A return the song doesn't have is a
-    /// reverb at no level: one the engine had there fades out.
+    /// The engine's settings for every return in its order, with its identity, at
+    /// `sample_rate`; a delay's time follows `bpm` when it is a note value. A return the
+    /// song doesn't have is a reverb at no level: one the engine had there fades out.
     pub fn params(&self, bpm: f64, sample_rate: f32) -> [ReturnParams; RETURNS] {
-        let reverb = |bus: &ReturnBus<ReverbParams>| ReturnParams {
+        let reverb = |bus: &ReturnBus<ReverbParams>, id| ReturnParams {
             gain: db_to_gain(bus.level_db),
             effect: ReturnEffect::Reverb(ReverbCoefficients::new(bus.params, sample_rate)),
+            id,
         };
-        let delay = |bus: &ReturnBus<DelayParams>| ReturnParams {
+        let delay = |bus: &ReturnBus<DelayParams>, id| ReturnParams {
             gain: db_to_gain(bus.level_db),
             effect: ReturnEffect::Delay(DelayCoefficients::new(bus.params, bpm, sample_rate)),
+            id,
         };
         std::array::from_fn(|i| match i {
-            0 => reverb(&self.reverb),
-            1 => delay(&self.delay),
-            _ => match self.extra().get(i - 2) {
-                Some(ExtraReturn::Reverb(bus)) => reverb(bus),
-                Some(ExtraReturn::Delay(bus)) => delay(bus),
-                None => ReturnParams {
-                    gain: 0.0,
-                    ..reverb(&ReturnBus::default())
-                },
-            },
+            0 => reverb(&self.reverb, ReturnId::NONE),
+            1 => delay(&self.delay, ReturnId::NONE),
+            _ => {
+                let id = self.extra.ids[i - 2];
+                match self.extra().get(i - 2) {
+                    Some(ExtraReturn::Reverb(bus)) => reverb(bus, id),
+                    Some(ExtraReturn::Delay(bus)) => delay(bus, id),
+                    None => ReturnParams {
+                        gain: 0.0,
+                        ..reverb(&ReturnBus::default(), ReturnId::NONE)
+                    },
+                }
+            }
         })
     }
 

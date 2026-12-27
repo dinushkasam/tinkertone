@@ -17,7 +17,7 @@ use crate::effects::{
 };
 use crate::instrument::{BakedInstrument, ZoneChoice};
 use crate::loudness::{Meter, Metered};
-use crate::mix::{CompressorSettings, Returns};
+use crate::mix::{CompressorSettings, ReturnId, Returns};
 use crate::song::{CompiledSong, DEFAULT_BPM, Event, Note, moved_place};
 use crate::tempo::TempoMap;
 use crate::voice::Voice;
@@ -143,9 +143,10 @@ pub enum Command {
     /// track's first strip takes effect at once.
     SetStrip { track: usize, strip: Strip },
     /// Sets return `bus`'s settings (below [`RETURNS`]), gliding like a strip's, the first
-    /// at once. Settings for the other effect switch the return to it once the one it had
-    /// has faded out over [`GLIDE_SECONDS`], starting it silent. A delay time set as a note
-    /// value is timed once the buffer's commands are in, at the tempo at the playhead then.
+    /// at once. Another return's settings (another [`ReturnId`]) replace the one it had
+    /// once that has faded out over [`GLIDE_SECONDS`], starting silent. A return at no
+    /// level isn't played. A delay time set as a note value is timed once the buffer's
+    /// commands are in, at the tempo at the playhead then.
     SetReturn { bus: usize, params: ReturnParams },
     /// Sets the master's settings. Its gain glides and its effects fade like a strip's,
     /// the first at once.
@@ -242,6 +243,9 @@ pub struct PreviewMix {
 pub struct ReturnParams {
     pub gain: f32,
     pub effect: ReturnEffect,
+    /// Which return of the song these are: another in its slot replaces the one there,
+    /// which fades out, and starts silent.
+    pub id: ReturnId,
 }
 
 impl ReturnParams {
@@ -2028,8 +2032,9 @@ impl Channel {
 
 /// Runs each of `returns` that was `fed`, or still rings, on its bus in `buses`, adding
 /// what comes back at its level to `left` and `right`; one that wasn't is skipped, its
-/// level gliding on. Each then settles ([`Return::settle`]), switching effect over
-/// `glide_len` if its settings wait. Returns each one's left and right peaks in the block.
+/// level gliding on, and so is one at no level ([`Return::is_resting`]). Each then
+/// settles ([`Return::settle`]), taking the settings waiting once its level has faded out
+/// over `glide_len`. Returns each one's left and right peaks in the block.
 fn run_returns(
     returns: &mut [Return; RETURNS],
     buses: &mut [[[f32; BLOCK_LEN]; 2]; RETURNS],
@@ -2042,7 +2047,7 @@ fn run_returns(
     let mut peaks = [[0.0_f32; 2]; RETURNS];
     let returns = returns.iter_mut().zip(buses);
     for (((ret, [ret_l, ret_r]), fed), [peak_l, peak_r]) in returns.zip(fed).zip(&mut peaks) {
-        if !fed && ret.is_silent() {
+        if (!fed && ret.is_silent()) || ret.is_resting() {
             ret.gain.skip(len as u32);
             ret.input.skip(len as u32);
             ret.settle(glide_len);
@@ -2075,14 +2080,16 @@ struct Return {
     delay: Delay,
     /// Whether it plays the delay, not the reverb.
     is_delay: bool,
+    /// Which return of the song it plays.
+    id: ReturnId,
     gain: Glide,
     /// Whether it has had no settings for its effect yet: the first take effect at once.
     fresh: bool,
-    /// Settings for the other effect, waiting while this one's level fades out.
+    /// Settings for another return, waiting while this one's level fades out.
     pending: Option<ReturnParams>,
-    /// What it takes of its bus: after a switch of effect it glides in from nothing, as a
-    /// send turned up does, so a return moved into the slot by a removal, its sends
-    /// already up, doesn't start its echoes with a step.
+    /// What it takes of its bus: when another return takes the slot, or it comes back
+    /// from no level, it glides in from nothing, as a send turned up does, so a return
+    /// moved up by a removal, its sends already up, doesn't start its echoes with a step.
     input: Glide,
 }
 
@@ -2099,11 +2106,18 @@ impl Return {
             reverb: Box::new(Reverb::new(sample_rate, reverb)),
             delay: Delay::new(sample_rate, delay),
             is_delay: matches!(params.effect, ReturnEffect::Delay(_)),
+            id: params.id,
             gain: Glide::new(params.gain),
             fresh: true,
             pending: None,
             input: Glide::new(1.0),
         }
+    }
+
+    /// Whether it rests at no level with nothing waiting: nothing it played would be
+    /// heard, so it isn't played, and [`Return::settle`] has cleared its effect.
+    fn is_resting(&self) -> bool {
+        self.gain.is_zero() && self.pending.is_none()
     }
 
     /// Scales a block of its bus by what it takes in.
@@ -2134,26 +2148,30 @@ impl Return {
         }
     }
 
-    /// Glides and fades to `params` over `glide_len` samples, the first at once. Settings
-    /// for the other effect wait while the one heard fades out over `glide_len` (a removed
-    /// return comes as a reverb at no level, and its delay's echoes must not stop dead),
-    /// then switch to it, started silent ([`Return::settle`]).
+    /// Glides and fades to `params` over `glide_len` samples, the first at once. Another
+    /// return's settings (another [`ReturnId`], whichever its effect) wait while the one
+    /// heard fades out over `glide_len`, as a removed one must, its echoes not stopping
+    /// dead; then it starts silent, its input gliding in ([`Return::settle`]). So does
+    /// a return coming back from no level.
     fn set(&mut self, params: &ReturnParams, glide_len: u32) {
         let is_delay = matches!(params.effect, ReturnEffect::Delay(_));
-        if is_delay != self.is_delay && !self.fresh && !self.gain.is_zero() && !self.is_silent() {
+        let replaced = !params.id.is(self.id) || is_delay != self.is_delay;
+        if replaced && !self.fresh && !self.gain.is_zero() && !self.is_silent() {
             self.pending = Some(*params);
             self.gain.set(0.0, glide_len);
             return;
         }
         self.pending = None;
-        if is_delay != self.is_delay {
-            if !self.fresh {
-                self.input = Glide {
-                    fresh: false,
-                    ..Glide::new(0.0)
-                };
-                self.input.set(1.0, glide_len);
-            }
+        let waking = self.gain.is_zero() && params.gain != 0.0;
+        if (replaced || waking) && !self.fresh {
+            self.input = Glide {
+                fresh: false,
+                ..Glide::new(0.0)
+            };
+            self.input.set(1.0, glide_len);
+        }
+        if replaced {
+            self.id = params.id;
             self.is_delay = is_delay;
             self.fresh = true;
         }
@@ -3302,6 +3320,53 @@ mod tests {
         let out = r.render(1, heard + 2);
         assert_eq!(out[2 * heard], 0.0, "no click before the beat");
         assert_ne!(out[2 * (heard + 1)], 0.0, "the beat's click");
+    }
+
+    #[test]
+    fn a_return_at_no_level_fed_by_a_send_does_no_work_and_comes_back_when_raised() {
+        use crate::mix::ExtraReturn;
+        let rate = 48_000.0;
+        let mut project = Project::default();
+        let mut returns = *project.returns();
+        assert!(returns.add(ExtraReturn::Reverb(returns.reverb)));
+        assert!(project.set_returns(returns));
+        let track = project.track_mut(0).unwrap();
+        track.add_note(Note::new(0, 8 * PPQ, 57)).unwrap();
+        track.extra_sends_db[0] = 0.0;
+        let mut params = project.return_params(rate);
+        let level = params[2].gain;
+        params[2].gain = 0.0;
+        let (mut engine, mut tx, _rx) = Engine::with_queues(rate, Arc::default());
+        let strip = project.tracks()[0].strip(false, rate);
+        tx.push(Command::SetInstrument {
+            slot: 0,
+            inst: saw(),
+        })
+        .unwrap();
+        tx.push(Command::SetStrip { track: 0, strip }).unwrap();
+        for (bus, params) in params.into_iter().enumerate() {
+            tx.push(Command::SetReturn { bus, params }).unwrap();
+        }
+        tx.push(Command::SetSong(Arc::new(project.compile(rate))))
+            .unwrap();
+        tx.push(Command::Play).unwrap();
+        let mut out = vec![0.0; 2 * 4_800];
+        for _ in 0..10 {
+            engine.process(&mut out);
+            // Its bus still holds what the send gave it: the reverb never ran over it.
+            let [bus, _] = &engine.return_buses[2];
+            assert!(bus.iter().any(|&s| s != 0.0), "fed, and left alone");
+            assert!(engine.returns[2].is_silent());
+        }
+        params[2].gain = level;
+        tx.push(Command::SetReturn {
+            bus: 2,
+            params: params[2],
+        })
+        .unwrap();
+        engine.process(&mut out);
+        engine.process(&mut out);
+        assert!(engine.shared.return_peaks(2)[0] > 0.01, "heard again");
     }
 
     /// The time the delay return's taps are fading to, in samples.
