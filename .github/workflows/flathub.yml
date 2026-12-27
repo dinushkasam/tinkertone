@@ -32,7 +32,7 @@ jobs:
       MANIFEST: tools/flathub/io.github.dinushkasam.TinkerTone.yml
       METAINFO: tools/linux/io.github.dinushkasam.TinkerTone.metainfo.xml
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # The build takes this checkout in place of the release's commit, leaving out the
       # build's own folders, which the builder keeps here. The MetaInfo's screenshots stay
