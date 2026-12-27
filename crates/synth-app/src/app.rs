@@ -714,9 +714,9 @@ impl App {
         }
     }
 
-    /// Adds the notes `played` while recording to the armed track as one undo step, on the
-    /// snap if recordings are quantized. If the Piano roll shows that track, they come in
-    /// selected.
+    /// Adds the notes `played` while recording to the armed track as one undo step, where
+    /// they're written if the song swings, and on the snap if recordings are quantized. If
+    /// the Piano roll shows that track, they come in selected.
     fn add_take(&mut self, played: &[Played]) {
         let Some(armed) = self.tracks.armed else {
             return;
@@ -729,7 +729,7 @@ impl App {
         let notes: Vec<Note> = played
             .iter()
             .map(|played| {
-                let note = played.note(&tempo);
+                let note = self.project.written(played, &tempo);
                 match snap {
                     Some(snap) => Note {
                         start: snap.nearest(self.project.meter(), f64::from(note.start)),
@@ -3011,6 +3011,7 @@ mod tests {
     };
     use synth_core::partials::{Beat, Partial};
     use synth_core::song::{BAR, Hint, NEW_NOTE_VEL, Note, PPQ, Scale, ScaleKind, TimeSignature};
+    use synth_core::swing::{Swing, SwingUnit};
     use synth_core::tempo::Tempo;
     use synth_core::wave::Wave;
 
@@ -6440,6 +6441,57 @@ mod tests {
             h.state().history.undo_name(),
             Some("Change the time signature")
         );
+    }
+
+    #[test]
+    fn the_swing_menu_switches_swing_on_at_60_percent_and_takes_a_typed_amount() {
+        let mut h = window(offline_app(None));
+        assert!(h.query_by_label("Swing amount").is_none(), "off");
+        h.get_by_label("Swing").click();
+        h.run();
+        h.get_by_label("8ths").click();
+        h.run();
+        let eighths = Swing {
+            unit: SwingUnit::Eighths,
+            amount: 0.6,
+        };
+        assert_eq!(h.state().project.swing(), Some(eighths));
+        assert_eq!(
+            h.get_by_label("Swing amount").value().as_deref(),
+            Some("60 %")
+        );
+        assert_eq!(h.state().history.undo_name(), Some("Change the swing"));
+        h.get_by_label("Swing amount").click();
+        h.run();
+        h.get_by_label("Swing amount").type_text("66 %");
+        h.run();
+        h.key_press(Key::Enter);
+        h.run();
+        let swing = h.state().project.swing().unwrap();
+        assert_eq!((swing.unit, swing.amount), (SwingUnit::Eighths, 0.66));
+    }
+
+    #[test]
+    fn the_swing_button_opens_a_menu_the_arrow_keys_move_through() {
+        use egui_kittest::kittest::NodeT;
+        let mut h = window(offline_app(None));
+        h.get_by_label("Swing").focus();
+        h.run();
+        h.key_press(Key::Enter);
+        h.run();
+        let mut menu = h.get_by_label("Off");
+        while menu.accesskit_node().role() != Role::Menu {
+            menu = menu.parent().expect("the choices are in a menu");
+        }
+        for choice in ["Off", "8ths"] {
+            h.key_press(Key::ArrowDown);
+            h.run();
+            assert!(h.get_by_label(choice).is_focused(), "{choice}");
+        }
+        h.key_press(Key::Enter);
+        h.run();
+        let swing = h.state().project.swing().map(|s| s.unit);
+        assert_eq!(swing, Some(SwingUnit::Eighths));
     }
 
     #[test]

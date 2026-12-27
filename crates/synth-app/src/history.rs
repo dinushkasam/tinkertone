@@ -151,6 +151,7 @@ fn step_name(before: &Project, after: &Project) -> Cow<'static, str> {
         Ordering::Equal if before.meter() != after.meter() => {
             meter_step(before.meter(), after.meter())
         }
+        Ordering::Equal if before.swing() != after.swing() => "Change the swing",
         Ordering::Equal if before.loop_range() != after.loop_range() => {
             match (before.loop_range(), after.loop_range()) {
                 (None, Some(_)) => "Switch looping on",
@@ -625,8 +626,8 @@ pub struct Changes {
     /// The tracks whose instruments changed.
     pub instruments: Vec<usize>,
     /// The song the engine plays changed: notes, the length it stops at, the time
-    /// signature it counts beats and bars in, or a track's automation, whose lines it
-    /// carries.
+    /// signature it counts beats and bars in, the swing, or a track's automation, whose
+    /// lines it carries.
     pub song: bool,
     /// A track's gain, pan, mute, solo, EQ, compressor, sends or automation, which takes
     /// over its gain or pan.
@@ -657,6 +658,7 @@ pub fn changes(old: &Project, new: &Project) -> Changes {
             .collect(),
         song: old.length() != new.length()
             || old.meter() != new.meter()
+            || old.swing() != new.swing()
             || pairs().any(|(x, y)| x.notes() != y.notes() || x.automation() != y.automation()),
         mix: pairs().any(|(x, y)| {
             (
@@ -688,6 +690,7 @@ pub fn changes(old: &Project, new: &Project) -> Changes {
 #[cfg(test)]
 mod tests {
     use synth_core::song::{BAR, PPQ, Scale, ScaleKind, TimeSignature};
+    use synth_core::swing::{Swing, SwingUnit};
 
     use super::*;
 
@@ -916,6 +919,21 @@ mod tests {
         assert!(six_eight.set_time_signature(0, TimeSignature { beats: 6, unit: 8 }));
         assert_eq!(six_eight.length(), three_four.length());
         assert!(super::changes(&three_four, &six_eight).song);
+        // Swing moves the notes the engine plays.
+        let mut swung = old.clone();
+        swung.set_swing(Some(Swing {
+            unit: SwingUnit::Eighths,
+            amount: 0.6,
+        }));
+        let to_swing = super::changes(&old, &swung);
+        assert_eq!(
+            to_swing,
+            Changes {
+                song: true,
+                ..Changes::default()
+            }
+        );
+        assert_eq!(step_name(&old, &swung), "Change the swing");
     }
 
     #[test]

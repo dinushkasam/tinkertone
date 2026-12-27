@@ -744,6 +744,7 @@ mod tests {
     use synth_core::file::{project_from_bytes, project_from_json};
     use synth_core::instrument::{Instrument, Sound};
     use synth_core::song::{BAR, Note, PPQ, Track};
+    use synth_core::swing::{Swing, SwingUnit};
 
     use super::*;
     use crate::presets;
@@ -1094,6 +1095,50 @@ mod tests {
         let onset = 96_000 + 192_000;
         assert!(frames[..onset].iter().flatten().all(|&s| s == 0.0));
         assert!(frames[onset].iter().all(|&s| s != 0.0), "on the beat");
+    }
+
+    #[test]
+    fn a_swung_song_exports_and_stems_each_note_where_the_swing_puts_it() {
+        // A pluck on the first beat's second 8th: at 62.5 % it plays at tick 600, not 480.
+        let mut p = Project::default();
+        let mut pluck = Track::new("Pluck", pluck());
+        pluck.add_note(Note::new(PPQ / 2, PPQ / 2, 72)).unwrap();
+        *p.track_mut(0).unwrap() = pluck;
+        p.set_swing(Some(Swing {
+            unit: SwingUnit::Eighths,
+            amount: 0.625,
+        }));
+        let onset = p.tempo().map(EXPORT_RATE as f32).sample(600) as usize;
+        let (_, mix) = read(&export(&p));
+        let (_, stem) = read(&export_stems(&p)[0]);
+        for (frames, what) in [(mix, "mix"), (stem, "stem")] {
+            assert!(
+                frames[..onset].iter().flatten().all(|&s| s == 0.0),
+                "{what}"
+            );
+            assert!(
+                frames[onset].iter().all(|&s| s != 0.0),
+                "{what}: on the swung 8th"
+            );
+        }
+    }
+
+    #[test]
+    fn swing_off_or_straight_exports_byte_identically() {
+        let mut p = song();
+        let plain = export(&p);
+        let eighths = |amount| {
+            Some(Swing {
+                unit: SwingUnit::Eighths,
+                amount,
+            })
+        };
+        p.set_swing(eighths(0.5));
+        assert!(export(&p) == plain, "50 % is straight");
+        p.set_swing(eighths(0.66));
+        assert!(export(&p) != plain, "66 % moves the off-beat hi-hats");
+        p.set_swing(None);
+        assert!(export(&p) == plain, "off");
     }
 
     /// How long `frames` run on after their last sound above −140 dBFS, in seconds.

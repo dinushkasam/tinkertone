@@ -187,6 +187,7 @@ mod tests {
     use crate::song::{
         BAR, DEFAULT_BARS, Note, PPQ, Scale, ScaleKind, TRACK_COLOURS, TimeSignature, Track,
     };
+    use crate::swing::{Swing, SwingUnit};
     use crate::tempo::Tempo;
     use crate::wave::{Harmonics, MAX_HARMONICS, Wave};
 
@@ -346,6 +347,26 @@ mod tests {
             instrument_from_json(&instrument.to_string()).unwrap(),
             instrument_from_json(INSTRUMENT_V0_4).unwrap()
         );
+    }
+
+    #[test]
+    fn a_song_with_swing_saves_as_version_3_and_opens_again() {
+        let mut song = project_from_json(SONG_V0_4).unwrap();
+        song.set_swing(Some(Swing {
+            unit: SwingUnit::Sixteenths,
+            amount: 0.58,
+        }));
+        let saved = project_to_json(&song);
+        let value: Value = serde_json::from_str(&saved).unwrap();
+        assert_eq!(value["version"], 3);
+        assert_eq!(
+            value["swing"],
+            serde_json::json!({"unit": "Sixteenths", "amount": 0.58})
+        );
+        assert_eq!(project_from_json(&saved).unwrap(), song);
+        // Switched off, it saves as 0.4 did.
+        song.set_swing(None);
+        assert_eq!(project_to_json(&song), SONG_V0_4);
     }
 
     #[test]

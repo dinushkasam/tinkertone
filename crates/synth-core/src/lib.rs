@@ -21,6 +21,7 @@ pub mod partials;
 pub mod rdp;
 pub mod scales;
 pub mod song;
+pub mod swing;
 pub mod tempo;
 pub mod theory;
 mod voice;

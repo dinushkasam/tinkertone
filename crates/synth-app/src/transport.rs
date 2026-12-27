@@ -1,11 +1,15 @@
 //! The transport bar: play/stop, record with its options, the metronome, tempo, time
-//! signature, the loop with its start and end, the song's length, and snap (design §9;
-//! MVP design §2.4, §2.8).
+//! signature, swing, the loop with its start and end, the song's length, and snap (design
+//! §9; MVP design §2.4, §2.8).
 
-use eframe::egui::{ComboBox, DragValue, FontId, Response, RichText, Role, Ui, WidgetInfo};
-use egui_material_icons::icons::{ICON_EXPAND_MORE, ICON_STOP};
+use eframe::egui::{
+    Button, ComboBox, DragValue, FontId, Popup, PopupCloseBehavior, Response, RichText, Role, Ui,
+    WidgetInfo, vec2,
+};
+use egui_material_icons::icons::{ICON_AIRWAVE, ICON_EXPAND_MORE, ICON_STOP};
 use synth_core::meter::{Meter, SignatureChange};
 use synth_core::song::{BPM_RANGE, PPQ, Project, TimeSignature};
+use synth_core::swing::{AMOUNT_RANGE, Swing, SwingUnit};
 use synth_core::tempo::TempoChange;
 
 use crate::actions::{self, Action, Availability, IconButton, RECORDING};
@@ -22,6 +26,8 @@ const SIXTEENTH: u32 = PPQ / 4;
 const FIRST_LOOP_BARS: u32 = 4;
 /// A menu height that shows every choice, where egui's default would scroll past 6 or so.
 const ALL_IN_VIEW: f32 = f32::INFINITY;
+/// The swing a song gets when it is switched on.
+const FIRST_SWING: f32 = 0.6;
 
 /// The piano roll's snap (MVP design §2.4): a bar or a beat of the time signature in
 /// effect, a note value, a triplet, or none. Its steps count from where that signature
@@ -166,7 +172,8 @@ pub struct TransportOutput {
     pub tempo_changed: bool,
     /// Looping was switched on or off, or the loop moved.
     pub loop_changed: bool,
-    /// The song's length or a time signature changed: the engine needs the song again.
+    /// The song's length, a time signature or the swing changed: the engine needs the song
+    /// again.
     pub song_changed: bool,
 }
 
@@ -209,30 +216,36 @@ impl Transport {
             }
         });
 
-        let change = self
-            .editing_signature
-            .map_or(playback.signature, |tick| project.meter().at(tick));
-        let mut chosen = change.signature;
-        let menu = ui.name_inputs("Time signature", |ui| {
-            ComboBox::from_id_salt("time signature")
-                .selected_text(chosen.to_string())
-                .width(56.0)
-                .height(ALL_IN_VIEW)
-                .show_ui(ui, |ui| {
-                    for choice in TimeSignature::CHOICES {
-                        ui.selectable_value(&mut chosen, choice, choice.to_string());
-                    }
-                })
+        // The swing beside the time signature, closer than the bar's other controls: with
+        // the snap menu's narrowing, the bar is no wider than before swing.
+        keep_together(ui, "time signature and swing", |ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            let change = self
+                .editing_signature
+                .map_or(playback.signature, |tick| project.meter().at(tick));
+            let mut chosen = change.signature;
+            let menu = ui.name_inputs("Time signature", |ui| {
+                ComboBox::from_id_salt("time signature")
+                    .selected_text(chosen.to_string())
+                    .width(56.0)
+                    .height(ALL_IN_VIEW)
+                    .show_ui(ui, |ui| {
+                        for choice in TimeSignature::CHOICES {
+                            ui.selectable_value(&mut chosen, choice, choice.to_string());
+                        }
+                    })
+            });
+            self.editing_signature = menu.inner.is_some().then_some(change.tick);
+            let help = "The time signature at the playhead: beats in a bar, and the note value \
+                        of a beat. The bar lines move over the same notes, and the song keeps \
+                        its number of bars.";
+            tours::spot(ui, Spot::TimeSignature, menu.response.rect);
+            actions::describe(menu.response, "Time signature", help, Ok(()));
+            if chosen != change.signature && project.set_time_signature(change.tick, chosen) {
+                out.song_changed = true;
+            }
+            out.song_changed |= swing_controls(ui, project);
         });
-        self.editing_signature = menu.inner.is_some().then_some(change.tick);
-        let help = "The time signature at the playhead: beats in a bar, and the note value of \
-                    a beat. The bar lines move over the same notes, and the song keeps its \
-                    number of bars.";
-        tours::spot(ui, Spot::TimeSignature, menu.response.rect);
-        actions::describe(menu.response, "Time signature", help, Ok(()));
-        if chosen != change.signature && project.set_time_signature(change.tick, chosen) {
-            out.song_changed = true;
-        }
 
         keep_together(ui, "loop", |ui| {
             let looping = project.loop_range().is_some();
@@ -279,8 +292,10 @@ impl Transport {
         });
 
         keep_together(ui, "snap", |ui| {
+            // As narrow as the time signature menu, which pays for the Swing button.
             let snap = ComboBox::new("snap", "snap")
                 .selected_text(self.snap.label())
+                .width(56.0)
                 .height(ALL_IN_VIEW)
                 .show_ui(ui, |ui| {
                     for snap in Snap::ALL {
@@ -375,6 +390,98 @@ fn shown_loop(project: &Project) -> (u32, u32) {
         .loop_range()
         .or(project.kept_loop_range())
         .unwrap_or_else(first)
+}
+
+/// The Swing button, an icon taking the accent softly while the song swings, and its menu:
+/// off, 8ths or 16ths and, while on, the amount. Whether the song's swing changed.
+fn swing_controls(ui: &mut Ui, project: &mut Project) -> bool {
+    let before = project.swing();
+    let palette = theme::palette(ui.visuals());
+    let glyph = RichText::new(ICON_AIRWAVE.codepoint).font(FontId::new(
+        theme::TOOLBAR_ICON_SIZE,
+        ICON_AIRWAVE.font_family(),
+    ));
+    // As a toggle's `IconButton` looks: the accent, softly, while on.
+    let colour = if before.is_some() {
+        palette.accent
+    } else {
+        palette.text
+    };
+    let mut button = Button::new(glyph.color(colour))
+        .min_size(vec2(30.0, theme::CONTROL_HEIGHT + 4.0))
+        .corner_radius(theme::CONTROL_RADIUS);
+    if before.is_some() {
+        button = button.fill(theme::mix(palette.panel, palette.accent, theme::ON_ACCENT));
+    }
+    // Narrower than the other icon buttons, at their least width, so the bar is no wider
+    // than before swing.
+    let response = ui
+        .scope(|ui| {
+            ui.spacing_mut().button_padding.x = 5.0;
+            ui.add(button)
+        })
+        .inner;
+    response.widget_info(|| WidgetInfo::selected(Role::Button, true, before.is_some(), "Swing"));
+    let shown = match before {
+        None => "Off.".to_owned(),
+        Some(s) => format!("{} at {:.0} %.", unit_name(Some(s.unit)), s.amount * 100.0),
+    };
+    let help = format!(
+        "{shown} Plays each pair of 8ths or 16ths long, then short, as a swing feel. The \
+         notes stay where they're written; export and MIDI export swing them as you hear \
+         them."
+    );
+    let response = actions::describe(response, "Swing", &help, Ok(()));
+    let mut swing = before;
+    // A menu, so screen readers hear one and the arrow keys move through its choices; it
+    // stays open until a click outside, so the amount can follow the choice.
+    Popup::menu(&response)
+        .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
+        .show(|ui| swing_menu(ui, &mut swing));
+    if swing == before {
+        return false;
+    }
+    project.set_swing(swing);
+    true
+}
+
+/// The Swing menu's choices for `swing`: off, 8ths or 16ths, and while on, its amount.
+fn swing_menu(ui: &mut Ui, swing: &mut Option<Swing>) {
+    let mut unit = swing.map(|s| s.unit);
+    for choice in [None, Some(SwingUnit::Eighths), Some(SwingUnit::Sixteenths)] {
+        ui.selectable_value(&mut unit, choice, unit_name(choice));
+    }
+    let amount = swing.map_or(FIRST_SWING, |s| s.amount);
+    *swing = unit.map(|unit| Swing { unit, amount });
+    let Some(swing) = swing else {
+        return;
+    };
+    ui.separator();
+    ui.horizontal(|ui| {
+        ui.label("Amount");
+        let mut percent = (swing.amount * 100.0).round();
+        // Formatted rather than given a suffix, which would name the field "%".
+        let field = DragValue::new(&mut percent)
+            .range(AMOUNT_RANGE.start() * 100.0..=AMOUNT_RANGE.end() * 100.0)
+            .speed(0.1)
+            .custom_formatter(|percent, _| format!("{percent:.0} %"))
+            .custom_parser(|text| text.trim().trim_end_matches('%').trim().parse().ok());
+        let field = ui.name_inputs("Swing amount", |ui| ui.add(field));
+        let help = "The first note's share of each pair: 50 % is straight, 66 % a triplet \
+                    feel, 75 % hard. Drag, or click to type.";
+        if actions::describe(field, "Swing amount", help, Ok(())).changed() {
+            swing.amount = percent.round() / 100.0;
+        }
+    });
+}
+
+/// What the Swing menu calls `unit`: none is off.
+fn unit_name(unit: Option<SwingUnit>) -> &'static str {
+    match unit {
+        None => "Off",
+        Some(SwingUnit::Eighths) => "8ths",
+        Some(SwingUnit::Sixteenths) => "16ths",
+    }
 }
 
 /// Play / Stop, Record with a menu of its options, and the metronome (MVP design §2.4):
