@@ -14,6 +14,10 @@ use rtrb::Consumer;
 pub const SIZE: usize = 4096;
 /// Points drawn from 20 Hz to 20 kHz.
 const POINTS: usize = 128;
+/// Each point shows the mean power of the bins in a band this many octaves wide around
+/// it, as analysers smooth: a lone harmonic is spread over its neighbours rather than
+/// lost between points, and noise reads at its level in a bin, not at its loudest bin.
+const SMOOTHING_OCTAVES: f32 = 1.0 / 6.0;
 /// The bottom of the view, dBFS; the top is 0 dBFS.
 const FLOOR_DB: f32 = -90.0;
 /// How fast a level falls back, as the meters do.
@@ -124,24 +128,26 @@ impl Spectrum {
             self.quiet = 0.0;
             self.analyse();
             let hz_per_bin = self.sample_rate / SIZE as f32;
-            let half = 0.5 / (POINTS - 1) as f32;
+            let edge = (0.5 * SMOOTHING_OCTAVES).exp2();
+            let last = self.bins.len() - 1;
             for (i, target) in self.target.iter_mut().enumerate() {
-                let t = i as f32 / (POINTS - 1) as f32;
-                let low = (axis_hz(t - half) / hz_per_bin).ceil() as usize;
-                let high = (axis_hz(t + half) / hz_per_bin) as usize;
-                let last = self.levels.len() - 1;
-                *target = if low <= high.min(last) {
-                    // The loudest bin in the point's band.
-                    self.levels[low..=high.min(last)]
-                        .iter()
-                        .fold(FLOOR_DB, |a, &b| a.max(b))
-                } else {
+                let at = axis_hz(i as f32 / (POINTS - 1) as f32) / hz_per_bin;
+                let low = (at / edge).ceil() as usize;
+                let high = ((at * edge) as usize).min(last);
+                let power = if low <= high {
+                    let band = &self.bins[low..=high];
+                    band.iter().map(Complex::norm_sqr).sum::<f32>() / band.len() as f32
+                } else if at < last as f32 {
                     // Low down a band holds no bin: between the two around it.
-                    let at = axis_hz(t) / hz_per_bin;
-                    let k = (at as usize).min(last - 1);
+                    let k = at as usize;
                     let f = at - k as f32;
-                    self.levels[k] + f * (self.levels[k + 1] - self.levels[k])
+                    let [a, b] = [k, k + 1].map(|k| self.bins[k].norm_sqr());
+                    a + f * (b - a)
+                } else {
+                    // Past the highest frequency the rate carries.
+                    0.0
                 };
+                *target = (10.0 * power.log10()).max(FLOOR_DB);
             }
         } else {
             self.quiet += dt;
@@ -209,6 +215,77 @@ mod tests {
     use synth_core::engine::{Command, Engine, Tap};
     use synth_core::instrument::BakedInstrument;
     use synth_core::song::{BAR, Note, Project};
+
+    /// Each point's level once `spectrum` has heard the next [`SIZE`] samples of
+    /// `sound` at 48 kHz.
+    fn analysed(spectrum: &mut Spectrum, sound: &mut impl Iterator<Item = f32>) -> [f32; POINTS] {
+        let (mut tx, mut rx) = rtrb::RingBuffer::new(SIZE);
+        for s in sound.take(SIZE) {
+            tx.push(s).unwrap();
+        }
+        spectrum.hear(&mut rx, 48_000.0);
+        spectrum.update(0.0);
+        spectrum.target
+    }
+
+    fn point_hz(i: usize) -> f32 {
+        axis_hz(i as f32 / (POINTS - 1) as f32)
+    }
+
+    #[test]
+    fn a_lone_harmonic_is_spread_over_a_sixth_of_an_octave_its_power_kept() {
+        // 1 kHz at −6 dBFS.
+        let (hz, amp) = (1_000.0, 0.5_f32);
+        let mut sine =
+            (0..).map(|n| amp * (std::f32::consts::TAU * hz * n as f32 / 48_000.0).sin());
+        let levels = analysed(&mut Spectrum::default(), &mut sine);
+        let peak = levels.iter().fold(FLOOR_DB, |a, &b| a.max(b));
+        // Its power, 1.5 bins' worth (the Hann window's noise bandwidth), over the bins a
+        // sixth of an octave around it holds.
+        let bins =
+            hz * (2.0_f32.powf(1.0 / 12.0) - 2.0_f32.powf(-1.0 / 12.0)) / 48_000.0 * SIZE as f32;
+        let expected = 10.0 * (1.5 * amp * amp / bins).log10();
+        assert!((peak - expected).abs() < 1.0, "{peak} dBFS, not {expected}");
+        for (i, &db) in levels.iter().enumerate() {
+            let octaves = (point_hz(i) / hz).log2().abs();
+            if octaves < 1.0 / 12.0 {
+                assert!(db > peak - 8.0, "{} Hz: {db} dBFS", point_hz(i));
+            } else if octaves > 1.0 / 3.0 {
+                assert!(db < peak - 30.0, "{} Hz: {db} dBFS", point_hz(i));
+            }
+        }
+    }
+
+    #[test]
+    fn white_noise_reads_at_its_level_in_a_bin_across_the_highs() {
+        // Uniform from −0.5 to 0.5, so a variance of 1/12: through the window, 6σ²/SIZE in
+        // each bin.
+        let mut state = 1_u32;
+        let mut noise = std::iter::repeat_with(move || {
+            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (state >> 8) as f32 / (1 << 24) as f32 - 0.5
+        });
+        let expected = 10.0 * (6.0 / 12.0 / SIZE as f32).log10();
+        // The mean power of eight analyses, so the noise in each settles.
+        let mut spectrum = Spectrum::default();
+        let mut power = [0.0_f32; POINTS];
+        for _ in 0..8 {
+            let levels = analysed(&mut spectrum, &mut noise);
+            for (p, db) in power.iter_mut().zip(levels) {
+                *p += 10.0_f32.powf(db / 10.0) / 8.0;
+            }
+        }
+        for (i, p) in power.iter().enumerate() {
+            let db = 10.0 * p.log10();
+            if (1_000.0..18_000.0).contains(&point_hz(i)) {
+                assert!(
+                    (db - expected).abs() < 1.5,
+                    "{} Hz: {db} dBFS, not {expected}",
+                    point_hz(i)
+                );
+            }
+        }
+    }
 
     #[test]
     fn the_view_holds_between_buffers_and_falls_once_the_stream_stops() {
