@@ -8467,13 +8467,21 @@ mod tests {
             audible(name, step, make)
         };
         let click = |name, step| click_in(Role::RadioButton, name, step);
+        let choose = |name: &'static str, item: &'static str, step| {
+            let make = move |h: &mut Harness<'_, App>| {
+                h.get_by_role_and_label(Role::ComboBox, name).scroll_to_me();
+                h.run();
+                choose_in(Role::ComboBox, name, item)(h);
+            };
+            audible(name, step, make)
+        };
         sound_edits_are_heard_and_undone(
             inst,
             &TWO_NOTES,
             vec![
                 click_in(Role::Switch, "LFO on", "Switch an LFO off"),
-                click("LFO volume", "Change an LFO's target"),
-                click("LFO square", "Change an LFO's shape"),
+                choose("LFO target", "Volume", "Change an LFO's target"),
+                choose("LFO shape", "Square", "Change an LFO's shape"),
                 up("LFO rate", "Change an LFO's rate"),
                 click("LFO rate as a note value", "Change an LFO's rate"),
                 up("LFO depth", "Change an LFO's depth"),

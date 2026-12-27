@@ -69,7 +69,7 @@ const INSTRUMENT_HEIGHT: f32 = 526.0;
 /// The LFO section's height, from the rule above it to the one under it: its first row
 /// alone, and with the shown LFO's settings while it is on.
 const LFO_HEIGHT: f32 = 48.0;
-const LFO_ON_HEIGHT: f32 = 196.0;
+const LFO_ON_HEIGHT: f32 = 124.0;
 /// The least height of Waves and the row of Partials, Noise and Envelopes under it. A
 /// pane shorter than they and the instrument column need scrolls everything above the
 /// audition strip, which stays put.
@@ -1631,74 +1631,47 @@ impl SoundView {
         let Some(mut shown) = *lfo else {
             return changed;
         };
-        y += CONTROL_HEIGHT + 8.0;
-        let row =
-            |y: f32| Rect::from_min_size(pos2(content.left(), y), vec2(content.width(), 24.0));
-
-        let targets = [
-            (
-                LfoTarget::Pitch,
-                "Pitch",
-                "Moves the pitch up and down, by its depth in cents: vibrato.",
-            ),
-            (
-                LfoTarget::Volume,
-                "Volume",
-                "Dips the volume, by up to its depth in dB: tremolo.",
-            ),
-            (
-                LfoTarget::Filter,
-                "Filter",
-                "Moves the tone filter's cutoff up and down, by its depth in octaves. Needs \
-                 the tone filter on.",
-            ),
-            (
-                LfoTarget::Pan,
-                "Pan",
-                "Moves each note left and right, by its depth: auto-pan.",
-            ),
-        ];
-        // Named for screen readers apart from the other Pitch, Volume and Pan controls.
-        let names = targets.map(|(_, text, _)| format!("LFO {}", text.to_lowercase()));
-        let items: Vec<_> = (targets.iter().zip(&names))
-            .map(|((_, text, _), name)| (None, *text, name.as_str()))
-            .collect();
-        let on_target = targets
-            .iter()
-            .position(|t| t.0 == shown.target)
-            .unwrap_or(0);
-        let responses = canvas::segments(ui, row(y), Id::unique("lfo target"), &items, on_target);
-        for ((target, text, help), response) in targets.into_iter().zip(responses) {
-            if actions::describe(response, text, help, Ok(())).clicked() && shown.target != target {
-                shown.target = target;
-                shown.depth = target.default_depth();
-            }
+        // Its target and shape as menus between the LFOs and the switch.
+        let x = seg.right() + 8.0;
+        let width = ((content.right() - 36.0 - x - 8.0) / 2.0).min(120.0);
+        let menu = |i: f32| {
+            Rect::from_min_size(pos2(x + i * (width + 8.0), y), vec2(width, CONTROL_HEIGHT))
+        };
+        let target = shown.target;
+        lfo_menu(
+            ui,
+            menu(0.0),
+            "LFO target",
+            "What it moves: the pitch in cents (vibrato), the volume in dB (tremolo), the tone \
+             filter's cutoff in octaves, which needs the tone filter on, or each note's place \
+             (auto-pan).",
+            &[
+                (LfoTarget::Pitch, "Pitch"),
+                (LfoTarget::Volume, "Volume"),
+                (LfoTarget::Filter, "Filter"),
+                (LfoTarget::Pan, "Pan"),
+            ],
+            &mut shown.target,
+        );
+        if shown.target != target {
+            shown.depth = shown.target.default_depth();
         }
-        y += CONTROL_HEIGHT + 8.0;
-
-        let shapes = [
-            (LfoShape::Sine, "Sine", "A smooth swing."),
-            (LfoShape::Triangle, "Triangle", "Even sweeps up and down."),
-            (LfoShape::Square, "Square", "Jumps between its two ends."),
-            (LfoShape::Saw, "Saw", "Sweeps up, then jumps back down."),
-            (
-                LfoShape::Random,
-                "Random",
-                "A new random value each cycle, held until the next.",
-            ),
-        ];
-        let names = shapes.map(|(_, text, _)| format!("LFO {}", text.to_lowercase()));
-        let items: Vec<_> = (shapes.iter().zip(&names))
-            .map(|((_, text, _), name)| (None, *text, name.as_str()))
-            .collect();
-        let on_shape = shapes.iter().position(|s| s.0 == shown.shape).unwrap_or(0);
-        let responses = canvas::segments(ui, row(y), Id::unique("lfo shape"), &items, on_shape);
-        for ((shape, text, help), response) in shapes.into_iter().zip(responses) {
-            if actions::describe(response, text, help, Ok(())).clicked() {
-                shown.shape = shape;
-            }
-        }
-        y += CONTROL_HEIGHT + 20.0;
+        lfo_menu(
+            ui,
+            menu(1.0),
+            "LFO shape",
+            "Its cycle: a sine's smooth swing, a triangle's even sweeps, a square's jumps, a \
+             saw's sweep up and drop, or a random value held through each cycle.",
+            &[
+                (LfoShape::Sine, "Sine"),
+                (LfoShape::Triangle, "Triangle"),
+                (LfoShape::Square, "Square"),
+                (LfoShape::Saw, "Saw"),
+                (LfoShape::Random, "Random"),
+            ],
+            &mut shown.shape,
+        );
+        y += CONTROL_HEIGHT + 12.0;
 
         // Rate, depth and fade-in; the rate's unit and the phase under the last two
         // columns.
@@ -2711,6 +2684,31 @@ fn seconds(value: f32) -> String {
     format!("{value:.2} s")
 }
 
+/// A menu in `rect` named `name` for screen readers, setting `value` to one of `options`.
+fn lfo_menu<T: Copy + PartialEq>(
+    ui: &mut Ui,
+    rect: Rect,
+    name: &str,
+    help: &str,
+    options: &[(T, &str)],
+    value: &mut T,
+) {
+    let shown = options.iter().find(|o| o.0 == *value).map_or("", |o| o.1);
+    let menu = ui.scope_builder(UiBuilder::new().max_rect(rect), |ui| {
+        ComboBox::from_id_salt(name)
+            .selected_text(shown)
+            .width(rect.width())
+            .show_ui(ui, |ui| {
+                for &(option, text) in options {
+                    ui.selectable_value(value, option, text);
+                }
+            })
+    });
+    let response = menu.inner.response;
+    response.widget_info(|| WidgetInfo::labeled(Role::ComboBox, true, name));
+    actions::describe(response, name, help, Ok(()));
+}
+
 /// An LFO's rate as a note value, chosen from a menu `width` wide centred where a knob
 /// would be at `centre`, with "Rate" under it as a knob's label.
 fn note_value(ui: &mut Ui, centre: Pos2, width: f32, value: &mut f32) {
@@ -3161,9 +3159,11 @@ mod tests {
         h.run();
         assert_eq!(h.state().inst.voice.lfos, [None, Some(Lfo::default())]);
         // A new target brings its own depth.
-        click(&mut h, "LFO volume");
+        click(&mut h, "LFO target");
+        click(&mut h, "Volume");
         assert_eq!(h.state().inst.voice.lfos[1].unwrap().depth, 6.0);
-        click(&mut h, "LFO triangle");
+        click(&mut h, "LFO shape");
+        click(&mut h, "Triangle");
         h.get_by_label("LFO depth").set_value_accesskit(12.0);
         h.get_by_label("Fade in").set_value_accesskit(0.5);
         h.run();
