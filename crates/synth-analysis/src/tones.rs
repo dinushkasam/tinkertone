@@ -199,13 +199,16 @@ fn group_of(hz: f32) -> usize {
     third.clamp(0.0, (GROUPS - 1) as f32) as usize
 }
 
-/// A third-octave group's lowest and highest frequency, Hz.
+/// A third-octave group's lowest and highest frequency, Hz: the lowest group's reaches
+/// down to [`MODE_SPAN`]'s bottom, as it takes the modes below its own third-octave.
 fn group_span(g: usize) -> (f32, f32) {
     let centre = GROUPS_FROM * 2.0_f32.powf(g as f32 / 3.0);
-    (
-        centre * 2.0_f32.powf(-1.0 / 6.0),
-        centre * 2.0_f32.powf(1.0 / 6.0),
-    )
+    let lo = if g == 0 {
+        MODE_SPAN.0
+    } else {
+        centre * 2.0_f32.powf(-1.0 / 6.0)
+    };
+    (lo, centre * 2.0_f32.powf(1.0 / 6.0))
 }
 
 /// The Hann window.
@@ -539,6 +542,25 @@ mod tests {
                 t.decay
             );
         }
+    }
+
+    #[test]
+    fn a_mode_under_the_first_third_octave_plays_at_its_own_level() {
+        // At 70 Hz, under 100 Hz's third-octave (89–112 Hz): the lowest group reads it.
+        let modes = [(70.0, 0.2, 4.0), (1_000.0, 0.1, 4.0)];
+        let signal = struck(&modes, 3.5, 0.0005);
+        let note = analyse_unpitched(&signal, SR, 2);
+        let fitted = fit(&signal, SR, &note, 10).expect("tones");
+        let low = (fitted.tones.iter())
+            .find(|t| (t.hz - 70.0).abs() < 1.0)
+            .expect("the 70 Hz mode");
+        let frame = (0.5 * note.frame_rate()) as usize;
+        let level = low.gain * fall(low.decay, 0.5) * fitted.levels[low.group][frame];
+        let expected = 0.2 * fall(4.0, 0.5);
+        assert!(
+            (20.0 * (level / expected).log10()).abs() < 2.0,
+            "{level} for {expected}"
+        );
     }
 
     #[test]

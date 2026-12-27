@@ -564,7 +564,9 @@ impl Voice {
                     note,
                     zone: part.zone,
                 };
-                let start = (part.freq(zone), part.tones_from);
+                // The zone's seconds a second: above 1 while its onset plays quicker.
+                let pace = step / n as f64;
+                let start = (part.freq(zone), pace, part.tones_from);
                 let out = &mut tones[..n];
                 banks.play(
                     &mut part.tones,

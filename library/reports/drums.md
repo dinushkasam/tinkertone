@@ -29,15 +29,15 @@ Written by `synth-analyze build library/drums.json` from the recordings that `to
 | v2 C3 | C3 | 0.00–0.38 (checked at 0.19) | TomH_HitS_v2_rr1_Mid | once | 0 ms | 1 | 14 | 1.9 dB ✓ | 0.4 dB ✓ | – | no vibrato | no vibrato | 0.6 dB ✓ | – | +0.0 dB ✓ |
 | v3 C3 | C3 | 0.28–0.72 (checked at 0.50) | TomH_HitS_v3_rr1_Mid | once | 0 ms | 1 | 14 | 2.8 dB ✓ | 0.4 dB ✓ | – | no vibrato | no vibrato | 0.4 dB ✓ | – | +0.0 dB ✓ |
 | v4 C3 | C3 | 0.62–1.00 (checked at 0.81) | TomH_HitS_v4_rr1_Mid | once | 0 ms | 1 | 13 | 3.1 dB ✓ | 0.4 dB ✓ | – | no vibrato | no vibrato | 0.5 dB ✓ | – | +0.0 dB ✓ |
-| pp Db3 | Db3 | 0.00–0.38 (checked at 0.19) | susCymb2_hit_stick_pp1 | once | 0 ms | 1 | 473 tones | 2.9 dB ✓ | 0.8 dB ✓ | – | no vibrato | no vibrato | 0.8 dB ✓ | – | +0.0 dB ✓ |
-| mp Db3 | Db3 | 0.28–0.72 (checked at 0.50) | susCymb2_hit_stick_mp1 | once | 0 ms | 1 | 735 tones | 4.0 dB ✓ | 0.8 dB ✓ | – | no vibrato | no vibrato | 1.2 dB ✓ | – | +0.0 dB ✓ |
-| mf Db3 | Db3 | 0.62–1.00 (checked at 0.81) | susCymb2_hit_stick_mf1 | once | 0 ms | 1 | 882 tones | 4.9 dB ✗* | 0.8 dB ✓ | – | no vibrato | no vibrato | 0.7 dB ✓ | – | +0.0 dB ✓ |
-| pp Eb3 | Eb3 | 0.00–0.38 (checked at 0.19) | susCymb1_hit_stick_pp1 | once | 0 ms | 1 | 516 tones | 3.2 dB ✓ | 0.8 dB ✓ | – | no vibrato | no vibrato | 0.8 dB ✓ | – | +0.0 dB ✓ |
+| pp Db3 | Db3 | 0.00–0.38 (checked at 0.19) | susCymb2_hit_stick_pp1 | once | 0 ms | 1 | 473 tones | 2.9 dB ✓ | 0.8 dB ✓ | – | no vibrato | no vibrato | 0.7 dB ✓ | – | +0.0 dB ✓ |
+| mp Db3 | Db3 | 0.28–0.72 (checked at 0.50) | susCymb2_hit_stick_mp1 | once | 0 ms | 1 | 735 tones | 3.9 dB ✓ | 0.8 dB ✓ | – | no vibrato | no vibrato | 0.9 dB ✓ | – | +0.0 dB ✓ |
+| mf Db3 | Db3 | 0.62–1.00 (checked at 0.81) | susCymb2_hit_stick_mf1 | once | 0 ms | 1 | 882 tones | 4.9 dB ✗* | 0.8 dB ✓ | – | no vibrato | no vibrato | 0.8 dB ✓ | – | +0.0 dB ✓ |
+| pp Eb3 | Eb3 | 0.00–0.38 (checked at 0.19) | susCymb1_hit_stick_pp1 | once | 0 ms | 1 | 516 tones | 3.2 dB ✓ | 0.8 dB ✓ | – | no vibrato | no vibrato | 1.0 dB ✓ | – | +0.0 dB ✓ |
 | mp Eb3 | Eb3 | 0.28–0.72 (checked at 0.50) | susCymb1_hit_stick_mp1 | once | 0 ms | 1 | 637 tones | 3.7 dB ✓ | 0.8 dB ✓ | – | no vibrato | no vibrato | 0.8 dB ✓ | – | +0.0 dB ✓ |
 | f Eb3 | Eb3 | 0.62–1.00 (checked at 0.81) | susCymb1_hit_stick_f1 | once | 0 ms | 1 | 621 tones | 3.2 dB ✓ | 0.8 dB ✓ | – | no vibrato | no vibrato | 1.1 dB ✓ | – | +0.0 dB ✓ |
-| pp F3 | F3 | 0.00–0.38 (checked at 0.19) | susCymb1_hit_bell_pp1 | once | 0 ms | 1 | 549 tones | 3.8 dB ✓ | 0.7 dB ✓ | – | no vibrato | no vibrato | 1.7 dB ✓ | – | +0.0 dB ✓ |
-| mf F3 | F3 | 0.28–0.72 (checked at 0.50) | susCymb1_hit_bell_mf1 | once | 0 ms | 1 | 625 tones | 3.3 dB ✓ | 0.7 dB ✓ | – | no vibrato | no vibrato | 1.3 dB ✓ | – | +0.0 dB ✓ |
-| fff F3 | F3 | 0.62–1.00 (checked at 0.81) | susCymb1_hit_bell_fff1 | once | 0 ms | 1 | 759 tones | 3.8 dB ✓ | 0.6 dB ✓ | – | no vibrato | no vibrato | 0.4 dB ✓ | – | +0.0 dB ✓ |
+| pp F3 | F3 | 0.00–0.38 (checked at 0.19) | susCymb1_hit_bell_pp1 | once | 0 ms | 1 | 549 tones | 3.8 dB ✓ | 0.7 dB ✓ | – | no vibrato | no vibrato | 1.5 dB ✓ | – | +0.0 dB ✓ |
+| mf F3 | F3 | 0.28–0.72 (checked at 0.50) | susCymb1_hit_bell_mf1 | once | 0 ms | 1 | 625 tones | 3.3 dB ✓ | 0.7 dB ✓ | – | no vibrato | no vibrato | 1.4 dB ✓ | – | +0.0 dB ✓ |
+| fff F3 | F3 | 0.62–1.00 (checked at 0.81) | susCymb1_hit_bell_fff1 | once | 0 ms | 1 | 759 tones | 3.8 dB ✓ | 0.6 dB ✓ | – | no vibrato | no vibrato | 0.5 dB ✓ | – | +0.0 dB ✓ |
 | Target | | | | | | ≤ 8 | ≤ 64 | ≤ 4 dB | ≤ 1 dB | – | – | – | ≤ 2 dB | – | within ±1 dB |
 
 Holds: *loop* sustains over a loop while the key is down and plays the recorded release after it; *ring* plays the recorded decay while the key is down and fades when it is let go; *once* plays the whole recording whatever the key does.
@@ -114,7 +114,7 @@ A drum's strike changes faster than the windows that measure it (100 ms for its 
   - Overtones 5.7 dB (target 4 dB, ceiling 3.4 dB): partials. Each of the drum's modes is one partial with one attack and one or two exponential decays, or a beat with one other sine, at most 64; a cymbal's modes are many and close together, beat as they decay and come and go in its noise.
 - **open Bb2** (fits tried: 16 partials, noise fitted to all of it in 3 bands: overtones 4.5 dB, noise 1.3 dB; 16 partials that may beat, noise fitted to all of it in 3 bands: overtones 4.7 dB, noise 1.3 dB; 16 partials, noise fitted to what they leave in 3 bands: overtones 4.3 dB, noise 1.2 dB; 16 partials that may beat, noise fitted to what they leave in 3 bands: overtones 4.4 dB, noise 1.5 dB; 16 partials, noise fitted to all of it in 3 bands, each at its own level: overtones 4.6 dB, noise 1.5 dB; 16 partials that may beat, noise fitted to all of it in 3 bands, each at its own level: overtones 4.7 dB, noise 1.5 dB; 16 partials, noise fitted to what they leave in 3 bands, each at its own level: overtones 4.4 dB, noise 1.5 dB; 16 partials that may beat, noise fitted to what they leave in 3 bands, each at its own level: overtones 4.4 dB, noise 1.7 dB; 16 partials, noise fitted to all of it in 7 bands: overtones 4.5 dB, noise 0.9 dB; 16 partials that may beat, noise fitted to all of it in 7 bands: overtones 4.7 dB, noise 0.9 dB; 16 partials, noise fitted to what they leave in 6 bands: overtones 4.1 dB, noise 0.6 dB; 16 partials that may beat, noise fitted to what they leave in 7 bands: overtones 4.7 dB, noise 0.9 dB; 16 partials, noise fitted to all of it in 7 bands, each at its own level: overtones 4.5 dB, noise 1.1 dB; 16 partials that may beat, noise fitted to all of it in 7 bands, each at its own level: overtones 4.7 dB, noise 1.1 dB; 16 partials, noise fitted to what they leave in 6 bands, each at its own level: overtones 4.2 dB, noise 0.9 dB; 16 partials that may beat, noise fitted to what they leave in 7 bands, each at its own level: overtones 4.7 dB, noise 1.1 dB):
   - Overtones 4.1 dB (target 4 dB, ceiling 2.1 dB): partials. Each of the drum's modes is one partial with one attack and one or two exponential decays, or a beat with one other sine, at most 64; a cymbal's modes are many and close together, beat as they decay and come and go in its noise.
-- **mf Db3** (fits tried: 0 partials, noise fitted to what they leave in 3 bands, each at its own level: overtones 4.9 dB, noise 0.7 dB; 0 partials, noise fitted to what they leave in 8 bands, each at its own level: overtones 4.9 dB, noise 0.8 dB):
+- **mf Db3** (fits tried: 0 partials, noise fitted to what they leave in 3 bands, each at its own level: overtones 4.9 dB, noise 0.8 dB; 0 partials, noise fitted to what they leave in 7 bands, each at its own level: overtones 4.9 dB, noise 0.8 dB):
   - Overtones 4.9 dB (target 4 dB, ceiling 4.3 dB): partials. Each of the drum's modes is one partial with one attack and one or two exponential decays, or a beat with one other sine, at most 64; a cymbal's modes are many and close together, beat as they decay and come and go in its noise.
 
 ## Held to the ceiling
@@ -151,12 +151,12 @@ Gain: how far each zone's amp was scaled down to set its level (Levels), or abov
 | v2 C3 | C3 (130.8 Hz) | -7.7 dB | – | 0.00 s | 8 | 3, 2, 2, 47 |
 | v3 C3 | C3 (130.8 Hz) | -14.1 dB | – | 0.00 s | 3 | 3, 2, 2, 65 |
 | v4 C3 | C3 (130.8 Hz) | -10.9 dB | – | 0.00 s | 6 | 3, 2, 2, 50 |
-| pp Db3 | Db3 (138.6 Hz) | -8.2 dB | – | 0.00 s | 3 | 3, 2, 2, 12 |
-| mp Db3 | Db3 (138.6 Hz) | -5.5 dB | – | 0.00 s | 3 | 3, 2, 2, 11 |
-| mf Db3 | Db3 (138.6 Hz) | 0.0 dB | – | 0.00 s | 3 | 3, 2, 2, 11 |
-| pp Eb3 | Eb3 (155.6 Hz) | -8.7 dB | – | 0.00 s | 6 | 3, 2, 2, 14 |
-| mp Eb3 | Eb3 (155.6 Hz) | -6.9 dB | – | 0.00 s | 3 | 3, 2, 2, 14 |
+| pp Db3 | Db3 (138.6 Hz) | -6.8 dB | – | 0.00 s | 3 | 3, 2, 2, 12 |
+| mp Db3 | Db3 (138.6 Hz) | -5.7 dB | – | 0.00 s | 3 | 3, 2, 2, 11 |
+| mf Db3 | Db3 (138.6 Hz) | -2.7 dB | – | 0.00 s | 3 | 3, 2, 2, 11 |
+| pp Eb3 | Eb3 (155.6 Hz) | -9.7 dB | – | 0.00 s | 8 | 3, 2, 2, 14 |
+| mp Eb3 | Eb3 (155.6 Hz) | -7.5 dB | – | 0.00 s | 3 | 3, 2, 2, 14 |
 | f Eb3 | Eb3 (155.6 Hz) | 0.0 dB | – | 0.00 s | 3 | 3, 2, 2, 14 |
-| pp F3 | F3 (174.6 Hz) | -15.4 dB | – | 0.00 s | 3 | 3, 2, 2, 14 |
-| mf F3 | F3 (174.6 Hz) | -11.3 dB | – | 0.00 s | 6 | 3, 2, 2, 16 |
-| fff F3 | F3 (174.6 Hz) | -3.9 dB | – | 0.00 s | 3 | 3, 2, 2, 12 |
+| pp F3 | F3 (174.6 Hz) | -15.1 dB | – | 0.00 s | 3 | 3, 2, 2, 14 |
+| mf F3 | F3 (174.6 Hz) | -11.0 dB | – | 0.00 s | 3 | 3, 2, 2, 16 |
+| fff F3 | F3 (174.6 Hz) | -3.8 dB | – | 0.00 s | 3 | 3, 2, 2, 12 |
