@@ -1295,6 +1295,13 @@ impl Project {
         true
     }
 
+    /// Whether the song uses one of 0.5's features, which 0.4 would open and lose, so it
+    /// must be saved as version 3 (v0.5 design §6); any of its instruments' counts too.
+    /// Each feature adds its condition here as it lands.
+    pub fn needs_version_3(&self) -> bool {
+        self.tracks.iter().any(|t| t.instrument.needs_version_3())
+    }
+
     /// Whether any track is soloed, which silences the others.
     pub fn any_solo(&self) -> bool {
         self.tracks.iter().any(|t| t.solo)

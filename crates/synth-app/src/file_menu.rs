@@ -1320,7 +1320,7 @@ pub mod tests {
         let path = dir.join("future.synth.json");
         let mut future: Value =
             serde_json::from_str(&synth_core::file::project_to_json(&Project::default())).unwrap();
-        future["version"] = 3.into();
+        future["version"] = 4.into();
         std::fs::write(&path, future.to_string()).unwrap();
 
         let mut h = harness();
@@ -1329,7 +1329,7 @@ pub mod tests {
         choose(&mut h, Dialog::Open, Some(path));
         assert_eq!(h.state().project, before);
         assert_eq!(h.state().replaced, 0);
-        h.get_by_label_contains("version 3 is not supported");
+        h.get_by_label_contains("version 4 is not supported; this app opens versions 1 to 3");
         h.get_by_label("Untitled *");
         std::fs::remove_dir_all(dir).unwrap();
     }
