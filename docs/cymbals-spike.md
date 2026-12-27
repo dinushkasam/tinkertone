@@ -69,7 +69,7 @@ Today's zones play 5–32 % of their power above 14.4 kHz, where the recordings 
 ### Why the report doesn't see it
 
 - **Nothing above 14.4 kHz is measured.** An unpitched note's noise is read in third-octaves up to `MODE_SPAN`'s 16 kHz, so the last is 12.8 kHz (11.4–14.4 kHz) (`at_modes`). The noise bands are fitted to the same readings, so the fit never sees the top it fills.
-- **Only the loudest part is compared.** The noise is compared over the recording's sustain, its frames within 15 dB of its loudest (`SUSTAIN_DB`): here the first 0.36–1.82 s. The mean over them follows the loudest frames, where the two match. The excess grows later.
+- **Only the loudest part is compared.** The noise is compared over the recording's sustain, from the first to the last frame within 15 dB of its loudest (`SUSTAIN_DB`): here the first 0.36–1.82 s. The mean over them follows the loudest frames, where the two match. The excess grows later.
 - **Nothing reads how tonal it is** (below).
 
 ### How tonal
@@ -83,7 +83,7 @@ The share of power that stands above the noise floor, mean of the four octaves f
 | 32 partials | 28–47 % | 12–24 % |
 | 64 partials | 34–69 % | 12–39 % |
 
-A cymbal over 1 kHz is almost all modes, close together. Peaks standing 10 dB over the local floor, from 100 Hz to 16 kHz, number 319–404 at the start of each recording and 463–777 at 0.5–1.5 s, when a longer window parts them. Today's zones play 16 of them, and white noise for the rest.
+A cymbal over 1 kHz is almost all modes, close together. Peaks standing 10 dB over the local floor, from 100 Hz to 16 kHz, number 319–404 at the start of each recording and 463–777 at 0.5–1.5 s, when a longer window parts them. Today's zones play 14–16 of them, and white noise for the rest.
 
 ### More partials
 
@@ -111,12 +111,16 @@ The top cut takes 10 dB off the top but leaves the decay too bright. Darkening t
 - **L, top cut:** no engine change. The analysis would read an unpitched note's noise up to 20 kHz and fit bands that stop where the recording does, then the kit rebuilt. Costs nothing to play.
 - **B8, darkening noise:** the engine already has 8 noise bands, each with a level of its own over the note (`NoiseBand::level`), and the build already tries them. It didn't choose them here: its noise measure, over the sustain and up to 14.4 kHz only, doesn't reward them. The analysis would compare the noise over the whole decay and up to 20 kHz, and fit bands that tile the spectrum. The engine's bands are two-pole filters that overlap, not the clean octaves tried here, so a fit would come out less exact. Costs nothing more to play.
 - **D8, metallic source:** what the engine can't do yet. The noise layer would take a second source: six square-wave oscillators multiplied in pairs, through the same bands. It would need a field in the file (so a version-3 save), a choice in the Sound tab, and the build choosing it for cymbals, plus B8's analysis. To play, six phase counters and three multiplies per sample per voice: about what one noise band's filter costs.
-- **C, dense modes:** what the engine can't do yet. A zone would need 500–700 partials, against `MAX_PARTIALS` of 64. The analysis would pick modes more finely (it now needs them 40 Hz apart, from a 0.1 s window) and fit each one's fall; here each band followed the recording instead. It's also the dearest to play. The bench's 32 piano voices, 2,048 beating partials in all with their keyframes and noise, take 41 % of a buffer (design §13). By that measure, one 600-partial cymbal voice would take up to 12 % [an upper bound, scaled from the bench, not measured]. A ride in eighths at 120 bpm starts four hits a second, each ringing 4–6 s, so 16 or more overlap. Each zone would also grow by 50–80 KB in the file, at the 90–130 bytes a partial takes in today's.
+- **C, dense modes:** what the engine can't do yet.
+  - *Engine:* a zone would need 500–700 partials, against `MAX_PARTIALS` of 64.
+  - *Analysis:* it would pick modes more finely (it now needs them 40 Hz apart, from a 0.1 s window) and fit each one's fall; here each band followed the recording instead.
+  - *File:* such an instrument would have to save as version 3, and so would a song carrying it. Version 2 checks a sound's partials against `MAX_PARTIALS`, so 0.4 would refuse one with 500–700 as invalid, not with v0.5-design §6's version-3 message. If C is chosen, §6 gains that condition. Each zone would also grow by 50–80 KB, at the 90–130 bytes a partial takes in today's.
+  - *Cost:* it's the dearest to play. The bench's 32 piano voices play at velocity 0.5, in the middle of a crossfade, so each sounds two zones of 64 beating partials: 4,096 partials in all, with their keyframes, filters and noise, take 41.2 % of a buffer (design §13). By that measure, one 600-partial cymbal voice would take up to 6 %. That is an upper bound, scaled from the bench, not measured: C plays plain sines, without beats. Today's ride zones end after 2.67, 2.85 and 3.70 s, so a ride in eighths at 120 bpm, four hits a second, would have about 11–15 voices sounding at once.
 
 ## Findings
 
 1. **The noise you hear is the noise layer's colour.** Today's crash and ride keep their noise bright as the cymbal darkens: 6–9 dB too bright in the octave from 5.7 to 11.3 kHz by 0.5 s, 14–34 dB by 1–4 s. They also play 5–32 % of their power above 14.4 kHz, where the recordings have under 0.1 %.
-2. **The report can't see it.** It reads the noise up to 14.4 kHz only, and over the first 15 dB of the fall only.
+2. **The report can't see it.** It reads the noise up to 14.4 kHz only, and only from the first to the last frame within 15 dB of the peak.
 3. **A cymbal is modes, not noise.** Its recordings are 86–99 % tonal over 1 kHz, with 300–800 modes; today's zones are 9–39 % tonal.
 4. **More partials don't fix it.** With 32 or 64, every zone meets its targets, but the noise stays as bright, and the zones stay mostly noise.
 5. **Two fixes need no engine change:** cutting the top (L), or the noise darkening (B8), each from changes to the analysis. Two need the engine: a metallic source (D8), cheap to play; or hundreds of partials (C), probably too dear for a ride played in a pattern.
