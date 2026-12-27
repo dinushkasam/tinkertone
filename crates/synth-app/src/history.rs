@@ -234,18 +234,19 @@ fn meter_step(old: &Meter, new: &Meter) -> &'static str {
     }
 }
 
-/// What an edit did to the returns after the reverb and the delay, as the Mixer names
-/// them: "Add Reverb 2", "Remove Delay 2" or "Change Reverb 2".
+/// What an edit did to the returns after the reverb and the delay: "Change Reverb 2", as
+/// the Mixer names it. A return added or removed is named by the Mixer, which knows which
+/// was clicked (`MixerOutput::step`); two alike leave the same song whichever goes.
 fn returns_step(old: &Returns, new: &Returns) -> String {
-    let differs = |bus: &usize| old.extra().get(*bus) != new.extra().get(*bus);
-    let bus = 2
-        + (0..old.extra().len().max(new.extra().len()))
-            .find(differs)
-            .unwrap_or(0);
     match new.count().cmp(&old.count()) {
-        Ordering::Greater => format!("Add {}", return_name(new, bus)),
-        Ordering::Less => format!("Remove {}", return_name(old, bus)),
-        Ordering::Equal => format!("Change {}", return_name(new, bus)),
+        Ordering::Greater => "Add return".to_owned(),
+        Ordering::Less => "Remove return".to_owned(),
+        Ordering::Equal => {
+            let bus = (0..new.extra().len())
+                .find(|&i| old.extra()[i] != new.extra()[i])
+                .unwrap_or(0);
+            format!("Change {}", return_name(new, bus + 2))
+        }
     }
 }
 

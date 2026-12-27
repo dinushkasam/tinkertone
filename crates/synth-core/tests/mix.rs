@@ -282,6 +282,55 @@ fn four_returns_each_play_what_their_own_send_gives_them() {
     }
 }
 
+/// The largest change from one sample to the next in `out`.
+fn largest_step(out: &[f32]) -> f32 {
+    out.windows(2)
+        .map(|w| (w[1] - w[0]).abs())
+        .fold(0.0, f32::max)
+}
+
+#[test]
+fn a_removed_return_fades_out_as_itself() {
+    // A held triangle sent to a reverb and an echoing delay after the first two. Removing
+    // the delay turns its slot into a reverb at no level; removing the reverb moves the
+    // delay into its slot. Either way, what rang fades out without a step. Each is removed
+    // at four points a quarter of the note's cycle apart, so one is far from a zero crossing.
+    let mut p = Project::default();
+    let track = p.track_mut(0).unwrap();
+    track.add_note(Note::new(0, 8 * PPQ, 57)).unwrap();
+    let mut returns = *p.returns();
+    let mut delay = returns.delay;
+    delay.params.time = DelayTime::Ms(100.0);
+    delay.params.feedback = 0.5;
+    assert!(returns.add(ExtraReturn::Reverb(returns.reverb)));
+    assert!(returns.add(ExtraReturn::Delay(delay)));
+    assert!(p.set_returns(returns));
+    p.track_mut(0).unwrap().extra_sends_db = [0.0, 0.0];
+    let quarter = SR / 220.0 / 4.0;
+    let cases = [3, 2]
+        .into_iter()
+        .flat_map(|bus| (0..4).map(move |k| (bus, k)));
+    for (bus, k) in cases {
+        let mut offline = playing(&p);
+        let before = left(&mut offline, SR as usize + (k as f32 * quarter) as usize);
+        let mut removed = p.clone();
+        assert!(removed.remove_return(bus));
+        let strip = removed.tracks()[0].strip(false, SR);
+        offline.send(Command::SetStrip { track: 0, strip });
+        for (bus, params) in removed.return_params(SR).into_iter().enumerate() {
+            offline.send(Command::SetReturn { bus, params });
+        }
+        let after = left(&mut offline, SR as usize / 5);
+        let steady = largest_step(&before[before.len() - SR as usize / 5..]);
+        let step = largest_step(&after);
+        assert!(
+            step < 2.0 * steady,
+            "return {}, cut {k}: {step} after, {steady} before",
+            bus + 1
+        );
+    }
+}
+
 #[test]
 fn sends_and_return_levels_glide_without_a_step() {
     let mut p = project(&[57], PPQ / 4);

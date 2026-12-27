@@ -143,9 +143,9 @@ pub enum Command {
     /// track's first strip takes effect at once.
     SetStrip { track: usize, strip: Strip },
     /// Sets return `bus`'s settings (below [`RETURNS`]), gliding like a strip's, the first
-    /// at once. Settings for the other effect switch the return to it, starting it silent
-    /// and stopping the one it had. A delay time set as a note value is timed once the
-    /// buffer's commands are in, at the tempo at the playhead then.
+    /// at once. Settings for the other effect switch the return to it once the one it had
+    /// has faded out over [`GLIDE_SECONDS`], starting it silent. A delay time set as a note
+    /// value is timed once the buffer's commands are in, at the tempo at the playhead then.
     SetReturn { bus: usize, params: ReturnParams },
     /// Sets the master's settings. Its gain glides and its effects fade like a strip's,
     /// the first at once.
@@ -985,7 +985,8 @@ impl Engine {
             *held = [held[0].max(peaks[0]), held[1].max(peaks[1])];
         }
 
-        let peaks = run_returns(&mut self.returns, &mut self.return_buses, fed, left, right);
+        let buses = &mut self.return_buses;
+        let peaks = run_returns(&mut self.returns, buses, fed, left, right, self.glide_len);
         for (held, block) in self.return_peaks.iter_mut().zip(peaks) {
             *held = [held[0].max(block[0]), held[1].max(block[1])];
         }
@@ -1042,7 +1043,8 @@ impl Engine {
         } else {
             channel.skip(line[1], len as u32);
         }
-        run_returns(&mut mixer.returns, &mut self.return_buses, fed, left, right);
+        let buses = &mut self.return_buses;
+        run_returns(&mut mixer.returns, buses, fed, left, right, self.glide_len);
         let silent = left.iter().chain(right.iter()).all(|&s| s == 0.0);
         mixer.quiet = if silent {
             mixer.quiet.saturating_add(len as u32)
@@ -2026,13 +2028,15 @@ impl Channel {
 
 /// Runs each of `returns` that was `fed`, or still rings, on its bus in `buses`, adding
 /// what comes back at its level to `left` and `right`; one that wasn't is skipped, its
-/// level gliding on. Returns each one's left and right peaks in the block.
+/// level gliding on. Each then settles ([`Return::settle`]), switching effect over
+/// `glide_len` if its settings wait. Returns each one's left and right peaks in the block.
 fn run_returns(
     returns: &mut [Return; RETURNS],
     buses: &mut [[[f32; BLOCK_LEN]; 2]; RETURNS],
     fed: [bool; RETURNS],
     left: &mut [f32],
     right: &mut [f32],
+    glide_len: u32,
 ) -> [[f32; 2]; RETURNS] {
     let len = left.len();
     let mut peaks = [[0.0_f32; 2]; RETURNS];
@@ -2040,9 +2044,12 @@ fn run_returns(
     for (((ret, [ret_l, ret_r]), fed), [peak_l, peak_r]) in returns.zip(fed).zip(&mut peaks) {
         if !fed && ret.is_silent() {
             ret.gain.skip(len as u32);
+            ret.input.skip(len as u32);
+            ret.settle(glide_len);
             continue;
         }
         let (ret_l, ret_r) = (&mut ret_l[..len], &mut ret_r[..len]);
+        ret.take_input(ret_l, ret_r);
         ret.process(ret_l, ret_r);
         let wet = ret_l.iter().zip(ret_r.iter());
         for ((&wl, &wr), (l, r)) in wet.zip(left.iter_mut().zip(right.iter_mut())) {
@@ -2053,6 +2060,7 @@ fn run_returns(
             *l += wl;
             *r += wr;
         }
+        ret.settle(glide_len);
     }
     peaks
 }
@@ -2070,6 +2078,12 @@ struct Return {
     gain: Glide,
     /// Whether it has had no settings for its effect yet: the first take effect at once.
     fresh: bool,
+    /// Settings for the other effect, waiting while this one's level fades out.
+    pending: Option<ReturnParams>,
+    /// What it takes of its bus: after a switch of effect it glides in from nothing, as a
+    /// send turned up does, so a return moved into the slot by a removal, its sends
+    /// already up, doesn't start its echoes with a step.
+    input: Glide,
 }
 
 impl Return {
@@ -2087,6 +2101,20 @@ impl Return {
             is_delay: matches!(params.effect, ReturnEffect::Delay(_)),
             gain: Glide::new(params.gain),
             fresh: true,
+            pending: None,
+            input: Glide::new(1.0),
+        }
+    }
+
+    /// Scales a block of its bus by what it takes in.
+    fn take_input(&mut self, left: &mut [f32], right: &mut [f32]) {
+        if self.input.remaining == 0 {
+            return;
+        }
+        for (l, r) in left.iter_mut().zip(right.iter_mut()) {
+            let gain = self.input.next_sample();
+            *l *= gain;
+            *r *= gain;
         }
     }
 
@@ -2107,10 +2135,25 @@ impl Return {
     }
 
     /// Glides and fades to `params` over `glide_len` samples, the first at once. Settings
-    /// for the other effect switch to it, started silent, the old one's sound stopping.
+    /// for the other effect wait while the one heard fades out over `glide_len` (a removed
+    /// return comes as a reverb at no level, and its delay's echoes must not stop dead),
+    /// then switch to it, started silent ([`Return::settle`]).
     fn set(&mut self, params: &ReturnParams, glide_len: u32) {
         let is_delay = matches!(params.effect, ReturnEffect::Delay(_));
+        if is_delay != self.is_delay && !self.fresh && !self.gain.is_zero() && !self.is_silent() {
+            self.pending = Some(*params);
+            self.gain.set(0.0, glide_len);
+            return;
+        }
+        self.pending = None;
         if is_delay != self.is_delay {
+            if !self.fresh {
+                self.input = Glide {
+                    fresh: false,
+                    ..Glide::new(0.0)
+                };
+                self.input.set(1.0, glide_len);
+            }
             self.is_delay = is_delay;
             self.fresh = true;
         }
@@ -2132,8 +2175,29 @@ impl Return {
         self.fresh = false;
     }
 
-    /// Times a delay set as a note value at `bpm`.
+    /// After a block: once its level has faded to nothing, the settings waiting take
+    /// effect, or else its effect forgets what it held, so a return used again later
+    /// starts silent rather than with the tail of the one removed.
+    fn settle(&mut self, glide_len: u32) {
+        if !self.gain.is_zero() {
+            return;
+        }
+        if let Some(params) = self.pending.take() {
+            self.set(&params, glide_len);
+        } else if !self.is_silent() {
+            if self.is_delay {
+                self.delay.reset();
+            } else {
+                self.reverb.reset();
+            }
+        }
+    }
+
+    /// Times a delay set as a note value at `bpm`, a waiting one's too.
     fn set_tempo(&mut self, bpm: f64, sample_rate: f32) {
+        if let Some(params) = &mut self.pending {
+            *params = params.at_tempo(bpm, sample_rate);
+        }
         if self.is_delay {
             self.delay.set_tempo(bpm, sample_rate);
         }

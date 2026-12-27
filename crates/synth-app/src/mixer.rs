@@ -170,6 +170,9 @@ pub struct MixerOutput {
     /// A return's settings or level, or a return added or removed (which changes `mix` too:
     /// its sends go with it).
     pub returns: bool,
+    /// The undo step a return added or removed makes, named for the one clicked: two
+    /// returns alike leave the same song whichever goes, so the change can't tell.
+    pub step: Option<String>,
     /// The master's EQ, compressor, gain or limiter.
     pub master: bool,
     /// Another track was selected.
@@ -344,8 +347,10 @@ impl Mixer {
         }
         if names.len() < RETURNS {
             let rect = Rect::from_min_size(pos2(x, body.top()), vec2(ADD_WIDTH, HEADER));
-            if let Some(bus) = add_return(ui, rect, base.with("add return")) {
-                returns.add(bus);
+            if let Some(bus) = add_return(ui, rect, base.with("add return"))
+                && returns.add(bus)
+            {
+                out.step = Some(format!("Add {}", return_name(&returns, names.len())));
             }
         }
         if returns != *project.returns() && project.set_returns(returns) {
@@ -356,6 +361,7 @@ impl Mixer {
         {
             out.returns = true;
             out.mix = true;
+            out.step = Some(format!("Remove {}", names[bus]));
         }
 
         let master_width = width + MASTER_EXTRA;

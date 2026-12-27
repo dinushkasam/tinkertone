@@ -2351,6 +2351,9 @@ impl App {
         if out.selected {
             self.selection_changed();
         }
+        if let Some(step) = out.step {
+            self.history.label(step);
+        }
         if out.mix {
             self.send_mix();
         }
@@ -7634,6 +7637,30 @@ mod tests {
                 same_sound(&heard, &expected),
                 "the engine plays {step} undone"
             );
+        }
+    }
+
+    #[test]
+    fn removing_either_of_two_alike_returns_names_the_one_clicked() {
+        let (app, _engine) = mixing_app();
+        let mut h = mixer_window(app);
+        for _ in 0..2 {
+            h.get_by_role_and_label(Role::Button, "Add return").click();
+            h.run();
+            h.get_by_role_and_label(Role::Button, "Reverb").click();
+            h.run();
+        }
+        let two = h.state().project.clone();
+        assert_eq!(two.returns().count(), 4);
+        for name in ["Reverb 2", "Reverb 3"] {
+            h.get_by_role_and_label(Role::Button, &format!("Remove {name}"))
+                .click();
+            h.run();
+            h.get_by_label("Edit").click();
+            h.run();
+            h.get_by_label(&format!("Undo Remove {name}")).click();
+            h.run();
+            assert_eq!(h.state().project, two, "{name} back");
         }
     }
 
