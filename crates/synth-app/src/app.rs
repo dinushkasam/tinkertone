@@ -5042,7 +5042,7 @@ mod tests {
     #[test]
     fn the_chord_helpers_sevenths_switch_shows_the_keys_seventh_chords() {
         let mut app = no_audio();
-        assert!(app.project.set_scale(Some(C_MAJOR)));
+        assert!(app.project.set_scale(0, Some(C_MAJOR)));
         app.roll.chord_helper = true;
         let mut h = window(app);
         let triads = [
