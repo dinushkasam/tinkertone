@@ -1,7 +1,7 @@
 //! The Arrange view (MVP design §2.6): a lane per track, its notes drawn small in the
 //! track's colour, the track headers down the left, the ruler along the top with the
-//! loop, the song's end and the playhead, and the Time lane under it with the tempo and
-//! the time signatures.
+//! loop, the song's end and the playhead, and the Time lane under it with the tempo, the
+//! time signatures and the scales.
 //!
 //! - Click a lane or a header: select that track everywhere. A click on a lane outside
 //!   the range clears the range.
@@ -21,7 +21,10 @@
 //!   at the start and each change the same way: a double-click adds one at the nearest
 //!   bar line, in the signature already there; a change drags along the bar lines of the
 //!   signature before it, between its neighbours; its marker's popup sets the signature
-//!   and, after the start, moves the change by its bar number or deletes it.
+//!   and, after the start, moves the change by its bar number or deletes it. A third row
+//!   marks the scale at the start and each scale change (v0.5 design §4) the same way, a
+//!   change dragging along the bar lines between its neighbours; its popup offers the
+//!   Scale menu's choices.
 //! - Each header's automation button (beta design §3.3) opens a lane under its track for
 //!   the track's volume or pan, or hides it, and clears a line; see [`super::automation`].
 //! - Wheel or Shift+wheel: scroll time; Ctrl+wheel: zoom time around the pointer. The
@@ -40,6 +43,7 @@ use synth_core::song::{Note, Project, TimeSignature, Track};
 
 use super::POINTER_ONLY;
 use super::automation::{self, FocusedPoint, param_name};
+use super::piano_roll;
 use super::timeline::{self, RULER_HEIGHT, RULER_HINT, RulerOutput, TimeAxis};
 use crate::actions::{self, Action, RECORDING};
 use crate::explain::{self, Explanation};
@@ -72,8 +76,8 @@ const MAX_LANE_HEIGHT: f32 = 72.0;
 const NOTE_MARGIN: f32 = 8.0;
 /// The height an empty song's hint needs below the lanes: two lines and a button.
 const HINT_ROOM: f32 = 88.0;
-/// The height of each of the Time lane's two rows, the tempo's and the time signature's,
-/// between the ruler and the tracks' lanes.
+/// The height of each of the Time lane's three rows, the tempo's, the time signature's and
+/// the scale's, between the ruler and the tracks' lanes.
 const TIME_ROW_HEIGHT: f32 = 22.0;
 /// How to use each part, for the status bar while the pointer is over it.
 const LANES_HINT: &str = "Drag across the lanes to select bars · click to select a track · \
@@ -83,6 +87,8 @@ const TEMPO_HINT: &str = "Double-click to add a tempo change · drag one to move
                           one to set its tempo";
 const SIGNATURE_HINT: &str = "Double-click to add a time signature change · drag one to move \
                               it along the bars · click one to set it";
+const SCALE_HINT: &str = "Double-click to add a scale change · drag one to move it along the \
+                          bars · click one to set it";
 
 /// What the Arrange view shows, and its range selection. The app keeps it between frames.
 #[derive(Clone, Debug, PartialEq)]
@@ -404,7 +410,7 @@ impl<'a> Arrange<'a> {
         };
         let size = ui.available_size().max(vec2(
             header + 100.0,
-            RULER_HEIGHT + 2.0 * TIME_ROW_HEIGHT + 40.0,
+            RULER_HEIGHT + 3.0 * TIME_ROW_HEIGHT + 40.0,
         ));
         let (whole, _) = ui.allocate_exact_size(size, Sense::hover());
         // The headers and some lanes come first; the card takes 40 % of the width out of
@@ -459,6 +465,13 @@ impl<'a> Arrange<'a> {
             id,
         };
         out.signature_changed = signature.show(ui, &signatures, project);
+        let scales = ui.interact(areas.scale, id.with("scales"), POINTER_ONLY);
+        let scale = ScaleLane {
+            rect: areas.scale,
+            axis: &axis,
+            id,
+        };
+        scale.show(ui, &scales, project);
         let headers = ui.interact(areas.headers, id.with("headers"), Sense::CLICK);
         if headers.clicked()
             && let Some(pos) = headers.interact_pointer_pos()
@@ -530,7 +543,7 @@ impl<'a> Arrange<'a> {
         let palette = theme::palette(ui.visuals());
         let font = FontId::proportional(theme::TEXT_SIZE);
         let x = areas.column.left() + 10.0;
-        let label = pos2(x, areas.tempo.bottom());
+        let label = pos2(x, areas.signature.center().y);
         painter.text(
             label,
             Align2::LEFT_CENTER,
@@ -549,15 +562,12 @@ impl<'a> Arrange<'a> {
             if card.width() > 0.0 {
                 let rect = card.with_min_x(card.left() + 8.0);
                 let mut card = ui.new_child(UiBuilder::new().max_rect(rect));
-                out.hide_explanation = explain::card(&mut card, explanation, view.section);
+                out.hide_explanation =
+                    explain::card(&mut card, explanation, view.section, project.scales());
             }
         }
         let row = areas.column.x_range();
-        painter.hline(
-            row,
-            areas.signature.bottom(),
-            Stroke::new(1.0, palette.border),
-        );
+        painter.hline(row, areas.scale.bottom(), Stroke::new(1.0, palette.border));
         timeline::paint_ruler(
             ui,
             &painter,
@@ -592,11 +602,13 @@ impl<'a> Arrange<'a> {
         ruler.widget_info(|| WidgetInfo::labeled(Role::Canvas, true, "Arrange ruler"));
         time.widget_info(|| WidgetInfo::labeled(Role::Canvas, true, "Tempo lane"));
         signatures.widget_info(|| WidgetInfo::labeled(Role::Canvas, true, "Time signature lane"));
+        scales.widget_info(|| WidgetInfo::labeled(Role::Canvas, true, "Scale lane"));
         actions::status_hint(&lanes_response, LANES_HINT);
         actions::status_hint(&headers, HEADERS_HINT);
         actions::status_hint(&ruler, RULER_HINT);
         actions::status_hint(&time, TEMPO_HINT);
         actions::status_hint(&signatures, SIGNATURE_HINT);
+        actions::status_hint(&scales, SCALE_HINT);
         tours::spot(ui, Spot::Lanes, lanes_response.rect);
         out
     }
@@ -610,9 +622,11 @@ struct Areas {
     ruler: Rect,
     /// While a song's explanation shows, its chords' row under the ruler; else empty.
     chords: Rect,
-    /// The Time lane under the ruler: its tempo row, then its time signature row.
+    /// The Time lane under the ruler: its tempo row, its time signature row, then its
+    /// scale row.
     tempo: Rect,
     signature: Rect,
+    scale: Rect,
     /// The header column down the left, beside the ruler and the Time lane too.
     column: Rect,
     /// The headers: the column beside the lanes.
@@ -627,9 +641,10 @@ fn layout(outer: Rect, explained: bool) -> Areas {
         false => (HEADER_WIDTH, 0.0),
     };
     let left = outer.left() + header;
-    let rows = [row, RULER_HEIGHT, row, TIME_ROW_HEIGHT, TIME_ROW_HEIGHT];
+    let time = TIME_ROW_HEIGHT;
+    let rows = [row, RULER_HEIGHT, row, time, time, time];
     let mut top = outer.top();
-    let [sections, ruler, chords, tempo, signature] = rows.map(|height| {
+    let [sections, ruler, chords, tempo, signature, scale] = rows.map(|height| {
         top += height;
         Rect::from_min_max(pos2(left, top - height), pos2(outer.right(), top))
     });
@@ -639,6 +654,7 @@ fn layout(outer: Rect, explained: bool) -> Areas {
         chords,
         tempo,
         signature,
+        scale,
         column: Rect::from_min_max(outer.min, pos2(left, outer.bottom())),
         headers: Rect::from_min_max(pos2(outer.left(), top), pos2(left, outer.bottom())),
         lanes: Rect::from_min_max(pos2(left, top), outer.max),
@@ -938,6 +954,141 @@ impl SignatureLane<'_> {
             project.move_signature_change(from, to);
         }
         *project.meter() != meter_before
+    }
+}
+
+/// The Time lane's scale row: a marker for the scale at the start and for each change; see
+/// the module's notes for what it does.
+struct ScaleLane<'a> {
+    rect: Rect,
+    axis: &'a TimeAxis,
+    id: Id,
+}
+
+impl ScaleLane<'_> {
+    /// Shows the row, `lane` its response, and applies what was done to `project`'s scales.
+    fn show(&self, ui: &Ui, lane: &Response, project: &mut Project) {
+        let meter = project.meter().clone();
+        let bar_at = |x: f32| meter.bar(Snap::Bar.nearest(&meter, self.axis.tick(x).max(0.0)));
+        let x_of = |bar| {
+            self.axis
+                .x(f64::from(meter.bar_tick(bar).unwrap_or(u32::MAX)))
+        };
+        if lane.double_clicked()
+            && let Some(pos) = lane.interact_pointer_pos()
+        {
+            project.add_scale_change(bar_at(pos.x));
+        }
+        let visuals = ui.visuals();
+        let palette = theme::palette(visuals);
+        let painter = ui.painter_at(self.rect);
+        painter.rect_filled(self.rect, 0.0, palette.panel);
+        let end = self.axis.x(f64::from(project.length()));
+        timeline::paint_past_end(&painter, self.rect, end, visuals);
+
+        let changes: Vec<_> = project.scales().changes().collect();
+        let bars = meter.bar(project.length());
+        let grab_id = self.id.with("scale grab");
+        // A dragged change: its place in the list, and the bar it is going to.
+        let grab = ui.data(|d| d.get_temp::<(usize, u32)>(grab_id));
+        let mut moved = None;
+        for (i, change) in changes.iter().enumerate() {
+            // A change after the start moves between the bars of its neighbours (or the
+            // song's end).
+            let prev = i.checked_sub(1).map(|i| changes[i]);
+            let limit = changes.get(i + 1).map_or(bars, |next| next.bar);
+            let bar = grab
+                .filter(|&(dragged, _)| dragged == i)
+                .map_or(change.bar, |(_, to)| to);
+            let x = x_of(bar);
+            let font = FontId::proportional(theme::SMALL_SIZE);
+            let shown = change
+                .scale
+                .map_or_else(|| "None".to_owned(), |s| s.to_string());
+            let text = painter.layout_no_wrap(shown, font, palette.text);
+            let marker = Rect::from_min_size(
+                pos2(x, self.rect.top()),
+                vec2(text.size().x + 8.0, self.rect.height()),
+            );
+            let name = match prev {
+                None => "Scale at the start".to_owned(),
+                Some(_) => format!("Scale change at bar {}", change.bar + 1),
+            };
+            let sense = match prev {
+                None => Sense::click(),
+                Some(_) => Sense::click_and_drag(),
+            };
+            let hit = marker.intersect(self.rect);
+            let response = ui.interact(hit, self.id.with(("scale", i)), sense);
+            response.widget_info(|| WidgetInfo::labeled(Role::Button, true, &name));
+            let help = match prev {
+                None => "Click to set the scale the song starts in.",
+                Some(_) => "Click to set its scale, move it or delete it; drag to move it.",
+            };
+            let response = actions::describe(response, &name, help, Ok(()));
+            if response.dragged()
+                && let Some(prev) = prev
+                && let (Some(pos), Some(origin)) = (
+                    response.interact_pointer_pos(),
+                    ui.input(|i| i.pointer.press_origin()),
+                )
+            {
+                let to = bar_at(x_of(change.bar) + pos.x - origin.x);
+                ui.data_mut(|d| d.insert_temp(grab_id, (i, to.clamp(prev.bar + 1, limit - 1))));
+            }
+            if response.drag_stopped() {
+                ui.data_mut(|d| d.remove::<(usize, u32)>(grab_id));
+                moved = (bar != change.bar).then_some((change.bar, bar));
+            }
+
+            let open = Popup::is_id_open(ui.ctx(), Popup::default_response_id(&response));
+            let colour = if response.hovered() || response.dragged() || open {
+                visuals.selection.bg_fill
+            } else {
+                palette.text
+            };
+            painter.vline(x, self.rect.y_range(), Stroke::new(1.5, colour));
+            let top = self.rect.center().y - text.size().y / 2.0;
+            painter.galley(pos2(x + 4.0, top), text, palette.text);
+
+            Popup::from_toggle_button_response(&response)
+                .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
+                .show(|ui| {
+                    let mut chosen = change.scale;
+                    piano_roll::scale_choices(ui, &mut chosen);
+                    if chosen != change.scale {
+                        project.set_scale(change.bar, chosen);
+                    }
+                    let Some(prev) = prev else {
+                        return;
+                    };
+                    ui.separator();
+                    let mut bar = change.bar + 1;
+                    let field = ui
+                        .horizontal(|ui| {
+                            let label = ui.label("Bar");
+                            let field = DragValue::new(&mut bar)
+                                .range(prev.bar + 2..=limit)
+                                .speed(0.05);
+                            ui.add_enabled(prev.bar + 2 <= limit, field)
+                                .labelled_by(label.id)
+                        })
+                        .inner;
+                    let help = "The bar it starts at, between the changes either side of it: \
+                                drag, or click to type.";
+                    actions::describe(field, "Bar", help, Ok(()));
+                    if bar != change.bar + 1 {
+                        project.move_scale_change(change.bar, bar - 1);
+                    }
+                    if ui.button("Delete scale change").clicked() {
+                        project.remove_scale_change(change.bar);
+                        ui.close();
+                    }
+                });
+        }
+        if let Some((from, to)) = moved {
+            project.move_scale_change(from, to);
+        }
     }
 }
 

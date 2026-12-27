@@ -549,14 +549,19 @@ pub fn guess_key(notes: &[Note]) -> Option<KeyGuess> {
     })
 }
 
-/// Guesses the key of `project` from the notes of its tracks that sound at their pitch
-/// (see [`is_pitched`]): drum kits, fixed-pitch zones and notes no zone plays are left
-/// out. `None` if no note is left.
-pub fn song_key(project: &Project) -> Option<KeyGuess> {
+/// Guesses the key of `project` at bar `bar` (counted from 0) from the notes starting in
+/// the stretch between the scale changes either side of it ([`Project::scale_stretch`]),
+/// the whole song without changes, that sound at their pitch (see [`is_pitched`]): drum
+/// kits, fixed-pitch zones and notes no zone plays are left out. `None` if no note is left.
+pub fn song_key(project: &Project, bar: u32) -> Option<KeyGuess> {
+    let stretch = project.scale_stretch(bar);
     let notes: Vec<Note> = project
         .tracks()
         .iter()
-        .flat_map(|t| t.notes().iter().filter(|n| is_pitched(&t.instrument, n)))
+        .flat_map(|t| {
+            (t.notes().iter())
+                .filter(|n| stretch.contains(&n.start) && is_pitched(&t.instrument, n))
+        })
         .copied()
         .collect();
     guess_key(&notes)
@@ -567,7 +572,7 @@ mod tests {
     use super::*;
     use crate::file::project_from_bytes;
     use crate::instrument::Sound;
-    use crate::song::{PPQ, Track};
+    use crate::song::{BAR, PPQ, Track};
 
     const C_MAJOR: Scale = Scale {
         root: 0,
@@ -1006,7 +1011,7 @@ mod tests {
         ];
         for (bytes, want) in demos {
             let project = project_from_bytes(bytes).unwrap();
-            let guess = song_key(&project).unwrap();
+            let guess = song_key(&project, 0).unwrap();
             assert_eq!(guess.scale, want, "{guess:?}");
         }
     }
@@ -1053,14 +1058,14 @@ mod tests {
             project
         };
         let g_major = Scale { root: 7, ..C_MAJOR };
-        assert_eq!(song_key(&played(&layered, 0.3)).unwrap().scale, g_major);
+        assert_eq!(song_key(&played(&layered, 0.3), 0).unwrap().scale, g_major);
         // Silent, or only percussion: no key.
-        assert_eq!(song_key(&played(&synth, 0.0)), None);
-        assert_eq!(song_key(&played(&layered, 0.55)), None);
-        assert_eq!(song_key(&played(&layered, 0.8)), None);
+        assert_eq!(song_key(&played(&synth, 0.0), 0), None);
+        assert_eq!(song_key(&played(&layered, 0.55), 0), None);
+        assert_eq!(song_key(&played(&layered, 0.8), 0), None);
 
         let project = played(&synth, 0.8);
-        let alone = song_key(&project).unwrap();
+        let alone = song_key(&project, 0).unwrap();
         assert_eq!(alone.scale, g_major);
         // Hits on C#, D# and A# all through, the last one lowest of all, would make it
         // Eb Mixolydian if they counted.
@@ -1073,7 +1078,32 @@ mod tests {
             }
             let mut with_drums = project.clone();
             with_drums.add_track(drums);
-            assert_eq!(song_key(&with_drums), Some(alone));
+            assert_eq!(song_key(&with_drums, 0), Some(alone));
         }
+    }
+
+    #[test]
+    fn the_key_is_guessed_between_the_scale_changes_either_side() {
+        let mut project = crate::song::Project::default();
+        assert!(project.set_length(8 * BAR));
+        let tune = melody("G4:1 B4:1 D5:1 C5:1 A4:1 F#4:1 G4:2 D4:1 E4:1 F#4:1 G4:4");
+        let track = project.track_mut(0).unwrap();
+        for note in tune {
+            track.add_note(note);
+            // The tune a tone up from bar 5: A major.
+            let up = Note {
+                start: note.start + 4 * BAR,
+                key: note.key + 2,
+                ..note
+            };
+            track.add_note(up);
+        }
+        // A change at bar 5, though to no scale, splits the song in two.
+        assert!(project.set_scale(4, None));
+        let g_major = Scale { root: 7, ..C_MAJOR };
+        let a_major = Scale { root: 9, ..C_MAJOR };
+        assert_eq!(song_key(&project, 3).unwrap().scale, g_major);
+        assert_eq!(song_key(&project, 4).unwrap().scale, a_major);
+        assert_eq!(song_key(&project, 7).unwrap().scale, a_major);
     }
 }

@@ -149,6 +149,9 @@ pub enum Action {
     /// Adds a time signature change at the bar line nearest the playhead, in the time
     /// signature in effect there.
     AddSignatureChange,
+    /// Adds a scale change at the bar line nearest the playhead, in the scale in effect
+    /// there.
+    AddScaleChange,
     /// Adds a point at the playhead, on the snap, to the selected track's open automation
     /// lane, at the line's value there.
     AddAutomationPoint,
@@ -368,6 +371,7 @@ impl Action {
         Action::DeleteBars,
         Action::AddTempoChange,
         Action::AddSignatureChange,
+        Action::AddScaleChange,
         Action::AddAutomationPoint,
         Action::ZoomTimeIn,
         Action::ZoomTimeOut,
@@ -728,6 +732,12 @@ impl Action {
                  time signature already there; click its marker in the Time lane to set it.",
             )
             .keys(Group::Edit, const { &[ctrl_shift(Key::T)] }),
+            Action::AddScaleChange => Info::new(
+                "Add scale change",
+                "Adds a scale change at the bar line nearest the playhead, in the scale already \
+                 there; click its marker in the Time lane to set it.",
+            )
+            .keys(Group::Edit, const { &[ctrl_shift(Key::K)] }),
             Action::AddAutomationPoint => Info::new(
                 "Add automation point",
                 "Adds a point at the playhead, on the snap, to the selected track's automation \

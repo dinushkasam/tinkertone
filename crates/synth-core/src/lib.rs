@@ -19,6 +19,7 @@ mod noise;
 pub mod offline;
 pub mod partials;
 pub mod rdp;
+pub mod scales;
 pub mod song;
 pub mod tempo;
 pub mod theory;
