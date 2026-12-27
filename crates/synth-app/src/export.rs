@@ -1,5 +1,5 @@
 //! Audio export (design §10): a worker thread renders the song with its own engine, at
-//! 48 kHz stereo, and writes it as WAV, MP3, FLAC or OGG Vorbis ([`Format`]).
+//! 48 kHz stereo, and writes it as WAV, MP3, FLAC, OGG Vorbis or Opus ([`Format`]).
 
 use std::io::{BufWriter, Seek, SeekFrom, Write};
 use std::num::{NonZeroU8, NonZeroU32};
@@ -12,6 +12,8 @@ use eframe::egui::Context;
 use flac_codec::encode::{FlacSampleWriter, Options};
 use hound::{SampleFormat, WavSpec, WavWriter};
 use lame::Lame;
+use ogg::{PacketWriteEndInfo, PacketWriter};
+use opusic_c::{Application, Bitrate, Channels, ErrorCode, SampleRate};
 use serde::{Deserialize, Serialize};
 use synth_core::engine::Command;
 use synth_core::instrument::{BakedInstrument, InstrumentBaker};
@@ -29,8 +31,13 @@ pub const MAX_TAIL_SECONDS: u64 = 10;
 /// Frames rendered at a time: the file ends within this many frames of the tails going
 /// silent.
 pub(crate) const CHUNK_FRAMES: usize = 4_800;
-/// The Ogg stream serial of every OGG export: fixed, so exports are byte-identical.
+/// The Ogg stream serial of every OGG and Opus export: fixed, so exports are
+/// byte-identical.
 const OGG_SERIAL: i32 = 1;
+/// An Opus packet's frames: 20 ms, as opusenc's.
+const OPUS_FRAME: usize = 960;
+/// The largest Opus packet of one frame: its TOC byte and 1275 bytes (RFC 6716 §3.4).
+const OPUS_MAX_PACKET: usize = 1276;
 /// A 24-bit sample's full scale.
 const FULL_SCALE_24: f32 = 8_388_608.0;
 
@@ -46,10 +53,12 @@ pub enum Format {
     Flac,
     /// Vorbis at quality 6, about 192 kbps.
     Ogg,
+    /// Ogg Opus at 160 kbps, variable, through libopus.
+    Opus,
 }
 
 impl Format {
-    pub const ALL: [Self; 4] = [Self::Wav, Self::Mp3, Self::Flac, Self::Ogg];
+    pub const ALL: [Self; 5] = [Self::Wav, Self::Mp3, Self::Flac, Self::Ogg, Self::Opus];
 
     /// The files' extension, with its dot.
     pub fn extension(self) -> &'static str {
@@ -58,6 +67,7 @@ impl Format {
             Self::Mp3 => ".mp3",
             Self::Flac => ".flac",
             Self::Ogg => ".ogg",
+            Self::Opus => ".opus",
         }
     }
 
@@ -68,6 +78,7 @@ impl Format {
             Self::Mp3 => "MP3",
             Self::Flac => "FLAC",
             Self::Ogg => "OGG Vorbis",
+            Self::Opus => "Opus",
         }
     }
 
@@ -78,6 +89,7 @@ impl Format {
             Self::Mp3 => "MP3 (320 kbps)",
             Self::Flac => "FLAC (24-bit)",
             Self::Ogg => "OGG Vorbis (quality 6)",
+            Self::Opus => "Opus (160 kbps)",
         }
     }
 
@@ -129,6 +141,7 @@ impl Format {
                     .map_err(|e| e.to_string())?;
                 Encoder::Ogg(Box::new(ogg), [Vec::new(), Vec::new()])
             }
+            Self::Opus => Encoder::Opus(Opus::new(out)?),
         })
     }
 }
@@ -142,6 +155,89 @@ pub enum Encoder<W: Write + Seek> {
     /// With a buffer per channel.
     Ogg(Box<VorbisEncoder<W>>, [Vec<f32>; 2]),
     Mp3(Mp3<W>),
+    Opus(Opus<W>),
+}
+
+/// An Ogg Opus file being written (RFC 7845).
+pub struct Opus<W: Write> {
+    encoder: opusic_c::Encoder,
+    ogg: PacketWriter<'static, W>,
+    /// Interleaved samples, clamped to full scale, short of a whole frame.
+    samples: Vec<f32>,
+    /// The encoder's delay, which players skip at the start.
+    pre_skip: u64,
+    /// The frames given so far.
+    frames: u64,
+    /// The frames encoded so far, with the padding at the end.
+    encoded: u64,
+}
+
+impl<W: Write> Opus<W> {
+    /// Starts the stream with its two headers, each on a page of its own (RFC 7845 §3).
+    fn new(out: W) -> Result<Self, String> {
+        let mut encoder =
+            opusic_c::Encoder::new(Channels::Stereo, SampleRate::Hz48000, Application::Audio)
+                .map_err(opus_error)?;
+        encoder
+            .set_bitrate(Bitrate::Value(160_000))
+            .map_err(opus_error)?;
+        // Unconstrained, as opusenc's VBR: libopus constrains it by default.
+        encoder.set_vbr_constraint(false).map_err(opus_error)?;
+        let pre_skip = encoder.get_look_ahead().map_err(opus_error)?;
+        let mut head = b"OpusHead\x01\x02".to_vec();
+        head.extend((pre_skip as u16).to_le_bytes());
+        head.extend(EXPORT_RATE.to_le_bytes());
+        // An output gain of 0 dB; channel mapping family 0, stereo.
+        head.extend([0, 0, 0]);
+        // libopus's version as the vendor, a constant of the build; no comments.
+        let vendor = opusic_c::version();
+        let mut tags = b"OpusTags".to_vec();
+        tags.extend((vendor.len() as u32).to_le_bytes());
+        tags.extend(vendor.as_bytes());
+        tags.extend(0_u32.to_le_bytes());
+        let mut ogg = PacketWriter::new(out);
+        for header in [head, tags] {
+            ogg.write_packet(header, OGG_SERIAL as u32, PacketWriteEndInfo::EndPage, 0)
+                .map_err(|e| e.to_string())?;
+        }
+        Ok(Self {
+            encoder,
+            ogg,
+            samples: Vec::new(),
+            pre_skip: pre_skip.into(),
+            frames: 0,
+            encoded: 0,
+        })
+    }
+
+    /// Encodes the whole frames in `samples`, a packet each. With `end`, the last ends the
+    /// stream, its granule position the pre-skip and the frames given, so players trim
+    /// the padding (RFC 7845 §4.4).
+    fn encode(&mut self, end: bool) -> Result<(), String> {
+        let (frames, _) = self.samples.as_chunks::<{ 2 * OPUS_FRAME }>();
+        let whole = frames.len();
+        let mut packet = [0; OPUS_MAX_PACKET];
+        for (i, frame) in frames.iter().enumerate() {
+            let size = (self.encoder)
+                .encode_float_to_slice(frame, &mut packet)
+                .map_err(opus_error)?;
+            self.encoded += OPUS_FRAME as u64;
+            let (info, granule) = if end && i + 1 == whole {
+                (PacketWriteEndInfo::EndStream, self.pre_skip + self.frames)
+            } else {
+                (PacketWriteEndInfo::NormalPacket, self.encoded)
+            };
+            (self.ogg)
+                .write_packet(packet[..size].to_vec(), OGG_SERIAL as u32, info, granule)
+                .map_err(|e| e.to_string())?;
+        }
+        self.samples.drain(..whole * 2 * OPUS_FRAME);
+        Ok(())
+    }
+}
+
+fn opus_error(error: ErrorCode) -> String {
+    error.message().to_owned()
 }
 
 /// An MP3 file being written.
@@ -210,11 +306,19 @@ impl<W: Write + Seek> Encoder<W> {
                 let frames = mp3.encoder.encode(&mp3.samples)?;
                 mp3.out.write_all(frames).map_err(|e| e.to_string())
             }
+            Self::Opus(opus) => {
+                // Opus too takes floats past full scale, so an over-range stem is clipped
+                // here, as in the other formats.
+                (opus.samples).extend(interleaved.iter().map(|sample| sample.clamp(-1.0, 1.0)));
+                opus.frames += (interleaved.len() / 2) as u64;
+                opus.encode(false)
+            }
         }
     }
 
-    /// Ends the file. Not every encoder flushes `out` (FLAC's and OGG's don't): give it
-    /// `&mut` a writer and flush that after, so a failed last write fails the export.
+    /// Ends the file. Not every encoder flushes `out` (FLAC's, OGG's and Opus's don't):
+    /// give it `&mut` a writer and flush that after, so a failed last write fails the
+    /// export.
     pub fn finish(self) -> Result<(), String> {
         match self {
             Self::Wav(wav) => wav.finalize().map_err(|e| e.to_string()),
@@ -230,6 +334,13 @@ impl<W: Write + Seek> Encoder<W> {
                 (out.seek(SeekFrom::Start(mp3.start))
                     .and_then(|_| out.write_all(&tag)))
                 .map_err(|e| e.to_string())
+            }
+            Self::Opus(mut opus) => {
+                // Silence as long as the encoder's delay brings the last frames out of it;
+                // more, up to a whole frame, fills the last packet.
+                let padded = (opus.frames + opus.pre_skip).next_multiple_of(OPUS_FRAME as u64);
+                (opus.samples).resize(2 * (padded - opus.encoded) as usize, 0.0);
+                opus.encode(true)
             }
         }
     }
@@ -713,6 +824,9 @@ mod tests {
     /// A file's frames as a player decodes them, checking that it is stereo at
     /// [`EXPORT_RATE`].
     fn decode(bytes: Vec<u8>, format: Format) -> Vec<[f32; 2]> {
+        if format == Format::Opus {
+            return decode_opus(bytes);
+        }
         use symphonia::core::codecs::audio::AudioDecoderOptions;
         use symphonia::core::formats::probe::Hint;
         use symphonia::core::formats::{FormatOptions, TrackType};
@@ -744,6 +858,46 @@ mod tests {
                 .copy_to_vecs_planar(&mut planes);
             frames.extend(planes[0].iter().zip(&planes[1]).map(|(&l, &r)| [l, r]));
         }
+        frames
+    }
+
+    /// An Ogg Opus file's frames as libopus decodes them (symphonia has no Opus decoder):
+    /// the pre-skip dropped and the end trimmed at the last page's granule position, as
+    /// players do (RFC 7845 §4), checking that it is stereo at [`EXPORT_RATE`] and that
+    /// each header ends its page.
+    fn decode_opus(bytes: Vec<u8>) -> Vec<[f32; 2]> {
+        use opusic_c::Decoder;
+        let mut ogg = ogg::PacketReader::new(Cursor::new(bytes));
+        let head = ogg.read_packet_expected().unwrap();
+        assert_eq!(head.data[..10], *b"OpusHead\x01\x02");
+        assert_eq!(head.data[12..16], EXPORT_RATE.to_le_bytes());
+        let pre_skip = usize::from(u16::from_le_bytes([head.data[10], head.data[11]]));
+        let tags = ogg.read_packet_expected().unwrap();
+        assert_eq!(tags.data[..8], *b"OpusTags");
+        assert!(head.last_in_page() && tags.last_in_page());
+        let mut decoder = Decoder::new(Channels::Stereo, SampleRate::Hz48000).unwrap();
+        let (mut frames, mut end, mut pages) = (Vec::new(), None, 0);
+        // Room for the most an Opus packet holds, 120 ms.
+        let mut decoded = [[0.0; 2]; 5_760];
+        while let Some(packet) = ogg.read_packet().unwrap() {
+            assert!(end.is_none(), "nothing after the stream's end");
+            // Not `decode_float_to_vec`, which counts stereo frames as samples.
+            let room = decoded.as_flattened_mut();
+            let n = (decoder.decode_float_to_slice(&packet.data, room, false)).unwrap();
+            frames.extend_from_slice(&decoded[..n]);
+            // Every page before the last is stamped with the frames ended on it and
+            // before, pre-skip included, which players seek by (RFC 7845 §4).
+            if packet.last_in_page() && !packet.last_in_stream() {
+                assert_eq!(packet.absgp_page() as usize, frames.len(), "page granule");
+                pages += 1;
+            }
+            end = packet
+                .last_in_stream()
+                .then(|| packet.absgp_page() as usize);
+        }
+        assert!(pages > 0, "audio on more than one page");
+        frames.drain(end.unwrap()..);
+        frames.drain(..pre_skip);
         frames
     }
 
@@ -800,7 +954,7 @@ mod tests {
         let p = song();
         let (_, wav) = read(&export(&p));
         let power = |frames: &[[f32; 2]]| frames.iter().flatten().map(|s| s * s).sum::<f32>();
-        for format in [Format::Flac, Format::Ogg] {
+        for format in [Format::Flac, Format::Ogg, Format::Opus] {
             let first = export_as(&p, format);
             assert!(first == export_as(&p, format), "{format:?} byte-identical");
             let decoded = decode(first, format);
@@ -815,13 +969,16 @@ mod tests {
                     .map(|(d, w)| [d[0] - w[0], d[1] - w[1]])
                     .collect();
                 let snr_db = 10.0 * (power(&wav) / power(&error)).log10();
-                assert!(snr_db > 20.0, "{format:?} is {snr_db} dB above its error");
+                // Opus at 160 kbps keeps less of the waveform than Vorbis at quality 6:
+                // 21.1 dB against 25.6, and 13 a sample late or early.
+                let floor = if format == Format::Opus { 17.0 } else { 20.0 };
+                assert!(snr_db > floor, "{format:?} is {snr_db} dB above its error");
             }
         }
     }
 
     /// The formats whose tests run anywhere: all but MP3, whose need LAME.
-    const WITHOUT_LAME: [Format; 3] = [Format::Wav, Format::Flac, Format::Ogg];
+    const WITHOUT_LAME: [Format; 4] = [Format::Wav, Format::Flac, Format::Ogg, Format::Opus];
 
     #[test]
     #[cfg_attr(not(lame), ignore = "LAME not found: run tools/build-lame.sh")]
@@ -1215,11 +1372,16 @@ mod tests {
             include_bytes!("../../../examples/quiet-chorale.synth.json"),
         ];
         for bytes in songs {
-            let project = project_from_bytes(bytes).unwrap();
+            let mut project = project_from_bytes(bytes).unwrap();
             assert!(project.tracks().len() >= 2);
+            // The limiter's default ceiling is the clipper's knee, so it would hold a mix
+            // that is too loud at the knee's exact value. At 0 dB, such a mix goes past it.
+            let mut master = *project.master_bus();
+            master.limiter.ceiling_db = 0.0;
+            assert!(project.set_master_bus(master));
             let (_, frames) = read(&export(&project));
             assert!(frames.len() > song_end(&project));
-            // The mix leaves headroom: the clipper never bends it.
+            // The mix leaves headroom: neither the limiter nor the clipper bends it.
             let peak = frames.iter().flatten().fold(0.0_f32, |m, s| m.max(s.abs()));
             assert!(peak > 0.1 && peak < CLIP_KNEE, "peak {peak}");
         }
@@ -1478,7 +1640,7 @@ mod tests {
         let labels = ["01 Track 1", "02 Quiet"].map(str::to_owned);
         let loud = format!("{:+.1} dBFS", 20.0 * peaks[0].log10());
         let advice = "export stems as WAV to keep them whole.";
-        for format in [Format::Mp3, Format::Flac, Format::Ogg] {
+        for format in [Format::Mp3, Format::Flac, Format::Ogg, Format::Opus] {
             assert_eq!(
                 clipping_notice(format, &labels, &peaks),
                 Some(format!(
@@ -1486,8 +1648,9 @@ mod tests {
                 ))
             );
         }
-        // As OGG, the loud stem plays back near full scale, not at its +14 dBFS.
+        // As OGG or Opus, the loud stem plays back near full scale, not at its +14 dBFS.
         assert_plays_back_clipped(&p, Format::Ogg);
+        assert_plays_back_clipped(&p, Format::Opus);
         assert_eq!(clipping_notice(Format::Wav, &labels, &peaks), None);
         assert_eq!(clipping_notice(Format::Flac, &labels, &[1.0, 0.5]), None);
         assert_eq!(
