@@ -966,7 +966,7 @@ Planned in v0.5-design §4 (2026-12-27).
   - Scale changes at bars follow the song's scale, as time-signature changes do. Snap to scale, the roll's shading, the chord helper, the hints, Explain this song and the key guess each read the scale at the bar.
   - A song with a scale change saves as version 3.
   - Done when: tests show each of those reading the scale at its bar.
-  - Done on 2026-12-27. A song keeps its scale changes at bars (`Project::set_scale`, `scale_at`), and each of those reads the scale at its bar. Arrange's Time lane has a Scale row, and Ctrl+Shift+K adds a change at the playhead; the Piano roll's ruler names each change.
+  - Done on 2026-12-28. A song keeps its scale changes at bars (`Project::set_scale`, `scale_at`), and each of those reads the scale at its bar. Arrange's Time lane has a Scale row, and Ctrl+Shift+K adds a change at the playhead; the Piano roll's ruler names each change.
 - [ ] **T25.4 Swing** (needs T23.4) — [#123](https://github.com/dinushkasam/tinkertone/issues/123)
   - One setting per song: 8ths or 16ths, and an amount from 50 % (straight) to 75 %. Applied as the song is compiled for playing: each pair is warped so the first takes that share of the pair, and notes in between move in proportion. Export, stems and MIDI export give what you hear; the roll shows the notes where they're written.
   - A song with swing saves as version 3.
