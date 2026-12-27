@@ -1,7 +1,7 @@
 //! Music theory for the learning tools (beta design §6.3; design §7): pitch classes and
 //! intervals, note names spelt as a key spells them, chords and their names, the chords
-//! of a key with their Roman numerals, and a song's key guessed from its notes. The
-//! scales are the scale helper's ([`ScaleKind`]).
+//! of a key with their Roman numerals, a song's key guessed from its notes, and how two
+//! lines move against each other. The scales are the scale helper's ([`ScaleKind`]).
 
 use crate::instrument::{Category, Instrument};
 use crate::song::{Note, PITCH_CLASSES, Project, Scale, ScaleKind};
@@ -562,6 +562,111 @@ pub fn song_key(project: &Project) -> Option<KeyGuess> {
     guess_key(&notes)
 }
 
+/// How two lines move from one pair of notes to the next.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Motion {
+    /// One goes up, the other down.
+    Contrary,
+    /// One moves, the other holds its note.
+    Oblique,
+    /// Both go the same way, the interval between them changing.
+    Similar,
+    /// Both go the same way and keep their interval's size (see [`motions`]).
+    Parallel,
+}
+
+/// A change of notes in two lines: where it happens, the keys sounding just before it
+/// and from it, each the first line's then the second's, and how the lines move.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Move {
+    pub tick: u32,
+    pub from: (u8, u8),
+    pub to: (u8, u8),
+    pub motion: Motion,
+}
+
+/// The key `line` sounds at `tick`; of notes overlapping there, the one started last.
+fn sounding(line: &[Note], tick: u32) -> Option<u8> {
+    line.iter()
+        .filter(|n| n.start <= tick && tick < n.end())
+        .max_by_key(|n| (n.start, n.key))
+        .map(|n| n.key)
+}
+
+/// The size of the interval between keys `a` and `b` as counterpoint counts it, major
+/// and minor alike: its whole octaves, then its size within the octave, 1 a unison to 7
+/// a seventh. The tritone is 0, a size of its own.
+fn size(a: u8, b: u8) -> (u8, u8) {
+    const SIZES: [u8; 12] = [1, 2, 2, 3, 3, 4, 0, 5, 6, 6, 7, 7];
+    let semitones = a.abs_diff(b);
+    (semitones / 12, SIZES[usize::from(semitones % 12)])
+}
+
+/// How the keys `from` move to `to`, the first line's then the second's; one must change.
+fn motion(from: (u8, u8), to: (u8, u8)) -> Motion {
+    let step = |a: u8, b: u8| i16::from(b) - i16::from(a);
+    let (a, b) = (step(from.0, to.0).signum(), step(from.1, to.1).signum());
+    let order = |(a, b): (u8, u8)| a.cmp(&b);
+    match (a, b) {
+        (0, _) | (_, 0) => Motion::Oblique,
+        _ if a != b => Motion::Contrary,
+        _ if size(from.0, from.1) == size(to.0, to.1) && order(from) == order(to) => {
+            Motion::Parallel
+        }
+        _ => Motion::Similar,
+    }
+}
+
+/// How lines `a` and `b` move against each other, at each change of notes while both
+/// sound. A line is notes played one at a time, as a track's notes or some of them; where
+/// its notes overlap, the one started last counts. A rest in either line breaks the lines
+/// off, so the notes either side of it aren't compared. Both lines repeating their keys
+/// is no change. *Parallel* keeps the interval's size, its octaves included, and counts
+/// major and minor alike: a major third to a minor third is parallel, and a third to a
+/// tenth similar.
+// shortcut: each change searches both lines whole (quadratic), fine for a lesson's
+// lines; sort them by start and walk them together if whole songs come through here.
+pub fn motions(a: &[Note], b: &[Note]) -> Vec<Move> {
+    let mut ticks: Vec<u32> = a.iter().chain(b).flat_map(|n| [n.start, n.end()]).collect();
+    ticks.sort_unstable();
+    ticks.dedup();
+    let mut moves = Vec::new();
+    let mut last = None;
+    for tick in ticks {
+        let now = sounding(a, tick).zip(sounding(b, tick));
+        if let (Some(from), Some(to)) = (last, now)
+            && from != to
+        {
+            let motion = motion(from, to);
+            moves.push(Move {
+                tick,
+                from,
+                to,
+                motion,
+            });
+        }
+        last = now;
+    }
+    moves
+}
+
+/// The parallel fifths and octaves between lines `a` and `b` (see [`motions`]): each
+/// move where both lines go the same way from a perfect fifth to a perfect fifth, or from
+/// an octave or unison to an octave or unison, compound intervals reduced (a fifth to a
+/// twelfth counts). Fifths and octaves by contrary motion aren't parallel. The move's
+/// keys tell which: [`interval`] of them is 7 for fifths, 0 for octaves.
+pub fn parallel_fifths_and_octaves(a: &[Note], b: &[Note]) -> Vec<Move> {
+    let reduced = |(a, b): (u8, u8)| a.abs_diff(b) % 12;
+    motions(a, b)
+        .into_iter()
+        .filter(|m| {
+            matches!(m.motion, Motion::Similar | Motion::Parallel)
+                && matches!(reduced(m.to), 0 | 7)
+                && reduced(m.from) == reduced(m.to)
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -612,6 +717,90 @@ mod tests {
             keys.push((last + 1..).find(|k| k % 12 == t).unwrap());
         }
         keys
+    }
+
+    /// A line of quarter notes from bar 1, one per key; 0 is a quarter's rest.
+    fn line(keys: &[u8]) -> Vec<Note> {
+        (0..)
+            .zip(keys)
+            .filter(|&(_, &k)| k != 0)
+            .map(|(i, &k)| Note::new(i * PPQ, PPQ, k))
+            .collect()
+    }
+
+    fn motions_of(a: &[u8], b: &[u8]) -> Vec<Motion> {
+        motions(&line(a), &line(b))
+            .iter()
+            .map(|m| m.motion)
+            .collect()
+    }
+
+    fn faults(a: &[u8], b: &[u8]) -> Vec<(u32, (u8, u8))> {
+        parallel_fifths_and_octaves(&line(a), &line(b))
+            .iter()
+            .map(|m| (m.tick / PPQ, m.to))
+            .collect()
+    }
+
+    #[test]
+    fn lines_moving_opposite_ways_move_in_contrary_motion() {
+        // C D E G under C B A F.
+        let (upper, lower) = ([72, 71, 69, 65], [60, 62, 64, 67]);
+        assert_eq!(motions_of(&upper, &lower), [Motion::Contrary; 3]);
+        assert!(faults(&upper, &lower).is_empty());
+    }
+
+    #[test]
+    fn a_held_note_against_a_moving_line_is_oblique_motion() {
+        // G held three beats, as one note and as repeated ones, against C D E.
+        let held = [Note::new(0, 3 * PPQ, 67)];
+        let moving = line(&[60, 62, 64]);
+        let found: Vec<Motion> = motions(&held, &moving).iter().map(|m| m.motion).collect();
+        assert_eq!(found, [Motion::Oblique; 2]);
+        assert_eq!(
+            motions_of(&[60, 62, 64], &[67, 67, 67]),
+            [Motion::Oblique; 2]
+        );
+        // Both repeating their notes is no change.
+        assert!(motions_of(&[67, 67], &[60, 60]).is_empty());
+    }
+
+    #[test]
+    fn thirds_in_parallel_major_or_minor_are_parallel_motion_and_no_fault() {
+        // E F G A over C D E F: major, minor, minor, major thirds.
+        let (upper, lower) = ([64, 65, 67, 69], [60, 62, 64, 65]);
+        assert_eq!(motions_of(&upper, &lower), [Motion::Parallel; 3]);
+        assert!(faults(&upper, &lower).is_empty());
+        // A third to a tenth, or to a fourth, is similar motion.
+        assert_eq!(motions_of(&[64, 77], &[60, 62]), [Motion::Similar]);
+        assert_eq!(motions_of(&[64, 67], &[60, 62]), [Motion::Similar]);
+    }
+
+    #[test]
+    fn parallel_fifths_and_octaves_are_found_compound_ones_reduced() {
+        // G A over C D.
+        assert_eq!(faults(&[67, 69], &[60, 62]), [(1, (69, 62))]);
+        assert_eq!(motions_of(&[67, 69], &[60, 62]), [Motion::Parallel]);
+        // C D over C D an octave down, and at the unison.
+        assert_eq!(faults(&[72, 74], &[60, 62]), [(1, (74, 62))]);
+        assert_eq!(faults(&[60, 62], &[60, 62]), [(1, (62, 62))]);
+        // A fifth to a twelfth and an octave to a double octave, the line below first.
+        assert_eq!(faults(&[60, 62], &[67, 81]), [(1, (62, 81))]);
+        assert_eq!(faults(&[48, 50], &[60, 74]), [(1, (50, 74))]);
+        // A tenth to a fifth by contrary motion, then down a step in fifths: only the
+        // second change is a fault.
+        assert_eq!(faults(&[76, 74, 72], &[60, 67, 65]), [(2, (72, 65))]);
+        // A fifth to a sixth, or a fifth then a rest then a fifth, is no fault.
+        assert!(faults(&[67, 69], &[60, 61]).is_empty());
+        assert!(faults(&[67, 0, 69], &[60, 0, 62]).is_empty());
+    }
+
+    #[test]
+    fn fifths_and_octaves_by_contrary_motion_are_not_parallel() {
+        // C3–G4 to D3–A3, and C3–C5 to D3–D4: lower up, upper down.
+        assert_eq!(motions_of(&[67, 57], &[48, 50]), [Motion::Contrary]);
+        assert!(faults(&[67, 57], &[48, 50]).is_empty());
+        assert!(faults(&[72, 62], &[48, 50]).is_empty());
     }
 
     #[test]

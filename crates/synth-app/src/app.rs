@@ -1848,7 +1848,10 @@ impl App {
                 }
             }
             ui.separator();
-            if let Some(chord) = piano_roll::chord_strip(ui, &mut self.roll.chord, key) {
+            let roll = &mut self.roll;
+            if let Some(chord) =
+                piano_roll::chord_strip(ui, &mut roll.chord, &mut roll.sevenths, key)
+            {
                 self.roll.tool = Tool::Draw;
                 let voicing = chord
                     .keys(MIDDLE_C)
@@ -5010,6 +5013,51 @@ mod tests {
         h.state_mut().roll.selected = vec![0, 1];
         h.run();
         h.get_by_label("no chord");
+    }
+
+    #[test]
+    fn the_chord_helpers_sevenths_switch_shows_the_keys_seventh_chords() {
+        let mut app = no_audio();
+        assert!(app.project.set_scale(Some(C_MAJOR)));
+        app.roll.chord_helper = true;
+        let mut h = window(app);
+        let triads = [
+            "I C",
+            "ii Dm",
+            "iii Em",
+            "IV F",
+            "V G",
+            "vi Am",
+            "vii° Bdim",
+        ];
+        let sevenths = [
+            "Imaj7 Cmaj7",
+            "ii7 Dm7",
+            "iii7 Em7",
+            "IVmaj7 Fmaj7",
+            "V7 G7",
+            "vi7 Am7",
+            "viiø7 Bm7b5",
+        ];
+        // How many of `labels` the strip shows as buttons.
+        let shown = |h: &Harness<'_, App>, labels: &[&str]| {
+            labels
+                .iter()
+                .filter(|&&l| h.query_by_role_and_label(Role::Button, l).is_some())
+                .count()
+        };
+        // A triad picked is put back when the sevenths take its place.
+        h.get_by_role_and_label(Role::Button, "V G").click();
+        h.run();
+        assert!(h.state().roll.chord.is_some());
+        assert_eq!((shown(&h, &triads), shown(&h, &sevenths)), (7, 0));
+        h.get_by_role_and_label(Role::CheckBox, "Sevenths").click();
+        h.run();
+        assert_eq!((shown(&h, &triads), shown(&h, &sevenths)), (0, 7));
+        assert_eq!(h.state().roll.chord, None);
+        h.get_by_role_and_label(Role::CheckBox, "Sevenths").click();
+        h.run();
+        assert_eq!((shown(&h, &triads), shown(&h, &sevenths)), (7, 0));
     }
 
     /// Where `tick` falls in key `key`'s row of the Piano roll: 0.1 points per tick, as a
