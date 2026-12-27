@@ -5436,6 +5436,12 @@ mod tests {
         let mut h = first_launch(App::new(no_output, NO_PORTS, None, None));
         h.get_by_label("How much help?");
         assert!(h.query_by_label(welcome).is_none());
+        // Its line, long enough to wrap, wraps before the close button.
+        let line = h
+            .get_by_label_contains("How much should the app point out")
+            .rect();
+        let close = h.get_by_role_and_label(Role::Button, "Close").rect();
+        assert!(!line.intersects(close), "{line:?} {close:?}");
         h.get_by_role_and_label(Role::Button, "Beginner").click();
         h.run();
         assert!(h.query_by_label("How much help?").is_none());
