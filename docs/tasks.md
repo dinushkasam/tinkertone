@@ -913,7 +913,7 @@ Planned in v0.5-design §2 (2026-12-27). Its code is reviewed with M24's (T24.6)
 
 ## M24 — Sound tools
 
-Exit: a song takes up to four returns (T24.1); an instrument takes up to two LFOs, and you approve them by ear (T24.2); the rotary speaker plays on any track, and you've chosen its voicing by ear (T24.3); the Mixer shows a live spectrum (T24.4); you've listened to the cymbals spike and decided (T24.5); M23's and M24's code is reviewed (T24.6).
+Exit: a song takes up to four returns (T24.1); an instrument takes up to two LFOs, and you approve them by ear (T24.2); the rotary speaker plays on any track, and you've chosen its voicing by ear (T24.3); the Mixer shows a live spectrum (T24.4); you've listened to the cymbals spike and decided (T24.5); you approve the cymbals made of their recordings' tones by ear (T24.7); M23's and M24's code is reviewed (T24.6).
 
 Planned in v0.5-design §3 (2026-12-27).
 
@@ -932,13 +932,20 @@ Planned in v0.5-design §3 (2026-12-27).
 - [ ] **T24.4 The spectrum view** (needs nothing) — [#118](https://github.com/dinushkasam/tinkertone/issues/118)
   - While the view is shown, the engine sends the shown strip's sound to the UI through a queue, as it sends the loudness meter's: a track's after its EQ, or the master's. The UI takes its FFT with `realfft`, which synth-core already uses, and draws it behind the EQ curve, 20 Hz to 20 kHz.
   - Done when: a test feeds a sine through a strip and finds the spectrum's peak at its frequency, and you see the view in the app.
-- [ ] **T24.5 Spike: the crash and ride cymbals** (needs nothing) — [#107](https://github.com/dinushkasam/tinkertone/issues/107)
+- [x] **T24.5 Spike: the crash and ride cymbals** (needs nothing) — [#107](https://github.com/dinushkasam/tinkertone/issues/107)
   - You hear noise mainly in the crash and the ride (2026-12-26). The kit draws each zone with at most 16 partials, its manifest's limit (the engine allows 64), and the rest as noise in up to eight bands. The crash's overtones miss their target by 0.8–1.2 dB and the hi-hats' by 0.1–1.7 dB (`library/reports/drums.md`). The ride meets every target, and you still hear noise in it, so the report's measures don't catch what you hear.
   - Measured as played; richer models tried offline: more partials, up to the engine's 64; more noise filters; or a metallic source of dense modes. A blind kit against today's.
   - Done when: you've listened blind and decided. The engine feature it points at, if any, is planned then.
-- [ ] **T24.6 M23's and M24's code review** (needs T23.1–T23.4, T24.1–T24.4) — [#119](https://github.com/dinushkasam/tinkertone/issues/119)
+  - Done on 2026-12-27. Report: [cymbals-spike.md](cymbals-spike.md). The noise you hear is the noise layer's colour: it stays bright while the cymbal darkens, and runs above 14.4 kHz, where the recordings have almost nothing; the build report doesn't measure either. Blind, you never found the dense modes (C) noisy, the metallic source (D8) once, and today's kit in all four sets. You chose C, each cymbal playing as one object, with the hi-hats tried too (T24.7).
+- [ ] **T24.6 M23's and M24's code review** (needs T23.1–T23.4, T24.1–T24.4, T24.7) — [#119](https://github.com/dinushkasam/tinkertone/issues/119)
   - As T23.1 reviews 0.4's code: in slices side by side, with the changed lines' history and the PRs' earlier reviews, each finding checked against the code before it's listed; the version-3 conditions checked for each feature (v0.5-design §6).
   - Done when: you've decided each finding, and the ones you approved are fixed.
+- [ ] **T24.7 The cymbals made of their recordings' tones** (needs T23.4, T24.5) — [#142](https://github.com/dinushkasam/tinkertone/issues/142)
+  - From T24.5 (2026-12-27): the crash and the ride made of 500–660 tones picked from their recordings, each third-octave following the recording's level, with noise for what isn't tonal. The engine plays an unpitched zone of up to about 700 tones, as plain decaying sines; the analysis picks each cymbal's modes and fits each one's fall.
+  - Each cymbal plays as one object: a new hit takes over its own ringing voice, so a ride in a pattern costs one or two voices. The hi-hats try the same model, blind.
+  - The bench gets a case for a ride pattern, and the fewest tones you can't tell from all of them is found blind. If the ride is still too dear, it takes the metallic source (D8).
+  - An instrument with over 64 partials saves as version 3, and so does a song carrying it.
+  - Done when: the bench's cymbal case stays under 50 %, and you approve the new cymbals (and the hi-hats, if they change) by ear, blind against today's.
 
 ## M25 — Exports and time
 
