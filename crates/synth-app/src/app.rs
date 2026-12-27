@@ -1872,7 +1872,10 @@ impl App {
                 }
             }
             ui.separator();
-            if let Some(chord) = piano_roll::chord_strip(ui, &mut self.roll.chord, key) {
+            let roll = &mut self.roll;
+            if let Some(chord) =
+                piano_roll::chord_strip(ui, &mut roll.chord, &mut roll.sevenths, key)
+            {
                 self.roll.tool = Tool::Draw;
                 let voicing = chord
                     .keys(MIDDLE_C)
@@ -5036,6 +5039,51 @@ mod tests {
         h.get_by_label("no chord");
     }
 
+    #[test]
+    fn the_chord_helpers_sevenths_switch_shows_the_keys_seventh_chords() {
+        let mut app = no_audio();
+        assert!(app.project.set_scale(Some(C_MAJOR)));
+        app.roll.chord_helper = true;
+        let mut h = window(app);
+        let triads = [
+            "I C",
+            "ii Dm",
+            "iii Em",
+            "IV F",
+            "V G",
+            "vi Am",
+            "vii° Bdim",
+        ];
+        let sevenths = [
+            "Imaj7 Cmaj7",
+            "ii7 Dm7",
+            "iii7 Em7",
+            "IVmaj7 Fmaj7",
+            "V7 G7",
+            "vi7 Am7",
+            "viiø7 Bm7b5",
+        ];
+        // How many of `labels` the strip shows as buttons.
+        let shown = |h: &Harness<'_, App>, labels: &[&str]| {
+            labels
+                .iter()
+                .filter(|&&l| h.query_by_role_and_label(Role::Button, l).is_some())
+                .count()
+        };
+        // A triad picked is put back when the sevenths take its place.
+        h.get_by_role_and_label(Role::Button, "V G").click();
+        h.run();
+        assert!(h.state().roll.chord.is_some());
+        assert_eq!((shown(&h, &triads), shown(&h, &sevenths)), (7, 0));
+        h.get_by_role_and_label(Role::CheckBox, "Sevenths").click();
+        h.run();
+        assert_eq!((shown(&h, &triads), shown(&h, &sevenths)), (0, 7));
+        assert_eq!(h.state().roll.chord, None);
+        h.get_by_role_and_label(Role::CheckBox, "Sevenths").click();
+        h.run();
+        assert_eq!((shown(&h, &triads), shown(&h, &sevenths)), (7, 0));
+    }
+
     /// Where `tick` falls in key `key`'s row of the Piano roll: 0.1 points per tick, as a
     /// new app shows it, and 14-point rows from the view's top key.
     fn in_row(h: &Harness<'_, App>, tick: u32, key: u8) -> Pos2 {
@@ -5460,6 +5508,12 @@ mod tests {
         let mut h = first_launch(App::new(no_output, NO_PORTS, None, None));
         h.get_by_label("How much help?");
         assert!(h.query_by_label(welcome).is_none());
+        // Its line, long enough to wrap, wraps before the close button.
+        let line = h
+            .get_by_label_contains("How much should the app point out")
+            .rect();
+        let close = h.get_by_role_and_label(Role::Button, "Close").rect();
+        assert!(!line.intersects(close), "{line:?} {close:?}");
         h.get_by_role_and_label(Role::Button, "Beginner").click();
         h.run();
         assert!(h.query_by_label("How much help?").is_none());
@@ -9639,6 +9693,32 @@ mod tests {
         }
         h.get_by_label("Play C4–C5: A–K");
         h.get_by_label("Octave down, up: Z, X");
+        // At its full width, each name is painted whole, inside what clips it: none runs
+        // under its keys. The window is tall enough that nothing scrolls out of view.
+        let mut app = no_audio();
+        app.start.close();
+        app.shortcuts = true;
+        let tall = sized(app, vec2(1280.0, 1200.0));
+        let names: Vec<_> = (Action::ALL.iter())
+            .filter(|a| !a.keys().is_empty())
+            .map(|a| a.label())
+            .collect();
+        for label in names {
+            let mut painted = (tall.output().shapes.iter())
+                .filter_map(|c| match &c.shape {
+                    egui::Shape::Text(t) if t.galley.text() == label => Some((c.clip_rect, t)),
+                    _ => None,
+                })
+                .peekable();
+            assert!(painted.peek().is_some(), "{label} isn't painted");
+            for (clip, text) in painted {
+                let drawn = text.visual_bounding_rect();
+                assert!(
+                    clip.expand(0.5).contains_rect(drawn),
+                    "{label}: {drawn:?} in {clip:?}"
+                );
+            }
+        }
         h.key_press(Key::Escape);
         h.run();
         assert!(!h.state().shortcuts);

@@ -4,8 +4,8 @@
 //! computer-keyboard piano. Escape, a click beside it, or its close button closes it.
 
 use eframe::egui::{
-    Align2, Context, FontId, Id, Modal, Rect, RichText, Role, ScrollArea, Sense, Stroke,
-    StrokeKind, Ui, WidgetInfo, pos2, vec2,
+    Context, FontId, Id, Modal, Rect, RichText, Role, ScrollArea, Sense, Stroke, StrokeKind, Ui,
+    WidgetInfo, pos2, vec2,
 };
 use egui_material_icons::icons::ICON_KEYBOARD;
 
@@ -18,7 +18,7 @@ const WIDTH: f32 = 880.0;
 /// The groups go in this many columns, this far apart.
 const COLUMNS: usize = 3;
 const GAP: f32 = 32.0;
-/// A shortcut's row, and the space under a group's heading and after its list.
+/// A shortcut's row, at least, and the space under a group's heading and after its list.
 const ROW: f32 = 32.0;
 const HEADING_GAP: f32 = 8.0;
 const GROUP_GAP: f32 = 24.0;
@@ -130,7 +130,24 @@ fn group(ui: &mut Ui, p: &Palette, title: &str, rows: &[(String, Vec<String>)]) 
     );
     ui.add_space(HEADING_GAP);
     let width = ui.available_width();
-    let list = Rect::from_min_size(ui.cursor().min, vec2(width, ROW * rows.len() as f32));
+    // The keys' chips first, then the name wrapped in the room they leave: a name too long
+    // for one line takes two, and its row grows to hold them.
+    let laid: Vec<_> = (rows.iter())
+        .map(|(label, keys)| {
+            let painter = ui.painter();
+            let chips: Vec<_> = (keys.iter())
+                .map(|key| painter.layout_no_wrap(key.clone(), theme::number_font(), p.muted))
+                .collect();
+            let keys_width: f32 = chips.iter().map(|g| g.size().x + 12.0 + 4.0).sum();
+            let room = width - 12.0 - 12.0 - keys_width - 4.0;
+            let font = FontId::proportional(TEXT_SIZE);
+            let name = painter.layout(label.clone(), font, p.text, room);
+            let height = ROW.max(name.size().y + 12.0);
+            (chips, name, height)
+        })
+        .collect();
+    let total: f32 = laid.iter().map(|(.., height)| height).sum();
+    let list = Rect::from_min_size(ui.cursor().min, vec2(width, total));
     ui.painter().rect(
         list,
         PANEL_RADIUS,
@@ -139,8 +156,8 @@ fn group(ui: &mut Ui, p: &Palette, title: &str, rows: &[(String, Vec<String>)]) 
         StrokeKind::Inside,
     );
     ui.spacing_mut().item_spacing.y = 0.0;
-    for (i, (label, keys)) in rows.iter().enumerate() {
-        let (row, response) = ui.allocate_exact_size(vec2(width, ROW), Sense::hover());
+    for (i, ((label, keys), (chips, name_galley, height))) in rows.iter().zip(laid).enumerate() {
+        let (row, response) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
         let name = format!("{label}: {}", keys.join(", "));
         response.widget_info(|| WidgetInfo::labeled(Role::Label, true, &name));
         let painter = ui.painter_at(row);
@@ -153,8 +170,7 @@ fn group(ui: &mut Ui, p: &Palette, title: &str, rows: &[(String, Vec<String>)]) 
         }
         // The keys from the right, each in a chip as in a tooltip.
         let mut right = row.right() - 12.0;
-        for key in keys.iter().rev() {
-            let galley = painter.layout_no_wrap(key.clone(), theme::number_font(), p.muted);
+        for galley in chips.into_iter().rev() {
             let chip = Rect::from_min_max(
                 pos2(right - galley.size().x - 12.0, row.center().y - 10.0),
                 pos2(right, row.center().y + 10.0),
@@ -164,13 +180,13 @@ fn group(ui: &mut Ui, p: &Palette, title: &str, rows: &[(String, Vec<String>)]) 
             painter.galley(at, galley, p.muted);
             right = chip.left() - 4.0;
         }
-        painter.with_clip_rect(row.with_max_x(right - 4.0)).text(
-            pos2(row.left() + 12.0, row.center().y),
-            Align2::LEFT_CENTER,
-            label,
-            FontId::proportional(TEXT_SIZE),
-            p.text,
+        let at = pos2(
+            row.left() + 12.0,
+            row.center().y - name_galley.size().y / 2.0,
         );
+        painter
+            .with_clip_rect(row.with_max_x(right - 4.0))
+            .galley(at, name_galley, p.text);
     }
     ui.add_space(GROUP_GAP);
 }
