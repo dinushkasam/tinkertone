@@ -2,8 +2,11 @@
 //! signature, swing, the loop with its start and end, the song's length, and snap (design
 //! §9; MVP design §2.4, §2.8).
 
-use eframe::egui::{ComboBox, DragValue, FontId, Response, RichText, Role, Ui, WidgetInfo};
-use egui_material_icons::icons::{ICON_EXPAND_MORE, ICON_STOP};
+use eframe::egui::{
+    Button, ComboBox, DragValue, FontId, Popup, PopupCloseBehavior, Response, RichText, Role, Ui,
+    WidgetInfo, vec2,
+};
+use egui_material_icons::icons::{ICON_AIRWAVE, ICON_EXPAND_MORE, ICON_STOP};
 use synth_core::meter::{Meter, SignatureChange};
 use synth_core::song::{BPM_RANGE, PPQ, Project, TimeSignature};
 use synth_core::swing::{AMOUNT_RANGE, Swing, SwingUnit};
@@ -213,32 +216,34 @@ impl Transport {
             }
         });
 
-        let change = self
-            .editing_signature
-            .map_or(playback.signature, |tick| project.meter().at(tick));
-        let mut chosen = change.signature;
-        let menu = ui.name_inputs("Time signature", |ui| {
-            ComboBox::from_id_salt("time signature")
-                .selected_text(chosen.to_string())
-                .width(56.0)
-                .height(ALL_IN_VIEW)
-                .show_ui(ui, |ui| {
-                    for choice in TimeSignature::CHOICES {
-                        ui.selectable_value(&mut chosen, choice, choice.to_string());
-                    }
-                })
-        });
-        self.editing_signature = menu.inner.is_some().then_some(change.tick);
-        let help = "The time signature at the playhead: beats in a bar, and the note value of \
-                    a beat. The bar lines move over the same notes, and the song keeps its \
-                    number of bars.";
-        tours::spot(ui, Spot::TimeSignature, menu.response.rect);
-        actions::describe(menu.response, "Time signature", help, Ok(()));
-        if chosen != change.signature && project.set_time_signature(change.tick, chosen) {
-            out.song_changed = true;
-        }
-
-        keep_together(ui, "swing", |ui| {
+        // The swing beside the time signature, closer than the bar's other controls: with
+        // the snap menu's narrowing, the bar is no wider than before swing.
+        keep_together(ui, "time signature and swing", |ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            let change = self
+                .editing_signature
+                .map_or(playback.signature, |tick| project.meter().at(tick));
+            let mut chosen = change.signature;
+            let menu = ui.name_inputs("Time signature", |ui| {
+                ComboBox::from_id_salt("time signature")
+                    .selected_text(chosen.to_string())
+                    .width(56.0)
+                    .height(ALL_IN_VIEW)
+                    .show_ui(ui, |ui| {
+                        for choice in TimeSignature::CHOICES {
+                            ui.selectable_value(&mut chosen, choice, choice.to_string());
+                        }
+                    })
+            });
+            self.editing_signature = menu.inner.is_some().then_some(change.tick);
+            let help = "The time signature at the playhead: beats in a bar, and the note value \
+                        of a beat. The bar lines move over the same notes, and the song keeps \
+                        its number of bars.";
+            tours::spot(ui, Spot::TimeSignature, menu.response.rect);
+            actions::describe(menu.response, "Time signature", help, Ok(()));
+            if chosen != change.signature && project.set_time_signature(change.tick, chosen) {
+                out.song_changed = true;
+            }
             out.song_changed |= swing_controls(ui, project);
         });
 
@@ -287,8 +292,10 @@ impl Transport {
         });
 
         keep_together(ui, "snap", |ui| {
+            // As narrow as the time signature menu, which pays for the Swing button.
             let snap = ComboBox::new("snap", "snap")
                 .selected_text(self.snap.label())
+                .width(56.0)
                 .height(ALL_IN_VIEW)
                 .show_ui(ui, |ui| {
                     for snap in Snap::ALL {
@@ -385,36 +392,71 @@ fn shown_loop(project: &Project) -> (u32, u32) {
         .unwrap_or_else(first)
 }
 
-/// The Swing menu (off, 8ths or 16ths) and, while it is on, its amount; whether the song's
-/// swing changed.
+/// The Swing button, an icon taking the accent softly while the song swings, and its menu:
+/// off, 8ths or 16ths and, while on, the amount. Whether the song's swing changed.
 fn swing_controls(ui: &mut Ui, project: &mut Project) -> bool {
     let before = project.swing();
-    let name = |unit| match unit {
-        None => "Off",
-        Some(SwingUnit::Eighths) => "8ths",
-        Some(SwingUnit::Sixteenths) => "16ths",
+    let palette = theme::palette(ui.visuals());
+    let glyph = RichText::new(ICON_AIRWAVE.codepoint).font(FontId::new(
+        theme::TOOLBAR_ICON_SIZE,
+        ICON_AIRWAVE.font_family(),
+    ));
+    // As a toggle's `IconButton` looks: the accent, softly, while on.
+    let colour = if before.is_some() {
+        palette.accent
+    } else {
+        palette.text
     };
-    let mut unit = before.map(|s| s.unit);
-    let label = ui.label("Swing");
-    let menu = ui.label_inputs_by(label.id, |ui| {
-        ComboBox::from_id_salt("swing")
-            .selected_text(name(unit))
-            .width(48.0)
-            .show_ui(ui, |ui| {
-                for choice in [None, Some(SwingUnit::Eighths), Some(SwingUnit::Sixteenths)] {
-                    ui.selectable_value(&mut unit, choice, name(choice));
-                }
-            })
-    });
-    let help = "Plays each pair of 8ths or 16ths long, then short, as a swing feel. The \
-                notes stay where they're written; export and MIDI export swing them as \
-                you hear them.";
-    actions::describe(menu.response, "Swing", help, Ok(()));
-    let mut swing = unit.map(|unit| Swing {
-        unit,
-        amount: before.map_or(FIRST_SWING, |s| s.amount),
-    });
-    if let Some(swing) = &mut swing {
+    let mut button = Button::new(glyph.color(colour))
+        .min_size(vec2(30.0, theme::CONTROL_HEIGHT + 4.0))
+        .corner_radius(theme::CONTROL_RADIUS);
+    if before.is_some() {
+        button = button.fill(theme::mix(palette.panel, palette.accent, theme::ON_ACCENT));
+    }
+    // Narrower than the other icon buttons, at their least width, so the bar is no wider
+    // than before swing.
+    let response = ui
+        .scope(|ui| {
+            ui.spacing_mut().button_padding.x = 5.0;
+            ui.add(button)
+        })
+        .inner;
+    response.widget_info(|| WidgetInfo::selected(Role::Button, true, before.is_some(), "Swing"));
+    let shown = match before {
+        None => "Off.".to_owned(),
+        Some(s) => format!("{} at {:.0} %.", unit_name(Some(s.unit)), s.amount * 100.0),
+    };
+    let help = format!(
+        "{shown} Plays each pair of 8ths or 16ths long, then short, as a swing feel. The \
+         notes stay where they're written; export and MIDI export swing them as you hear \
+         them."
+    );
+    let response = actions::describe(response, "Swing", &help, Ok(()));
+    let mut swing = before;
+    Popup::from_toggle_button_response(&response)
+        .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
+        .show(|ui| swing_menu(ui, &mut swing));
+    if swing == before {
+        return false;
+    }
+    project.set_swing(swing);
+    true
+}
+
+/// The Swing menu's choices for `swing`: off, 8ths or 16ths, and while on, its amount.
+fn swing_menu(ui: &mut Ui, swing: &mut Option<Swing>) {
+    let mut unit = swing.map(|s| s.unit);
+    for choice in [None, Some(SwingUnit::Eighths), Some(SwingUnit::Sixteenths)] {
+        ui.selectable_value(&mut unit, choice, unit_name(choice));
+    }
+    let amount = swing.map_or(FIRST_SWING, |s| s.amount);
+    *swing = unit.map(|unit| Swing { unit, amount });
+    let Some(swing) = swing else {
+        return;
+    };
+    ui.separator();
+    ui.horizontal(|ui| {
+        ui.label("Amount");
         let mut percent = (swing.amount * 100.0).round();
         // Formatted rather than given a suffix, which would name the field "%".
         let field = DragValue::new(&mut percent)
@@ -428,12 +470,16 @@ fn swing_controls(ui: &mut Ui, project: &mut Project) -> bool {
         if actions::describe(field, "Swing amount", help, Ok(())).changed() {
             swing.amount = percent.round() / 100.0;
         }
+    });
+}
+
+/// What the Swing menu calls `unit`: none is off.
+fn unit_name(unit: Option<SwingUnit>) -> &'static str {
+    match unit {
+        None => "Off",
+        Some(SwingUnit::Eighths) => "8ths",
+        Some(SwingUnit::Sixteenths) => "16ths",
     }
-    if swing == before {
-        return false;
-    }
-    project.set_swing(swing);
-    true
 }
 
 /// Play / Stop, Record with a menu of its options, and the metronome (MVP design §2.4):
