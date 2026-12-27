@@ -5484,6 +5484,12 @@ mod tests {
         let mut h = first_launch(App::new(no_output, NO_PORTS, None, None));
         h.get_by_label("How much help?");
         assert!(h.query_by_label(welcome).is_none());
+        // Its line, long enough to wrap, wraps before the close button.
+        let line = h
+            .get_by_label_contains("How much should the app point out")
+            .rect();
+        let close = h.get_by_role_and_label(Role::Button, "Close").rect();
+        assert!(!line.intersects(close), "{line:?} {close:?}");
         h.get_by_role_and_label(Role::Button, "Beginner").click();
         h.run();
         assert!(h.query_by_label("How much help?").is_none());
@@ -9572,6 +9578,32 @@ mod tests {
         }
         h.get_by_label("Play C4–C5: A–K");
         h.get_by_label("Octave down, up: Z, X");
+        // At its full width, each name is painted whole, inside what clips it: none runs
+        // under its keys. The window is tall enough that nothing scrolls out of view.
+        let mut app = no_audio();
+        app.start.close();
+        app.shortcuts = true;
+        let tall = sized(app, vec2(1280.0, 1200.0));
+        let names: Vec<_> = (Action::ALL.iter())
+            .filter(|a| !a.keys().is_empty())
+            .map(|a| a.label())
+            .collect();
+        for label in names {
+            let mut painted = (tall.output().shapes.iter())
+                .filter_map(|c| match &c.shape {
+                    egui::Shape::Text(t) if t.galley.text() == label => Some((c.clip_rect, t)),
+                    _ => None,
+                })
+                .peekable();
+            assert!(painted.peek().is_some(), "{label} isn't painted");
+            for (clip, text) in painted {
+                let drawn = text.visual_bounding_rect();
+                assert!(
+                    clip.expand(0.5).contains_rect(drawn),
+                    "{label}: {drawn:?} in {clip:?}"
+                );
+            }
+        }
         h.key_press(Key::Escape);
         h.run();
         assert!(!h.state().shortcuts);
