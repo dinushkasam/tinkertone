@@ -889,10 +889,11 @@ Exit: you've decided 0.4's code review's findings, and the ones you approved are
 
 Planned in v0.5-design §2 (2026-12-27). Its code is reviewed with M24's (T24.6).
 
-- [ ] **T23.1 0.4's code review** (needs nothing) — [#111](https://github.com/dinushkasam/tinkertone/issues/111)
+- [x] **T23.1 0.4's code review** (needs nothing) — [#111](https://github.com/dinushkasam/tinkertone/issues/111)
   - v0.4-design §7 asked for a code review at the end of each milestone, and only M19 had one (#76). Since then, M20–M22 changed 14 files of code, 1,595 lines in and 253 out: most of it the build's made path (`ring.rs`, `ring/held.rs`, `build.rs`, `report.rs`), the rest the app's export and Library.
   - Reviewed in slices side by side, with the changed lines' history and the PRs' earlier reviews. Each finding is checked against the code before it's listed.
   - Done when: you've decided each finding, and the ones you approved are fixed.
+  - Done on 2026-12-27. The made path was clean. You approved all three findings, and they're fixed: the example songs' headroom test exports with the limiter's ceiling at 0 dB, so a song that reaches the limiter peaks clearly over the clipper's knee rather than on it; `made_noise` is described for held made instruments too; and the Library's overview says its instruments are recorded or designed.
 - [ ] **T23.2 The console count, the sheets' header and Export audio's text** (needs nothing) — [#112](https://github.com/dinushkasam/tinkertone/issues/112)
   - `synth-analyze build`'s console line counts a zone as meeting every target without checking its onset noise, which the report checks. One check serves both.
   - `start::header` lays a sheet's title and line out at the full width, then places the close button over them. The line wraps before the button instead, in all five sheets.
