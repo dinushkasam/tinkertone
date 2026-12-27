@@ -1,6 +1,6 @@
 # Cymbals spike (T24.5)
 
-Status: the kit is ready (2026-12-27); you listen next. Nothing in the engine or the analysis has changed.
+Status: done (2026-12-27). Blind, you never found the dense modes (C) noisy, and chose them for the crash and the ride, each cymbal playing as one object, with the hi-hats tried too (T24.7, [#142](https://github.com/dinushkasam/tinkertone/issues/142)). Nothing in the engine or the analysis has changed here.
 
 The spike asks why you hear noise in the drum kit's crash and ride ([#107](https://github.com/dinushkasam/tinkertone/issues/107)). The crash is Db3 (VCSL Suspended Cymbal 2, layers pp, mp and mf), the ride Eb3 (Suspended Cymbal 1, stick, layers pp, mp and f). The build report has the ride meeting every target, so the spike measures what the report doesn't.
 
@@ -125,6 +125,23 @@ The top cut takes 10 dB off the top but leaves the decay too bright. Darkening t
 4. **More partials don't fix it.** With 32 or 64, every zone meets its targets, but the noise stays as bright, and the zones stay mostly noise.
 5. **Two fixes need no engine change:** cutting the top (L), or the noise darkening (B8), each from changes to the analysis. Two need the engine: a metallic source (D8), cheap to play; or hundreds of partials (C), probably too dear for a ride played in a pattern.
 
-## Next
+## What you heard
 
-You listen to the kit blind, then decide which candidate, if any, to plan.
+On 2026-12-27 you listened blind to the four sets. In each, you picked the most real one and marked any whose noise you disliked.
+
+| Version | Crash mp | Crash mf | Ride mp | Ride f | Found noisy |
+|---|---|---|---|---|---|
+| The recording | most real | most real | most real | most real | 0 of 4 |
+| C, dense modes | | | | | 0 of 4 |
+| D8, metallic source | | | | noisy | 1 of 4 |
+| B8, darkening noise | noisy | noisy | | noisy | 3 of 4 |
+| L, top cut | noisy | noisy | noisy | noisy | 4 of 4 |
+| Today's | noisy | noisy | noisy | noisy | 4 of 4 |
+
+## Decided
+
+You chose C for the crash and the ride (T24.7, [#142](https://github.com/dinushkasam/tinkertone/issues/142)):
+- each cymbal plays as one object: a new hit takes over its own ringing voice, so a ride in a pattern costs one or two voices, not 11–15;
+- the bench measures the real cost, and the fewest tones you can't tell from all of them is found blind;
+- if the ride is still too dear, it takes the metallic source (D8);
+- the hi-hats try the same model, blind.
