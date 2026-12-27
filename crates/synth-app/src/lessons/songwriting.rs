@@ -116,7 +116,7 @@ fn chord_song(keys: &[[u8; 3]]) -> Project {
 
 /// `song`, in `scale`.
 pub(super) fn in_key(mut song: Project, scale: Scale) -> Project {
-    assert!(song.set_scale(Some(scale)));
+    assert!(song.set_scale(0, Some(scale)));
     song
 }
 
@@ -323,7 +323,7 @@ pub(super) fn built(notes: &[Note], want: &[Chord], key: Scale, verb: &str) -> S
 
 /// Lesson 11's goal: the key is A minor, and the melody in it, ending on A.
 fn in_a_minor(now: &Seen) -> Said {
-    if now.project.scale() != Some(A_MINOR) {
+    if now.project.scale_at(0) != Some(A_MINOR) {
         let redo = keys(Action::Redo);
         return Err(
             format!("The key went back to A major. Press {redo} to set A minor again.").into(),
@@ -549,7 +549,7 @@ fn minor_keys_and_mood() -> Lesson {
                 kind: Kind::Do {
                     target: Some(Target::Spot(Spot::ScaleMenu)),
                     tab: Some(Tab::PianoRoll),
-                    check: |now, _| match now.project.scale() {
+                    check: |now, _| match now.project.scale_at(0) {
                         Some(A_MINOR) => Ok(()),
                         Some(scale) => Err(format!(
                             "That's {scale}. Open Scale again and pick A minor."
