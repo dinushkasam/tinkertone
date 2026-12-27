@@ -1,8 +1,10 @@
 //! Project and instrument files (MVP design §3.4): JSON on one line that starts with a
 //! format name and a version, so the app can tell its own files and refuse versions it
-//! doesn't know. Version 2 is written; the POC's version 1 files open upgraded. The app
-//! saves the JSON gzipped, and opens gzipped and plain files alike. Bytes in and bytes
-//! out: the app reads and writes the files.
+//! doesn't know. A file is written as version 3 only when it uses one of 0.5's features,
+//! and as version 2, as 0.4 wrote it, otherwise; the POC's version 1 files open upgraded.
+//! Versions 2 and 3 are read with the same structs: 0.5 reads all its fields at either.
+//! The app saves the JSON gzipped, and opens gzipped and plain files alike. Bytes in and
+//! bytes out: the app reads and writes the files.
 
 use std::borrow::Cow;
 use std::fmt::Display;
@@ -22,8 +24,10 @@ use crate::song::{Project, ProjectV1};
 pub const PROJECT_FORMAT: &str = "audio-synth/project";
 /// The `format` of instrument files.
 pub const INSTRUMENT_FORMAT: &str = "audio-synth/instrument";
-/// The version this app writes.
-pub const VERSION: u64 = 2;
+/// The newest version this app opens and writes.
+pub const VERSION: u64 = 3;
+/// The version 0.4 wrote and opens, which this app writes unless a file needs 0.5's.
+const V0_4: u64 = 2;
 /// The format of the POC's project files, all version 1. Its preset files, version 1
 /// too, have no format.
 const POC_PROJECT_FORMAT: &str = "audio-synth-poc/project";
@@ -38,10 +42,10 @@ struct File<'a, T> {
 
 /// The format and the version, then `body`, on one line, with every number written
 /// exactly.
-fn to_json(format: &str, body: &impl Serialize) -> String {
+fn to_json(format: &str, needs_version_3: bool, body: &impl Serialize) -> String {
     let file = File {
         format,
-        version: VERSION,
+        version: if needs_version_3 { VERSION } else { V0_4 },
         body,
     };
     serde_json::to_string(&file).expect("the model serialises") + "\n"
@@ -49,12 +53,12 @@ fn to_json(format: &str, body: &impl Serialize) -> String {
 
 /// A project file's text.
 pub fn project_to_json(project: &Project) -> String {
-    to_json(PROJECT_FORMAT, project)
+    to_json(PROJECT_FORMAT, project.needs_version_3(), project)
 }
 
 /// An instrument file's text.
 pub fn instrument_to_json(instrument: &Instrument) -> String {
-    to_json(INSTRUMENT_FORMAT, instrument)
+    to_json(INSTRUMENT_FORMAT, instrument.needs_version_3(), instrument)
 }
 
 /// A project file as the app saves it: its text, gzipped.
@@ -98,13 +102,13 @@ fn text(bytes: &[u8]) -> Result<Cow<'_, str>, String> {
     Ok(Cow::Owned(text))
 }
 
-/// A project from a file's text, checked like any other: version 2, or a POC project
-/// (version 1), upgraded.
+/// A project from a file's text, checked like any other: version 2 or 3, or a POC
+/// project (version 1), upgraded.
 pub fn project_from_json(text: &str) -> Result<Project, String> {
     let value: Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
     let format = value.get("format").and_then(Value::as_str);
     match (format, value.get("version").and_then(Value::as_u64)) {
-        (Some(PROJECT_FORMAT), Some(VERSION)) => parse::<Project>(value),
+        (Some(PROJECT_FORMAT), Some(V0_4..=VERSION)) => parse::<Project>(value),
         (Some(POC_PROJECT_FORMAT), Some(1)) => upgrade::<ProjectV1, Project>(value),
         (Some(PROJECT_FORMAT | POC_PROJECT_FORMAT), Some(other)) => {
             Err(unsupported("project", other))
@@ -116,8 +120,8 @@ pub fn project_from_json(text: &str) -> Result<Project, String> {
     }
 }
 
-/// An instrument from a file's text, checked like any other: version 2, or a POC preset
-/// file (version 1, with neither a format nor a version), upgraded.
+/// An instrument from a file's text, checked like any other: version 2 or 3, or a POC
+/// preset file (version 1, with neither a format nor a version), upgraded.
 pub fn instrument_from_json(text: &str) -> Result<Instrument, String> {
     let value: Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
     let Some(format) = value.get("format") else {
@@ -130,7 +134,7 @@ pub fn instrument_from_json(text: &str) -> Result<Instrument, String> {
         return Err("not a TinkerTone instrument".to_owned());
     }
     match value.get("version").and_then(Value::as_u64) {
-        Some(VERSION) => parse::<Instrument>(value),
+        Some(V0_4..=VERSION) => parse::<Instrument>(value),
         Some(other) => Err(unsupported("instrument", other)),
         None => Err("the instrument has no version".to_owned()),
     }
@@ -151,7 +155,7 @@ where
 }
 
 fn unsupported(what: &str, version: u64) -> String {
-    format!("{what} version {version} is not supported; this app opens versions 1 and {VERSION}")
+    format!("{what} version {version} is not supported; this app opens versions 1 to {VERSION}")
 }
 
 #[cfg(test)]
@@ -190,6 +194,11 @@ mod tests {
         include_str!("../../synth-app/testdata/poc-projects/canon-in-d.synth.json"),
         include_str!("../../synth-app/testdata/poc-projects/the-lantern-road.synth.json"),
     ];
+    /// A small song and instrument as 0.4 saved them (the JSON inside its gzip), with
+    /// tempo and signature changes, a scale, a loop, automation, track effects, sends and
+    /// returns.
+    const SONG_V0_4: &str = include_str!("../../synth-app/testdata/v0.4/song.synth.json");
+    const INSTRUMENT_V0_4: &str = include_str!("../../synth-app/testdata/v0.4/organ.json");
     const PRESETS: [&str; 9] = [
         include_str!("../../../presets/organ.json"),
         include_str!("../../../presets/chip-square.json"),
@@ -288,16 +297,40 @@ mod tests {
             let saved = project_to_json(&project);
             let value: Value = serde_json::from_str(&saved).unwrap();
             assert_eq!(value["format"], PROJECT_FORMAT);
-            assert_eq!(value["version"], VERSION);
+            assert_eq!(value["version"], 2);
             assert_eq!(project_from_json(&saved).unwrap(), project);
             for track in project.tracks() {
                 let saved = instrument_to_json(&track.instrument);
                 let value: Value = serde_json::from_str(&saved).unwrap();
                 assert_eq!(value["format"], INSTRUMENT_FORMAT);
-                assert_eq!(value["version"], VERSION);
+                assert_eq!(value["version"], 2);
                 assert_eq!(instrument_from_json(&saved).unwrap(), *track.instrument);
             }
         }
+    }
+
+    #[test]
+    fn files_0_4_saved_open_and_save_again_byte_for_byte() {
+        let song = project_from_json(SONG_V0_4).unwrap();
+        assert_eq!(project_to_json(&song), SONG_V0_4);
+        let instrument = instrument_from_json(INSTRUMENT_V0_4).unwrap();
+        assert_eq!(instrument_to_json(&instrument), INSTRUMENT_V0_4);
+    }
+
+    #[test]
+    fn version_3_files_open_with_the_same_fields() {
+        let mut song: Value = serde_json::from_str(SONG_V0_4).unwrap();
+        song["version"] = 3.into();
+        assert_eq!(
+            project_from_json(&song.to_string()).unwrap(),
+            project_from_json(SONG_V0_4).unwrap()
+        );
+        let mut instrument: Value = serde_json::from_str(INSTRUMENT_V0_4).unwrap();
+        instrument["version"] = 3.into();
+        assert_eq!(
+            instrument_from_json(&instrument.to_string()).unwrap(),
+            instrument_from_json(INSTRUMENT_V0_4).unwrap()
+        );
     }
 
     #[test]
@@ -323,11 +356,10 @@ mod tests {
     fn other_files_and_unknown_versions_are_refused() {
         let project = project_from_json(DEMOS[0]).unwrap();
         let mut value: Value = serde_json::from_str(&project_to_json(&project)).unwrap();
-        value["version"] = 3.into();
-        let error = project_from_json(&value.to_string()).unwrap_err();
-        assert!(
-            error.contains("version 3") && error.contains("versions 1 and 2"),
-            "{error}"
+        value["version"] = 4.into();
+        assert_eq!(
+            project_from_json(&value.to_string()).unwrap_err(),
+            "project version 4 is not supported; this app opens versions 1 to 3"
         );
         value.as_object_mut().unwrap().remove("version");
         assert_eq!(
@@ -346,9 +378,11 @@ mod tests {
 
         let instrument = instrument_to_json(&project.tracks()[0].instrument);
         let mut value: Value = serde_json::from_str(&instrument).unwrap();
-        value["version"] = 3.into();
-        let error = instrument_from_json(&value.to_string()).unwrap_err();
-        assert!(error.contains("instrument version 3"), "{error}");
+        value["version"] = 4.into();
+        assert_eq!(
+            instrument_from_json(&value.to_string()).unwrap_err(),
+            "instrument version 4 is not supported; this app opens versions 1 to 3"
+        );
         assert_eq!(
             instrument_from_json(DEMOS[0]).unwrap_err(),
             "not a TinkerTone instrument"
