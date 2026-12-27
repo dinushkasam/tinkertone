@@ -135,6 +135,8 @@ pub enum Spot {
     /// The chord helper's row (the chord's name, the inversions and the strip) and the
     /// Piano roll under it, which it works on.
     ChordHelper,
+    /// The chord helper's Sevenths switch.
+    Sevenths,
     /// The View menu's button, whose Song explanation works during every step.
     ViewMenu,
     /// The track list, on the window's left.

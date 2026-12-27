@@ -6,9 +6,9 @@
 //! mockup (`mockups/library.rs`).
 //!
 //! The built-in instruments are embedded ([`EMBEDDED`]): the nine POC presets as Classic
-//! synth, and the instruments analysed from recordings in `library/`. My instruments are
-//! the instrument files in the `My instruments` folder of the app's data folder, where the
-//! Sound view's Save as… and Open… start.
+//! synth, and the instruments analysed from recordings or designed by hand in `library/`.
+//! My instruments are the instrument files in the `My instruments` folder of the app's
+//! data folder, where the Sound view's Save as… and Open… start.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};

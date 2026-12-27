@@ -139,6 +139,12 @@ impl Fit {
         self.onset_noise_db()
             .is_none_or(|closer| closer <= check::ONSET_NOISE_DB)
     }
+
+    /// Whether it meets every target: each measure, against its ceiling, and its onset
+    /// noise.
+    pub fn meets_every_target(&self) -> bool {
+        self.check.misses_against(&self.ceiling).is_empty() && self.onset_noise_met()
+    }
 }
 
 /// How a zone's noise was held to its layer's (#46, [`hold_noise`]).
@@ -2256,6 +2262,13 @@ mod tests {
             );
             assert!(fit.onset_noise_met(), "{}: {:?}", fit.name, fit.noise);
         }
+        // A zone whose noise comes too close to its tone as it starts misses a target,
+        // though every measure meets its own.
+        let mut loud_onset = built.fits[0].clone();
+        let played = &mut loud_onset.noise.as_mut().unwrap().played;
+        played.onset_db = played.held_windows_db + check::ONSET_NOISE_DB + 1.0;
+        assert!(loud_onset.onset_noise_db().is_some());
+        assert!(!loud_onset.meets_every_target());
         let report = &built.report;
         let section = &report[report.find("## Noise held to the instrument").unwrap()..];
         let section = &section[..section.find("## Ceiling").unwrap()];
