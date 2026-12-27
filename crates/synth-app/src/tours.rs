@@ -425,10 +425,6 @@ impl Heard {
     }
 
     /// The keys held now, in the order they went down.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "tier 2's chord lessons (T14.2) use it")
-    )]
     pub fn held(&self) -> impl Iterator<Item = u8> + '_ {
         (self.notes.iter())
             .filter(|note| note.off.is_none())

@@ -121,7 +121,8 @@ fn three_sevenths(now: &Seen) -> Said {
 
 /// Lesson 43's tritone let go: F and B held together, then, later, the E a semitone under
 /// that F and the C a semitone over that B held together, in any octaves, with that F and
-/// B let go: E and C added to a tritone still held haven't resolved it.
+/// B let go: E and C added to a tritone still held haven't resolved it until the last of
+/// the two is let go, which starts no note, so the keys held now count too.
 fn tritone_let_go(now: &Seen, base: &Seen) -> Said {
     let heard: Vec<Vec<u8>> = now.heard.together(base.played()).collect();
     // The latest F and B sounding together, with the keys they go to: down from F, up
@@ -141,6 +142,15 @@ fn tritone_let_go(now: &Seen, base: &Seen) -> Said {
         if let (Some(&f), Some(&b)) = (f, b) {
             wanted = Some((f, b, f - 1, b + 1));
         }
+    }
+    let held: Vec<u8> = now.heard.held().collect();
+    if let Some((f, b, e, c)) = wanted
+        && held.contains(&e)
+        && held.contains(&c)
+        && !held.contains(&f)
+        && !held.contains(&b)
+    {
+        return Ok(());
     }
     match wanted {
         None => Err("Hold F and B down together: F and J on your computer keyboard.".into()),
@@ -979,11 +989,15 @@ mod tests {
         assert_eq!(said(played(&[f, b, -f, -b, e, -e, c, -c])), now);
         assert_eq!(said(played(&[e, c, -e, -c, f, b])), now, "E and C first");
         assert_eq!(played(&[f, b, -f, -b, e, c]), Ok(()));
-        // E and C added while F and B still sound haven't resolved them, even once F and B
-        // go; held again on their own, they have.
+        // E and C added while F and B still sound haven't resolved them, nor with one of F
+        // and B still held; once the last is let go, E and C held resolve it.
         assert_eq!(said(played(&[f, b, e, c])), now);
-        assert_eq!(said(played(&[f, b, e, c, -f, -b])), now);
+        assert_eq!(said(played(&[f, b, -f, e, c])), now);
+        assert_eq!(played(&[f, b, -f, e, c, -b]), Ok(()));
+        assert_eq!(played(&[f, b, e, c, -f, -b]), Ok(()));
         assert_eq!(played(&[f, b, e, c, -f, -b, -e, -c, e, c]), Ok(()));
+        // Let go of too, E and C no longer sound together.
+        assert_eq!(said(played(&[f, b, e, c, -f, -b, -e, -c])), now);
         // B3 under F4 goes in, to C4 and E4; the keys aren't the computer keyboard's.
         let b3 = i16::from(B3);
         assert_eq!(
