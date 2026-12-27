@@ -966,10 +966,11 @@ Planned in v0.5-design §4 (2026-12-27).
   - Scale changes at bars follow the song's scale, as time-signature changes do. Snap to scale, the roll's shading, the chord helper, the hints, Explain this song and the key guess each read the scale at the bar.
   - A song with a scale change saves as version 3.
   - Done when: tests show each of those reading the scale at its bar.
-- [ ] **T25.4 Swing** (needs T23.4) — [#123](https://github.com/dinushkasam/tinkertone/issues/123)
+- [x] **T25.4 Swing** (needs T23.4) — [#123](https://github.com/dinushkasam/tinkertone/issues/123)
   - One setting per song: 8ths or 16ths, and an amount from 50 % (straight) to 75 %. Applied as the song is compiled for playing: each pair is warped so the first takes that share of the pair, and notes in between move in proportion. Export, stems and MIDI export give what you hear; the roll shows the notes where they're written.
   - A song with swing saves as version 3.
   - Done when: tests show the warped times in playback, export and MIDI export, and you hear it in the app.
+  - Done on 2026-12-27. A Swing menu (Off, 8ths, 16ths) and an amount sit after the time signature. Each pair is warped from its bar line, note starts and ends alike, and the tempo map, automation and metronome stay as written. Export, stems and MIDI export give what you hear; recording stores a note where it would be written.
 - [ ] **T25.5 Automation: the sends and the tone filter** (needs T23.4, T24.1) — [#124](https://github.com/dinushkasam/tinkertone/issues/124)
   - A lane's target grows from a track's volume and pan to any automatable setting, and the engine moves each by the lane's own path every block, as it moves those two. The effects' 20 ms setting fades, which hold later changes until they end, stay for edits, seeks, and a lane being added or removed. First each send's level, and the tone filter's brightness, an offset in octaves on the track's voices.
   - A song with any of these lanes saves as version 3.
