@@ -62,11 +62,7 @@ fn run(args: &[String]) -> Result<(), String> {
                 }
             }
             let built = synth_analysis::build::build(Path::new(manifest), &recordings)?;
-            let met = built
-                .fits
-                .iter()
-                .filter(|f| f.check.misses_against(&f.ceiling).is_empty())
-                .count();
+            let met = built.fits.iter().filter(|f| f.meets_every_target()).count();
             // With the model, or made, every zone played is laid so, the fitted ones' keys
             // too.
             let played = built.instrument.zones().len();
