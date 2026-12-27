@@ -161,6 +161,11 @@ pub struct Mixer {
     /// The strip the spectrum shows, since it was first drawn: the one whose EQ settings
     /// are open, else the selected track.
     tap: Option<Tap>,
+    /// Whether a track's EQ settings, if open, are still the track's at their place. A
+    /// popup is named by its place, so once tracks move or go (or for a new Mixer, which
+    /// the app makes when tracks change otherwise) the next frame closes it, and the
+    /// spectrum falls back to the selected track.
+    eq_in_place: bool,
 }
 
 /// What the Mixer changed this frame, for the app to send to the engine.
@@ -250,6 +255,7 @@ impl Mixer {
             self.tracks[to..=from].rotate_right(1);
         }
         self.tap = self.tap.map(|tap| tap.moved(from, to));
+        self.eq_in_place = false;
     }
 
     /// Track `track` is gone: the meters after it move up, and the spectrum's tap with
@@ -259,6 +265,7 @@ impl Mixer {
         self.tracks[track..].rotate_left(1);
         self.tracks[MAX_TRACKS - 1] = StripMeters::default();
         self.tap = self.tap.and_then(|tap| tap.removed(track));
+        self.eq_in_place = false;
     }
 
     /// Shows the strips of `project`, `selected` the selected track's raised, with the
@@ -302,11 +309,17 @@ impl Mixer {
         let base = ui.make_persistent_id("mixer");
         let mut out = MixerOutput::default();
 
-        let open = |strip: Id| Popup::is_id_open(ui.ctx(), eq_popup(strip.with("eq")));
-        let tap = if open(base.with("master")) {
+        let track_eq = |i: usize| eq_popup(base.with(("track", i)).with("eq"));
+        if !std::mem::replace(&mut self.eq_in_place, true) {
+            for i in 0..MAX_TRACKS {
+                Popup::close_id(ui.ctx(), track_eq(i));
+            }
+        }
+        let master_eq = eq_popup(base.with("master").with("eq"));
+        let tap = if Popup::is_id_open(ui.ctx(), master_eq) {
             Tap::Master
         } else {
-            let open_track = (0..count).find(|&i| open(base.with(("track", i))));
+            let open_track = (0..count).find(|&i| Popup::is_id_open(ui.ctx(), track_eq(i)));
             Tap::Track(open_track.unwrap_or(*selected))
         };
         if self.tap != Some(tap) {

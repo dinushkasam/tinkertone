@@ -7840,6 +7840,33 @@ mod tests {
             h.step();
             assert!(h.state().mixer.spectrum_shown(), "moved to {to}");
         }
+        // Track 1's EQ settings open, then a step moves it: they close, as the popup is
+        // named by its place, which now holds Track 2, and the selection, which goes with
+        // Track 1, is shown instead.
+        use synth_core::engine::Tap;
+        let app = h.state_mut();
+        assert!(app.project.move_track(0, 1));
+        app.selected = 1;
+        app.move_track(0, 1);
+        h.run();
+        let tap = |h: &Harness<'_, App>| h.state().audio.as_ref().unwrap().tap();
+        for (step, key, place) in [("undo", Key::Z, 0), ("redo", Key::Y, 1)] {
+            h.get_by_label("Track 1 EQ settings").click();
+            h.run();
+            assert_eq!(tap(&h), Some(Tap::Track(1 - place)), "before {step}");
+            h.key_press_modifiers(Modifiers::COMMAND, key);
+            h.run();
+            assert_eq!(h.state().project.tracks()[place].name, "Track 1");
+            assert_eq!(tap(&h), Some(Tap::Track(place)), "{step}");
+        }
+        // Back where it began, sounding.
+        h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+        h.run();
+        for _ in 0..2 {
+            render(&mut engine, 2_400);
+            h.run();
+        }
+        assert!(h.state().mixer.spectrum_shown());
         // It goes: the track now selected in its place doesn't show its sound.
         let app = h.state_mut();
         app.project.remove_track(0).unwrap();
