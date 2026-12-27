@@ -242,19 +242,23 @@ impl Mixer {
         self.spectrum.is_moving()
     }
 
-    /// Track `from` went to place `to`: its meters go with it.
+    /// Track `from` went to place `to`: its meters and the spectrum's tap go with it.
     pub fn track_moved(&mut self, from: usize, to: usize) {
         if from < to {
             self.tracks[from..=to].rotate_left(1);
         } else {
             self.tracks[to..=from].rotate_right(1);
         }
+        self.tap = self.tap.map(|tap| tap.moved(from, to));
     }
 
-    /// Track `track` is gone: the meters after it move up.
+    /// Track `track` is gone: the meters after it move up, and the spectrum's tap with
+    /// them. A tap of the track removed is none, so the next frame's tap is another and
+    /// the spectrum starts afresh: the track now in its place never shows its sound.
     pub fn track_removed(&mut self, track: usize) {
         self.tracks[track..].rotate_left(1);
         self.tracks[MAX_TRACKS - 1] = StripMeters::default();
+        self.tap = self.tap.and_then(|tap| tap.removed(track));
     }
 
     /// Shows the strips of `project`, `selected` the selected track's raised, with the

@@ -7822,6 +7822,34 @@ mod tests {
     }
 
     #[test]
+    fn the_mixers_spectrum_follows_its_track_as_it_moves_and_forgets_it_once_it_goes() {
+        let (app, mut engine) = mixing_app();
+        let mut h = mixer_window(app);
+        h.state_mut().audio.as_mut().unwrap().play();
+        for _ in 0..4 {
+            render(&mut engine, 2_400);
+            h.run();
+        }
+        assert!(h.state().mixer.spectrum_shown());
+        // The selected track, tapped, moves and comes back: its spectrum stays.
+        for (from, to) in [(0, 1), (1, 0)] {
+            let app = h.state_mut();
+            assert!(app.project.move_track(from, to));
+            app.selected = to;
+            app.move_track(from, to);
+            h.step();
+            assert!(h.state().mixer.spectrum_shown(), "moved to {to}");
+        }
+        // It goes: the track now selected in its place doesn't show its sound.
+        let app = h.state_mut();
+        app.project.remove_track(0).unwrap();
+        app.remove_track(0);
+        assert_eq!(h.state().selected, 0);
+        h.step();
+        assert!(!h.state().mixer.spectrum_shown(), "removed");
+    }
+
+    #[test]
     fn a_new_output_forgets_the_old_ones_spectrum_and_taps_its_own() {
         use synth_core::engine::Tap;
         let (app, mut engine) = mixing_app();
