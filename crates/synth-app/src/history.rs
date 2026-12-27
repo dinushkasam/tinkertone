@@ -13,6 +13,7 @@ use synth_core::instrument::{Instrument, NoiseLayer, Sound, ToneFilter, VoiceSet
 use synth_core::meter::Meter;
 use synth_core::mix::MasterBus;
 use synth_core::partials::Partials;
+use synth_core::scales::Scales;
 use synth_core::song::{Note, Project, Track, moved_place};
 use synth_core::tempo::Tempo;
 use synth_core::wave::Wave;
@@ -158,7 +159,9 @@ fn step_name(before: &Project, after: &Project) -> Cow<'static, str> {
                 _ => "Set the loop",
             }
         }
-        Ordering::Equal if before.scale() != after.scale() => "Change the scale",
+        Ordering::Equal if before.scales() != after.scales() => {
+            scales_step(before.scales(), after.scales())
+        }
         Ordering::Equal if before.dismissed_hints() != after.dismissed_hints() => {
             if after.dismissed_hints().len() > before.dismissed_hints().len() {
                 "Dismiss hint"
@@ -228,6 +231,18 @@ fn meter_step(old: &Meter, new: &Meter) -> &'static str {
         Ordering::Less => "Delete time signature change",
         Ordering::Equal if old != new => "Move time signature change",
         Ordering::Equal => "Change the time signature",
+    }
+}
+
+/// What an edit did to the scales: a change added, deleted or moved, or a scale changed.
+fn scales_step(old: &Scales, new: &Scales) -> &'static str {
+    let bars = |scales: &Scales| scales.changes().map(|c| c.bar).collect::<Vec<_>>();
+    let (old, new) = (bars(old), bars(new));
+    match new.len().cmp(&old.len()) {
+        Ordering::Greater => "Add scale change",
+        Ordering::Less => "Delete scale change",
+        Ordering::Equal if old != new => "Move scale change",
+        Ordering::Equal => "Change the scale",
     }
 }
 
@@ -674,7 +689,7 @@ pub fn changes(old: &Project, new: &Project) -> Changes {
 
 #[cfg(test)]
 mod tests {
-    use synth_core::song::{BAR, PPQ, TimeSignature};
+    use synth_core::song::{BAR, PPQ, Scale, ScaleKind, TimeSignature};
     use synth_core::swing::{Swing, SwingUnit};
 
     use super::*;
@@ -729,6 +744,39 @@ mod tests {
         ] {
             assert_eq!(step_name(before, after), name);
         }
+    }
+
+    #[test]
+    fn scale_change_edits_are_named_for_what_they_did_and_undo() {
+        let start = Project::default();
+        let scale = Some(Scale {
+            root: 2,
+            kind: ScaleKind::Major,
+        });
+        let mut added = start.clone();
+        assert!(added.add_scale_change(1));
+        let mut moved = added.clone();
+        assert!(moved.move_scale_change(1, 2));
+        let mut changed = added.clone();
+        assert!(changed.set_scale(1, scale));
+        let mut at_start = start.clone();
+        assert!(at_start.set_scale(0, scale));
+        for (before, after, name) in [
+            (&start, &added, "Add scale change"),
+            (&added, &moved, "Move scale change"),
+            (&added, &changed, "Change the scale"),
+            (&added, &start, "Delete scale change"),
+            (&start, &at_start, "Change the scale"),
+        ] {
+            assert_eq!(step_name(before, after), name);
+        }
+        let mut history = History::new(&start);
+        let mut p = changed.clone();
+        history.record(&p, false);
+        assert!(history.undo(&mut p));
+        assert_eq!(p, start);
+        assert!(history.redo(&mut p));
+        assert_eq!(p.scale_at(BAR), scale);
     }
 
     #[test]

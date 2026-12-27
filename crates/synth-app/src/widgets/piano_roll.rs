@@ -35,6 +35,7 @@ use eframe::egui::{
     Ui, Vec2, WidgetInfo, pos2, vec2,
 };
 use synth_core::meter::Meter;
+use synth_core::scales::Scales;
 use synth_core::song::{Note, PITCH_CLASSES, PPQ, Project, Scale, ScaleKind, Track};
 use synth_core::theory::{self, Chord};
 
@@ -499,15 +500,15 @@ impl<'a> PianoRoll<'a> {
         let span = f64::from(grid_rect.width() / view.zoom);
         view.left = timeline::place_left(view.left, span, project, playhead, follow);
         let meter = project.meter().clone();
+        let scales = project.scales().clone();
         let grid = Grid::new(grid_rect, view);
         let alt = ui.input(|i| i.modifiers.alt);
         let snap = if alt { Snap::Off } else { snap };
         // Alt ignores the scale too.
-        let scale = project.scale();
         let snapping = Snapping {
             snap,
             meter: &meter,
-            scale: scale.filter(|_| view.snap_to_scale && !alt),
+            scales: (view.snap_to_scale && !alt).then_some(&scales),
         };
 
         let ruler = ui.interact(ruler_rect, id.with("ruler"), POINTER_ONLY);
@@ -560,7 +561,7 @@ impl<'a> PianoRoll<'a> {
             &grid,
             snap,
             &meter,
-            scale,
+            &scales,
             ghosts,
             notes,
             &view.selected,
@@ -583,6 +584,7 @@ impl<'a> PianoRoll<'a> {
         timeline::paint_ruler(
             ui, &painter, ruler_rect, &grid.time, &meter, loop_range, length, playhead,
         );
+        paint_key_changes(ui, &painter, ruler_rect, &grid.time, &meter, &scales);
         let lit = |key: u8| Some(key) == sounding || held.is_some_and(|h| h.is_held(key));
         paint_keys(ui, &painter, keys_rect, &grid, lit);
         paint_velocity(
@@ -648,10 +650,12 @@ impl<'a> PianoRoll<'a> {
 }
 
 /// The scale helper's menu (MVP design §2.7): None, the twelve keys, then the kinds in the
-/// key chosen. It stays open for a key and a kind, and its button shows the scale. True
-/// when the project's scale changed.
-pub fn scale_menu(ui: &mut Ui, project: &mut Project) -> bool {
-    let scale = project.scale();
+/// key chosen. It stays open for a key and a kind, and its button shows the scale. It sets
+/// the scale in effect in bar `bar`: the start's, or the change's before it. True when the
+/// project's scale changed.
+pub fn scale_menu(ui: &mut Ui, project: &mut Project, bar: u32) -> bool {
+    let change = project.scales().at_bar(bar);
+    let scale = change.scale;
     let mut chosen = scale;
     let muted = theme::palette(ui.visuals()).muted;
     let caption = ui.label(RichText::new("Scale").color(muted));
@@ -661,49 +665,55 @@ pub fn scale_menu(ui: &mut Ui, project: &mut Project) -> bool {
         .width(112.0)
         .height(f32::INFINITY)
         .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
-        .show_ui(ui, |ui| {
-            if ui.selectable_label(chosen.is_none(), "None").clicked() {
-                chosen = None;
-            }
-            ui.separator();
-            // A key keeps the kind chosen; the first gives a major scale.
-            let kind = chosen.map_or(ScaleKind::Major, |s| s.kind);
-            eframe::egui::Grid::new("keys").show(ui, |ui| {
-                for (root, name) in (0..).zip(PITCH_CLASSES) {
-                    let on = chosen.is_some_and(|s| s.root == root);
-                    if ui.selectable_label(on, name).clicked() {
-                        chosen = Some(Scale { root, kind });
-                    }
-                    if root == 5 {
-                        ui.end_row();
-                    }
-                }
-            });
-            ui.separator();
-            let root = chosen.map_or(0, |s| s.root);
-            for kind in ScaleKind::ALL {
-                let choice = Scale { root, kind };
-                if ui
-                    .selectable_label(chosen == Some(choice), choice.to_string())
-                    .clicked()
-                {
-                    chosen = Some(choice);
-                }
-            }
-        });
-    let help = "The song's key and scale: rows outside it are shaded, and with Snap to scale, \
-                new and dragged notes land on it.";
+        .show_ui(ui, |ui| scale_choices(ui, &mut chosen));
+    let help = "The key and scale at the playhead: rows outside it are shaded, and with Snap \
+                to scale, new and dragged notes land on it. Arrange's Time lane can change it \
+                at a bar.";
     tours::spot(ui, Spot::ScaleMenu, menu.response.rect);
     actions::describe(menu.response.labelled_by(caption.id), "Scale", help, Ok(()));
-    chosen != scale && project.set_scale(chosen)
+    chosen != scale && project.set_scale(change.bar, chosen)
 }
 
-/// The key the chord helper works in (beta design §6.5): the song's scale, or without one,
-/// the key guessed from its notes (`true`); `None` with neither.
-pub fn helper_key(project: &Project) -> Option<(Scale, bool)> {
-    match project.scale() {
+/// The scale menu's choices, which Arrange's scale markers offer too: None, the twelve
+/// keys, then the kinds in the key `chosen`, which a click sets.
+pub fn scale_choices(ui: &mut Ui, chosen: &mut Option<Scale>) {
+    if ui.selectable_label(chosen.is_none(), "None").clicked() {
+        *chosen = None;
+    }
+    ui.separator();
+    // A key keeps the kind chosen; the first gives a major scale.
+    let kind = chosen.map_or(ScaleKind::Major, |s| s.kind);
+    eframe::egui::Grid::new("keys").show(ui, |ui| {
+        for (root, name) in (0..).zip(PITCH_CLASSES) {
+            let on = chosen.is_some_and(|s| s.root == root);
+            if ui.selectable_label(on, name).clicked() {
+                *chosen = Some(Scale { root, kind });
+            }
+            if root == 5 {
+                ui.end_row();
+            }
+        }
+    });
+    ui.separator();
+    let root = chosen.map_or(0, |s| s.root);
+    for kind in ScaleKind::ALL {
+        let choice = Scale { root, kind };
+        if ui
+            .selectable_label(*chosen == Some(choice), choice.to_string())
+            .clicked()
+        {
+            *chosen = Some(choice);
+        }
+    }
+}
+
+/// The key the chord helper works in at bar `bar` (beta design §6.5): the song's scale
+/// there, or without one, the key guessed from the notes between the scale changes either
+/// side (`true`); `None` with neither.
+pub fn helper_key(project: &Project, bar: u32) -> Option<(Scale, bool)> {
+    match project.scales().at_bar(bar).scale {
         Some(scale) => Some((scale, false)),
-        None => theory::song_key(project).map(|guess| (guess.scale, true)),
+        None => theory::song_key(project, bar).map(|guess| (guess.scale, true)),
     }
 }
 
@@ -769,14 +779,14 @@ pub fn chord_strip(
     };
     let (caption, help) = if guessed {
         let caption = format!("Chords of {} (guessed)", theory::key_name(key));
-        let help = "The key the song's notes seem to be in. Choose a Scale to set the key \
-                    yourself.";
+        let help = "The key the notes around the playhead seem to be in. Choose a Scale to \
+                    set the key yourself.";
         (caption, help)
     } else {
         let caption = format!("Chords of {}", theory::key_name(key));
         (
             caption,
-            "The key chosen in Scale, and the chord on each of its steps.",
+            "The key chosen in Scale at the playhead, and the chord on each of its steps.",
         )
     };
     let caption = ui.label(RichText::new(caption).color(palette.muted));
@@ -1269,19 +1279,21 @@ fn keys_input(
     now
 }
 
-/// Where new and dragged notes land: on `snap`'s grid in `meter`'s bars, and with a scale,
-/// on its nearest key.
+/// Where new and dragged notes land: on `snap`'s grid in `meter`'s bars, and with
+/// `scales`, on the nearest key of the scale of the bar they start in.
 #[derive(Clone, Copy, Debug)]
 struct Snapping<'a> {
     snap: Snap,
     meter: &'a Meter,
-    scale: Option<Scale>,
+    scales: Option<&'a Scales>,
 }
 
 impl Snapping<'_> {
-    /// `key`, or with a scale, the scale's key nearest it.
-    fn key(self, key: u8) -> u8 {
-        self.scale.map_or(key, |scale| scale.nearest(key))
+    /// `key`, or with a scale at `tick`, the scale's key nearest it.
+    fn key(self, tick: u32, key: u8) -> u8 {
+        let bar = self.meter.bar(tick);
+        let scale = self.scales.and_then(|s| s.at_bar(bar).scale);
+        scale.map_or(key, |scale| scale.nearest(key))
     }
 
     /// `tick` on the grid, rounded down.
@@ -1424,8 +1436,8 @@ fn start_drag(
             place_at(origin, grid, snap, view, track, out);
             return None;
         }
-        let key = snap.key(grid.key(origin.y)?);
         let start = snap.down(grid.tick(origin.x));
+        let key = snap.key(start, grid.key(origin.y)?);
         let len = snap.step(start);
         let i = track.add_note(Note::new(start, len, key))?;
         // As the last note added, its length is the one new notes get, a step until the
@@ -1473,7 +1485,7 @@ fn drag_to(
             let start = snap.nearest(grid.tick(pos.x) - offset);
             // Above or below the grid, the note stays on the edge row.
             let y = pos.y.clamp(grid.rect.top() + 0.5, grid.rect.bottom() - 0.5);
-            let key = grid.key(y).map_or(current.key, |key| snap.key(key));
+            let key = grid.key(y).map_or(current.key, |key| snap.key(start, key));
             let ticks = i64::from(start) - i64::from(current.start);
             let keys = i16::from(key) - i16::from(current.key);
             // The held note's place in the selection, to follow it.
@@ -1564,7 +1576,7 @@ fn click(
         (Tool::Draw, None) => {
             if let Some(key) = grid.key(pos.y) {
                 let start = snap.down(grid.tick(pos.x));
-                let note = Note::new(start, view.note_len, snap.key(key));
+                let note = Note::new(start, view.note_len, snap.key(start, key));
                 if let Some(i) = track.add_note(note) {
                     view.pick(i, false);
                     out.notes_changed = true;
@@ -1590,8 +1602,53 @@ fn place_at(
     }
 }
 
-/// The grid: rows (those off `scale` shaded; without one, none), columns,
-/// the loop, the stretch past the end, the `ghosts` (other tracks) faintly in their
+/// Each scale change after the start named in the ruler at its bar ("D major", "No scale"),
+/// in muted text after the bar's number, so the roll says where the key changes. A name
+/// that doesn't fit before the next bar line is left out rather than cut short.
+fn paint_key_changes(
+    ui: &Ui,
+    painter: &Painter,
+    rect: Rect,
+    axis: &TimeAxis,
+    meter: &Meter,
+    scales: &Scales,
+) {
+    let painter = painter.with_clip_rect(rect);
+    let muted = theme::palette(ui.visuals()).muted;
+    let font = FontId::proportional(theme::SMALL_SIZE);
+    let numbered = timeline::numbered_bars(meter, axis, axis.tick(rect.right()));
+    for change in scales.changes().skip(1) {
+        let (Some(tick), Some(next)) = (meter.bar_tick(change.bar), meter.bar_tick(change.bar + 1))
+        else {
+            continue;
+        };
+        let (x, end) = (axis.x(f64::from(tick)), axis.x(f64::from(next)));
+        if end < rect.left() || x > rect.right() {
+            continue;
+        }
+        // Past the bar's number where the ruler shows one, as `paint_ruler` lays it out.
+        let number = numbered
+            .iter()
+            .find(|(t, _)| *t == tick)
+            .map_or(0.0, |(_, n)| {
+                let number = painter.layout_no_wrap(n.to_string(), font.clone(), muted);
+                number.size().x + 6.0
+            });
+        let name = change
+            .scale
+            .map_or_else(|| "No scale".to_owned(), |s| s.to_string());
+        let text = painter.layout_no_wrap(name, font.clone(), muted);
+        let left = x + 3.0 + number;
+        if left + text.size().x + 3.0 > end {
+            continue;
+        }
+        let top = rect.center().y - text.size().y / 2.0;
+        painter.galley(pos2(left, top), text, muted);
+    }
+}
+
+/// The grid: rows (in each bar, those off its scale in `scales` shaded; without one, none),
+/// columns, the loop, the stretch past the end, the `ghosts` (other tracks) faintly in their
 /// colours, then `notes`, a ring around each note `hints` are on, and the playhead over
 /// them.
 #[expect(clippy::too_many_arguments)]
@@ -1601,7 +1658,7 @@ fn paint_grid<'a>(
     grid: &Grid,
     snap: Snap,
     meter: &Meter,
-    scale: Option<Scale>,
+    scales: &Scales,
     ghosts: impl Iterator<Item = &'a Track>,
     notes: &[Note],
     selected: &[usize],
@@ -1618,13 +1675,23 @@ fn paint_grid<'a>(
     let behind = visuals.extreme_bg_color;
     painter.rect_filled(rect, 0.0, behind);
 
-    // Rows: those off the scale shaded (none without one), a line under every C.
+    // Rows: those off each stretch's scale shaded (none without one), a line under every C.
     let shaded = theme::off_scale_row(&theme::palette(visuals), visuals.dark_mode);
+    let changes: Vec<_> = scales.changes().collect();
+    let x = |bar| {
+        meter
+            .bar_tick(bar)
+            .map_or(rect.right(), |t| grid.x(f64::from(t)))
+    };
     for key in grid.keys() {
         let (top, bottom) = (grid.y(f32::from(key) + 1.0), grid.y(f32::from(key)));
-        if scale.is_some_and(|scale| !scale.contains(key)) {
-            let row = Rect::from_x_y_ranges(rect.x_range(), top..=bottom);
-            painter.rect_filled(row, 0.0, shaded);
+        for (i, change) in changes.iter().enumerate() {
+            if change.scale.is_some_and(|scale| !scale.contains(key)) {
+                let start = if i == 0 { rect.left() } else { x(change.bar) };
+                let end = changes.get(i + 1).map_or(rect.right(), |next| x(next.bar));
+                let row = Rect::from_x_y_ranges(start..=end, top..=bottom);
+                painter.rect_filled(row, 0.0, shaded);
+            }
         }
         let stroke = if key.is_multiple_of(12) {
             Stroke::new(1.0, line.gamma_multiply(0.45))
@@ -2251,7 +2318,7 @@ mod tests {
             root: 0,
             kind: ScaleKind::MajorPentatonic,
         };
-        assert!(h.state_mut().project.set_scale(Some(pentatonic)));
+        assert!(h.state_mut().project.set_scale(0, Some(pentatonic)));
         h.state_mut().view.snap_to_scale = true;
         h.run();
         // A click on F♯ adds a G; a note drawn from B starts on the C above.
@@ -2271,11 +2338,81 @@ mod tests {
         let (from, to) = (at(&h, 10.0, 64), at(&h, 10.0, 65));
         drag(&mut h, from, to, Modifiers::ALT);
         assert_eq!(notes(&h)[0].key, 65);
+        // From a change to D major at bar 2, C♯ is in the scale: a click there keeps it.
+        let d_major = Scale {
+            root: 2,
+            kind: ScaleKind::Major,
+        };
+        assert!(h.state_mut().project.set_scale(1, Some(d_major)));
+        let c_sharp = at(&h, f64::from(BAR), 61);
+        click(&mut h, c_sharp, PointerButton::Primary);
+        assert_eq!(notes(&h)[3].key, 61);
         // With Snap to scale off, a note goes where it is put.
         h.state_mut().view.snap_to_scale = false;
         let f_sharp = at(&h, f64::from(BAR), 66);
         click(&mut h, f_sharp, PointerButton::Primary);
-        assert_eq!(notes(&h)[3], Note::new(BAR, PPQ, 66));
+        assert_eq!(notes(&h)[4], Note::new(BAR, PPQ, 66));
+    }
+
+    /// Each text the last frame painted, with where it lies.
+    fn painted_texts(h: &Harness<'_, State>) -> Vec<(String, Rect)> {
+        fn walk(shape: &Shape, out: &mut Vec<(String, Rect)>) {
+            match shape {
+                Shape::Text(text) => out.push((
+                    text.galley.text().to_owned(),
+                    text.galley.rect.translate(text.pos.to_vec2()),
+                )),
+                Shape::Vec(shapes) => shapes.iter().for_each(|s| walk(s, out)),
+                _ => {}
+            }
+        }
+        let mut out = Vec::new();
+        for clipped in &h.output().shapes {
+            walk(&clipped.shape, &mut out);
+        }
+        out
+    }
+
+    #[test]
+    fn the_ruler_names_each_key_change_after_its_bar_number_where_it_fits() {
+        let mut project = Project::default();
+        let c_major = Scale {
+            root: 0,
+            kind: ScaleKind::Major,
+        };
+        assert!(project.set_scale(0, Some(c_major)));
+        assert!(project.set_scale(1, Some(Scale { root: 2, ..c_major })));
+        assert!(project.set_scale(2, None));
+        let mut h = build(Harness::builder(), project);
+        // Bars 192 points wide, so the first three are in view.
+        h.state_mut().view.zoom = 0.05;
+        h.run();
+        let texts = painted_texts(&h);
+        let find = |name: &str| -> Vec<Rect> {
+            (texts.iter().filter(|(t, _)| t == name))
+                .map(|(_, r)| *r)
+                .collect()
+        };
+        // The changes at bars 2 and 3 are named; the start's C major isn't.
+        let d_major = find("D major");
+        assert_eq!(d_major.len(), 1, "{texts:?}");
+        assert_eq!(find("No scale").len(), 1);
+        assert_eq!(find("C major").len(), 0, "the start's scale");
+        // Inside bar 2, after its number.
+        let bar_2 = grid(&h).x(f64::from(BAR));
+        let number = (find("2").into_iter())
+            .find(|r| (r.left() - bar_2).abs() < 6.0)
+            .expect("bar 2's number");
+        assert!(
+            d_major[0].left() > number.right(),
+            "{d_major:?} after {number:?}"
+        );
+        assert!(d_major[0].right() < grid(&h).x(f64::from(2 * BAR)));
+        // Too narrow a bar leaves it out.
+        h.state_mut().view.zoom = 0.01;
+        h.run();
+        let texts = painted_texts(&h);
+        assert!(!texts.iter().any(|(t, _)| t == "D major"), "{texts:?}");
     }
 
     /// The colour of the render at the middle of `key`'s row, `tick` (plus a little) in.
@@ -2298,7 +2435,7 @@ mod tests {
             root: 2,
             kind: ScaleKind::Major,
         };
-        assert!(project.set_scale(Some(d_major)));
+        assert!(project.set_scale(0, Some(d_major)));
         let mut h = build(Harness::builder().wgpu(), project);
         let render = |h: &mut Harness<'_, State>| h.render().expect("a wgpu adapter");
         // An empty stretch, away from the column lines.
@@ -2313,7 +2450,16 @@ mod tests {
         assert!(shading >= 1.2, "shading shows plainly: {shading:.2}");
         assert_eq!(row(&image, 65), row(&image, 63), "F is off D major");
         assert_eq!(row(&image, 66), row(&image, 64), "F♯ is in it");
-        h.state_mut().project.set_scale(None);
+        // From a change to C major at bar 2, F is plain there and F♯ shaded.
+        let c_major = Scale { root: 0, ..d_major };
+        assert!(h.state_mut().project.set_scale(1, Some(c_major)));
+        h.run();
+        let image = render(&mut h);
+        let row = |image: &image::RgbaImage, key| colour_at(&h, image, BAR + empty, key);
+        assert_eq!(row(&image, 65), row(&image, 64), "F is in C major");
+        assert_eq!(row(&image, 66), row(&image, 63), "F♯ is off it");
+        assert!(h.state_mut().project.remove_scale_change(1));
+        h.state_mut().project.set_scale(0, None);
         h.run();
         let image = render(&mut h);
         let row = |image: &image::RgbaImage, key| colour_at(&h, image, empty, key);

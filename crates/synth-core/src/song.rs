@@ -4,7 +4,7 @@
 
 use std::borrow::Cow;
 use std::fmt;
-use std::ops::RangeInclusive;
+use std::ops::{Range, RangeInclusive};
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
@@ -18,6 +18,7 @@ use crate::mix::{
     self, CompressorSettings, MasterBus, MixError, NO_SENDS, Returns, balance, db_to_gain,
     send_gain,
 };
+use crate::scales::{ScaleChange, Scales};
 use crate::swing::{self, Swing};
 use crate::tempo::{Tempo, TempoChange, TempoMap};
 
@@ -121,7 +122,8 @@ impl fmt::Display for TimeSignature {
     }
 }
 
-/// A key and scale, for the Piano roll's scale helper (MVP design §2.7).
+/// A key and scale, for the Piano roll's scale helper (MVP design §2.7) and a song's
+/// scales ([`Scales`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Scale {
     /// The key's pitch class: 0 is C, 11 is B.
@@ -564,7 +566,7 @@ impl Track {
     }
 }
 
-/// A song: its tempo, time signatures, swing, length, loop range, scale, master gain and
+/// A song: its tempo, time signatures, swing, length, loop range, scales, master gain and
 /// effects, returns and tracks (design §10; MVP design §3.1).
 ///
 /// Invariants, kept by the methods and checked when deserialising: every tempo in
@@ -572,14 +574,15 @@ impl Track {
 /// signatures, the changes after the start each at a later bar than the one before; a
 /// swing amount in [`swing::AMOUNT_RANGE`]; a length of whole bars, at least one,
 /// reaching the end of the bar the last note ends in, past the last tempo change, over
-/// the last signature change's first bar and to the last automation point
-/// ([`Project::min_length`]); a loop range that starts before it ends; a
-/// scale root below 12; dismissed hints of pitch classes below 12; the master gain in
+/// the last signature or scale change's first bar and to the last automation point
+/// ([`Project::min_length`]); a loop range that starts before it ends; scale roots below
+/// 12, the scale changes after the start each at a later bar than the one before;
+/// dismissed hints of pitch classes below 12; the master gain in
 /// [`GAIN_DB_RANGE`]; the master's effects and the returns within their ranges ([`mix`]);
 /// 1 to [`MAX_TRACKS`] valid tracks, whose notes end by the last whole bar
 /// ([`Meter::max_length`]), past which the song can't run, and whose automation points lie
 /// in the song, at or before its end. A file whose
-/// notes, tempo or signature changes or points run past its length (saved before the
+/// notes, tempo, signature or scale changes or points run past its length (saved before the
 /// length followed them) opens with the length grown.
 ///
 /// While looping is off, the project keeps the range Loop comes back with, which bar
@@ -598,7 +601,8 @@ pub struct Project {
     /// In ticks.
     length: u32,
     loop_range: Option<(u32, u32)>,
-    scale: Option<Scale>,
+    #[serde(flatten)]
+    scales: Scales,
     /// Sorted, each once; left out of the file while empty, so such a song saves as before.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     dismissed_hints: Vec<Hint>,
@@ -639,6 +643,8 @@ struct RawProject {
     loop_range: Option<(u32, u32)>,
     scale: Option<Scale>,
     #[serde(default)]
+    scale_changes: Vec<ScaleChange>,
+    #[serde(default)]
     dismissed_hints: Vec<Hint>,
     master_gain_db: f32,
     #[serde(default)]
@@ -660,7 +666,7 @@ impl TryFrom<RawProject> for Project {
             swing: raw.swing,
             length: raw.length,
             loop_range: raw.loop_range,
-            scale: raw.scale,
+            scales: Scales::with_changes(raw.scale, raw.scale_changes)?,
             dismissed_hints: raw.dismissed_hints,
             master_gain_db: raw.master_gain_db,
             master: raw.master,
@@ -740,7 +746,7 @@ impl TryFrom<ProjectV1> for Project {
             meter,
             swing: None,
             loop_range: v1.loop_range,
-            scale: None,
+            scales: Scales::default(),
             dismissed_hints: Vec::new(),
             master_gain_db: v1.master_gain_db,
             master: MasterBus::default(),
@@ -763,7 +769,7 @@ impl Default for Project {
             swing: None,
             length: DEFAULT_BARS * TimeSignature::FOUR_FOUR.bar(),
             loop_range: None,
-            scale: None,
+            scales: Scales::default(),
             dismissed_hints: Vec::new(),
             master_gain_db: 0.0,
             master: MasterBus::default(),
@@ -792,10 +798,15 @@ impl Project {
         {
             return Err(SongError::LoopBackwards(start, end));
         }
-        if let Some(scale) = self.scale
-            && scale.root >= 12
+        if let Some(root) = self
+            .scales
+            .changes()
+            .find_map(|c| c.scale.filter(|s| s.root >= 12))
         {
-            return Err(SongError::ScaleRoot(scale.root));
+            return Err(SongError::ScaleRoot(root.root));
+        }
+        if self.last_scale_end(&self.meter).is_none() {
+            return Err(SongError::ScaleChange(self.scales.last_bar()));
         }
         if let Some(hint) = self.dismissed_hints.iter().find(|h| h.pitch_class() >= 12) {
             return Err(SongError::HintPitchClass(hint.pitch_class()));
@@ -850,7 +861,7 @@ impl Project {
         let last = meter.max_length();
         let last_end = self.notes().map(Note::end).max().unwrap_or(0);
         let strands = self.tempo.last_tick() >= last || last_end > last;
-        if strands || self.last_point() > last {
+        if strands || self.last_point() > last || self.last_scale_end(&meter).is_none() {
             return false;
         }
         let bars = self.meter.bar(self.length);
@@ -933,7 +944,7 @@ impl Project {
 
     /// The shortest length the song can have: whole bars, at least one, reaching the end
     /// of the bar its last note ends in, past its last tempo change, over its last time
-    /// signature change's first bar, and to its last automation point.
+    /// signature or scale change's first bar, and to its last automation point.
     pub fn min_length(&self) -> u32 {
         let last_end = self
             .notes()
@@ -942,6 +953,7 @@ impl Project {
             .unwrap_or(0)
             .max(self.tempo.last_tick() + 1)
             .max(self.meter.last_bar_end())
+            .max(self.last_scale_end(&self.meter).unwrap_or(0))
             .max(self.last_point());
         // The bar line at or after it, at least bar 1's end; a note ending in the last bar
         // a u32 can hold gets that bar.
@@ -965,8 +977,10 @@ impl Project {
         true
     }
 
-    pub fn scale(&self) -> Option<Scale> {
-        self.scale
+    /// Where the last scale change's first bar ends in `meter`'s bars (the first bar's end
+    /// without changes); none past the last tick.
+    fn last_scale_end(&self, meter: &Meter) -> Option<u32> {
+        meter.bar_tick(self.scales.last_bar().checked_add(1)?)
     }
 
     /// The swing, if it is on.
@@ -1023,13 +1037,62 @@ impl Project {
         })
     }
 
-    /// Sets or clears the scale; `false` (and no change) if its root is not a pitch class.
-    pub fn set_scale(&mut self, scale: Option<Scale>) -> bool {
-        if scale.is_some_and(|s| s.root >= 12) {
+    /// The scale at the start and its changes.
+    pub fn scales(&self) -> &Scales {
+        &self.scales
+    }
+
+    /// The scale at `tick`: the one of the bar it falls in.
+    pub fn scale_at(&self, tick: u32) -> Option<Scale> {
+        self.scales.at_bar(self.meter.bar(tick)).scale
+    }
+
+    /// The ticks the scale in effect in bar `bar` holds for: from its change's bar to the
+    /// next change's, or to the last tick after the last change.
+    pub fn scale_stretch(&self, bar: u32) -> Range<u32> {
+        let bars = self.scales.stretch(bar);
+        let tick = |bar| self.meter.bar_tick(bar).unwrap_or(u32::MAX);
+        tick(bars.start)..tick(bars.end)
+    }
+
+    /// Sets or clears the scale from bar `bar` (counted from 0) on: the change there (the
+    /// start's at 0), or a new one. The changes after it keep their bars. `false` (and no
+    /// change) if its root is not a pitch class or the bar is past the song's last.
+    pub fn set_scale(&mut self, bar: u32, scale: Option<Scale>) -> bool {
+        if scale.is_some_and(|s| s.root >= 12) || bar >= self.meter.bar(self.length) {
             return false;
         }
-        self.scale = scale;
+        self.scales.set(bar, scale);
         true
+    }
+
+    /// Adds a scale change at bar `bar`, in the scale already in effect there, so nothing
+    /// changes until it is set; `false` (and no change) if a change, the start's included,
+    /// is there already, or the bar is past the song's last.
+    pub fn add_scale_change(&mut self, bar: u32) -> bool {
+        let at = self.scales.at_bar(bar);
+        at.bar != bar && self.set_scale(bar, at.scale)
+    }
+
+    /// Moves the scale change at bar `from` to bar `to`; `false` (and no change) unless
+    /// there is one after the start at `from`, and `to` is after the start, within the
+    /// song and free of another.
+    pub fn move_scale_change(&mut self, from: u32, to: u32) -> bool {
+        let change = self.scales.at_bar(from);
+        let taken = to != from && self.scales.at_bar(to).bar == to;
+        let outside = to == 0 || to >= self.meter.bar(self.length);
+        if from == 0 || change.bar != from || taken || outside {
+            return false;
+        }
+        self.scales.remove(from);
+        self.scales.set(to, change.scale);
+        true
+    }
+
+    /// Removes the scale change at bar `bar`; `false` (and no change) if there is none
+    /// after the start there.
+    pub fn remove_scale_change(&mut self, bar: u32) -> bool {
+        self.scales.remove(bar)
     }
 
     /// The hints dismissed for the song, sorted.
@@ -1263,9 +1326,9 @@ impl Project {
     }
 
     /// Inserts `bars` bars at the bar line `at` across every track, in the time signature
-    /// before it (the start's at the start): the notes starting at or after it, the tempo
-    /// and signature changes and automation points there or later, and the loop's edges
-    /// there or later (or the kept range's, while looping is off) move on by the bars'
+    /// before it (the start's at the start): the notes starting at or after it, the tempo,
+    /// signature and scale changes and automation points there or later, and the loop's
+    /// edges there or later (or the kept range's, while looping is off) move on by the bars'
     /// length, and the song grows as much. An automation line crossing `at` keeps a point
     /// there, so the new bars hold its value there ([`crate::automation::Line`]). `false`
     /// (and no change) unless `at` is a bar line within the song, `bars` at least one, and
@@ -1303,7 +1366,9 @@ impl Project {
         }
         let shift = |t: u32| if t >= at { t + len } else { t };
         self.tempo.insert(at, len);
-        self.meter.insert(self.meter.bar(at), bars);
+        let bar = self.meter.bar(at);
+        self.meter.insert(bar, bars);
+        self.scales.insert(bar, bars);
         let moved = |range: Option<(u32, u32)>| range.map(|(a, b)| (shift(a), shift(b)));
         self.loop_range = moved(self.loop_range);
         self.kept_loop = KeptLoop(moved(self.kept_loop.0));
@@ -1312,15 +1377,16 @@ impl Project {
     }
 
     /// Deletes bars `start..end` across every track: the notes starting inside them go,
-    /// the notes and tempo and signature changes after them and the loop's edges (or the
-    /// kept range's, while looping is off) move back by their length, and a note starting
-    /// before them loses the part that lay inside. The tempo changes within them, their
-    /// edges included, become one at `start` with the tempo in effect at `end`, and so do
-    /// the signature changes, so what follows keeps its tempo and signature. The
-    /// automation points inside them go and later ones move back; a line that reached into
-    /// or over them gets a point at `start` with its value at `end`, so what follows keeps
-    /// its levels ([`crate::automation::Line`]). The song shrinks as much, but keeps its
-    /// last note's bar and at least one; a loop or kept range left with nothing in it goes.
+    /// the notes and tempo, signature and scale changes after them and the loop's edges (or
+    /// the kept range's, while looping is off) move back by their length, and a note
+    /// starting before them loses the part that lay inside. The tempo changes within them,
+    /// their edges included, become one at `start` with the tempo in effect at `end`, and so
+    /// do the signature and scale changes, so what follows keeps its tempo, signature and
+    /// scale. The automation points inside them go and later ones move back; a line that
+    /// reached into or over them gets a point at `start` with its value at `end`, so what
+    /// follows keeps its levels ([`crate::automation::Line`]). The song shrinks as much, but
+    /// keeps its last note's bar and at least one; a loop or kept range left with nothing in
+    /// it goes.
     /// `false` (and no change) unless `start..end` are bar lines within the song.
     pub fn delete_bars(&mut self, start: u32, end: u32) -> bool {
         let on_bars = self.meter.is_bar_line(start) && self.meter.is_bar_line(end);
@@ -1359,6 +1425,7 @@ impl Project {
         let bar = |tick| self.meter.bar(tick);
         let (from, to, bars) = (bar(start), bar(end), bar(self.length));
         self.meter.delete(from, to, bars);
+        self.scales.delete(from, to, bars);
         self.kept_loop = KeptLoop(moved(self.kept_loop.0));
         self.length -= cut;
         self.fit_length();
@@ -1369,7 +1436,9 @@ impl Project {
     /// must be saved as version 3 (v0.5 design §6); any of its instruments' counts too.
     /// Each feature adds its condition here as it lands.
     pub fn needs_version_3(&self) -> bool {
-        self.swing.is_some() || self.tracks.iter().any(|t| t.instrument.needs_version_3())
+        self.swing.is_some()
+            || self.scales.has_changes()
+            || self.tracks.iter().any(|t| t.instrument.needs_version_3())
     }
 
     /// Whether any track is soloed, which silences the others.
@@ -1537,6 +1606,9 @@ pub enum SongError {
     Length(u32),
     LoopBackwards(u32, u32),
     ScaleRoot(u8),
+    /// A scale change at the start, not at a later bar than the one before it, or whose
+    /// first bar runs past the last tick; its bar, counted from 0.
+    ScaleChange(u32),
     HintPitchClass(u8),
     TrackCount(usize),
     Mix(MixError),
@@ -1614,6 +1686,12 @@ impl fmt::Display for SongError {
                     "a scale's root must be a pitch class, 0 to 11, not {root}"
                 )
             }
+            Self::ScaleChange(bar) => write!(
+                f,
+                "scale changes must come after the start, each at a later bar than the one \
+                 before and with a whole bar before the last tick, not at bar {}",
+                u64::from(*bar) + 1
+            ),
             Self::HintPitchClass(pc) => {
                 write!(
                     f,
@@ -2150,6 +2228,80 @@ mod tests {
         assert_eq!(p.meter().at_bar(2).tick, 2 * BAR);
         assert_eq!(p.meter().at_bar(2).signature, three_four);
         assert_eq!(p.length(), 2 * BAR + 3 * 3 * PPQ);
+    }
+
+    const C_MAJOR: Scale = Scale {
+        root: 0,
+        kind: ScaleKind::Major,
+    };
+    const D_MAJOR: Scale = Scale { root: 2, ..C_MAJOR };
+
+    #[test]
+    fn scale_changes_go_at_bars_inside_the_song_and_save_only_when_a_song_has_them() {
+        let mut p = project();
+        assert!(p.set_scale(0, Some(C_MAJOR)));
+        assert!(!serde_json::to_string(&p).unwrap().contains("scale_changes"));
+        assert!(p.add_scale_change(2), "in C major until set");
+        assert_eq!(p.scale_at(2 * BAR), Some(C_MAJOR));
+        assert!(p.set_scale(2, Some(D_MAJOR)));
+        assert_eq!(p.scale_at(2 * BAR - 1), Some(C_MAJOR));
+        assert_eq!(p.scale_at(3 * BAR + 1), Some(D_MAJOR));
+        assert_eq!(p.scale_stretch(3), 2 * BAR..u32::MAX);
+        let before = p.clone();
+        assert!(!p.add_scale_change(2), "taken");
+        assert!(!p.add_scale_change(0), "the start's");
+        assert!(!p.set_scale(4, Some(D_MAJOR)), "at the end");
+        assert!(!p.set_scale(
+            1,
+            Some(Scale {
+                root: 12,
+                ..C_MAJOR
+            })
+        ));
+        assert!(!p.move_scale_change(0, 1), "the start's stays");
+        assert!(!p.move_scale_change(2, 0) && !p.move_scale_change(2, 4));
+        assert!(!p.remove_scale_change(0) && !p.remove_scale_change(1));
+        assert_eq!(p, before);
+        // The song can't end before a change's bar.
+        assert!(!p.set_length(2 * BAR));
+        let json = serde_json::to_string(&p).unwrap();
+        let changes = r#""scale_changes":[{"bar":2,"scale":{"root":2,"kind":"Major"}}]"#;
+        assert!(json.contains(changes), "{json}");
+        assert_eq!(serde_json::from_str::<Project>(&json).unwrap(), p);
+        let broken = |changes: serde_json::Value| {
+            let mut bad: serde_json::Value = serde_json::from_str(&json).unwrap();
+            bad["scale_changes"] = changes;
+            serde_json::from_value::<Project>(bad).is_err()
+        };
+        assert!(broken(serde_json::json!([{"bar": 0, "scale": null}])));
+        let unordered = serde_json::json!([{"bar": 3, "scale": null}, {"bar": 2, "scale": null}]);
+        assert!(broken(unordered));
+        // A change past the end (saved before the length followed it) grows the length
+        // over its bar.
+        let mut late: serde_json::Value = serde_json::from_str(&json).unwrap();
+        late["scale_changes"] = serde_json::json!([{"bar": 9, "scale": null}]);
+        let late: Project = serde_json::from_value(late).unwrap();
+        assert_eq!(late.length(), 10 * BAR);
+
+        assert!(p.move_scale_change(2, 1));
+        assert_eq!(p.scale_at(BAR), Some(D_MAJOR));
+        assert!(p.remove_scale_change(1));
+        assert_eq!(p.scale_at(3 * BAR), Some(C_MAJOR));
+    }
+
+    #[test]
+    fn bar_edits_move_the_scale_changes() {
+        let mut p = Project::default();
+        assert!(p.set_length(6 * BAR));
+        assert!(p.set_scale(0, Some(C_MAJOR)) && p.set_scale(2, Some(D_MAJOR)));
+        // A bar inserted at the change is in C major, and the change moves on.
+        assert!(p.insert_bars(2 * BAR, 1));
+        assert_eq!(p.scale_at(2 * BAR), Some(C_MAJOR));
+        assert_eq!(p.scales().at_bar(3).bar, 3);
+        // Bars 3 and 4, C then D major, go: bar 5 is still in D major, now from bar 3.
+        assert!(p.delete_bars(2 * BAR, 4 * BAR));
+        let bars: Vec<_> = p.scales().changes().map(|c| (c.bar, c.scale)).collect();
+        assert_eq!(bars, [(0, Some(C_MAJOR)), (2, Some(D_MAJOR))]);
     }
 
     #[test]

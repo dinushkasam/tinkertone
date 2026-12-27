@@ -582,7 +582,7 @@ fn a_melody_from_the_scale_ends_home_at_the_beginner_level() {
     // A beginner's Piano roll is shorter, under the chord helper, and snaps to the scale.
     let (mut h, _engine) = lesson(Assist::Beginner, "A melody from the scale");
     assert_eq!(
-        h.state().project.scale().map(|s| s.root),
+        h.state().project.scale_at(0).map(|s| s.root),
         Some(0),
         "C major"
     );

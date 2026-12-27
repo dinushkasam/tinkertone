@@ -1710,7 +1710,7 @@ fn a_melody_from_the_scale() -> Lesson {
         about: "Write a tune of eight notes in C major that ends on C",
         song: || {
             let mut song = piano(2, Vec::new());
-            assert!(song.set_scale(Some(C_MAJOR)));
+            assert!(song.set_scale(0, Some(C_MAJOR)));
             song
         },
         slug: "a-melody-from-the-scale",
@@ -1812,7 +1812,7 @@ fn repeat_and_change() -> Lesson {
         about: "Copy a bar, then change a note or two",
         song: || {
             let mut song = piano(2, tune(&[(C4, Q), (E4, Q), (G4, Q), (E4, Q)]));
-            assert!(song.set_scale(Some(C_MAJOR)));
+            assert!(song.set_scale(0, Some(C_MAJOR)));
             song
         },
         slug: "repeat-and-change",
@@ -1950,7 +1950,7 @@ fn your_first_loop() -> Lesson {
                     (&start::BASS, &BASS, Vec::new()),
                 ],
             );
-            assert!(song.set_scale(Some(C_MAJOR)));
+            assert!(song.set_scale(0, Some(C_MAJOR)));
             // Loop, switched on, goes round these two bars rather than the first four.
             assert!(song.set_loop_range(Some((0, 2 * BAR))) && song.set_loop_range(None));
             song
