@@ -1,0 +1,764 @@
+//! Tones (v0.5 design §3, T24.7): the hundreds of modes a cymbal rings with, each a plain
+//! sine at its own ratio to the note's frequency, starting at its own gain and dying away
+//! at its own speed. They are grouped by frequency, and each group follows a level of its
+//! own over the note, as a cymbal's high modes swell while its low ones fade. Partials
+//! ([`crate::partials`]) shape each sine on its own and cost more each, so a sound has at
+//! most 64 of them; tones are cheap enough for [`MAX_TONES`].
+//!
+//! A voice plays its tones from a bank of oscillators that the engine keeps for every
+//! voice to borrow ([`ToneBanks`]), so voices that play none carry none.
+
+use std::f64::consts::{PI, TAU};
+use std::fmt;
+
+use serde::{Deserialize, Serialize};
+
+use crate::curve::Domain;
+use crate::engine::BLOCK_LEN;
+use crate::envelope::{BakedEnvelope, Envelope, EnvelopeClock};
+
+/// Most tones a sound can have.
+pub const MAX_TONES: usize = 1024;
+/// Most groups they can be in: a third of an octave each from 20 Hz to 20 kHz takes 30.
+pub const MAX_TONE_GROUPS: usize = 32;
+/// Banks of tone oscillators an engine keeps: as many zones with tones as can sound at
+/// once. A cymbal that chokes itself sounds one zone a hit, two while the last fades or
+/// across a velocity crossfade.
+pub const TONE_BANKS: usize = 32;
+/// A tone that has fallen this far below the sound's loudest tone's start (90 dB) is
+/// silent and stops, as a partial is skipped there.
+const SILENT_DB: f32 = 90.0;
+/// A group's level never plays below this (−80 dB), so its swell from silence can be a
+/// steady rise in dB across each block.
+const LEAST_LEVEL: f32 = 1e-4;
+/// Oscillators run in groups of this many, which the compiler turns into vector
+/// instructions.
+const LANES: usize = 8;
+/// Each group starts at a lane group of its own, so a bank holds the tones and up to
+/// `LANES - 1` empty places after each group.
+const BANK_LANES: usize = (MAX_TONES + MAX_TONE_GROUPS * (LANES - 1)).div_ceil(LANES);
+
+type Bank = [[f32; LANES]; BANK_LANES];
+
+/// One tone: a sine at `ratio` times the note's frequency (the root key's, in a
+/// fixed-pitch zone), starting at `gain` and falling exponentially, 60 dB every `decay`
+/// seconds.
+///
+/// Invariants, checked by [`Tones::new`]: the ratio a number above 0, the gain in 0..=1,
+/// the decay a number of seconds above 0.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Tone {
+    pub ratio: f32,
+    pub gain: f32,
+    pub decay: f32,
+}
+
+/// Tones that follow one level over the note, which scales their gains.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ToneGroup {
+    /// Time → the group's level.
+    pub level: Envelope,
+    pub tones: Vec<Tone>,
+}
+
+/// A sound's tones: 1 to [`MAX_TONE_GROUPS`] groups, each of at least one tone, and 1 to
+/// [`MAX_TONES`] tones in all.
+///
+/// Invariants: those, each tone's own ([`Tone`]) and each group's level in
+/// [`Domain::LEVEL`], checked by [`Tones::new`] and kept because the groups are private.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(try_from = "RawTones")]
+pub struct Tones {
+    groups: Vec<ToneGroup>,
+}
+
+#[derive(Deserialize)]
+struct RawTones {
+    groups: Vec<ToneGroup>,
+}
+
+impl TryFrom<RawTones> for Tones {
+    type Error = ToneError;
+
+    fn try_from(raw: RawTones) -> Result<Self, ToneError> {
+        Tones::new(raw.groups)
+    }
+}
+
+/// Why groups of tones are not valid [`Tones`]: groups by their place, tones by theirs
+/// counting through every group.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ToneError {
+    Count(usize),
+    Groups(usize),
+    EmptyGroup(usize),
+    Level(usize),
+    Ratio(usize),
+    Gain(usize),
+    Decay(usize),
+}
+
+impl fmt::Display for ToneError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Count(n) => write!(f, "a sound needs 1 to {MAX_TONES} tones, not {n}"),
+            Self::Groups(n) => {
+                write!(f, "tones need 1 to {MAX_TONE_GROUPS} groups, not {n}")
+            }
+            Self::EmptyGroup(g) => write!(f, "tone group {} has no tones", g + 1),
+            Self::Level(g) => write!(f, "tone group {}'s level leaves its domain", g + 1),
+            Self::Ratio(i) => write!(f, "tone {}'s ratio must be a number above 0", i + 1),
+            Self::Gain(i) => write!(f, "tone {}'s gain must be between 0 and 1", i + 1),
+            Self::Decay(i) => write!(
+                f,
+                "tone {}'s decay must be a number of seconds above 0",
+                i + 1
+            ),
+        }
+    }
+}
+
+impl std::error::Error for ToneError {}
+
+impl Tones {
+    /// `groups` of tones, checking the invariants listed on [`Tones`].
+    pub fn new(groups: Vec<ToneGroup>) -> Result<Self, ToneError> {
+        if !(1..=MAX_TONE_GROUPS).contains(&groups.len()) {
+            return Err(ToneError::Groups(groups.len()));
+        }
+        let count = groups.iter().map(|g| g.tones.len()).sum::<usize>();
+        if !(1..=MAX_TONES).contains(&count) {
+            return Err(ToneError::Count(count));
+        }
+        let mut i = 0;
+        for (g, group) in groups.iter().enumerate() {
+            if group.tones.is_empty() {
+                return Err(ToneError::EmptyGroup(g));
+            }
+            if !Domain::LEVEL.contains(group.level.curve()) {
+                return Err(ToneError::Level(g));
+            }
+            for tone in &group.tones {
+                if !(tone.ratio.is_finite() && tone.ratio > 0.0) {
+                    return Err(ToneError::Ratio(i));
+                }
+                if !(0.0..=1.0).contains(&tone.gain) {
+                    return Err(ToneError::Gain(i));
+                }
+                if !(tone.decay.is_finite() && tone.decay > 0.0) {
+                    return Err(ToneError::Decay(i));
+                }
+                i += 1;
+            }
+        }
+        Ok(Self { groups })
+    }
+
+    pub fn groups(&self) -> &[ToneGroup] {
+        &self.groups
+    }
+
+    /// How many tones there are in all.
+    pub fn count(&self) -> usize {
+        self.groups.iter().map(|g| g.tones.len()).sum()
+    }
+}
+
+/// Tones baked for the audio thread.
+#[derive(Debug)]
+pub struct BakedTones {
+    groups: Box<[BakedGroup]>,
+}
+
+#[derive(Debug)]
+struct BakedGroup {
+    level: BakedEnvelope,
+    /// Where its tones start in a bank: at a lane group of their own.
+    start: usize,
+    /// Its tones, the longest-lived first, so those still sounding are always the first.
+    tones: Box<[BakedTone]>,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct BakedTone {
+    ratio: f32,
+    gain: f32,
+    /// Fall in nepers a second: ln 1000 / decay.
+    rate: f32,
+    /// Its phase at note-on, radians: a fixed scramble by its place, so the tones don't
+    /// all start as sines from 0 together, which would sum to a click.
+    phase: f32,
+    /// Seconds from note-on until it falls [`SILENT_DB`] below the loudest tone's start.
+    life: f32,
+}
+
+impl BakedTones {
+    pub fn bake(tones: &Tones) -> Self {
+        let ln_1000 = 1000.0_f32.ln();
+        let loudest = (tones.groups.iter())
+            .flat_map(|g| &g.tones)
+            .map(|t| t.gain)
+            .fold(0.0_f32, f32::max);
+        let mut start = 0;
+        let mut place = 0_u32;
+        let groups = (tones.groups.iter())
+            .map(|group| {
+                let mut baked: Vec<BakedTone> = (group.tones.iter())
+                    .map(|t| {
+                        place += 1;
+                        let below_db = 20.0 * (loudest / t.gain).log10();
+                        BakedTone {
+                            ratio: t.ratio,
+                            gain: t.gain,
+                            rate: ln_1000 / t.decay,
+                            phase: scrambled(place),
+                            life: (SILENT_DB - below_db) / 60.0 * t.decay,
+                        }
+                    })
+                    .filter(|t| t.life > 0.0)
+                    .collect();
+                baked.sort_by(|a, b| b.life.total_cmp(&a.life));
+                let group = BakedGroup {
+                    level: BakedEnvelope::bake(&group.level),
+                    start,
+                    tones: baked.into_boxed_slice(),
+                };
+                start += group.tones.len().div_ceil(LANES) * LANES;
+                group
+            })
+            .collect();
+        Self { groups }
+    }
+}
+
+/// A phase in 0..2π for the tone at `place`, spread evenly by the golden ratio.
+fn scrambled(place: u32) -> f32 {
+    const GOLDEN: f64 = 0.618_033_988_749_895;
+    (TAU * (f64::from(place) * GOLDEN).fract()) as f32
+}
+
+/// Who a bank plays for: a voice, by its note's number, and the zone it plays.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Owner {
+    pub(crate) note: u64,
+    pub(crate) zone: usize,
+}
+
+/// One zone's tones in a voice, as recursive oscillators: each tone is a complex phasor
+/// turned and shrunk by a fixed step every sample (four multiplies and two adds), its
+/// sine the phasor's imaginary part. The step carries the tone's decay, and in each block
+/// its group's level moving from the block's start to its end, so nothing else is worked
+/// out per sample.
+#[derive(Clone, Debug)]
+pub(crate) struct ToneBank {
+    re: Bank,
+    im: Bank,
+    /// Each tone's step without its group's level: its turn and decay per sample.
+    cos: Bank,
+    sin: Bank,
+    /// Each group's tones still sounding, the first ones in it.
+    sounding: [usize; MAX_TONE_GROUPS],
+    clocks: [EnvelopeClock; MAX_TONE_GROUPS],
+    /// Each group's level at the end of the last block.
+    levels: [f32; MAX_TONE_GROUPS],
+    /// Seconds since note-on.
+    elapsed: f32,
+    released: bool,
+    owner: Owner,
+    /// The engine block it last played in.
+    played: u64,
+}
+
+impl ToneBank {
+    const IDLE: ToneBank = ToneBank {
+        re: [[0.0; LANES]; BANK_LANES],
+        im: [[0.0; LANES]; BANK_LANES],
+        cos: [[0.0; LANES]; BANK_LANES],
+        sin: [[0.0; LANES]; BANK_LANES],
+        sounding: [0; MAX_TONE_GROUPS],
+        clocks: [EnvelopeClock::START; MAX_TONE_GROUPS],
+        levels: [0.0; MAX_TONE_GROUPS],
+        elapsed: 0.0,
+        released: false,
+        owner: Owner {
+            note: 0,
+            zone: usize::MAX,
+        },
+        played: 0,
+    };
+
+    /// Starts `tones` for a note at `freq` Hz, `from` seconds in (a legato note's zone
+    /// fading in where a held note settles): each tone at its gain and phase, fallen as far
+    /// as it has by then, and each group's clock there. A tone at or above half the sample
+    /// rate would alias, so it is silent.
+    fn start(&mut self, tones: &BakedTones, freq: f64, from: f32, sample_rate: f32) {
+        let sr = f64::from(sample_rate);
+        self.re = [[0.0; LANES]; BANK_LANES];
+        self.im = [[0.0; LANES]; BANK_LANES];
+        self.sounding = [0; MAX_TONE_GROUPS];
+        for (g, group) in tones.groups.iter().enumerate() {
+            let mut clock = EnvelopeClock::START;
+            clock.advance(&group.level, from);
+            let level = clock.value(&group.level).max(LEAST_LEVEL);
+            self.clocks[g] = clock;
+            self.levels[g] = level;
+            self.sounding[g] = group.tones.iter().filter(|t| t.life > from).count();
+            for (i, tone) in group.tones.iter().enumerate() {
+                let (lane, l) = ((group.start + i) / LANES, (group.start + i) % LANES);
+                let turn = TAU * freq * f64::from(tone.ratio) / sr;
+                let silent = turn >= PI || tone.life <= from;
+                let shrink = (-f64::from(tone.rate) / sr).exp();
+                self.cos[lane][l] = (shrink * turn.cos()) as f32;
+                self.sin[lane][l] = (shrink * turn.sin()) as f32;
+                if !silent {
+                    let at = level * tone.gain * (-tone.rate * from).exp();
+                    let (sin, cos) = tone.phase.sin_cos();
+                    self.re[lane][l] = at * cos;
+                    self.im[lane][l] = at * sin;
+                }
+            }
+        }
+        self.elapsed = from;
+        self.released = false;
+    }
+
+    /// Adds the tones' next `out.len()` samples to `out`, at most [`BLOCK_LEN`].
+    fn render(&mut self, tones: &BakedTones, sample_rate: f32, out: &mut [f32]) {
+        let n = out.len();
+        let dt = n as f32 / sample_rate;
+        let mut sums = [[0.0_f32; LANES]; BLOCK_LEN];
+        let sums = &mut sums[..n];
+        for (g, group) in tones.groups.iter().enumerate() {
+            let sounding = self.sounding[g];
+            if sounding == 0 {
+                continue;
+            }
+            self.clocks[g].advance(&group.level, dt);
+            let level = self.clocks[g].value(&group.level).max(LEAST_LEVEL);
+            // The level's move across the block as a steady rise or fall per sample.
+            let shrink = (level / self.levels[g]).powf(1.0 / n as f32);
+            self.levels[g] = level;
+            let lanes = group.start / LANES..(group.start + sounding).div_ceil(LANES);
+            for lane in lanes {
+                let (mut re, mut im) = (self.re[lane], self.im[lane]);
+                let cos = self.cos[lane].map(|c| c * shrink);
+                let sin = self.sin[lane].map(|s| s * shrink);
+                for sum in sums.iter_mut() {
+                    for l in 0..LANES {
+                        sum[l] += im[l];
+                        let turned = re[l] * cos[l] - im[l] * sin[l];
+                        im[l] = re[l] * sin[l] + im[l] * cos[l];
+                        re[l] = turned;
+                    }
+                }
+                self.re[lane] = re;
+                self.im[lane] = im;
+            }
+        }
+        for (o, sum) in out.iter_mut().zip(sums.iter()) {
+            *o += sum.iter().sum::<f32>();
+        }
+        self.elapsed += dt;
+        // Tones that have died away stop, set to exactly 0, so the rest of their lane
+        // group turns no subnormal numbers.
+        for (g, group) in tones.groups.iter().enumerate() {
+            while let Some(last) = self.sounding[g].checked_sub(1)
+                && group.tones[last].life <= self.elapsed
+            {
+                let at = group.start + last;
+                self.re[at / LANES][at % LANES] = 0.0;
+                self.im[at / LANES][at % LANES] = 0.0;
+                self.sounding[g] = last;
+            }
+        }
+    }
+
+    /// Note-off: each group's level releases from where it is, as the partials' level
+    /// does. The tones themselves go on decaying.
+    fn release(&mut self, tones: &BakedTones) {
+        for (clock, group) in self.clocks.iter_mut().zip(&tones.groups) {
+            clock.release(&group.level, true);
+        }
+        self.released = true;
+    }
+}
+
+/// A part's tones: not started yet, playing from a bank, or gone, their bank taken by a
+/// newer note when every bank was in use.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ToneState {
+    Waiting,
+    Bank(usize),
+    Gone,
+}
+
+/// The engine's banks of tone oscillators ([`TONE_BANKS`]), which voices borrow. A bank
+/// is free once no voice has played it for a whole block, so a voice gives its bank back
+/// by stopping, wherever it stops. When every bank is in use, the oldest note's is taken
+/// and its tones stop.
+#[derive(Debug)]
+pub(crate) struct ToneBanks {
+    banks: Box<[ToneBank]>,
+    sample_rate: f32,
+    /// The engine blocks so far, from 2, so a bank never played (in block 0) is free.
+    block: u64,
+}
+
+impl ToneBanks {
+    pub(crate) fn new(sample_rate: f32) -> Self {
+        Self {
+            banks: vec![ToneBank::IDLE; TONE_BANKS].into_boxed_slice(),
+            sample_rate,
+            block: 2,
+        }
+    }
+
+    /// The engine starts a block.
+    pub(crate) fn next_block(&mut self) {
+        self.block += 1;
+    }
+
+    /// Adds `owner`'s tones' next `out.len()` samples to `out`: starting them in a bank
+    /// of their own if they are `state`'s first block, at `freq` Hz and `from` seconds in,
+    /// and releasing them once `released`. Their state moves on as they start, and to
+    /// [`ToneState::Gone`] if their bank has been taken.
+    pub(crate) fn play(
+        &mut self,
+        state: &mut ToneState,
+        owner: Owner,
+        tones: &BakedTones,
+        (freq, from): (f64, f32),
+        released: bool,
+        out: &mut [f32],
+    ) {
+        let sample_rate = self.sample_rate;
+        let i = match *state {
+            ToneState::Gone => return,
+            ToneState::Waiting => {
+                let i = self.claim(owner);
+                self.banks[i].start(tones, freq, from, sample_rate);
+                *state = ToneState::Bank(i);
+                i
+            }
+            ToneState::Bank(i) if self.banks[i].owner == owner => i,
+            ToneState::Bank(_) => {
+                *state = ToneState::Gone;
+                return;
+            }
+        };
+        let bank = &mut self.banks[i];
+        bank.played = self.block;
+        if released && !bank.released {
+            bank.release(tones);
+        }
+        bank.render(tones, sample_rate, out);
+    }
+
+    /// A bank for `owner`: a free one, or else the oldest note's.
+    fn claim(&mut self, owner: Owner) -> usize {
+        let block = self.block;
+        let i = (self.banks.iter())
+            .position(|b| b.played + 1 < block)
+            .unwrap_or_else(|| {
+                (0..self.banks.len())
+                    .min_by_key(|&i| self.banks[i].owner.note)
+                    .expect("banks")
+            });
+        self.banks[i].owner = owner;
+        self.banks[i].played = block;
+        i
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::curve::{Curve, Interp, Point};
+
+    fn flat(level: f32) -> Envelope {
+        let curve = Curve::new(
+            vec![Point::new(0.0, level), Point::new(10.0, level)],
+            vec![Interp::Linear],
+        )
+        .unwrap();
+        Envelope::new(curve, None).unwrap()
+    }
+
+    fn tones(groups: Vec<(Envelope, Vec<Tone>)>) -> BakedTones {
+        let groups = (groups.into_iter())
+            .map(|(level, tones)| ToneGroup { level, tones })
+            .collect();
+        BakedTones::bake(&Tones::new(groups).unwrap())
+    }
+
+    fn tone(ratio: f32, gain: f32, decay: f32) -> Tone {
+        Tone { ratio, gain, decay }
+    }
+
+    /// Plays `tones` at `freq` for `blocks` blocks of [`BLOCK_LEN`] at 48 kHz.
+    fn play(tones: &BakedTones, freq: f64, blocks: usize) -> Vec<f32> {
+        let mut banks = ToneBanks::new(48_000.0);
+        let mut state = ToneState::Waiting;
+        let owner = Owner { note: 1, zone: 0 };
+        let mut out = vec![0.0; blocks * BLOCK_LEN];
+        for block in out.chunks_mut(BLOCK_LEN) {
+            banks.next_block();
+            banks.play(&mut state, owner, tones, (freq, 0.0), false, block);
+        }
+        out
+    }
+
+    fn rms(s: &[f32]) -> f32 {
+        (s.iter().map(|x| x * x).sum::<f32>() / s.len() as f32).sqrt()
+    }
+
+    #[test]
+    fn a_tone_plays_its_frequency_and_falls_60_db_in_its_decay() {
+        let baked = tones(vec![(flat(1.0), vec![tone(2.0, 0.5, 1.0)])]);
+        let out = play(&baked, 1000.0, 1500 * 2);
+        // 2 kHz: 24 samples a cycle at 48 kHz, so a whole number of cycles in 480.
+        let at = |t: f32| {
+            let start = (t * 48_000.0) as usize;
+            rms(&out[start..start + 480]) * std::f32::consts::SQRT_2
+        };
+        let start = at(0.0);
+        assert!((start - 0.5).abs() < 0.03, "starts at {start}");
+        let fallen = 20.0 * (at(1.0) / at(0.0)).log10();
+        assert!((fallen + 60.0).abs() < 0.5, "falls {fallen} dB in a second");
+        // Its zero crossings rising: one every 24 samples.
+        let crossings: Vec<usize> = (1..4_800)
+            .filter(|&i| out[i - 1] < 0.0 && out[i] >= 0.0)
+            .collect();
+        let periods = (crossings.len() - 1) as f32;
+        let period = (crossings[crossings.len() - 1] - crossings[0]) as f32 / periods;
+        assert!((period - 24.0).abs() < 0.01, "a period of {period} samples");
+    }
+
+    #[test]
+    fn a_group_follows_its_level_and_the_other_does_not() {
+        let rising = {
+            let curve = Curve::new(
+                vec![Point::new(0.0, 0.0), Point::new(0.5, 1.0)],
+                vec![Interp::Linear],
+            )
+            .unwrap();
+            Envelope::new(curve, None).unwrap()
+        };
+        // Each tone never falls (a decay far longer than the test), one in each group.
+        let rise = tones(vec![(rising, vec![tone(1.0, 0.5, 1e6)])]);
+        let steady = tones(vec![(flat(1.0), vec![tone(1.0, 0.5, 1e6)])]);
+        let (rise, steady) = (play(&rise, 1000.0, 1000), play(&steady, 1000.0, 1000));
+        let amp = |s: &[f32], t: f32| {
+            let start = (t * 48_000.0) as usize;
+            rms(&s[start..start + 480]) * std::f32::consts::SQRT_2
+        };
+        for t in [0.1, 0.25, 0.4] {
+            let expected = 0.5 * (t + 0.005) / 0.5;
+            let got = amp(&rise, t);
+            assert!(
+                (20.0 * (got / expected).log10()).abs() < 0.3,
+                "{got} at {t} s, not {expected}"
+            );
+            assert!((amp(&steady, t) - 0.5).abs() < 0.01);
+        }
+    }
+
+    #[test]
+    fn tones_at_or_above_half_the_sample_rate_are_silent() {
+        let baked = tones(vec![(flat(1.0), vec![tone(30.0, 1.0, 10.0)])]);
+        let out = play(&baked, 1000.0, 100);
+        assert!(out.iter().all(|&s| s == 0.0));
+    }
+
+    #[test]
+    fn a_tone_stops_at_exactly_zero_once_90_db_down() {
+        // A loud tone that lasts, and a quiet one that dies fast in the same lane group.
+        let baked = tones(vec![(
+            flat(1.0),
+            vec![tone(1.0, 1.0, 100.0), tone(1.5, 0.1, 0.05)],
+        )]);
+        let mut banks = ToneBanks::new(48_000.0);
+        let mut state = ToneState::Waiting;
+        let owner = Owner { note: 1, zone: 0 };
+        let mut out = [0.0; BLOCK_LEN];
+        // The quiet one, 20 dB under the other, falls silent 70 dB later: after 58 ms.
+        for _ in 0..(0.2 * 48_000.0 / BLOCK_LEN as f32) as usize {
+            banks.next_block();
+            banks.play(&mut state, owner, &baked, (1000.0, 0.0), false, &mut out);
+        }
+        let ToneState::Bank(i) = state else {
+            panic!("playing")
+        };
+        let bank = &banks.banks[i];
+        assert_eq!(bank.sounding[0], 1);
+        assert_eq!((bank.re[0][1], bank.im[0][1]), (0.0, 0.0));
+        assert!(bank.re[0][0] != 0.0 || bank.im[0][0] != 0.0);
+    }
+
+    #[test]
+    fn a_bank_is_reused_once_its_voice_stops_and_the_oldest_is_taken_when_none_is_free() {
+        let baked = tones(vec![(flat(1.0), vec![tone(1.0, 0.5, 1.0)])]);
+        let mut banks = ToneBanks::new(48_000.0);
+        let mut out = [0.0; BLOCK_LEN];
+        let mut states = [ToneState::Waiting; TONE_BANKS + 1];
+        banks.next_block();
+        for (note, state) in states.iter_mut().enumerate().take(TONE_BANKS) {
+            let owner = Owner {
+                note: note as u64 + 1,
+                zone: 0,
+            };
+            banks.play(state, owner, &baked, (100.0, 0.0), false, &mut out);
+        }
+        let taken: Vec<usize> = (states.iter())
+            .filter_map(|s| match s {
+                ToneState::Bank(i) => Some(*i),
+                _ => None,
+            })
+            .collect();
+        let mut sorted = taken.clone();
+        sorted.sort_unstable();
+        sorted.dedup();
+        assert_eq!(sorted.len(), TONE_BANKS, "each its own bank");
+        // Every bank in use: the newest note takes the oldest's, which then stops.
+        let newest = Owner { note: 100, zone: 0 };
+        let (first, last) = states.split_at_mut(TONE_BANKS);
+        banks.play(&mut last[0], newest, &baked, (100.0, 0.0), false, &mut out);
+        assert_eq!(last[0], first[0]);
+        let oldest = Owner { note: 1, zone: 0 };
+        banks.play(&mut first[0], oldest, &baked, (100.0, 0.0), false, &mut out);
+        assert_eq!(first[0], ToneState::Gone);
+        // A bank no voice plays for a whole block is free again: note 2's, as only the
+        // newest note plays on.
+        for _ in 0..2 {
+            banks.next_block();
+            banks.play(&mut last[0], newest, &baked, (100.0, 0.0), false, &mut out);
+        }
+        let mut again = ToneState::Waiting;
+        let later = Owner { note: 101, zone: 0 };
+        banks.play(&mut again, later, &baked, (100.0, 0.0), false, &mut out);
+        assert_eq!(again, ToneState::Bank(taken[1]));
+        // A bank played in the block before is still in use: its voice may play later in
+        // this block.
+        banks.next_block();
+        let mut next = ToneState::Waiting;
+        let latest = Owner { note: 102, zone: 0 };
+        banks.play(&mut next, latest, &baked, (100.0, 0.0), false, &mut out);
+        assert_ne!(next, last[0]);
+    }
+
+    /// A cymbal of one tone, `ratio` times its root's frequency, that plays only its
+    /// tones, held flat for 2 s, in choke group 1.
+    fn cymbal(ratio: f32) -> std::sync::Arc<crate::instrument::BakedInstrument> {
+        use crate::instrument::{Instrument, InstrumentBaker, Sound, Zone};
+        let mut sound = Sound::init();
+        sound.tone_gain = 0.0;
+        sound.amp = Envelope::new(
+            Curve::new(
+                vec![
+                    Point::new(0.0, 1.0),
+                    Point::new(2.0, 1.0),
+                    Point::new(2.01, 0.0),
+                ],
+                vec![Interp::Linear; 2],
+            )
+            .unwrap(),
+            None,
+        )
+        .unwrap();
+        let groups = vec![ToneGroup {
+            level: flat(1.0),
+            tones: vec![tone(ratio, 1.0, 1_000.0)],
+        }];
+        sound.tones = Some(Tones::new(groups).unwrap());
+        let zone = Zone {
+            fixed_pitch: true,
+            choke: Some(1),
+            ..Zone::everywhere(sound)
+        };
+        let inst = Instrument::from_zones("Cymbal", vec![zone]).unwrap();
+        std::sync::Arc::new(InstrumentBaker::new().bake(&inst))
+    }
+
+    #[test]
+    fn a_zone_plays_its_tones_through_the_engine_and_a_new_hit_takes_over_its_voice() {
+        use crate::engine::{Command, key_freq};
+        use crate::offline::Offline;
+        let mut offline = Offline::new(48_000.0);
+        offline.leave_out_master();
+        offline.send(Command::SetInstrument {
+            slot: 0,
+            inst: cymbal(4.0),
+        });
+        offline.send(Command::NoteOn {
+            slot: 0,
+            key: 60,
+            vel: 1.0,
+        });
+        let first = offline.render(48_000);
+        let left: Vec<f32> = first.iter().step_by(2).copied().collect();
+        // Four times middle C, at a steady level.
+        let freq = 4.0 * key_freq(60) as f32;
+        let at = |s: &[f32]| {
+            let (re, im) = (s.iter().enumerate()).fold((0.0, 0.0), |(re, im), (i, &x)| {
+                let a = std::f32::consts::TAU * freq * i as f32 / 48_000.0;
+                (re + x * a.cos(), im + x * a.sin())
+            });
+            2.0 * (re * re + im * im).sqrt() / s.len() as f32
+        };
+        let level = at(&left[24_000..48_000]);
+        let whole = rms(&left[24_000..48_000]) * std::f32::consts::SQRT_2;
+        assert!(level > 0.01, "the tone sounds at {level}");
+        assert!((level / whole - 1.0).abs() < 0.02, "nothing but the tone");
+        // A second hit chokes the first, which fades, leaving one voice ringing.
+        offline.send(Command::NoteOn {
+            slot: 0,
+            key: 60,
+            vel: 1.0,
+        });
+        offline.render(48);
+        assert_eq!(offline.active_voices(), 2);
+        offline.render(4_800);
+        assert_eq!(offline.active_voices(), 1);
+        let second = offline.render(24_000);
+        let left: Vec<f32> = second.iter().step_by(2).copied().collect();
+        let again = at(&left);
+        assert!((again / level - 1.0).abs() < 0.02, "{again} after {level}");
+    }
+
+    #[test]
+    fn invalid_tones_are_refused() {
+        let group = |tones: Vec<Tone>| ToneGroup {
+            level: flat(1.0),
+            tones,
+        };
+        assert_eq!(Tones::new(vec![]), Err(ToneError::Groups(0)));
+        assert_eq!(
+            Tones::new(vec![group(vec![tone(1.0, 1.0, 1.0)]), group(vec![])]),
+            Err(ToneError::EmptyGroup(1))
+        );
+        assert_eq!(
+            Tones::new(vec![group(vec![tone(1.0, 1.0, 1.0); MAX_TONES + 1])]),
+            Err(ToneError::Count(MAX_TONES + 1))
+        );
+        assert_eq!(
+            Tones::new(vec![
+                group(vec![tone(1.0, 1.0, 1.0)]),
+                group(vec![tone(1.0, 1.5, 1.0)])
+            ]),
+            Err(ToneError::Gain(1))
+        );
+        assert_eq!(
+            Tones::new(vec![group(vec![tone(0.0, 1.0, 1.0)])]),
+            Err(ToneError::Ratio(0))
+        );
+        assert_eq!(
+            Tones::new(vec![group(vec![tone(1.0, 1.0, 0.0)])]),
+            Err(ToneError::Decay(0))
+        );
+        let loud = ToneGroup {
+            level: flat(1.5),
+            tones: vec![tone(1.0, 1.0, 1.0)],
+        };
+        assert_eq!(Tones::new(vec![loud]), Err(ToneError::Level(0)));
+    }
+}

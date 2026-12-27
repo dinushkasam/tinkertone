@@ -17,6 +17,7 @@ use synth_core::instrument::{
     NoiseFilter, NoiseLayer, Q_RANGE, Sound,
 };
 use synth_core::partials::{Beat, MAX_PARTIALS, Partial, Partials};
+use synth_core::tones::{Tone, ToneGroup, Tones};
 use synth_core::wave::{Harmonics, MAX_HARMONICS, Wave};
 
 use crate::analysis::{MEASURE_SECONDS, MODE_WINDOW, Note, RANGE_DB, Tracking, median};
@@ -29,6 +30,7 @@ use crate::measure::{db_power, mean, noise_bands_compared, pitch_summary};
 use crate::noise::{fit_bands_within, from_hz, noise_from_hz, octave_bands, under_overtones};
 use crate::pitch;
 use crate::spectrum::{blackman_harris, overtone_freq};
+use crate::tones::FittedTones;
 
 /// The steady part of a note lies within this many dB of its peak (levels smoothed over
 /// [`LEVEL_SMOOTH`] frames).
@@ -233,6 +235,17 @@ pub struct Fitted {
 
 /// Fits `note`, measured at `key` (its zone's root), into a sound.
 pub fn fit_sound(note: &Note, key: u8, settings: &Settings) -> Result<Fitted, String> {
+    fit_sound_with(note, key, settings, None)
+}
+
+/// [`fit_sound`], an unpitched note playing `tones` ([`crate::tones::fit`]) in place of
+/// partials, if it has them.
+pub fn fit_sound_with(
+    note: &Note,
+    key: u8,
+    settings: &Settings,
+    tones: Option<&FittedTones>,
+) -> Result<Fitted, String> {
     let fr = note.frame_rate();
     let time = |j: usize| j as f32 / fr;
     // Envelopes end within the engine's longest, leaving room for a ring's release.
@@ -250,7 +263,7 @@ pub fn fit_sound(note: &Note, key: u8, settings: &Settings) -> Result<Fitted, St
     }
     let unpitched = matches!(note.tracking, Tracking::Modes(_));
     if unpitched {
-        return fit_unpitched(note, key, n, &frames, settings);
+        return fit_unpitched(note, key, (n, &frames), settings, tones);
     }
     let pitch: Vec<f32> = pitch_track(note, key)[..n].to_vec();
 
@@ -578,9 +591,9 @@ pub fn fit_sound(note: &Note, key: u8, settings: &Settings) -> Result<Fitted, St
 fn fit_unpitched(
     note: &Note,
     key: u8,
-    n: usize,
-    frames: &[usize],
+    (n, frames): (usize, &[usize]),
     settings: &Settings,
+    tones: Option<&FittedTones>,
 ) -> Result<Fitted, String> {
     let fr = note.frame_rate();
     let time = |j: usize| j as f32 / fr;
@@ -589,8 +602,14 @@ fn fit_unpitched(
         hold => hold,
     };
     let kernel = smear_kernel();
+    // Tones play the modes in place of partials.
+    let partials = if tones.is_some() {
+        0
+    } else {
+        settings.partials
+    };
     let fitted: Vec<(usize, (Partial, Vec<f32>))> =
-        partial_overtones(note, frames, settings.partials, settings.stretched)
+        partial_overtones(note, frames, partials, settings.stretched)
             .into_iter()
             .filter_map(|k| {
                 fit_mode(note, k, key, n, frames, &kernel, settings.beats).map(|m| (k, m))
@@ -633,6 +652,14 @@ fn fit_unpitched(
     // beyond what the partials put there.
     let noise = if settings.noise_bands == 0 {
         None
+    } else if let Some(tones) = tones {
+        // What the tones leave, read up to 16 kHz, its colour over the note its own.
+        let rest = Note {
+            noise: tones.noise.clone(),
+            noise_freqs: tones.noise_freqs.clone(),
+            ..note.clone()
+        };
+        unpitched_noise(&rest, n, end, settings.noise_bands, true)
     } else if settings.noise_past_partials {
         let partials: Vec<Partial> = modes.iter().map(|(p, _)| *p).collect();
         let leaked = partials_in_noise(note, key, &partials, &correction);
@@ -671,7 +698,8 @@ fn fit_unpitched(
     let noise_peak = noise.as_ref().map_or(0.0, |noise| {
         most(&noise.level) * noise.bands.iter().map(|b| b.gain).fold(0.0_f32, f32::max)
     });
-    let scale = partials_peak.max(noise_peak);
+    let tones_peak = tones.map_or(0.0, |t| t.tones.iter().map(|t| t.gain).fold(0.0, f32::max));
+    let scale = partials_peak.max(noise_peak).max(tones_peak);
     if scale <= 0.0 {
         return Err("the note has no modes or noise to fit".to_owned());
     }
@@ -703,6 +731,9 @@ fn fit_unpitched(
             })
             .collect();
         sound.partials = Some(Partials::new(level, partials).map_err(|e| e.to_string())?);
+    }
+    if let Some(tones) = tones {
+        sound.tones = Some(tones_of(tones, key, n, scale, time)?);
     }
     let mut noise_points = 0;
     if let Some(noise) = noise {
@@ -749,6 +780,51 @@ fn fit_unpitched(
         keyframe_error_db: 0.0,
         partial_error_db: 0.0,
     })
+}
+
+/// How closely a group of tones' level is drawn, dB: it reads the beating of a few
+/// hundred tones from frame to frame, which no one hears as the group's level, and drawn
+/// to [`LEVEL_TOLERANCE_DB`] a cymbal's 20 groups would take thousands of points.
+const TONE_LEVEL_TOLERANCE_DB: f32 = 1.0;
+
+/// `fitted`'s tones as a sound's, measured at `key`, over the note's first `n` frames
+/// (frame `j` at `time(j)`), their gains over `scale`: each group's level thinned as the
+/// partials' is. Each value is kept to as many digits as a listener could tell apart, as
+/// a cymbal's hundreds of tones would otherwise fill the file with digits no one hears.
+fn tones_of(
+    fitted: &FittedTones,
+    key: u8,
+    n: usize,
+    scale: f32,
+    time: impl Fn(usize) -> f32,
+) -> Result<Tones, String> {
+    let root = key_freq(key) as f32;
+    let mut groups = Vec::new();
+    for g in fitted.groups() {
+        let points: Vec<(f32, f32)> = (0..n)
+            .map(|j| (time(j), fitted.levels[g][j.min(fitted.levels[g].len() - 1)]))
+            .collect();
+        let kept = thin_level(&points, TONE_LEVEL_TOLERANCE_DB, LEVEL_FLOOR, &[]);
+        let level = looped_envelope(&points, &kept, None, None)?;
+        let tones = (fitted.tones.iter().filter(|t| t.group == g))
+            .map(|t| Tone {
+                ratio: digits(t.hz / root, 6),
+                gain: digits((t.gain / scale).min(1.0), 3),
+                decay: digits(t.decay, 3),
+            })
+            .collect();
+        groups.push(ToneGroup { level, tones });
+    }
+    Tones::new(groups).map_err(|e| e.to_string())
+}
+
+/// `value` to `count` significant digits.
+fn digits(value: f32, count: i32) -> f32 {
+    if value == 0.0 {
+        return 0.0;
+    }
+    let scale = 10.0_f64.powi(count - 1 - f64::from(value.abs()).log10().floor() as i32);
+    ((f64::from(value) * scale).round() / scale) as f32
 }
 
 /// A partial's two sines `t` seconds after its note starts, as the engine plays them,

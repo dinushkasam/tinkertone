@@ -19,7 +19,7 @@ use synth_core::partials::MAX_PARTIALS;
 
 use crate::analysis::{
     Note, analyse, analyse_harmonic, analyse_unpitched, cut_notes, detect_named_key, key_name,
-    median, onset, split_notes,
+    median, onset, split_notes, strike,
 };
 use crate::audio;
 use crate::check::{self, Check, Join, LEVEL_DB, NoiseAgainstTone};
@@ -29,7 +29,8 @@ use crate::manifest::{Layer, Manifest, layer_named, parse_key};
 use crate::measure::{Measures, compare};
 use crate::model::Modelled;
 use crate::ring::{self, Laid, Moves};
-use crate::sound::{Carrier, FEWEST_NOISE_BANDS, Fitted, Hold, Loop, Settings, fit_sound};
+use crate::sound::{Carrier, FEWEST_NOISE_BANDS, Fitted, Hold, Loop, Settings, fit_sound_with};
+use crate::tones;
 use crate::{model, report, resynth};
 
 /// A sustain loop's join is measured over this many wraps.
@@ -1535,12 +1536,23 @@ pub fn fit_zone(
     planned: &Planned,
 ) -> Result<Fit, String> {
     let note = measure_note(manifest, recorded);
-    let layer = &manifest.layers_of(&manifest.sources[recorded.source])[planned.layer];
+    let source = &manifest.sources[recorded.source];
+    let layer = &manifest.layers_of(source)[planned.layer];
     let velocity = layer.check_velocity();
+    // A cymbal's modes as tones, from the recording as the note was measured: from its
+    // strike.
+    let tones = source
+        .tones
+        .filter(|_| manifest.unpitched)
+        .and_then(|most| {
+            let sr = recorded.sample_rate;
+            let struck = &recorded.signal[strike(&recorded.signal, sr)..];
+            tones::fit(struck, sr, &note, most)
+        });
     let mut tried = Vec::new();
     let mut best: Option<(Fitted, Check, Settings)> = None;
     let fit_checked = |settings: &Settings| -> Result<(Fitted, Check), String> {
-        let fitted = fit_sound(&note, recorded.key, settings)?;
+        let fitted = fit_sound_with(&note, recorded.key, settings, tones.as_ref())?;
         let check = check_fit(manifest, recorded, planned, &note, &fitted, velocity)?;
         let calibrated = calibrate_noise(&fitted, &check, |f| {
             check_fit(manifest, recorded, planned, &note, f, velocity)
@@ -1586,7 +1598,11 @@ pub fn fit_zone(
     };
     // Whether the last fit had partials, so its try with beats may differ from it.
     let mut had_partials = false;
-    for settings in attempts(manifest) {
+    // Tones fill the modes, so their noise is fitted only to what they leave, each band
+    // at its own level ([`fit_sound_with`]): one attempt for each count of bands.
+    let past_tones =
+        |s: &Settings| tones.is_none() || (s.noise_past_partials && s.noise_band_levels);
+    for settings in attempts(manifest).into_iter().filter(past_tones) {
         if settings.beats && !had_partials {
             continue;
         }
@@ -1787,6 +1803,7 @@ mod tests {
     use synth_core::instrument::{FilterMode, InstrumentBaker, NoiseBand, NoiseFilter, NoiseLayer};
 
     use super::*;
+    use crate::sound::fit_sound;
     use crate::synthetic::{SR, Sustained};
 
     /// A run of notes at `keys`, each 0.9 s with vibrato, let go at 0.65 s, with 0.3 s of

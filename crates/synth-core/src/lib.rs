@@ -22,5 +22,6 @@ pub mod rdp;
 pub mod song;
 pub mod tempo;
 pub mod theory;
+pub mod tones;
 mod voice;
 pub mod wave;

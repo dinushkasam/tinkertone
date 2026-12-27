@@ -472,7 +472,7 @@ pub fn analyse_unpitched(signal: &[f32], sample_rate: f32, count: usize) -> Note
 
 /// Where an unpitched note's strike starts: [`STRIKE_LEAD`] before the first sample within
 /// [`STRIKE_DB`] of its loudest.
-fn strike(signal: &[f32], sample_rate: f32) -> usize {
+pub fn strike(signal: &[f32], sample_rate: f32) -> usize {
     let loudest = signal.iter().fold(0.0_f32, |m, v| m.max(v.abs()));
     let floor = loudest * 10.0_f32.powf(-STRIKE_DB / 20.0);
     let first = signal.iter().position(|v| v.abs() >= floor).unwrap_or(0);

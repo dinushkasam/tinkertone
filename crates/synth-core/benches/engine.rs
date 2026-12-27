@@ -98,6 +98,11 @@ fn main() -> ExitCode {
                 project: with_tempo_changes_and_automation(project.clone()),
                 length: Length::Whole,
             });
+            cases.push(Case {
+                name: "band demo with a ride in eighths".to_owned(),
+                project: with_a_ride_in_eighths(project.clone()),
+                length: Length::Whole,
+            });
         }
         cases.push(Case {
             name: format!("demo song {file}"),
@@ -468,6 +473,30 @@ fn with_tempo_changes_and_automation(mut project: Project) -> Project {
             assert!(project.set_point(track, Param::Gain, tick, db));
             assert!(project.set_point(track, Param::Pan, tick, pan));
         }
+    }
+    project
+}
+
+/// `project` at 120 BPM, its Drums track playing the library's kit, whose cymbals ring
+/// their recordings' tones (T24.7), and a ride in eighths from start to end on top of its
+/// own part: at velocity 0.33, between the kit's soft and middle ride, so each hit plays
+/// both zones' tones. Each hit chokes the ride's last, as one cymbal takes over its own
+/// ringing.
+fn with_a_ride_in_eighths(mut project: Project) -> Project {
+    const RIDE: u8 = 51;
+    let kit = instrument_from_json(include_str!("../../../library/drums.instrument.json"))
+        .expect("the library's kit");
+    assert!(project.set_tempo(0, 120.0));
+    let length = project.length();
+    let drums = (project.tracks().iter())
+        .position(|t| t.name == "Drums")
+        .expect("a drums track");
+    let track = project.track_mut(drums).expect("the drums track");
+    track.instrument = Arc::new(kit);
+    for tick in (0..length).step_by((PPQ / 2) as usize) {
+        let mut hit = Note::new(tick, PPQ / 4, RIDE);
+        hit.vel = 0.33;
+        track.add_note(hit).expect("room for a note");
     }
     project
 }

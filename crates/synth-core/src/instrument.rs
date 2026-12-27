@@ -13,6 +13,7 @@ use crate::curve::{Curve, Domain, Interp, Point};
 use crate::engine::key_freq;
 use crate::envelope::{BakedEnvelope, Envelope, Sustain};
 use crate::partials::{BakedPartials, Partials};
+use crate::tones::{BakedTones, Tones};
 use crate::wave::Wave;
 
 /// Most wave keyframes a sound can blend between.
@@ -95,6 +96,10 @@ pub struct Sound {
     /// Added to the wave layer. Files without partials don't mention them.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub partials: Option<Partials>,
+    /// Added to the wave layer, as the partials are: a cymbal's many modes (T24.7). Files
+    /// without tones don't mention them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tones: Option<Tones>,
     pub noise: Option<NoiseLayer>,
     /// The whole sound's gain above its amp: 1, or more where the amp at 1 plays too
     /// quietly. Files leave it out at 1.
@@ -427,6 +432,8 @@ struct RawSound {
     tone_level: Option<Envelope>,
     #[serde(default)]
     partials: Option<Partials>,
+    #[serde(default)]
+    tones: Option<Tones>,
     noise: Option<NoiseLayer>,
     #[serde(default = "unity")]
     boost: f32,
@@ -446,6 +453,7 @@ impl TryFrom<RawSound> for Sound {
             tone_gain: raw.tone_gain,
             tone_level: raw.tone_level,
             partials: raw.partials,
+            tones: raw.tones,
             noise: raw.noise,
             boost: raw.boost,
             fine_tables: raw.fine_tables,
@@ -778,6 +786,7 @@ impl Sound {
             tone_gain: 1.0,
             tone_level: None,
             partials: None,
+            tones: None,
             noise: None,
             boost: 1.0,
             fine_tables: false,
@@ -868,10 +877,9 @@ impl Sound {
 
 impl Instrument {
     /// Whether the instrument uses one of 0.5's features, which 0.4 would open and lose,
-    /// so it must be saved as version 3 (v0.5 design §6). None exists yet: each adds its
-    /// condition here as it lands.
+    /// so it must be saved as version 3 (v0.5 design §6): tones (T24.7).
     pub fn needs_version_3(&self) -> bool {
-        false
+        self.zones.iter().any(|z| z.sound.tones.is_some())
     }
 
     /// "Init": Init's sound everywhere, at the default gain (design §10).
@@ -1074,6 +1082,7 @@ pub struct BakedZone {
     /// The whole sound's gain above its amp.
     pub boost: f32,
     pub partials: Option<BakedPartials>,
+    pub tones: Option<BakedTones>,
     pub noise: Option<BakedNoise>,
 }
 
@@ -1163,6 +1172,7 @@ impl BakedInstrument {
             tone_gain: init.tone_gain,
             tone_level: None,
             partials: None,
+            tones: None,
             noise: None,
             boost: init.boost,
         };
@@ -1305,6 +1315,7 @@ impl InstrumentBaker {
             tone_level: sound.tone_level.as_ref().map(BakedEnvelope::bake),
             boost: sound.boost,
             partials: sound.partials.as_ref().map(BakedPartials::bake),
+            tones: sound.tones.as_ref().map(BakedTones::bake),
             noise: sound.noise.as_ref().map(|n| BakedNoise {
                 level: BakedEnvelope::bake(&n.level),
                 bands: n.bands.clone(),
