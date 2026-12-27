@@ -11,7 +11,9 @@ use synth_core::effects::{
     DelayTime, Eq, EqCoefficients, EqParams, Limiter, LimiterCoefficients, LimiterParams, LowCut,
     Peak, Reverb, ReverbCoefficients, ReverbParams,
 };
-use synth_core::engine::{Command, Engine, MidiEvent, PREVIEW_SLOT, PreviewMix, Retired, Strip};
+use synth_core::engine::{
+    Command, Engine, MidiEvent, PREVIEW_SLOT, PreviewMix, Retired, SPECTRUM_CAPACITY, Strip, Tap,
+};
 use synth_core::envelope::{Envelope, Sustain};
 use synth_core::instrument::{
     BakedInstrument, FilterMode, Instrument, InstrumentBaker, NoiseBand, NoiseFilter, NoiseLayer,
@@ -552,6 +554,62 @@ fn a_full_loudness_queue_does_not_allocate() {
     assert_eq!(kinds(&drained[1]), ["step", "broken", "start"]);
     assert_eq!(kinds(&drained[2]), ["step"; 4]);
     assert_eq!(kinds(&drained[3]), ["reset", "step"]);
+}
+
+#[test]
+fn the_spectrum_tap_sends_the_strip_shown_drops_what_doesnt_fit_and_does_not_allocate() {
+    let rate = 48_000.0;
+    let (mut engine, mut tx, _rx) = Engine::with_queues(rate, Arc::default());
+    let saw = Arc::new(BakedInstrument::from_wave(
+        Baker::new().bake_curve(&Curve::saw()),
+    ));
+    tx.push(Command::SetInstrument { slot: 0, inst: saw })
+        .unwrap();
+    // Track 0 plays a note for a bar; track 1 is silent.
+    let mut project = Project::default();
+    project
+        .add_track(Track::new("Track 2", Instrument::init()))
+        .unwrap();
+    let track = project.track_mut(0).unwrap();
+    track.add_note(Note::new(0, BAR, 60)).unwrap();
+    assert!(project.set_length(BAR));
+    tx.push(Command::SetSong(Arc::new(project.compile(rate))))
+        .unwrap();
+    let mut spectrum = engine.spectrum_queue();
+    let mut out = vec![0.0_f32; 2 * 20_000];
+    // Per tap: how many samples came, and their largest level.
+    let mut heard = [(0_usize, 0.0_f32); 5];
+
+    assert_no_alloc(|| {
+        let mut hear = |engine: &mut Engine, frames: usize| {
+            engine.process(&mut out[..2 * frames]);
+            let mut got = (0, 0.0_f32);
+            while let Ok(s) = spectrum.pop() {
+                got = (got.0 + 1, got.1.max(s.abs()));
+            }
+            got
+        };
+        // Off, nothing comes.
+        tx.push(Command::Play).unwrap();
+        heard[0] = hear(&mut engine, 1_000);
+        tx.push(Command::Tap(Some(Tap::Track(0)))).unwrap();
+        heard[1] = hear(&mut engine, 1_000);
+        // More than fits: the rest is dropped, and the engine plays on.
+        heard[2] = hear(&mut engine, 20_000);
+        tx.push(Command::Tap(Some(Tap::Master))).unwrap();
+        heard[3] = hear(&mut engine, 1_000);
+        // A silent track still sends its silence.
+        tx.push(Command::Tap(Some(Tap::Track(1)))).unwrap();
+        heard[4] = hear(&mut engine, 1_000);
+    });
+
+    assert_eq!(heard[0], (0, 0.0), "off");
+    assert_eq!(heard[1].0, 1_000);
+    assert!(heard[1].1 > 0.01, "track 0: {}", heard[1].1);
+    assert_eq!(heard[2].0, SPECTRUM_CAPACITY, "a full queue");
+    assert_eq!(heard[3].0, 1_000);
+    assert!(heard[3].1 > 0.01, "the master: {}", heard[3].1);
+    assert_eq!(heard[4], (1_000, 0.0), "track 1");
 }
 
 #[test]

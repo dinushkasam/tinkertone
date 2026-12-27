@@ -33,6 +33,7 @@ hound.workspace = true
 lame.workspace = true
 midir.workspace = true
 parking_lot.workspace = true
+realfft.workspace = true
 rfd.workspace = true
 rtrb.workspace = true
 rustls.workspace = true

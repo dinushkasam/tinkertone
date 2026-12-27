@@ -2338,6 +2338,9 @@ impl App {
         let locked = self.editor.dialog_open();
         let bpm = self.tempo_at_playhead().bpm;
         let playhead = self.playhead_tick().unwrap_or(0.0);
+        if let Ok(audio) = &mut self.audio {
+            (self.mixer).hear(&mut audio.spectrum, audio.sample_rate as f32);
+        }
         let out = self.mixer.show(
             ui,
             &mut self.project,
@@ -2680,6 +2683,11 @@ impl App {
         if !dock::in_sight(&self.dock, Tab::Arrange) {
             self.edit_target = EditTarget::Notes;
         }
+        // Out of sight, the Mixer's spectrum takes nothing from the engine.
+        if let Ok(audio) = &mut self.audio {
+            let shown = dock::in_sight(&self.dock, Tab::Mixer);
+            audio.set_tap(self.mixer.tap().filter(|_| shown));
+        }
     }
 }
 
@@ -2885,7 +2893,7 @@ impl eframe::App for App {
         }
         self.draw(ui);
         self.audition();
-        // The Mixer's meters move only while it is in sight.
+        // The Mixer's meters and spectrum move only while it is in sight.
         let mixer_moving = dock::in_sight(&self.dock, Tab::Mixer) && self.mixer.meters_moving();
         let meters_moving =
             self.tracks.meters_moving() || self.master_meter.is_moving() || mixer_moving;
@@ -7719,6 +7727,38 @@ mod tests {
         h.get_by_label("Track 2 clip").click();
         h.run();
         assert!(!clip(&h, "Track 2 clip"));
+    }
+
+    #[test]
+    fn the_mixer_shows_the_spectrum_of_the_strip_whose_eq_is_shown_while_in_sight() {
+        use synth_core::engine::Tap;
+        let (app, mut engine) = mixing_app();
+        let mut h = mixer_window(app);
+        let tap = |h: &Harness<'_, App>| h.state().audio.as_ref().unwrap().tap();
+        let play = |h: &mut Harness<'_, App>, engine: &mut Engine| {
+            for _ in 0..4 {
+                render(engine, 2_400);
+                h.run();
+            }
+        };
+        assert_eq!(tap(&h), Some(Tap::Track(0)), "the selected track's");
+        h.state_mut().audio.as_mut().unwrap().play();
+        play(&mut h, &mut engine);
+        // A strip's EQ settings open, its own.
+        h.get_by_label("Master EQ settings").click();
+        h.run();
+        assert_eq!(tap(&h), Some(Tap::Master));
+        play(&mut h, &mut engine);
+        h.get_by_label("Master EQ settings").click();
+        h.run();
+        h.get_by_label("Track 2 EQ settings").click();
+        h.run();
+        assert_eq!(tap(&h), Some(Tap::Track(1)));
+        play(&mut h, &mut engine);
+        // Out of sight, none.
+        h.state_mut().dock = DockState::new(vec![Tab::Arrange]);
+        h.run();
+        assert_eq!(tap(&h), None);
     }
 
     /// The Mixer's strip of the track named `name`: the track list names it too, and the

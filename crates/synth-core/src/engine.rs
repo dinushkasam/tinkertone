@@ -57,6 +57,9 @@ pub const PLAYED_CAPACITY: usize = 1024;
 /// Capacity of the loudness queue: 100 ms steps for nearly 7 minutes, far more than the
 /// UI, emptying it every frame, lets build up.
 pub const LOUDNESS_CAPACITY: usize = 4096;
+/// Capacity of the spectrum queue: 0.34 s at 48 kHz, room for a few UI frames' samples
+/// beside the 4096 its analysis takes.
+pub const SPECTRUM_CAPACITY: usize = 16_384;
 /// The metronome's click: a sine dying away, higher on a bar's first beat.
 const CLICK_SECONDS: f32 = 0.03;
 const CLICK_DECAY_SECONDS: f32 = 0.006;
@@ -180,6 +183,9 @@ pub enum Command {
         phrase: Arc<[Event]>,
         mix: Arc<PreviewMix>,
     },
+    /// Sends the sound of the strip `tap` names to the spectrum queue
+    /// ([`Engine::spectrum_queue`]) from now on; `None` sends nothing.
+    Tap(Option<Tap>),
     /// Another song: the loudness queue gets [`Metered::Reset`], after everything the
     /// engine sent of the old one.
     ResetLoudness,
@@ -195,6 +201,15 @@ pub enum Command {
 /// The revision the engine plays from a change to the song's sound until it is told the
 /// next ([`Command::Revision`]): no full play is of it.
 pub const UNSETTLED: u64 = 0;
+
+/// The strip whose sound goes to the spectrum queue ([`Command::Tap`]), as the mid of its
+/// sides: a track's after its EQ, or the master's output, after its clipper and before a
+/// mixed preview joins it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tap {
+    Track(usize),
+    Master,
+}
 
 /// A track's mixer strip (MVP design §4.3): the coefficients of its EQ and compressor,
 /// applied to the stereo bus its voices sum into, then the left and right gains of its
@@ -483,6 +498,15 @@ fn load_pair(atomics: Option<&[AtomicU32; 2]>) -> [f32; 2] {
     atomics.map_or([0.0; 2], |[l, r]| [load_f32(Some(l)), load_f32(Some(r))])
 }
 
+/// Sends a tapped strip's samples to the spectrum queue; what doesn't fit is dropped, so
+/// a UI that falls behind never holds the audio thread up.
+fn send_tapped(queue: &mut Producer<f32>, sound: impl ExactSizeIterator<Item = f32>) {
+    let n = queue.slots().min(sound.len());
+    if let Ok(chunk) = queue.write_chunk_uninit(n) {
+        chunk.fill_from_iter(sound);
+    }
+}
+
 fn store_pair(atomics: &[AtomicU32; 2], values: [f32; 2]) {
     for (atomic, value) in atomics.iter().zip(values) {
         atomic.store(value.to_bits(), Ordering::Relaxed);
@@ -600,6 +624,9 @@ pub struct Engine {
     meter_lost: bool,
     /// A [`Metered::Reset`] is due, which didn't fit in the queue yet.
     reset_owed: bool,
+    /// The strip whose sound goes to `spectrum`, if any.
+    tap: Option<Tap>,
+    spectrum: Producer<f32>,
     /// The song's revision as the app last said, or [`UNSETTLED`] since a change to its
     /// sound ([`Command::Revision`]).
     revision: u64,
@@ -680,6 +707,9 @@ impl Engine {
             step_limiter: 0.0,
             meter_lost: false,
             reset_owed: false,
+            tap: None,
+            // A queue nobody reads, until the UI asks for one.
+            spectrum: RingBuffer::new(1).0,
             revision: UNSETTLED,
             pass_revision: None,
             settling: 0,
@@ -749,6 +779,15 @@ impl Engine {
         rx
     }
 
+    /// A queue of the tapped strip's sound ([`Command::Tap`]), one sample a frame, for the
+    /// UI's spectrum. Call it before the engine renders: it replaces any queue given
+    /// before.
+    pub fn spectrum_queue(&mut self) -> Consumer<f32> {
+        let (tx, rx) = RingBuffer::new(SPECTRUM_CAPACITY);
+        self.spectrum = tx;
+        rx
+    }
+
     /// A queue of the output's loudness while the song plays ([`Metered`]), for the UI to
     /// gate. Call it before the engine renders: it replaces any queue given before.
     pub fn loudness_queue(&mut self) -> Consumer<Metered> {
@@ -813,6 +852,10 @@ impl Engine {
                 } else {
                     [l, r]
                 };
+            }
+            if self.tap == Some(Tap::Master) {
+                let mid = frames[done..done + len].iter().map(|[l, r]| 0.5 * (l + r));
+                send_tapped(&mut self.spectrum, mid);
             }
             if self.playing && self.metered.is_some() {
                 for &frame in &frames[done..done + len] {
@@ -966,6 +1009,10 @@ impl Engine {
                     // Nothing to hear: its level and sends glide on, so its next note
                     // starts where they are.
                     channel.skip(line[1], len as u32);
+                    if self.tap == Some(Tap::Track(track)) {
+                        // Silence, so the spectrum falls rather than holding its last.
+                        send_tapped(&mut self.spectrum, std::iter::repeat_n(0.0, len));
+                    }
                     continue;
                 }
                 // Its EQ rings on, or its compressor's gain reduction releases.
@@ -973,6 +1020,10 @@ impl Engine {
                 bus_r.fill(0.0);
             }
             channel.eq.process(bus_l, bus_r);
+            if self.tap == Some(Tap::Track(track)) {
+                let mid = bus_l.iter().zip(bus_r.iter()).map(|(l, r)| 0.5 * (l + r));
+                send_tapped(&mut self.spectrum, mid);
+            }
             channel.compressor.process(bus_l, bus_r);
             let reduction = channel.compressor.gain_reduction_db();
             self.reductions[track] = self.reductions[track].max(reduction);
@@ -1271,6 +1322,7 @@ impl Engine {
                         self.pass_revision = None;
                     }
                 }
+                Command::Tap(tap) => self.tap = tap,
             }
         }
     }

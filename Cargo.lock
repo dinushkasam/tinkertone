@@ -4254,6 +4254,7 @@ dependencies = [
  "midir",
  "parking_lot",
  "proptest",
+ "realfft",
  "rfd",
  "rtrb",
  "rustls",

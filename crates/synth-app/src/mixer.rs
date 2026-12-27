@@ -10,11 +10,12 @@ use eframe::egui::{
     StrokeKind, Ui, UiBuilder, WidgetInfo, pos2, text::LayoutJob, vec2,
 };
 use egui_material_icons::icons::ICON_POWER_SETTINGS_NEW;
+use rtrb::Consumer;
 use synth_core::automation::Param;
 use synth_core::effects::{
     CompressorParams, DelayParams, DelayTime, EqCoefficients, EqParams, ReverbParams,
 };
-use synth_core::engine::{MAX_TRACKS, RETURNS, Shared};
+use synth_core::engine::{MAX_TRACKS, RETURNS, Shared, Tap};
 use synth_core::loudness::{FullPlay, Tracker};
 use synth_core::mix::{
     ATTACK_MS_RANGE, CEILING_DB_RANGE, CompressorSettings, DECAY_S_RANGE, DELAY_MS_RANGE,
@@ -31,6 +32,7 @@ use crate::tours::{self, Spot};
 use crate::tracks::{name_stand_in, pan_label};
 use crate::widgets::knob::{self, Knob, Readout, Travel};
 use crate::widgets::meter::{FLOOR_DB, Meter};
+use crate::widgets::spectrum::{Spectrum, axis_hz};
 
 /// Why an automated track's fader or pan can't be moved, in its tooltip.
 pub const GAIN_AUTOMATED: &str =
@@ -148,13 +150,17 @@ impl StripMeters {
     }
 }
 
-/// The Mixer's own state: its meters.
+/// The Mixer's own state: its meters, and the spectrum of the strip it shows one for.
 #[derive(Default)]
 pub struct Mixer {
     tracks: [StripMeters; MAX_TRACKS],
     returns: [StripMeters; RETURNS],
     master: StripMeters,
     limiter: Reduction,
+    spectrum: Spectrum,
+    /// The strip the spectrum shows, since it was first drawn: the one whose EQ settings
+    /// are open, else the selected track.
+    tap: Option<Tap>,
 }
 
 /// What the Mixer changed this frame, for the app to send to the engine.
@@ -205,6 +211,18 @@ impl Mixer {
             .chain([&self.master])
             .any(StripMeters::is_moving)
             || self.limiter.db > 0.0
+            || self.spectrum.is_moving()
+    }
+
+    /// The strip the spectrum shows, whose sound the engine is to send while the Mixer
+    /// is in sight.
+    pub fn tap(&self) -> Option<Tap> {
+        self.tap
+    }
+
+    /// Takes the sound the engine sent of the strip shown, at `sample_rate`.
+    pub fn hear(&mut self, queue: &mut Consumer<f32>, sample_rate: f32) {
+        self.spectrum.hear(queue, sample_rate);
     }
 
     /// Track `from` went to place `to`: its meters go with it.
@@ -263,6 +281,19 @@ impl Mixer {
         let base = ui.make_persistent_id("mixer");
         let mut out = MixerOutput::default();
 
+        let open = |strip: Id| Popup::is_id_open(ui.ctx(), eq_popup(strip.with("eq")));
+        let tap = if open(base.with("master")) {
+            Tap::Master
+        } else {
+            let open_track = (0..count).find(|&i| open(base.with(("track", i))));
+            Tap::Track(open_track.unwrap_or(*selected))
+        };
+        if self.tap != Some(tap) {
+            self.spectrum.clear();
+            self.tap = Some(tap);
+        }
+        self.spectrum.update(dt);
+
         let mut x = body.left();
         let mut spots = Vec::with_capacity(count);
         for (i, meters) in self.tracks.iter_mut().enumerate().take(count) {
@@ -274,6 +305,7 @@ impl Mixer {
                 track,
                 place: i,
                 meters,
+                spectrum: (tap == Tap::Track(i)).then_some(&self.spectrum),
                 selected: is_selected,
                 locked,
                 playhead,
@@ -329,6 +361,7 @@ impl Mixer {
             bus: &mut bus,
             gain: &mut gain,
             meters: &mut self.master,
+            spectrum: (tap == Tap::Master).then_some(&self.spectrum),
             limiter: self.limiter.db,
             loudness: levels.loudness,
         };
@@ -365,6 +398,8 @@ struct TrackStrip<'a> {
     /// Its track's place, which names it while the track's name is blank.
     place: usize,
     meters: &'a mut StripMeters,
+    /// The spectrum to draw behind its EQ curve, if it is the strip shown.
+    spectrum: Option<&'a Spectrum>,
     selected: bool,
     /// Selecting it waits for an instrument file dialog.
     locked: bool,
@@ -382,6 +417,7 @@ impl TrackStrip<'_> {
             track,
             place,
             meters,
+            spectrum,
             selected,
             locked,
             playhead,
@@ -412,7 +448,15 @@ impl TrackStrip<'_> {
         let clicked = actions::describe(header, &name, help, waiting).clicked();
 
         let (eq, compressor) = (s.next(EQ), s.next(COMP));
-        let mut changed = eq_section(ui, eq, id.with("eq"), &name, &mut track.eq, colour);
+        let mut changed = eq_section(
+            ui,
+            eq,
+            id.with("eq"),
+            &name,
+            &mut track.eq,
+            colour,
+            spectrum,
+        );
         changed |= compressor_section(
             ui,
             compressor,
@@ -864,6 +908,8 @@ struct MasterStrip<'a> {
     bus: &'a mut synth_core::mix::MasterBus,
     gain: &'a mut f32,
     meters: &'a mut StripMeters,
+    /// The spectrum to draw behind its EQ curve, if it is the strip shown.
+    spectrum: Option<&'a Spectrum>,
     /// The limiter's gain reduction, dB.
     limiter: f32,
     loudness: Option<FullPlay>,
@@ -877,6 +923,7 @@ impl MasterStrip<'_> {
             bus,
             gain,
             meters,
+            spectrum,
             limiter,
             loudness,
         } = self;
@@ -884,7 +931,16 @@ impl MasterStrip<'_> {
         card(ui.painter(), &p, rect, p.muted, false);
         let mut s = Sections::new(rect);
         paint_header(ui, &p, s.next(HEADER), "Master", "Output", false);
-        eq_section(ui, s.next(EQ), id.with("eq"), "Master", &mut bus.eq, p.text);
+        let eq = s.next(EQ);
+        eq_section(
+            ui,
+            eq,
+            id.with("eq"),
+            "Master",
+            &mut bus.eq,
+            p.text,
+            spectrum,
+        );
         compressor_section(
             ui,
             s.next(COMP),
@@ -1012,8 +1068,14 @@ fn knob_columns(rect: Rect) -> (f32, f32) {
     (inner.left() + quarter, inner.right() - quarter)
 }
 
+/// The popup of the EQ settings whose section is `eq`.
+fn eq_popup(eq: Id) -> Id {
+    eq.with("settings")
+}
+
 /// The EQ (MVP design §2.10): its label and on/off switch, and its response curve in
-/// `colour`, which opens its settings. `strip` names the strip. True if it changed.
+/// `colour`, over `spectrum` if given, which opens its settings. `strip` names the strip.
+/// True if it changed.
 fn eq_section(
     ui: &mut Ui,
     rect: Rect,
@@ -1021,6 +1083,7 @@ fn eq_section(
     strip: &str,
     eq: &mut EqParams,
     colour: Color32,
+    spectrum: Option<&Spectrum>,
 ) -> bool {
     let p = theme::palette(ui.visuals());
     let before = *eq;
@@ -1045,24 +1108,34 @@ fn eq_section(
     let response = ui.interact(plot, id.with("curve"), Sense::click());
     let name = format!("{strip} EQ settings");
     response.widget_info(|| WidgetInfo::labeled(Role::Button, true, &name));
-    paint_curve(ui.painter(), &p, plot, eq, colour, response.hovered());
+    paint_curve(
+        ui.painter(),
+        &p,
+        plot,
+        eq,
+        colour,
+        spectrum,
+        response.hovered(),
+    );
     let help = "Low cut, low shelf, peak and high shelf, drawn as the response. Click to \
                 set them.";
     let response = actions::describe(response, "EQ settings", help, Ok(()));
     Popup::from_toggle_button_response(&response)
+        .id(eq_popup(id))
         .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
         .show(|ui| eq_settings(ui, strip, eq));
     *eq != before
 }
 
 /// The EQ's response, from 20 Hz to 20 kHz on a log scale and ±15 dB, in `plot`: filled
-/// in `colour` while on, dashed and muted while off.
+/// in `colour` while on, dashed and muted while off; over `spectrum`, if given.
 fn paint_curve(
     painter: &Painter,
     p: &Palette,
     plot: Rect,
     eq: &EqParams,
     colour: Color32,
+    spectrum: Option<&Spectrum>,
     hovered: bool,
 ) {
     let fill = if hovered {
@@ -1078,12 +1151,15 @@ fn paint_curve(
     }
     let zero = plot.center().y;
     painter.hline(plot.x_range(), zero, Stroke::new(1.0, p.border));
+    if let Some(spectrum) = spectrum {
+        spectrum.paint(painter, plot, colour);
+    }
     let coefficients = EqCoefficients::new(EqParams { on: true, ..*eq }, CURVE_RATE);
     let half = plot.height() / 2.0 - 3.0;
     let points: Vec<Pos2> = (0..=64)
         .map(|i| {
             let t = i as f32 / 64.0;
-            let hz = 20.0 * 1_000.0_f32.powf(t);
+            let hz = axis_hz(t);
             let db = coefficients
                 .gain_db(hz, CURVE_RATE)
                 .clamp(-CURVE_DB, CURVE_DB);
@@ -1095,7 +1171,9 @@ fn paint_curve(
         .collect();
     if eq.on {
         let mut mesh = Mesh::default();
-        let fill = theme::mix(p.background, colour, 0.22);
+        // See-through, so the spectrum shows under it; on the bare background it looks
+        // as the opaque mix did.
+        let fill = colour.gamma_multiply(0.22);
         for (i, point) in points.iter().enumerate() {
             mesh.colored_vertex(*point, fill);
             mesh.colored_vertex(pos2(point.x, zero), fill);

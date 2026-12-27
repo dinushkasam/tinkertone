@@ -15,7 +15,7 @@ use rtrb::{Consumer, Producer, PushError};
 use serde::{Deserialize, Serialize};
 use synth_core::engine::{
     Command, Engine, MAX_TRACKS, MasterParams, MidiEvent, Played, PreviewMix, RETURNS, Retired,
-    ReturnParams, SLOTS, Shared, Strip,
+    ReturnParams, SLOTS, Shared, Strip, Tap,
 };
 use synth_core::instrument::BakedInstrument;
 use synth_core::loudness::{Metered, Tracker};
@@ -231,6 +231,10 @@ pub struct Audio {
     /// The output's loudness while the song plays, as the engine sends it, and gathered.
     metered: Consumer<Metered>,
     pub loudness: Tracker,
+    /// The tapped strip's sound, for the Mixer's spectrum, and the tap as the engine last
+    /// heard.
+    pub spectrum: Consumer<f32>,
+    tap: Option<Tap>,
     /// The engine is to reset the loudness queue, with the next song.
     pending_reset: bool,
     /// The song's revision to tell the engine, once every snapshot waiting has gone
@@ -320,6 +324,8 @@ impl Audio {
             metronome: None,
             metered: connection.metered,
             loudness: Tracker::default(),
+            spectrum: connection.spectrum,
+            tap: None,
             pending_reset: false,
             pending_revision: None,
             told: None,
@@ -362,6 +368,7 @@ impl Audio {
         let midi_queue = Some(engine.midi_queue());
         let played = engine.played_queue();
         let metered = engine.loudness_queue();
+        let spectrum = engine.spectrum_queue();
         let audio = Self {
             _stream: None,
             commands,
@@ -372,6 +379,8 @@ impl Audio {
             metronome: None,
             metered,
             loudness: Tracker::default(),
+            spectrum,
+            tap: None,
             pending_reset: false,
             pending_revision: None,
             told: None,
@@ -580,6 +589,22 @@ impl Audio {
         }
     }
 
+    /// Sends the sound of the strip `tap` names to [`Audio::spectrum`], or nothing. Sent
+    /// when it changes, what the old tap sent dropped; if the queue is full, a later call
+    /// sends it.
+    pub fn set_tap(&mut self, tap: Option<Tap>) {
+        if self.tap != tap && self.push(Command::Tap(tap)) {
+            self.tap = tap;
+            while self.spectrum.pop().is_ok() {}
+        }
+    }
+
+    /// The tap the engine last heard.
+    #[cfg(test)]
+    pub fn tap(&self) -> Option<Tap> {
+        self.tap
+    }
+
     /// The notes the engine has returned since the last call, from a recording.
     pub fn played(&mut self) -> impl Iterator<Item = Played> + '_ {
         std::iter::from_fn(|| self.played.pop().ok())
@@ -761,6 +786,7 @@ struct Connection {
     midi: Producer<MidiEvent>,
     played: Consumer<Played>,
     metered: Consumer<Metered>,
+    spectrum: Consumer<f32>,
     shared: Arc<Shared>,
     health: Arc<StreamHealth>,
 }
@@ -778,6 +804,7 @@ fn connect(
     let midi = engine.midi_queue();
     let played = engine.played_queue();
     let metered = engine.loudness_queue();
+    let spectrum = engine.spectrum_queue();
     let parts = (engine, Arc::clone(&shared), Arc::clone(&health));
     let stream = match format {
         SampleFormat::F32 => build::<f32>(device, config, parts),
@@ -804,6 +831,7 @@ fn connect(
         midi,
         played,
         metered,
+        spectrum,
         shared,
         health,
     })
