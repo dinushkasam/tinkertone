@@ -585,6 +585,20 @@ pub struct Move {
     pub motion: Motion,
 }
 
+impl Move {
+    /// The semitones between the lines' keys from the move on, whichever line is higher,
+    /// within the octave: 7 for a fifth or twelfth, 0 for a unison or octave. It tells a
+    /// parallel fifth from a parallel octave (see [`parallel_fifths_and_octaves`]).
+    pub fn apart(self) -> u8 {
+        within_octave(self.to)
+    }
+}
+
+/// The semitones between keys `a` and `b`, whichever is higher, within the octave.
+fn within_octave((a, b): (u8, u8)) -> u8 {
+    a.abs_diff(b) % 12
+}
+
 /// The key `line` sounds at `tick`; of notes overlapping there, the one started last.
 fn sounding(line: &[Note], tick: u32) -> Option<u8> {
     line.iter()
@@ -653,16 +667,15 @@ pub fn motions(a: &[Note], b: &[Note]) -> Vec<Move> {
 /// The parallel fifths and octaves between lines `a` and `b` (see [`motions`]): each
 /// move where both lines go the same way from a perfect fifth to a perfect fifth, or from
 /// an octave or unison to an octave or unison, compound intervals reduced (a fifth to a
-/// twelfth counts). Fifths and octaves by contrary motion aren't parallel. The move's
-/// keys tell which: [`interval`] of them is 7 for fifths, 0 for octaves.
+/// twelfth counts). Fifths and octaves by contrary motion aren't parallel. Each move's
+/// [`Move::apart`] tells which: 7 for fifths, 0 for octaves.
 pub fn parallel_fifths_and_octaves(a: &[Note], b: &[Note]) -> Vec<Move> {
-    let reduced = |(a, b): (u8, u8)| a.abs_diff(b) % 12;
     motions(a, b)
         .into_iter()
         .filter(|m| {
             matches!(m.motion, Motion::Similar | Motion::Parallel)
-                && matches!(reduced(m.to), 0 | 7)
-                && reduced(m.from) == reduced(m.to)
+                && matches!(m.apart(), 0 | 7)
+                && within_octave(m.from) == m.apart()
         })
         .collect()
 }
@@ -793,6 +806,23 @@ mod tests {
         // A fifth to a sixth, or a fifth then a rest then a fifth, is no fault.
         assert!(faults(&[67, 69], &[60, 61]).is_empty());
         assert!(faults(&[67, 0, 69], &[60, 0, 62]).is_empty());
+    }
+
+    #[test]
+    fn a_fault_says_fifths_or_octaves_whichever_line_is_higher() {
+        let apart = |a: &[u8], b: &[u8]| -> Vec<u8> {
+            parallel_fifths_and_octaves(&line(a), &line(b))
+                .iter()
+                .map(|m| m.apart())
+                .collect()
+        };
+        // Fifths, the upper line first and then the lower, and a fifth to a twelfth.
+        assert_eq!(apart(&[67, 69], &[60, 62]), [7]);
+        assert_eq!(apart(&[60, 62], &[67, 69]), [7]);
+        assert_eq!(apart(&[60, 62], &[67, 81]), [7]);
+        // Octaves, the upper line first and then the lower.
+        assert_eq!(apart(&[72, 74], &[60, 62]), [0]);
+        assert_eq!(apart(&[60, 62], &[72, 74]), [0]);
     }
 
     #[test]
