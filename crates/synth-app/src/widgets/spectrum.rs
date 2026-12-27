@@ -18,6 +18,10 @@ const POINTS: usize = 128;
 const FLOOR_DB: f32 = -90.0;
 /// How fast a level falls back, as the meters do.
 const FALL_DB_PER_S: f32 = 24.0;
+/// How long the view holds its levels while nothing comes, before it falls to the floor:
+/// longer than the engine's largest buffer (4096 frames, 93 ms at 44.1 kHz) and a UI
+/// frame or two, so a stream still running never makes it fall, and a stalled one does.
+const GRACE_SECONDS: f32 = 0.5;
 
 /// The frequency at `t` (0 to 1) along the Mixer's response curves: 20 Hz to 20 kHz on a
 /// log scale.
@@ -29,8 +33,9 @@ pub struct Spectrum {
     /// The last [`SIZE`] samples heard, a ring written at `at`.
     heard: Vec<f32>,
     at: usize,
-    /// Whether samples came since the last analysis.
+    /// Whether samples came since the last analysis, and seconds since the last did.
     fresh: bool,
+    quiet: f32,
     sample_rate: f32,
     fft: Arc<dyn RealToComplex<f32>>,
     /// A periodic Hann window, scaled so a full-scale sine's peak reads 0 dBFS.
@@ -56,6 +61,7 @@ impl Default for Spectrum {
             heard: vec![0.0; SIZE],
             at: 0,
             fresh: false,
+            quiet: 0.0,
             sample_rate: 48_000.0,
             input: fft.make_input_vec(),
             bins: fft.make_output_vec(),
@@ -86,9 +92,10 @@ impl Spectrum {
         chunk.commit_all();
     }
 
-    /// Forgets what it heard, for another strip.
+    /// Forgets what it heard, for another strip or output.
     pub fn clear(&mut self) {
         self.heard.fill(0.0);
+        (self.fresh, self.quiet) = (false, 0.0);
         self.target.fill(FLOOR_DB);
         self.shown.fill(FLOOR_DB);
     }
@@ -110,9 +117,11 @@ impl Spectrum {
     }
 
     /// Analyses what came since the last frame, and lets the levels drawn fall back
-    /// toward it over `dt` seconds.
+    /// toward it over `dt` seconds; once nothing has come for [`GRACE_SECONDS`], toward
+    /// the floor, so a stream that stops doesn't hold the view up.
     pub fn update(&mut self, dt: f32) {
         if std::mem::take(&mut self.fresh) {
+            self.quiet = 0.0;
             self.analyse();
             let hz_per_bin = self.sample_rate / SIZE as f32;
             let half = 0.5 / (POINTS - 1) as f32;
@@ -133,6 +142,11 @@ impl Spectrum {
                     let f = at - k as f32;
                     self.levels[k] + f * (self.levels[k + 1] - self.levels[k])
                 };
+            }
+        } else {
+            self.quiet += dt;
+            if self.quiet > GRACE_SECONDS {
+                self.target.fill(FLOOR_DB);
             }
         }
         for (shown, &target) in self.shown.iter_mut().zip(&self.target) {
@@ -195,6 +209,45 @@ mod tests {
     use synth_core::engine::{Command, Engine, Tap};
     use synth_core::instrument::BakedInstrument;
     use synth_core::song::{BAR, Note, Project};
+
+    #[test]
+    fn the_view_holds_between_buffers_and_falls_once_the_stream_stops() {
+        let rate = 44_100.0;
+        let (mut tx, mut rx) = rtrb::RingBuffer::new(SIZE);
+        let mut spectrum = Spectrum::default();
+        let frame = 1.0 / 60.0;
+        let loudest = |s: &Spectrum| s.shown.iter().fold(FLOOR_DB, |a, &b| a.max(b));
+        // The largest buffer, 4096 frames (93 ms), every sixth UI frame (100 ms).
+        let mut at = 0;
+        let mut levels = Vec::new();
+        for i in 0..60 {
+            if i % 6 == 0 {
+                for _ in 0..SIZE {
+                    let t = at as f32 / rate;
+                    tx.push(0.5 * (std::f32::consts::TAU * 1_000.0 * t).sin())
+                        .unwrap();
+                    at += 1;
+                }
+            }
+            spectrum.hear(&mut rx, rate);
+            spectrum.update(frame);
+            levels.push(loudest(&spectrum));
+        }
+        let held = levels[6..]
+            .iter()
+            .fold(0.0_f32, |a, &b| a.max((b - levels[6]).abs()));
+        assert!(held < 0.5, "it held to within {held} dB");
+        // Then nothing comes: it falls, and stops asking for frames.
+        let mut frames = 0;
+        while spectrum.is_moving() && frames < 1_000 {
+            spectrum.hear(&mut rx, rate);
+            spectrum.update(frame);
+            frames += 1;
+        }
+        let seconds = frames as f32 * frame;
+        let most = GRACE_SECONDS - FLOOR_DB / FALL_DB_PER_S + 0.1;
+        assert!(seconds < most, "fell in {seconds} s");
+    }
 
     #[test]
     fn a_sine_through_a_strip_peaks_at_its_frequency() {

@@ -474,6 +474,7 @@ impl App {
             Err(_) => (false, 0.0),
         };
         self.audio = (self.start_audio)(&self.settings.output);
+        self.mixer.output_changed();
         // The new output's preview slot is empty, and its rate may want another bake.
         self.preview_bake = None;
         self.connect_midi();
@@ -2339,7 +2340,8 @@ impl App {
         let bpm = self.tempo_at_playhead().bpm;
         let playhead = self.playhead_tick().unwrap_or(0.0);
         if let Ok(audio) = &mut self.audio {
-            (self.mixer).hear(&mut audio.spectrum, audio.sample_rate as f32);
+            let rate = audio.sample_rate as f32;
+            self.mixer.hear(audio.spectrum(), rate);
         }
         let out = self.mixer.show(
             ui,
@@ -7759,6 +7761,93 @@ mod tests {
         h.state_mut().dock = DockState::new(vec![Tab::Arrange]);
         h.run();
         assert_eq!(tap(&h), None);
+    }
+
+    /// The loudest sample waiting in a spectrum queue, which it empties; 0 without one.
+    fn loudest_tapped(queue: Option<&mut rtrb::Consumer<f32>>) -> f32 {
+        let mut loudest = 0.0_f32;
+        if let Some(queue) = queue {
+            while let Ok(s) = queue.pop() {
+                loudest = loudest.max(s.abs());
+            }
+        }
+        loudest
+    }
+
+    #[test]
+    fn a_new_tap_takes_nothing_the_engine_sent_before_it_took_the_tap() {
+        use synth_core::engine::Tap;
+        let (mut app, mut engine) = mixing_app();
+        let audio = app.audio.as_mut().unwrap();
+        audio.set_tap(Some(Tap::Track(0)));
+        audio.play();
+        render(&mut engine, 2_400);
+        loudest_tapped(audio.spectrum());
+        render(&mut engine, 2_400);
+        assert!(loudest_tapped(audio.spectrum()) > 0.01, "track 0 sounds");
+        // Track 0's sound waits in the queue as another tap goes, as from a buffer the
+        // engine began with the old tap; place 5 holds no track, so it is silent.
+        render(&mut engine, 2_400);
+        audio.set_tap(Some(Tap::Track(5)));
+        assert_eq!(loudest_tapped(audio.spectrum()), 0.0, "not taken yet");
+        render(&mut engine, 2_400);
+        assert_eq!(loudest_tapped(audio.spectrum()), 0.0, "taken");
+        render(&mut engine, 2_400);
+        let audio = app.audio.as_mut().unwrap();
+        assert!(audio.spectrum().is_some_and(|q| q.slots() == 2_400));
+    }
+
+    #[test]
+    fn the_tap_follows_its_track_as_the_engine_does_so_one_sent_again_reaches_it() {
+        use synth_core::engine::Tap;
+        let (mut app, mut engine) = mixing_app();
+        let mut moved = app.project.clone();
+        assert!(moved.move_track(0, 1));
+        let mut removed = moved.clone();
+        removed.remove_track(1).unwrap();
+        let [moved, removed] = [moved, removed].map(|p| Arc::new(p.compile(48_000.0)));
+        let audio = app.audio.as_mut().unwrap();
+        audio.set_tap(Some(Tap::Track(0)));
+        assert!(audio.move_track(0, 1, moved));
+        assert_eq!(audio.tap(), Some(Tap::Track(1)), "moved with its track");
+        render(&mut engine, 32);
+        // Its track gone, the engine's tap is off, so tapping place 1 again is sent.
+        assert!(audio.remove_track(1, removed));
+        render(&mut engine, 32);
+        audio.set_tap(Some(Tap::Track(1)));
+        render(&mut engine, 32);
+        loudest_tapped(audio.spectrum());
+        render(&mut engine, 32);
+        assert_eq!(audio.spectrum().map(|q| q.slots()), Some(32));
+    }
+
+    #[test]
+    fn a_new_output_forgets_the_old_ones_spectrum_and_taps_its_own() {
+        use synth_core::engine::Tap;
+        let (app, mut engine) = mixing_app();
+        let mut h = mixer_window(app);
+        h.state_mut().audio.as_mut().unwrap().play();
+        for _ in 0..4 {
+            render(&mut engine, 2_400);
+            h.run();
+        }
+        assert!(h.state().mixer.spectrum_shown());
+        // Back at the start, so the new output plays the notes from their starts.
+        let audio = h.state_mut().audio.as_mut().unwrap();
+        audio.stop();
+        audio.seek(0);
+        render(&mut engine, 32);
+        h.state_mut().restart_audio();
+        assert!(!h.state().mixer.spectrum_shown(), "forgotten");
+        let mut engine = last_engine();
+        h.state_mut().audio.as_mut().unwrap().play();
+        for _ in 0..4 {
+            render(&mut engine, 2_400);
+            h.run();
+        }
+        let audio = h.state().audio.as_ref().unwrap();
+        assert_eq!(audio.tap(), Some(Tap::Track(0)));
+        assert!(h.state().mixer.spectrum_shown(), "the new output's");
     }
 
     /// The Mixer's strip of the track named `name`: the track list names it too, and the

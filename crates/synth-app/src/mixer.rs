@@ -220,9 +220,26 @@ impl Mixer {
         self.tap
     }
 
-    /// Takes the sound the engine sent of the strip shown, at `sample_rate`.
-    pub fn hear(&mut self, queue: &mut Consumer<f32>, sample_rate: f32) {
-        self.spectrum.hear(queue, sample_rate);
+    /// Takes the sound the engine sent of the strip shown, at `sample_rate`; none while
+    /// the engine hasn't yet taken the strip shown ([`crate::audio::Audio::spectrum`]),
+    /// so what it heard before is forgotten.
+    pub fn hear(&mut self, queue: Option<&mut Consumer<f32>>, sample_rate: f32) {
+        match queue {
+            Some(queue) => self.spectrum.hear(queue, sample_rate),
+            None => self.spectrum.clear(),
+        }
+    }
+
+    /// A new output: the spectrum forgets the old one's sound. The new output starts
+    /// with no tap, so the next frame sends it the strip shown.
+    pub fn output_changed(&mut self) {
+        self.spectrum.clear();
+    }
+
+    /// Whether the spectrum shows anything.
+    #[cfg(test)]
+    pub fn spectrum_shown(&self) -> bool {
+        self.spectrum.is_moving()
     }
 
     /// Track `from` went to place `to`: its meters go with it.

@@ -567,18 +567,28 @@ fn the_spectrum_tap_sends_the_strip_shown_drops_what_doesnt_fit_and_does_not_all
         .unwrap();
     // Track 0 plays a note for a bar; track 1 is silent.
     let mut project = Project::default();
-    project
-        .add_track(Track::new("Track 2", Instrument::init()))
-        .unwrap();
+    for name in ["Track 2", "Track 3"] {
+        project
+            .add_track(Track::new(name, Instrument::init()))
+            .unwrap();
+    }
     let track = project.track_mut(0).unwrap();
     track.add_note(Note::new(0, BAR, 60)).unwrap();
     assert!(project.set_length(BAR));
     tx.push(Command::SetSong(Arc::new(project.compile(rate))))
         .unwrap();
+    // Track 0 moved last, then the first removed, then the one sounding.
+    let mut moved = project.clone();
+    assert!(moved.move_track(0, 2));
+    let mut removed = moved.clone();
+    removed.remove_track(0).unwrap();
+    let mut gone = removed.clone();
+    gone.remove_track(1).unwrap();
+    let [moved, removed, gone] = [moved, removed, gone].map(|p| Arc::new(p.compile(rate)));
     let mut spectrum = engine.spectrum_queue();
     let mut out = vec![0.0_f32; 2 * 20_000];
     // Per tap: how many samples came, and their largest level.
-    let mut heard = [(0_usize, 0.0_f32); 5];
+    let mut heard = [(0_usize, 0.0_f32); 8];
 
     assert_no_alloc(|| {
         let mut hear = |engine: &mut Engine, frames: usize| {
@@ -601,6 +611,23 @@ fn the_spectrum_tap_sends_the_strip_shown_drops_what_doesnt_fit_and_does_not_all
         // A silent track still sends its silence.
         tx.push(Command::Tap(Some(Tap::Track(1)))).unwrap();
         heard[4] = hear(&mut engine, 1_000);
+        // The tap follows its track as it moves, and as a track before it goes.
+        tx.push(Command::Tap(Some(Tap::Track(0)))).unwrap();
+        let song = moved;
+        tx.push(Command::MoveTrack {
+            from: 0,
+            to: 2,
+            song,
+        })
+        .unwrap();
+        heard[5] = hear(&mut engine, 1_000);
+        let song = removed;
+        tx.push(Command::RemoveTrack { track: 0, song }).unwrap();
+        heard[6] = hear(&mut engine, 1_000);
+        // Its track gone, it is off.
+        let song = gone;
+        tx.push(Command::RemoveTrack { track: 1, song }).unwrap();
+        heard[7] = hear(&mut engine, 1_000);
     });
 
     assert_eq!(heard[0], (0, 0.0), "off");
@@ -610,6 +637,9 @@ fn the_spectrum_tap_sends_the_strip_shown_drops_what_doesnt_fit_and_does_not_all
     assert_eq!(heard[3].0, 1_000);
     assert!(heard[3].1 > 0.01, "the master: {}", heard[3].1);
     assert_eq!(heard[4], (1_000, 0.0), "track 1");
+    assert!(heard[5].1 > 0.01, "moved to 2: {:?}", heard[5]);
+    assert!(heard[6].1 > 0.01, "now 1: {:?}", heard[6]);
+    assert_eq!(heard[7], (0, 0.0), "removed");
 }
 
 #[test]

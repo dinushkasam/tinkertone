@@ -184,7 +184,9 @@ pub enum Command {
         mix: Arc<PreviewMix>,
     },
     /// Sends the sound of the strip `tap` names to the spectrum queue
-    /// ([`Engine::spectrum_queue`]) from now on; `None` sends nothing.
+    /// ([`Engine::spectrum_queue`]) from now on; `None` sends nothing. A tapped track's tap
+    /// follows it as tracks move or go ([`Tap::moved`], [`Tap::removed`]). Counted in
+    /// [`Shared::taps_taken`].
     Tap(Option<Tap>),
     /// Another song: the loudness queue gets [`Metered::Reset`], after everything the
     /// engine sent of the old one.
@@ -209,6 +211,26 @@ pub const UNSETTLED: u64 = 0;
 pub enum Tap {
     Track(usize),
     Master,
+}
+
+impl Tap {
+    /// The tap once track `from` has moved to place `to`: it follows its track.
+    pub fn moved(self, from: usize, to: usize) -> Self {
+        match self {
+            Tap::Track(t) => Tap::Track(moved_place(from, to, t)),
+            Tap::Master => Tap::Master,
+        }
+    }
+
+    /// The tap once track `track` is removed: it follows its track, and a tap of the
+    /// track removed is off.
+    pub fn removed(self, track: usize) -> Option<Self> {
+        match self {
+            Tap::Track(t) if t == track => None,
+            Tap::Track(t) if t > track => Some(Tap::Track(t - 1)),
+            tap => Some(tap),
+        }
+    }
 }
 
 /// A track's mixer strip (MVP design §4.3): the coefficients of its EQ and compressor,
@@ -394,6 +416,8 @@ pub struct Shared {
     effects_ringing: AtomicBool,
     /// A preview has notes to start or sounding.
     previewing: AtomicBool,
+    /// How many [`Command::Tap`]s the engine has taken.
+    taps_taken: AtomicU64,
 }
 
 impl Shared {
@@ -485,6 +509,12 @@ impl Shared {
     /// or notes sounding, their release included.
     pub fn is_previewing(&self) -> bool {
         self.previewing.load(Ordering::Relaxed)
+    }
+
+    /// How many [`Command::Tap`]s the engine has taken. Everything it sent the spectrum
+    /// queue before it took the last of them is in the queue once this counts it.
+    pub fn taps_taken(&self) -> u64 {
+        self.taps_taken.load(Ordering::Acquire)
     }
 }
 
@@ -1322,7 +1352,11 @@ impl Engine {
                         self.pass_revision = None;
                     }
                 }
-                Command::Tap(tap) => self.tap = tap,
+                Command::Tap(tap) => {
+                    self.tap = tap;
+                    // Release: what went to the queue before goes ahead of the count.
+                    self.shared.taps_taken.fetch_add(1, Ordering::Release);
+                }
             }
         }
     }
@@ -1795,6 +1829,7 @@ impl Engine {
             voice.slot = moved(voice.slot);
         }
         self.midi_target = moved(self.midi_target);
+        self.tap = self.tap.and_then(|tap| tap.removed(track));
         let inst = self.slots[last].as_deref();
         for voice in &mut self.tracks[last] {
             voice.release(inst);
@@ -1826,6 +1861,7 @@ impl Engine {
             voice.slot = moved_place(from, to, voice.slot);
         }
         self.midi_target = moved_place(from, to, self.midi_target);
+        self.tap = self.tap.map(|tap| tap.moved(from, to));
     }
 
     /// Points each track's cursor at its first event at or after the playhead. The delay
