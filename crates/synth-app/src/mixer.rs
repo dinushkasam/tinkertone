@@ -904,7 +904,8 @@ impl MasterStrip<'_> {
         tours::spot(ui, Spot::Limiter, section);
         separator(ui.painter(), &p, section);
         section_label(ui.painter(), &p, section, "Limiter", true);
-        let centre = pos2(section.center().x, section.top() + 34.0 + knob::RADIUS);
+        // Close under the label, so the readouts below have room.
+        let centre = pos2(section.center().x, section.top() + 24.0 + knob::RADIUS);
         let ceiling = &mut bus.limiter.ceiling_db;
         let help = "The loudest the output gets: the limiter turns peaks down to it.";
         let travel = Travel::linear(CEILING_DB_RANGE, -1.0);
