@@ -6,7 +6,7 @@
 //! and nearer, so its sound comes sooner, which moves the pitch as it turns (Doppler).
 //! The microphones' angle apart makes the stereo.
 
-use std::f32::consts::TAU;
+use std::f64::consts::TAU;
 
 use serde::{Deserialize, Serialize};
 
@@ -167,9 +167,11 @@ pub struct Rotary {
     /// How much of its sound replaces its input: 1 on, 0 off.
     wet: Fade<f32>,
     c: RotaryCoefficients,
-    /// Each rotor's rate, in turns a sample, and its angle, in turns.
+    /// Each rotor's rate, in turns a sample, and its direction, as its angle's cosine and
+    /// sine: turned on a little each sample rather than worked out afresh, as two sines
+    /// and cosines a sample would cost more than everything else it does.
     rates: [f64; 2],
-    angles: [f64; 2],
+    directions: [[f64; 2]; 2],
     /// The crossover, a Linkwitz–Riley pair: two low-passes, then two high-passes.
     split: [State; 4],
     /// The horn's and the drum's sound, newest at `pos`.
@@ -188,7 +190,7 @@ impl Rotary {
             wet: Fade::new(if coefficients.on { 1.0 } else { 0.0 }, sample_rate),
             c: coefficients,
             rates: coefficients.rates(),
-            angles: [0.0; 2],
+            directions: [[1.0, 0.0]; 2],
             split: [State::default(); 4],
             lines: [line(), line()],
             pos: 0,
@@ -245,7 +247,7 @@ impl Rotary {
         self.quiet = self.quiet.saturating_add(samples as usize);
     }
 
-    /// Moves each rotor's rate a sample toward its speed, and its angle on by it.
+    /// Moves each rotor's rate a sample toward its speed, and its direction on by it.
     fn turn(&mut self) {
         let targets = self.c.rates();
         for (k, r) in self.c.rotors.iter().enumerate() {
@@ -255,7 +257,16 @@ impl Rotary {
             } else {
                 (rate - r.down).max(target)
             };
-            self.angles[k] = (self.angles[k] + self.rates[k]).fract();
+            // Under a thousandth of a turn a sample, where these series are exact to
+            // well past f64's precision.
+            let step = TAU * self.rates[k];
+            let square = step * step;
+            let (cos, sin) = (1.0 - 0.5 * square, step * (1.0 - square / 6.0));
+            let [x, y] = self.directions[k];
+            let (x, y) = (x * cos - y * sin, x * sin + y * cos);
+            // One Newton step for 1/|v| keeps it on the unit circle as rounding builds up.
+            let norm = 1.5 - 0.5 * (x * x + y * y);
+            self.directions[k] = [x * norm, y * norm];
         }
     }
 
@@ -273,9 +284,6 @@ impl Rotary {
             let [a, b, d, e] = &mut self.split;
             let low = b.tick(&c.low, a.tick(&c.low, mono));
             let high = e.tick(&c.high, d.tick(&c.high, mono));
-            if self.split.iter().all(State::is_quiet) {
-                self.split = [State::default(); 4];
-            }
             let mask = self.lines[0].len() - 1;
             self.pos = (self.pos + 1) & mask;
             self.lines[0][self.pos] = high;
@@ -288,7 +296,7 @@ impl Rotary {
             self.turn();
             let mut out = [0.0_f32; 2];
             for (k, rotor) in self.c.rotors.iter().enumerate() {
-                let (sin, cos) = (self.angles[k] as f32 * TAU).sin_cos();
+                let [cos, sin] = self.directions[k].map(|v| v as f32);
                 for (o, [mc, ms]) in out.iter_mut().zip(self.c.mics) {
                     let facing = cos * mc + TURN[k] * sin * ms;
                     let delay = rotor.middle - rotor.doppler * facing;
@@ -298,6 +306,10 @@ impl Rotary {
             }
             *l = lerp(*l, out[0], wet);
             *r = lerp(*r, out[1], wet);
+        }
+        // Its tail has ended: from here the lines take exact zeros.
+        if self.split.iter().all(State::is_quiet) {
+            self.split = [State::default(); 4];
         }
     }
 }
@@ -319,6 +331,8 @@ fn read(line: &[f32], pos: usize, delay: f32) -> f32 {
 
 #[cfg(test)]
 mod tests {
+    use std::f32::consts::TAU;
+
     use super::*;
 
     const RATE: f32 = 48_000.0;
