@@ -893,14 +893,16 @@ Planned in v0.5-design §2 (2026-12-27). Its code is reviewed with M24's (T24.6)
   - v0.4-design §7 asked for a code review at the end of each milestone, and only M19 had one (#76). Since then, M20–M22 changed 14 files of code, 1,595 lines in and 253 out: most of it the build's made path (`ring.rs`, `ring/held.rs`, `build.rs`, `report.rs`), the rest the app's export and Library.
   - Reviewed in slices side by side, with the changed lines' history and the PRs' earlier reviews. Each finding is checked against the code before it's listed.
   - Done when: you've decided each finding, and the ones you approved are fixed.
-- [ ] **T23.2 The console count, the sheets' header and Export audio's text** (needs nothing) — [#112](https://github.com/dinushkasam/tinkertone/issues/112)
+- [x] **T23.2 The console count, the sheets' header and Export audio's text** (needs nothing) — [#112](https://github.com/dinushkasam/tinkertone/issues/112)
   - `synth-analyze build`'s console line counts a zone as meeting every target without checking its onset noise, which the report checks. One check serves both.
   - `start::header` lays a sheet's title and line out at the full width, then places the close button over them. The line wraps before the button instead, in all five sheets.
   - Export audio's description names MP3 too.
   - Done when: a test catches each of the first two (mutation-checked), and you see the sheets' header right in the app.
-- [ ] **T23.3 The workflows on Node 24** (needs nothing) — [#113](https://github.com/dinushkasam/tinkertone/issues/113)
+  - Done on 2026-12-27. `Fit::meets_every_target` serves the console count and the report alike. A sheet lays out its close button first, so the line wraps before it. Each fix has a test that fails without it.
+- [x] **T23.3 The workflows on Node 24** (needs nothing) — [#113](https://github.com/dinushkasam/tinkertone/issues/113)
   - Release uses `actions/checkout`, `upload-artifact` and `download-artifact` at v4, and Flathub `actions/checkout` at v4; v4 targets Node 20, and GitHub warned about them in 0.4's release run. They're pinned by commit at their current releases, as Site's and Downloads' actions are, after reading each new major version's notes for what changed.
   - Done when: a Flathub run, and a draft Release run on a test tag, are green with no Node 20 warning. The test tag and its draft are then deleted.
+  - Done on 2026-12-27 ([#136](https://github.com/dinushkasam/tinkertone/pull/136)). Pinned at checkout v7.0.1, upload-artifact v7.0.2, download-artifact v8.0.2 and flatpak-builder v6.8, all on Node 24. A draft Release run at 0.4.99-beta.1 and two Flathub runs were green with no annotations. The draft, its run and its branch were deleted; a draft makes no tag.
 - [ ] **T23.4 Version 3 when a song needs it** (needs nothing) — [#114](https://github.com/dinushkasam/tinkertone/issues/114)
   - v0.5-design §6: 0.5 opens versions 1 to 3, and saves a song or an instrument as version 3 only when it uses one of 0.5's features. Each feature adds its own condition as it lands, with a test.
   - Done when: tests show a version-3 song and instrument opening, and a song and an instrument that 0.4 saved opening and saving again byte for byte, as version 2.
