@@ -6,8 +6,8 @@
 use eframe::egui::Popup;
 use eframe::egui::{
     self, Align2, Color32, ComboBox, CornerRadius, DragValue, FontId, Grid, Id, Mesh, Painter,
-    PopupCloseBehavior, Pos2, Rect, Response, RichText, Role, Sense, Shape, Slider, Stroke,
-    StrokeKind, Ui, UiBuilder, WidgetInfo, pos2, text::LayoutJob, vec2,
+    PopupCloseBehavior, Pos2, Rect, RectAlign, Response, RichText, Role, Sense, Shape, Slider,
+    Stroke, StrokeKind, Ui, UiBuilder, WidgetInfo, pos2, text::LayoutJob, vec2,
 };
 use egui_material_icons::MaterialIcon;
 use egui_material_icons::icons::{ICON_ADD, ICON_DELETE, ICON_POWER_SETTINGS_NEW};
@@ -56,8 +56,9 @@ const STRIP_GAP: f32 = 8.0;
 const GROUP_GAP: f32 = 20.0;
 /// How much wider the master strip is than the others, px.
 const MASTER_EXTRA: f32 = 24.0;
-/// The width of the column after the returns holding Add return, px.
-const ADD_WIDTH: f32 = 28.0;
+/// The width of the column after the returns holding Add return, px: room for its label,
+/// and for its menu under it, clear of the master strip.
+const ADD_WIDTH: f32 = 112.0;
 /// The narrowest and the widest a strip gets; with more tracks than fit, the pane
 /// scrolls. The narrowest keeps a strip's two knobs' labels and readouts apart.
 const MIN_WIDTH: f32 = 124.0;
@@ -346,7 +347,7 @@ impl Mixer {
             x += width + STRIP_GAP;
         }
         if names.len() < RETURNS {
-            let rect = Rect::from_min_size(pos2(x, body.top()), vec2(ADD_WIDTH, HEADER));
+            let rect = Rect::from_min_size(pos2(x, body.top()), vec2(ADD_WIDTH, 40.0));
             if let Some(bus) = add_return(ui, rect, base.with("add return"))
                 && returns.add(bus)
             {
@@ -769,15 +770,44 @@ fn sends_height(returns: usize) -> f32 {
     SENDS * returns.div_ceil(2) as f32
 }
 
-/// Add return, at the top of `rect`: a menu of the two effects; the return chosen, if
-/// one was.
+/// Add return, a button in `rect` carded as a strip is, with a menu of the two effects
+/// under it, as wide as it, so the menu stays clear of the master strip; the return
+/// chosen, if one was.
 fn add_return(ui: &mut Ui, rect: Rect, id: Id) -> Option<ExtraReturn> {
+    let p = theme::palette(ui.visuals());
     let help = "Adds a return, a reverb or a delay of its own, with a send on every track. \
                 A song has up to four.";
-    let at = pos2(rect.center().x, rect.top() + 22.0);
-    let response = icon_button(ui, at, id, "Add return", "Add return", help, ICON_ADD);
+    let response = ui.interact(rect, id, Sense::click());
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, true, "Add return"));
+    let response = actions::describe(response, "Add return", help, Ok(()));
+    let painter = ui.painter();
+    let fill = if response.hovered() {
+        p.raised
+    } else {
+        p.panel
+    };
+    let stroke = Stroke::new(1.0, p.border);
+    painter.rect(rect, theme::PANEL_RADIUS, fill, stroke, StrokeKind::Inside);
+    let icon = pos2(rect.left() + INSET + 8.0, rect.center().y);
+    painter.text(
+        icon,
+        Align2::CENTER_CENTER,
+        ICON_ADD.codepoint,
+        FontId::new(16.0, ICON_ADD.font_family()),
+        p.text,
+    );
+    painter.text(
+        pos2(icon.x + 14.0, rect.center().y),
+        Align2::LEFT_CENTER,
+        "Add return",
+        FontId::proportional(theme::TEXT_SIZE),
+        p.text,
+    );
     let mut added = None;
     Popup::from_toggle_button_response(&response)
+        .align(RectAlign::BOTTOM_START)
+        .align_alternatives(&[])
+        .width(rect.width())
         .close_behavior(PopupCloseBehavior::CloseOnClick)
         .show(|ui| {
             if ui.button("Reverb").clicked() {
@@ -1135,11 +1165,14 @@ impl Sections {
 }
 
 /// The three rows of knobs a return strip shows where a track strip has its EQ,
-/// compressor, `sends` high sends section and pan.
+/// compressor, sends and pan, packed at the top as for two returns; the height a
+/// `sends` high sends section adds is left empty under them, so the fader lines up.
 fn return_rows(s: &mut Sections, sends: f32) -> [Rect; 3] {
-    let total = EQ + COMP + sends + PAN;
+    let total = EQ + COMP + SENDS + PAN;
     let row = (total / 3.0).floor();
-    [s.next(row), s.next(row), s.next(total - 2.0 * row)]
+    let rows = [s.next(row), s.next(row), s.next(total - 2.0 * row)];
+    s.next(sends - SENDS);
+    rows
 }
 
 /// The x of the left and right knob columns in `rect`.
@@ -1942,7 +1975,7 @@ mod tests {
 
     #[test]
     fn with_more_strips_than_fit_the_mixer_scrolls_rather_than_squeeze_them() {
-        let pane = vec2(900.0, 400.0);
+        let pane = vec2(1_000.0, 400.0);
         let few = Geometry::new(pane, 2, 2);
         assert_eq!(few.width, MAX_WIDTH);
         assert_eq!(few.size.x, pane.x, "two tracks fit");

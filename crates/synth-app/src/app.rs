@@ -7641,6 +7641,22 @@ mod tests {
     }
 
     #[test]
+    fn the_add_return_menu_opens_under_its_button_clear_of_the_master_strip() {
+        let (app, _engine) = mixing_app();
+        let mut h = mixer_window(app);
+        let button = h.get_by_role_and_label(Role::Button, "Add return").rect();
+        h.get_by_role_and_label(Role::Button, "Add return").click();
+        h.run();
+        // The EQ's curve sits 8 points inside the master strip's edge.
+        let master = h.get_by_label("Master EQ settings").rect().left() - 8.0;
+        for item in ["Reverb", "Delay"] {
+            let rect = h.get_by_role_and_label(Role::Button, item).rect();
+            assert!(rect.top() >= button.bottom(), "{item} under the button");
+            assert!(rect.right() < master, "{item} clear of the master strip");
+        }
+    }
+
+    #[test]
     fn removing_either_of_two_alike_returns_names_the_one_clicked() {
         let (app, _engine) = mixing_app();
         let mut h = mixer_window(app);
