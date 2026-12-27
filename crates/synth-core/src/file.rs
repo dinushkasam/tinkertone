@@ -195,8 +195,8 @@ mod tests {
         include_str!("../../synth-app/testdata/poc-projects/the-lantern-road.synth.json"),
     ];
     /// A small song and instrument as 0.4 saved them (the JSON inside its gzip), with
-    /// tempo and signature changes, a scale, a loop, automation, track effects, sends and
-    /// returns.
+    /// tempo and signature changes, a scale, a loop, automation, track and master effects,
+    /// sends and returns.
     const SONG_V0_4: &str = include_str!("../../synth-app/testdata/v0.4/song.synth.json");
     const INSTRUMENT_V0_4: &str = include_str!("../../synth-app/testdata/v0.4/organ.json");
     const PRESETS: [&str; 9] = [
