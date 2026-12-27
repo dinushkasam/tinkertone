@@ -899,11 +899,11 @@ Planned in v0.5-design §2 (2026-12-27). Its code is reviewed with M24's (T24.6)
   - Export audio's description names MP3 too.
   - Done when: a test catches each of the first two (mutation-checked), and you see the sheets' header right in the app.
 - [ ] **T23.3 The workflows on Node 24** (needs nothing)
-  - Release and Flathub use `actions/checkout`, `upload-artifact` and `download-artifact` at v4, which target Node 20; GitHub warned about them in 0.4's release run. They're pinned by commit at their current releases, as Site's and Downloads' actions are, after reading each new major version's notes for what changed.
+  - Release uses `actions/checkout`, `upload-artifact` and `download-artifact` at v4, and Flathub `actions/checkout` at v4; v4 targets Node 20, and GitHub warned about them in 0.4's release run. They're pinned by commit at their current releases, as Site's and Downloads' actions are, after reading each new major version's notes for what changed.
   - Done when: a Flathub run, and a draft Release run on a test tag, are green with no Node 20 warning. The test tag and its draft are then deleted.
 - [ ] **T23.4 Version 3 when a song needs it** (needs nothing)
   - v0.5-design §6: 0.5 opens versions 1 to 3, and saves a song or an instrument as version 3 only when it uses one of 0.5's features. Each feature adds its own condition as it lands, with a test.
-  - Done when: tests show a version-3 file opening, and a song that 0.4 saved opening and saving again byte for byte, as version 2.
+  - Done when: tests show a version-3 song and instrument opening, and a song and an instrument that 0.4 saved opening and saving again byte for byte, as version 2.
 
 ## M24 — Sound tools
 
@@ -912,13 +912,13 @@ Exit: a song takes up to four returns (T24.1); an instrument takes up to two LFO
 Planned in v0.5-design §3 (2026-12-27).
 
 - [ ] **T24.1 Up to four returns** (needs T23.4)
-  - The Reverb and the Delay stay returns 1 and 2, as today. Up to two more, each a reverb or a delay, are added and removed in the Mixer, each with its strip and a send on every track. The engine's two-return arrays (`RETURNS`, each track's `sends_db`) take four.
+  - The Reverb and the Delay stay returns 1 and 2, as today. Up to two more, each a reverb or a delay, are added and removed in the Mixer, each with its strip and a send on every track. The engine takes four returns (`RETURNS`); in the file, a track's `sends_db` keeps its two numbers, and the sends to the extra returns go in a field of their own, left out when there are none.
   - A song with a third or fourth return saves as version 3.
-  - Done when: tests show four returns playing, saving, and exporting whole and as stems, and the bench's case for four reverbs stays under 50 %.
+  - Done when: tests show four returns playing, saving, and exporting whole and as stems; a two-return song that 0.4 saved opens and saves again byte for byte, as version 2; and the bench's case for four reverbs stays under 50 %.
 - [ ] **T24.2 The LFO** (needs T23.4)
   - Up to two per instrument, in its voice settings: a shape (sine, triangle, square, saw, random), a rate in Hz or in note lengths at the song's tempo, a depth, a fade-in, and a target (the pitch, the volume, the tone filter or the pan). Each note starts its own, or all follow the beat. Applied per voice each 32-frame block, as the envelopes are; set in the Sound tab.
   - An instrument with an LFO saves as version 3, and so does a song carrying one.
-  - Done when: tests show each target moving as set, the bench's case for 32 voices with two LFOs each stays under 50 %, and you approve the LFO by ear.
+  - Done when: tests show each target moving as set, and an instrument with an LFO, alone and in a song, saving as version 3 and opening again; the bench's case for 32 voices with two LFOs each stays under 50 %; and you approve the LFO by ear.
 - [ ] **T24.3 The rotary speaker** (needs T23.4)
   - An effect first in a track's strip, off by default (D35, D40): a horn and a drum split at a crossover, each turning at its own rate, slow or fast, speeding up and slowing down between them, heard as movement in level, pitch and stereo.
   - A track with it on saves as version 3.
@@ -930,7 +930,7 @@ Planned in v0.5-design §3 (2026-12-27).
   - You hear noise mainly in the crash and the ride (2026-12-26). The kit draws each zone with at most 16 partials, its manifest's limit (the engine allows 64), and the rest as noise in up to eight bands. The crash's overtones miss their target by 0.8–1.2 dB and the hi-hats' by 0.1–1.7 dB (`library/reports/drums.md`). The ride meets every target, and you still hear noise in it, so the report's measures don't catch what you hear.
   - Measured as played; richer models tried offline: more partials, up to the engine's 64; more noise filters; or a metallic source of dense modes. A blind kit against today's.
   - Done when: you've listened blind and decided. The engine feature it points at, if any, is planned then.
-- [ ] **T24.6 M23's and M24's code review** (needs T23.2–T23.4, T24.1–T24.4)
+- [ ] **T24.6 M23's and M24's code review** (needs T23.1–T23.4, T24.1–T24.4)
   - Done when: you've decided each finding, and the ones you approved are fixed.
 
 ## M25 — Exports and time
@@ -942,10 +942,11 @@ Planned in v0.5-design §4 (2026-12-27).
 - [ ] **T25.1 Opus export** (needs nothing)
   - The fifth format: an Ogg Opus file at 160 kbps from the 48 kHz render, encoded by libopus built from source into the app, as Vorbis is, so no library ships beside the app. symphonia has no Opus decoder, so the tests decode with libopus. Export audio's description names it.
   - Done when: an Opus export decodes to the WAV render, as the OGG Vorbis export is checked, and exports byte-identically twice; and the three platforms' release builds export it.
-- [ ] **T25.2 Tempo ramps** (needs T23.4)
+- [ ] **T25.2 Tempo ramps** (needs T23.4, T24.2)
   - A tempo change can glide to the next, linear in BPM over the beats between them, its timing exact (the integral of 60/BPM). The engine follows it each block (the metronome, a tempo-synced delay or LFO), the tempo lane draws the slope, and MIDI export writes a step each 16th.
+  - A synced delay's tap moves on its own each block under a ramp. Today's 20 ms crossfade for a new delay time (`Delay::set_tempo`) holds later changes until it ends, so it would follow a ramp in steps.
   - A song with a ramp saves as version 3.
-  - Done when: tests show notes landing on the integral's samples, playing and exporting alike, and the MIDI export's steps.
+  - Done when: tests show notes landing on the integral's samples, playing and exporting alike; a delay's echoes of an impulse, the metronome's clicks and a synced LFO's phase all following a ramp; and the MIDI export's steps.
 - [ ] **T25.3 Key changes** (needs T23.4)
   - Scale changes at bars follow the song's scale, as time-signature changes do. Snap to scale, the roll's shading, the chord helper, the hints, Explain this song and the key guess each read the scale at the bar.
   - A song with a scale change saves as version 3.
@@ -955,15 +956,15 @@ Planned in v0.5-design §4 (2026-12-27).
   - A song with swing saves as version 3.
   - Done when: tests show the warped times in playback, export and MIDI export, and you hear it in the app.
 - [ ] **T25.5 Automation: the sends and the tone filter** (needs T23.4, T24.1)
-  - A lane's target grows from a track's volume and pan to any automatable setting, and the engine applies each per block, as it applies those two. First each send's level, and the tone filter's brightness, an offset in octaves on the track's voices.
+  - A lane's target grows from a track's volume and pan to any automatable setting, and the engine moves each by the lane's own path every block, as it moves those two. The effects' 20 ms setting fades, which hold later changes until they end, stay for edits, seeks, and a lane being added or removed. First each send's level, and the tone filter's brightness, an offset in octaves on the track's voices.
   - A song with any of these lanes saves as version 3.
-  - Done when: tests show each target following its lane in playback and export.
+  - Done when: tests show each target at its lane's values, at the lane's points and after a seek, in playback and export.
 - [ ] **T25.6 Automation: the LFOs and the master's volume** (needs T24.2, T25.5)
   - Each LFO's rate and depth on the track, and the master's volume on a lane of its own.
   - Done when: tests show each target following its lane in playback and export.
 - [ ] **T25.7 Automation: the effects** (needs T24.3, T25.5)
   - The settings that can move while playing: the EQ bands, the compressor, the reverb's decay, damping and width, the delay's feedback and high cut, and the rotary speaker's speed. The reverb's size and pre-delay and the delay's time move delay lines, so they stay unautomated.
-  - Done when: tests show each following its lane without steps in the sound, and the bench's cases stay under 50 %.
+  - Done when: tests show each at its lane's values, at the lane's points and after a seek, without steps in the sound, and the bench's cases stay under 50 %.
 - [ ] **T25.8 M25's code review** (needs T25.1–T25.7)
   - Done when: you've decided each finding, and the ones you approved are fixed.
 
@@ -983,7 +984,7 @@ Planned in v0.5-design §5 (2026-12-27).
 - [ ] **T26.3 Lessons 46–49: modes and key changes** (needs T25.3)
   - Dorian; Mixolydian and Lydian; the lift: up a key; pivot chords. Each with its Learn page and examples.
   - Done when: a test drives each lesson to its end, and you approve each lesson and its page.
-- [ ] **T26.4 Lessons 50–53: counterpoint and swing** (needs T26.1, T25.4)
+- [ ] **T26.4 Lessons 50–53: counterpoint and swing** (needs T26.1, T25.3, T25.4)
   - Two melodies at once; fifths and octaves; swing; a tune with all of it. Each with its Learn page and examples.
   - Done when: a test drives each lesson to its end, and you approve each lesson and its page.
 - [ ] **T26.5 M26's code review** (needs T26.1–T26.4)
