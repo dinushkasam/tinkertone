@@ -45,10 +45,9 @@ pub struct Spectrum {
     /// A periodic Hann window, scaled so a full-scale sine's peak reads 0 dBFS.
     window: Vec<f32>,
     input: Vec<f32>,
+    /// The last analysis: bin `k` is at `k * sample_rate / SIZE` Hz.
     bins: Vec<Complex<f32>>,
     scratch: Vec<Complex<f32>>,
-    /// Each bin's level in the last analysis, dBFS.
-    levels: Vec<f32>,
     /// Each point's level in the last analysis, and as drawn, falling back toward it.
     target: [f32; POINTS],
     shown: [f32; POINTS],
@@ -72,7 +71,6 @@ impl Default for Spectrum {
             scratch: fft.make_scratch_vec(),
             fft,
             window,
-            levels: vec![FLOOR_DB; SIZE / 2 + 1],
             target: [FLOOR_DB; POINTS],
             shown: [FLOOR_DB; POINTS],
         }
@@ -104,9 +102,8 @@ impl Spectrum {
         self.shown.fill(FLOOR_DB);
     }
 
-    /// Each bin's level, dBFS, over the last [`SIZE`] samples heard; bin `k` is at
-    /// `k * sample_rate / SIZE` Hz.
-    pub fn analyse(&mut self) -> &[f32] {
+    /// Takes the FFT of the last [`SIZE`] samples heard into `bins`.
+    fn analyse(&mut self) {
         let oldest = self.heard[self.at..].iter().chain(&self.heard[..self.at]);
         for ((x, s), w) in self.input.iter_mut().zip(oldest).zip(&self.window) {
             *x = s * w;
@@ -114,10 +111,6 @@ impl Spectrum {
         (self.fft)
             .process_with_scratch(&mut self.input, &mut self.bins, &mut self.scratch)
             .expect("buffers made by the plan");
-        for (level, bin) in self.levels.iter_mut().zip(&self.bins) {
-            *level = (10.0 * bin.norm_sqr().log10()).max(FLOOR_DB);
-        }
-        &self.levels
     }
 
     /// Analyses what came since the last frame, and lets the levels drawn fall back
@@ -353,9 +346,9 @@ mod tests {
             let mut spectrum = Spectrum::default();
             spectrum.hear(&mut queue, rate);
             spectrum.update(0.0);
-            let levels = spectrum.analyse();
-            let peak = (0..levels.len())
-                .max_by(|&a, &b| levels[a].total_cmp(&levels[b]))
+            let power = |k: usize| spectrum.bins[k].norm_sqr();
+            let peak = (0..spectrum.bins.len())
+                .max_by(|&a, &b| power(a).total_cmp(&power(b)))
                 .unwrap();
             let hz = peak as f32 * rate / SIZE as f32;
             assert!((hz - 440.0).abs() < rate / SIZE as f32, "{tap:?}: {hz} Hz");
