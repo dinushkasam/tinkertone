@@ -154,14 +154,15 @@ impl StripMeters {
     }
 }
 
-/// The Mixer's own state: its meters, and how far down it is scrolled.
+/// The Mixer's own state: its meters, and how far down a control of the pinned master
+/// strip asked to be scrolled into view, for the strips to scroll to in the next frame.
 #[derive(Default)]
 pub struct Mixer {
     tracks: [StripMeters; MAX_TRACKS],
     returns: [StripMeters; RETURNS],
     master: StripMeters,
     limiter: Reduction,
-    scroll_y: f32,
+    master_scroll: Option<f32>,
 }
 
 /// What the Mixer changed this frame, for the app to send to the engine.
@@ -190,6 +191,8 @@ struct Geometry {
     /// Whether the master's strip stays at the pane's right edge, the others scrolling
     /// beside it; else it scrolls with them, after the returns.
     pinned: bool,
+    /// The least height that takes every section, padding included.
+    least: f32,
 }
 
 impl Geometry {
@@ -217,6 +220,7 @@ impl Geometry {
             size: vec2(available.x, available.y.max(height)),
             strips: strips as f32 * width + gaps,
             pinned: beside >= 2.0 * width + STRIP_GAP,
+            least: height,
         }
     }
 
@@ -328,106 +332,123 @@ impl Mixer {
             sends,
         });
 
-        // The strips scroll either way in a view of their own. While pinned, the master's,
-        // beside it at the pane's right edge, scrolls up and down with them in a column of
-        // its own, so it stays in sight. Each scroll area takes the scrolls asked of the
-        // controls in it (a tour's spot, a control given the focus), so the two follow each
-        // other: the strips the master's last height, and the master theirs.
+        // The strips scroll either way in a view of their own, which alone keeps how far
+        // they are scrolled. While pinned, the master's strip, beside it at the pane's
+        // right edge, is drawn as far down as the strips are drawn in the same frame, so
+        // the two never fall out of step. The wheel over it scrolls the strips' view, as
+        // if over them; and a scroll its controls ask for (a tour's spot, a control given
+        // the focus), which its own column catches, is the strips' in the next frame. One
+        // scroll area holding both wouldn't do: a scroll area takes every scroll asked
+        // inside it, on both axes, so the strips' view, scrolling sideways in it, would
+        // swallow their controls' scrolls up and down.
+        // The view's scroll bars are solid, shown while the strips overflow and taking
+        // room of their own, so a user sees there are more strips, and the bar never
+        // covers the faders' scales or the meters; the strips fill the height left.
         let view = Rect::from_min_size(pane.min, vec2(PAD + geometry.view(), pane.height()));
         let master_x = view.right() + GROUP_GAP;
+        let column = Rect::from_min_max(pos2(master_x, pane.top()), pane.max - vec2(PAD, 0.0));
+        if geometry.pinned && ui.rect_contains_pointer(column) {
+            let wheel = ui.input(|i| i.smooth_scroll_delta().y);
+            if wheel != 0.0 {
+                ui.scroll_with_delta(vec2(0.0, wheel));
+            }
+        }
         let mut view_ui = ui.new_child(UiBuilder::new().max_rect(view));
-        let scrolled = ScrollArea::both()
+        view_ui.spacing_mut().scroll = egui::style::ScrollStyle::solid();
+        let mut area = ScrollArea::both()
             .id_salt(base.with("strips"))
-            .auto_shrink(false)
-            .vertical_scroll_offset(self.scroll_y)
-            .show(&mut view_ui, |ui| {
-                let size = vec2(PAD + geometry.scrolled() + PAD, geometry.size.y);
-                let (content, _) = ui.allocate_exact_size(size, Sense::hover());
-                let strips =
-                    Rect::from_min_max(content.min + vec2(PAD, PAD), content.max - vec2(0.0, PAD));
-                let strip_at = |x: f32, w: f32| {
-                    Rect::from_min_max(pos2(x, strips.top()), pos2(x + w, strips.bottom()))
+            .auto_shrink(false);
+        if let Some(y) = self.master_scroll.take() {
+            area = area.vertical_scroll_offset(y);
+        }
+        let scrolled = area.show(&mut view_ui, |ui| {
+            let height = ui.available_height().max(geometry.least);
+            let size = vec2(PAD + geometry.scrolled() + PAD, height);
+            let (content, _) = ui.allocate_exact_size(size, Sense::hover());
+            let strips =
+                Rect::from_min_max(content.min + vec2(PAD, PAD), content.max - vec2(0.0, PAD));
+            let strip_at = |x: f32, w: f32| {
+                Rect::from_min_max(pos2(x, strips.top()), pos2(x + w, strips.bottom()))
+            };
+            let mut x = strips.left();
+            let mut spots = Vec::with_capacity(count);
+            for (i, meters) in self.tracks.iter_mut().enumerate().take(count) {
+                let rect = strip_at(x, width);
+                let is_selected = *selected == i;
+                let track = project.track_mut(i).expect("an existing track");
+                let strip = TrackStrip {
+                    id: base.with(("track", i)),
+                    track,
+                    place: i,
+                    meters,
+                    selected: is_selected,
+                    locked,
+                    playhead,
+                    returns: &names,
+                    sends,
                 };
-                let mut x = strips.left();
-                let mut spots = Vec::with_capacity(count);
-                for (i, meters) in self.tracks.iter_mut().enumerate().take(count) {
-                    let rect = strip_at(x, width);
-                    let is_selected = *selected == i;
-                    let track = project.track_mut(i).expect("an existing track");
-                    let strip = TrackStrip {
-                        id: base.with(("track", i)),
-                        track,
-                        place: i,
-                        meters,
-                        selected: is_selected,
-                        locked,
-                        playhead,
-                        returns: &names,
-                        sends,
-                    };
-                    let (changed, clicked, places) = strip.show(ui, rect);
-                    spots.push(places);
-                    // The strip takes an instrument dragged from the Library.
-                    library::drop_target(ui, rect, i);
-                    out.mix |= changed;
-                    if clicked && !is_selected {
-                        *selected = i;
-                        out.selected = true;
-                    }
-                    x += width + STRIP_GAP;
+                let (changed, clicked, places) = strip.show(ui, rect);
+                spots.push(places);
+                // The strip takes an instrument dragged from the Library.
+                library::drop_target(ui, rect, i);
+                out.mix |= changed;
+                if clicked && !is_selected {
+                    *selected = i;
+                    out.selected = true;
                 }
-                // Every strip's controls work in the tours' steps, the first strip's spotlit; it
-                // is scrolled to only while no strip's is in sight, so a later one stays.
-                for (k, spot) in STRIP_SPOTS.into_iter().enumerate() {
-                    tours::spots(ui, spot, spots.iter().map(|places| places[k]));
-                }
-                x += GROUP_GAP - STRIP_GAP;
-                for (bus, meters) in self.returns.iter_mut().enumerate().take(names.len()) {
-                    let rect = strip_at(x, width);
-                    let strip = ReturnStrip {
-                        id: base.with(("return", bus)),
-                        name: &names[bus],
-                        meters,
-                        sends,
-                    };
-                    match bus {
-                        0 => strip.reverb(ui, rect, Some(Spot::Reverb), &mut returns.reverb),
-                        1 => strip.delay(ui, rect, Some(Spot::Delay), &mut returns.delay, bpm),
-                        _ => {
-                            match &mut returns.extra_mut()[bus - 2] {
-                                ExtraReturn::Reverb(params) => strip.reverb(ui, rect, None, params),
-                                ExtraReturn::Delay(params) => {
-                                    strip.delay(ui, rect, None, params, bpm)
-                                }
-                            }
-                            let at = pos2(rect.right() - INSET - 10.0, rect.top() + 22.0);
-                            let help = "Removes the return, and every track's send to it.";
-                            let name = format!("Remove {}", names[bus]);
-                            let id = base.with(("remove return", bus));
-                            if icon_button(ui, at, id, &name, "Remove return", help, ICON_DELETE)
-                                .clicked()
-                            {
-                                removed = Some(bus);
-                            }
+                x += width + STRIP_GAP;
+            }
+            // Every strip's controls work in the tours' steps, the first strip's spotlit; it
+            // is scrolled to only while no strip's is in sight, so a later one stays.
+            for (k, spot) in STRIP_SPOTS.into_iter().enumerate() {
+                tours::spots(ui, spot, spots.iter().map(|places| places[k]));
+            }
+            x += GROUP_GAP - STRIP_GAP;
+            for (bus, meters) in self.returns.iter_mut().enumerate().take(names.len()) {
+                let rect = strip_at(x, width);
+                let strip = ReturnStrip {
+                    id: base.with(("return", bus)),
+                    name: &names[bus],
+                    meters,
+                    sends,
+                };
+                match bus {
+                    0 => strip.reverb(ui, rect, Some(Spot::Reverb), &mut returns.reverb),
+                    1 => strip.delay(ui, rect, Some(Spot::Delay), &mut returns.delay, bpm),
+                    _ => {
+                        match &mut returns.extra_mut()[bus - 2] {
+                            ExtraReturn::Reverb(params) => strip.reverb(ui, rect, None, params),
+                            ExtraReturn::Delay(params) => strip.delay(ui, rect, None, params, bpm),
+                        }
+                        let at = pos2(rect.right() - INSET - 10.0, rect.top() + 22.0);
+                        let help = "Removes the return, and every track's send to it.";
+                        let name = format!("Remove {}", names[bus]);
+                        let id = base.with(("remove return", bus));
+                        if icon_button(ui, at, id, &name, "Remove return", help, ICON_DELETE)
+                            .clicked()
+                        {
+                            removed = Some(bus);
                         }
                     }
-                    x += width + STRIP_GAP;
                 }
-                if names.len() < RETURNS {
-                    let rect = Rect::from_min_size(pos2(x, strips.top()), vec2(ADD_WIDTH, 40.0));
-                    if let Some(bus) = add_return(ui, rect, base.with("add return"))
-                        && returns.add(bus)
-                    {
-                        out.step = Some(format!("Add {}", return_name(&returns, names.len())));
-                    }
-                }
-                if !geometry.pinned
-                    && let Some(master) = master.take()
+                x += width + STRIP_GAP;
+            }
+            if names.len() < RETURNS {
+                let rect = Rect::from_min_size(pos2(x, strips.top()), vec2(ADD_WIDTH, 40.0));
+                if let Some(bus) = add_return(ui, rect, base.with("add return"))
+                    && returns.add(bus)
                 {
-                    let left = strips.left() + geometry.strips + GROUP_GAP;
-                    master.show(ui, strip_at(left, geometry.master()));
+                    out.step = Some(format!("Add {}", return_name(&returns, names.len())));
                 }
-            });
+            }
+            if !geometry.pinned
+                && let Some(master) = master.take()
+            {
+                let left = strips.left() + geometry.strips + GROUP_GAP;
+                master.show(ui, strip_at(left, geometry.master()));
+            }
+            content
+        });
         if returns != *project.returns() && project.set_returns(returns) {
             out.returns = true;
         }
@@ -439,24 +460,32 @@ impl Mixer {
             out.step = Some(format!("Remove {}", names[bus]));
         }
 
-        self.scroll_y = scrolled.state.clamped_offset().y;
         if let Some(master) = master {
+            // As tall as the strips' view and their content, drawn as far down as they
+            // were; its own column takes no input, only the scrolls its controls ask for.
+            let content = scrolled.inner;
+            let drawn = scrolled.inner_rect.top() - content.top();
+            let most = (content.height() - scrolled.inner_rect.height()).max(0.0);
             let column = Rect::from_min_max(
-                pos2(master_x, pane.top()),
-                pos2(pane.right() - PAD, pane.bottom()),
+                column.min,
+                pos2(column.right(), scrolled.inner_rect.bottom()),
             );
             let mut column_ui = ui.new_child(UiBuilder::new().max_rect(column));
             let followed = ScrollArea::vertical()
                 .id_salt(base.with("master column"))
                 .auto_shrink(false)
+                .scroll_source(egui::scroll_area::ScrollSource::NONE)
                 .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
-                .vertical_scroll_offset(self.scroll_y)
+                .vertical_scroll_offset(drawn)
                 .show(&mut column_ui, |ui| {
-                    let size = vec2(geometry.master(), geometry.size.y);
+                    let size = vec2(geometry.master(), content.height());
                     let (content, _) = ui.allocate_exact_size(size, Sense::hover());
                     master.show(ui, content.shrink2(vec2(0.0, PAD)));
                 });
-            self.scroll_y = followed.state.clamped_offset().y;
+            let asked = followed.state.clamped_offset().y;
+            if (asked - drawn.clamp(0.0, most)).abs() >= 0.5 {
+                self.master_scroll = Some(asked);
+            }
         }
         if gain != project.master_gain_db() {
             project.set_master_gain_db(gain);

@@ -7644,6 +7644,14 @@ mod tests {
 
     #[test]
     fn the_master_strip_stays_in_sight_beside_strips_that_scroll() {
+        let (app, _engine) = mixing_app();
+        let h = mixer_window(app);
+        let meter =
+            |h: &Harness<'_, App>, name: &str| h.get_by_role_and_label(Role::Meter, name).rect();
+        // The master's meter ends higher than a track's, over its limiter's reduction.
+        let fitting = meter(&h, "Track 1 level");
+        let raised = fitting.bottom() - meter(&h, "Master level").bottom();
+        drop(h);
         let (mut app, _engine) = mixing_app();
         while app.project.tracks().len() < MAX_TRACKS {
             let name = format!("Track {}", app.project.tracks().len() + 1);
@@ -7668,6 +7676,69 @@ mod tests {
         h.run();
         let shown = h.get_by_role_and_label(Role::Slider, &last).rect();
         assert!(shown.right() < master.left(), "{shown:?} beside {master:?}");
+        // The strips' scroll bar shows under them, taking room of its own: the meters,
+        // the master's with them, end that much higher than while every strip fits.
+        let bar = eframe::egui::style::ScrollStyle::solid().allocated_width();
+        let (track, master) = (meter(&h, "Track 1 level"), meter(&h, "Master level"));
+        assert_eq!(track.bottom(), fitting.bottom() - bar, "room for the bar");
+        assert_eq!(
+            track.bottom() - master.bottom(),
+            raised,
+            "the faders line up"
+        );
+
+        // Too short for the strips: the wheel over the master strip scrolls them all
+        // down, the master level with the others in every frame on the way.
+        h.set_size(vec2(1440.0, 560.0));
+        h.run();
+        let level = |h: &Harness<'_, App>| {
+            let (track, master) = (meter(h, "Track 1 level"), meter(h, "Master level"));
+            assert_eq!(
+                track.bottom() - master.bottom(),
+                raised,
+                "level with the others"
+            );
+            track.bottom()
+        };
+        let top = level(&h);
+        h.hover_at(h.get_by_label("Master EQ settings").rect().center());
+        h.run();
+        h.event(egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: vec2(0.0, -400.0),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Unknown,
+            modifiers: Modifiers::NONE,
+        });
+        for _ in 0..12 {
+            h.step();
+            level(&h);
+        }
+        h.run();
+        assert!(level(&h) < top, "scrolled down");
+        // A master control scrolled into view from the bottom, as a tour's step or the
+        // keyboard's focus asks: all of them go back up.
+        h.event(egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: vec2(0.0, -400.0),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Unknown,
+            modifiers: Modifiers::NONE,
+        });
+        // The wheel's smooth scroll takes more frames than the window's settling allows.
+        for _ in 0..12 {
+            h.step();
+        }
+        let bottom = level(&h);
+        h.hover_at(pos2(1.0, 1.0));
+        h.get_by_label("Master EQ settings").scroll_to_me();
+        for _ in 0..4 {
+            h.step();
+            level(&h);
+        }
+        assert!(level(&h) > bottom, "scrolled back up");
+        let eq = h.get_by_label("Master EQ settings").rect();
+        assert!(h.ctx.content_rect().contains_rect(eq), "{eq:?} in sight");
     }
 
     #[test]
