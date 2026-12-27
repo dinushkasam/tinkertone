@@ -12,7 +12,8 @@ use rtrb::{Consumer, Producer, PushError, RingBuffer};
 use crate::bake::level_for;
 use crate::effects::{
     Compressor, CompressorCoefficients, Delay, DelayCoefficients, Eq, EqCoefficients, EqParams,
-    Limiter, LimiterCoefficients, LimiterParams, QUIET_LEVEL, Reverb, ReverbCoefficients,
+    Limiter, LimiterCoefficients, LimiterParams, QUIET_LEVEL, Reverb, ReverbCoefficients, Rotary,
+    RotaryCoefficients, RotaryParams,
 };
 use crate::instrument::{BakedInstrument, ZoneChoice};
 use crate::loudness::{Meter, Metered};
@@ -196,8 +197,8 @@ pub enum Command {
 /// next ([`Command::Revision`]): no full play is of it.
 pub const UNSETTLED: u64 = 0;
 
-/// A track's mixer strip (MVP design §4.3): the coefficients of its EQ and compressor,
-/// applied to the stereo bus its voices sum into, then the left and right gains of its
+/// A track's mixer strip (MVP design §4.3): the coefficients of its rotary speaker, EQ and
+/// compressor, applied to the stereo bus its voices sum into, then the left and right gains of its
 /// gain and pan, a constant-power balance (each side −3 dB at the centre, so a centred
 /// voice sounds as in the POC), zero when muted or when other tracks are soloed; and its
 /// post-fader sends to the returns, as factors.
@@ -206,18 +207,20 @@ pub struct Strip {
     pub gain_l: f32,
     pub gain_r: f32,
     pub sends: [f32; RETURNS],
+    pub rotary: RotaryCoefficients,
     pub eq: EqCoefficients,
     pub compressor: CompressorCoefficients,
 }
 
 impl Strip {
-    /// A strip with these gains at `sample_rate`, its EQ flat, its compressor off and its
-    /// sends silent.
+    /// A strip with these gains at `sample_rate`, its rotary speaker off, its EQ flat, its
+    /// compressor off and its sends silent.
     pub fn new(gain_l: f32, gain_r: f32, sample_rate: f32) -> Self {
         Self {
             gain_l,
             gain_r,
             sends: [0.0; RETURNS],
+            rotary: RotaryCoefficients::new(RotaryParams::default(), sample_rate),
             eq: EqCoefficients::new(EqParams::default(), sample_rate),
             compressor: CompressorSettings::default().coefficients(sample_rate),
         }
@@ -972,6 +975,7 @@ impl Engine {
                 bus_l.fill(0.0);
                 bus_r.fill(0.0);
             }
+            channel.rotary.process(bus_l, bus_r);
             channel.eq.process(bus_l, bus_r);
             channel.compressor.process(bus_l, bus_r);
             let reduction = channel.compressor.gain_reduction_db();
@@ -1033,6 +1037,7 @@ impl Engine {
                 bus_l.fill(0.0);
                 bus_r.fill(0.0);
             }
+            channel.rotary.process(bus_l, bus_r);
             channel.eq.process(bus_l, bus_r);
             channel.compressor.process(bus_l, bus_r);
             channel.level.apply(line, self.glide_len, bus_l, bus_r);
@@ -1923,10 +1928,12 @@ fn add_at(
     }
 }
 
-/// A track's channel (MVP design §4.3): its EQ and compressor, then its level (its strip's
-/// gains times its automation's) and post-fader sends, each gliding to new values.
+/// A track's channel (MVP design §4.3): its rotary speaker, EQ and compressor, then its
+/// level (its strip's gains times its automation's) and post-fader sends, each gliding to
+/// new values.
 #[derive(Clone, Debug)]
 struct Channel {
+    rotary: Rotary,
     eq: Eq,
     compressor: Compressor,
     level: Level,
@@ -1940,6 +1947,7 @@ impl Channel {
     fn new(sample_rate: f32) -> Self {
         let strip = Strip::new(CENTRE.0, CENTRE.1, sample_rate);
         Self {
+            rotary: Rotary::new(sample_rate, strip.rotary),
             eq: Eq::new(sample_rate, strip.eq),
             compressor: Compressor::new(sample_rate, strip.compressor),
             level: Level::new([strip.gain_l, strip.gain_r]),
@@ -1956,9 +1964,11 @@ impl Channel {
         for (send, &gain) in self.sends.iter_mut().zip(&strip.sends) {
             send.set(gain, glide_len);
         }
+        self.rotary.set(strip.rotary);
         self.eq.set(strip.eq);
         self.compressor.set(strip.compressor);
         if self.fresh {
+            self.rotary.reset();
             self.eq.reset();
             self.compressor.reset();
             self.fresh = false;
@@ -1968,7 +1978,7 @@ impl Channel {
     /// Whether silence through it would come out silent and leave its effects as they
     /// are.
     fn is_silent(&self) -> bool {
-        self.eq.is_silent() && self.compressor.is_silent()
+        self.rotary.is_silent() && self.eq.is_silent() && self.compressor.is_silent()
     }
 
     /// Whether its gains let anything through: not muted or silenced by another's solo.
@@ -1977,8 +1987,9 @@ impl Channel {
     }
 
     /// Moves its level and sends on `samples` samples, over which its automation's lines
-    /// end at `line`.
+    /// end at `line`, and its rotary speaker turns on.
     fn skip(&mut self, line: [f32; 2], samples: u32) {
+        self.rotary.skip(samples);
         self.level.skip(line, samples);
         for glide in &mut self.sends {
             glide.skip(samples);

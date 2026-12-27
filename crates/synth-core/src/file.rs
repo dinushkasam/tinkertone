@@ -318,6 +318,16 @@ mod tests {
     }
 
     #[test]
+    fn a_song_with_a_rotary_speaker_saves_as_version_3_and_opens_again() {
+        let mut song = project_from_json(SONG_V0_4).unwrap();
+        song.track_mut(0).unwrap().rotary.on = true;
+        let saved = project_to_json(&song);
+        let value: Value = serde_json::from_str(&saved).unwrap();
+        assert_eq!(value["version"], 3);
+        assert_eq!(project_from_json(&saved).unwrap(), song);
+    }
+
+    #[test]
     fn version_3_files_open_with_the_same_fields() {
         let mut song: Value = serde_json::from_str(SONG_V0_4).unwrap();
         song["version"] = 3.into();

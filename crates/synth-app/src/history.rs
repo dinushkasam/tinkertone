@@ -241,6 +241,18 @@ fn track_step(old: &Track, new: &Track) -> Cow<'static, str> {
         "Change track gain"
     } else if old.pan != new.pan {
         "Change pan"
+    } else if old.rotary.on != new.rotary.on {
+        if new.rotary.on {
+            "Switch the rotary speaker on"
+        } else {
+            "Switch the rotary speaker off"
+        }
+    } else if old.rotary != new.rotary {
+        if new.rotary.fast {
+            "Speed up the rotary speaker"
+        } else {
+            "Slow down the rotary speaker"
+        }
     } else if old.eq.on != new.eq.on {
         if new.eq.on {
             "Switch the EQ on"
@@ -613,8 +625,8 @@ pub struct Changes {
     /// signature it counts beats and bars in, or a track's automation, whose lines it
     /// carries.
     pub song: bool,
-    /// A track's gain, pan, mute, solo, EQ, compressor, sends or automation, which takes
-    /// over its gain or pan.
+    /// A track's gain, pan, mute, solo, rotary speaker, EQ, compressor, sends or
+    /// automation, which takes over its gain or pan.
     pub mix: bool,
     /// The reverb's or the delay's settings or level.
     pub returns: bool,
@@ -649,6 +661,7 @@ pub fn changes(old: &Project, new: &Project) -> Changes {
                 x.pan,
                 x.mute,
                 x.solo,
+                x.rotary,
                 x.eq,
                 x.compressor,
                 x.sends_db,
@@ -657,6 +670,7 @@ pub fn changes(old: &Project, new: &Project) -> Changes {
                 y.pan,
                 y.mute,
                 y.solo,
+                y.rotary,
                 y.eq,
                 y.compressor,
                 y.sends_db,
@@ -881,6 +895,8 @@ mod tests {
         let eq = track_edit(|t| t.eq.peak.gain_db = 3.0);
         let eq_off = track_edit(|t| t.eq.on = false);
         let on = track_edit(|t| t.compressor.on = true);
+        let rotary_on = track_edit(|t| t.rotary.on = true);
+        let rotary_fast = track_edit(|t| t.rotary.fast = true);
         let send = track_edit(|t| t.sends_db[1] = -12.0);
         let mut returns = *old.returns();
         returns.reverb.params.decay_s = 3.0;
@@ -906,6 +922,8 @@ mod tests {
             (&eq, "Change track EQ", &mix),
             (&eq_off, "Switch the EQ off", &mix),
             (&on, "Switch the compressor on", &mix),
+            (&rotary_on, "Switch the rotary speaker on", &mix),
+            (&rotary_fast, "Speed up the rotary speaker", &mix),
             (&send, "Change delay send", &mix),
             (
                 &reverb,

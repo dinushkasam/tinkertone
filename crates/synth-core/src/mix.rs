@@ -1,8 +1,9 @@
 //! The mix's effects in the project (MVP design §3.1, §4.3): each track's EQ, compressor
 //! and sends, the reverb and delay returns, and the master's EQ, compressor and limiter.
-//! Their ranges, checked when a file opens, and the coefficients the engine gets.
+//! Their ranges, checked when a file opens, and the coefficients the engine gets. A
+//! track's rotary speaker (v0.5 design §3) has only switches, so nothing to check.
 //!
-//! Every effect starts off: a flat EQ, the compressor off, the sends off, and a limiter
+//! Every effect starts off: the rotary speaker off, a flat EQ, the compressor off, the sends off, and a limiter
 //! that leaves everything below −1 dBFS alone. Files leave out settings still at those
 //! defaults, so a song without effects saves as it did before them.
 

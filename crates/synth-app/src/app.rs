@@ -7835,6 +7835,9 @@ mod tests {
         assert!(explains(&mut h, header, "Track 1"));
         // Each control's role and name, and the title of its tooltip.
         let controls = [
+            (Role::Button, "Track 1 rotary speaker", "Rotary"),
+            (Role::RadioButton, "Track 1 rotary speaker slow", "Slow"),
+            (Role::RadioButton, "Track 1 rotary speaker fast", "Fast"),
             (Role::Button, "Track 1 EQ", "EQ"),
             (Role::Button, "Track 1 EQ settings", "EQ settings"),
             (Role::Button, "Track 1 compressor", "Compressor"),

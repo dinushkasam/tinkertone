@@ -9,7 +9,9 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 use crate::automation::{Automation, Knot, Param, Point, value_at_sample};
-use crate::effects::{EqCoefficients, EqParams, LimiterCoefficients};
+use crate::effects::{
+    EqCoefficients, EqParams, LimiterCoefficients, RotaryCoefficients, RotaryParams,
+};
 use crate::engine::{MAX_TRACKS, MasterParams, ReturnParams, Strip};
 use crate::instrument::{Instrument, InstrumentError, InstrumentV1};
 use crate::meter::{Meter, SignatureChange};
@@ -239,9 +241,9 @@ impl Hint {
     }
 }
 
-/// An instrument, its notes and its mix settings: gain, pan, mute and solo, its EQ,
-/// compressor and sends (MVP design §4.3), and its gain and pan automation (beta design
-/// §3.3). The instrument and the notes are shared until changed (copy-on-write, MVP
+/// An instrument, its notes and its mix settings: gain, pan, mute and solo, its rotary
+/// speaker (v0.5 design §3), EQ, compressor and sends (MVP design §4.3), and its gain and
+/// pan automation (beta design §3.3). The instrument and the notes are shared until changed (copy-on-write, MVP
 /// design §3.3), so a copy of a project costs a few pointers per track.
 ///
 /// The notes stay valid and sorted by start, notes that start together in the order they
@@ -264,6 +266,8 @@ pub struct Track {
     pub pan: f32,
     pub mute: bool,
     pub solo: bool,
+    #[serde(skip_serializing_if = "mix::is_default")]
+    pub rotary: RotaryParams,
     #[serde(skip_serializing_if = "mix::is_default")]
     pub eq: EqParams,
     #[serde(skip_serializing_if = "mix::is_default")]
@@ -289,6 +293,7 @@ impl PartialEq for Track {
             && self.pan == other.pan
             && self.mute == other.mute
             && self.solo == other.solo
+            && self.rotary == other.rotary
             && self.eq == other.eq
             && self.compressor == other.compressor
             && self.sends_db == other.sends_db
@@ -306,6 +311,8 @@ struct RawTrack {
     pan: f32,
     mute: bool,
     solo: bool,
+    #[serde(default)]
+    rotary: RotaryParams,
     #[serde(default)]
     eq: EqParams,
     #[serde(default)]
@@ -332,6 +339,7 @@ impl TryFrom<RawTrack> for Track {
             pan: raw.pan,
             mute: raw.mute,
             solo: raw.solo,
+            rotary: raw.rotary,
             eq: raw.eq,
             compressor: raw.compressor,
             sends_db: raw.sends_db,
@@ -354,6 +362,7 @@ impl Track {
             pan: 0.0,
             mute: false,
             solo: false,
+            rotary: RotaryParams::default(),
             eq: EqParams::default(),
             compressor: CompressorSettings::default(),
             sends_db: NO_SENDS,
@@ -532,7 +541,7 @@ impl Track {
     /// The track's mixer strip (MVP design §4.3) at `sample_rate`: its gain, with its pan
     /// as a constant-power balance (each side −3 dB at the centre), silent if muted or if
     /// other tracks are soloed (`any_solo`) and this one isn't; its sends after them; and
-    /// its EQ and compressor coefficients. An automated gain or pan follows its line in
+    /// its rotary speaker's, EQ's and compressor's coefficients. An automated gain or pan follows its line in
     /// place of the fader, which the engine applies after the strip: here it counts as
     /// 0 dB, or as both sides at full.
     pub fn strip(&self, any_solo: bool, sample_rate: f32) -> Strip {
@@ -556,6 +565,7 @@ impl Track {
             gain_l,
             gain_r,
             sends: self.sends_db.map(send_gain),
+            rotary: RotaryCoefficients::new(self.rotary, sample_rate),
             eq: EqCoefficients::new(self.eq, sample_rate),
             compressor: self.compressor.coefficients(sample_rate),
         }
@@ -707,6 +717,7 @@ impl TryFrom<ProjectV1> for Project {
                     pan: track.pan,
                     mute: track.mute,
                     solo: track.solo,
+                    rotary: RotaryParams::default(),
                     eq: EqParams::default(),
                     compressor: CompressorSettings::default(),
                     sends_db: NO_SENDS,
@@ -1297,9 +1308,11 @@ impl Project {
 
     /// Whether the song uses one of 0.5's features, which 0.4 would open and lose, so it
     /// must be saved as version 3 (v0.5 design §6); any of its instruments' counts too.
-    /// Each feature adds its condition here as it lands.
+    /// Each feature adds its condition here as it lands: a rotary speaker's settings.
     pub fn needs_version_3(&self) -> bool {
-        self.tracks.iter().any(|t| t.instrument.needs_version_3())
+        self.tracks
+            .iter()
+            .any(|t| t.instrument.needs_version_3() || t.rotary != RotaryParams::default())
     }
 
     /// Whether any track is soloed, which silences the others.
