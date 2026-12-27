@@ -91,6 +91,10 @@ An effect that repeats a sound, each repeat quieter, like an echo. Its Time sets
 
 Tuning unison's copies a little apart, in cents, so they drift against each other and the note sounds thick. [Thick and wide](thick-and-wide/index.md#detune)
 
+## Dominant seventh
+
+The chord on V, the fifth note of a key, with its seventh: G7 in C major. It pulls hardest toward home, I. [The dominant seventh](the-dominant-seventh/index.md#v7)
+
 ## Dotted note
 
 A note half as long again: a dotted 1/8 lasts three 16ths. [Space](space/index.md#delay)
@@ -190,6 +194,10 @@ Hertz, times a second: how a wave's speed, its frequency, is counted. C4's wave 
 ## Idea
 
 A short group of notes that belongs together, such as a bar of a tune. Songs repeat their ideas, often changed a little. [Repeat and change](repeat-and-change/index.md#repeating-an-idea)
+
+## ii–V–I
+
+Three chords that lead home, each root 7 semitones above the next: Dm7, G7 and Cmaj7 in C major. [ii–V–I](ii-v-i/index.md#three-chords-that-lead-home)
 
 ## Inversion
 
@@ -311,6 +319,10 @@ A note that moves by a step toward the next note that matters, such as a bass li
 
 A sound's loudest moment. Also, the EQ's band that turns one range of pitches up or down, around its frequency. [EQ: room for each sound](eq-room-for-each-sound/index.md#the-peak)
 
+## Pedal
+
+One bass note held under every chord while the chords change over it. [Inversions and the bass](inversions-and-the-bass/index.md#a-pedal)
+
 ## Pitch
 
 How high or low a sound plays. [What makes a sound](what-makes-a-sound/index.md#pitch)
@@ -330,6 +342,10 @@ How hard a compressor turns the sound down: at 4:1, a hit 4 dB over the threshol
 ## Relative keys
 
 Keys with all the same notes but different home notes, such as C major and A minor. [Minor keys and mood](minor-keys-and-mood/index.md#relative-keys)
+
+## Resolve
+
+To move from a tense sound to a settled one, as G7 goes to C: its B rises to C and its F falls to E. [The dominant seventh](the-dominant-seventh/index.md#the-tritone)
 
 ## Resonance
 
@@ -383,6 +399,10 @@ From any key to the very next one, black keys included: the smallest step on a p
 
 A knob on a track's strip that passes some of the track to a return, the Reverb or the Delay. [Space](space/index.md#sends-and-returns)
 
+## Seventh chord
+
+A triad with one more third on top: four notes, the top one 10 or 11 semitones above the root, such as Cmaj7, Dm7 and G7. [Seventh chords](seventh-chords/index.md#one-more-note)
+
 ## Sharp
 
 The sign # after a note's name, meaning a semitone higher: C# is the black key just above C. [High and low](high-and-low/index.md#sharps-and-flats)
@@ -390,6 +410,10 @@ The sign # after a note's name, meaning a semitone higher: C# is the black key j
 ## Sine
 
 The roundest wave, with only harmonic 1. It sounds soft and pure. [Draw a wave](draw-a-wave/index.md#four-waves)
+
+## Slash chord
+
+A chord named over its bass note when that isn't the root: C/E is C with E in the bass. [Inversions and the bass](inversions-and-the-bass/index.md#the-bass-names-the-chord)
 
 ## Snare
 
@@ -443,6 +467,10 @@ A chord of three notes: a root, a third above it and a fifth above it. [Major an
 
 A wave of straight slopes up and down. It's a little brighter than the sine. [Draw a wave](draw-a-wave/index.md#four-waves)
 
+## Tritone
+
+Two notes 6 semitones apart, half an octave: the tensest distance between two notes, as B and F in G7. [The dominant seventh](the-dominant-seventh/index.md#the-tritone)
+
 ## Unison
 
 Playing each note as several copies of its wave at once. [Thick and wide](thick-and-wide/index.md#unison)
@@ -462,6 +490,10 @@ One note of a chord, followed from chord to chord like a singer in a choir. [Smo
 ## Voice leading
 
 How a chord's voices move from one chord to the next. When each moves a semitone or two, the chords flow. [Smooth chords](smooth-chords/index.md#voices)
+
+## Walking bass
+
+A bass line that steps from chord to chord, a semitone or two at a time, on a note of each chord. [Inversions and the bass](inversions-and-the-bass/index.md#a-walking-bass)
 
 ## Wave
 

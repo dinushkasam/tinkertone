@@ -8,11 +8,13 @@
 //!
 //! The Learn tab lists the lessons by chapter, each with how far you got in it. The
 //! lessons themselves are in a module per chapter: [`first_music`] (tier 1, §6.8),
-//! [`songwriting`] (tier 2), and [`making_sounds`] and [`mixing`] (tier 3, v0.3 design
-//! §4); [`checks`] has helpers for checks that read sounds and mixes.
+//! [`songwriting`] (tier 2), [`making_sounds`] and [`mixing`] (tier 3, v0.3 design §4),
+//! and [`further`] (tier 4, v0.5 design §5); [`checks`] has helpers for checks that read
+//! sounds and mixes.
 
 pub mod checks;
 mod first_music;
+mod further;
 mod making_sounds;
 mod mixing;
 mod songwriting;
@@ -152,6 +154,7 @@ pub fn lessons() -> Vec<Lesson> {
     lessons.extend(songwriting::lessons());
     lessons.extend(making_sounds::lessons());
     lessons.extend(mixing::lessons());
+    lessons.extend(further::lessons());
     for lesson in &mut lessons {
         lesson.page = Some(address(lesson.slug));
     }
