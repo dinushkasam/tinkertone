@@ -2,6 +2,7 @@
 //! (design §7, §10; MVP design §3.1), and its compiled form for the engine, timed in
 //! samples.
 
+use std::borrow::Cow;
 use std::fmt;
 use std::ops::RangeInclusive;
 use std::sync::Arc;
@@ -17,6 +18,7 @@ use crate::mix::{
     self, CompressorSettings, MasterBus, MixError, NO_SENDS, Returns, balance, db_to_gain,
     send_gain,
 };
+use crate::swing::{self, Swing};
 use crate::tempo::{Tempo, TempoChange, TempoMap};
 
 /// Ticks per quarter note.
@@ -562,15 +564,16 @@ impl Track {
     }
 }
 
-/// A song: its tempo, time signatures, length, loop range, scale, master gain and
+/// A song: its tempo, time signatures, swing, length, loop range, scale, master gain and
 /// effects, returns and tracks (design §10; MVP design §3.1).
 ///
 /// Invariants, kept by the methods and checked when deserialising: every tempo in
 /// [`BPM_RANGE`], the changes after the start each later than the one before; valid time
 /// signatures, the changes after the start each at a later bar than the one before; a
-/// length of whole bars, at least one, reaching the end of the bar the last note ends in,
-/// past the last tempo change, over the last signature change's first bar and to the last
-/// automation point ([`Project::min_length`]); a loop range that starts before it ends; a
+/// swing amount in [`swing::AMOUNT_RANGE`]; a length of whole bars, at least one,
+/// reaching the end of the bar the last note ends in, past the last tempo change, over
+/// the last signature change's first bar and to the last automation point
+/// ([`Project::min_length`]); a loop range that starts before it ends; a
 /// scale root below 12; dismissed hints of pitch classes below 12; the master gain in
 /// [`GAIN_DB_RANGE`]; the master's effects and the returns within their ranges ([`mix`]);
 /// 1 to [`MAX_TRACKS`] valid tracks, whose notes end by the last whole bar
@@ -589,6 +592,9 @@ pub struct Project {
     tempo: Tempo,
     #[serde(flatten)]
     meter: Meter,
+    /// Left out of the file while off, so such a song saves as before.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    swing: Option<Swing>,
     /// In ticks.
     length: u32,
     loop_range: Option<(u32, u32)>,
@@ -627,6 +633,8 @@ struct RawProject {
     time_signature: TimeSignature,
     #[serde(default)]
     signature_changes: Vec<SignatureChange>,
+    #[serde(default)]
+    swing: Option<Swing>,
     length: u32,
     loop_range: Option<(u32, u32)>,
     scale: Option<Scale>,
@@ -649,6 +657,7 @@ impl TryFrom<RawProject> for Project {
         let mut project = Project {
             tempo: Tempo::with_changes(raw.bpm, raw.tempo_changes),
             meter: Meter::with_changes(raw.time_signature, raw.signature_changes)?,
+            swing: raw.swing,
             length: raw.length,
             loop_range: raw.loop_range,
             scale: raw.scale,
@@ -729,6 +738,7 @@ impl TryFrom<ProjectV1> for Project {
             // last whole bar.
             length: bars.checked_mul(bar).unwrap_or(meter.max_length()),
             meter,
+            swing: None,
             loop_range: v1.loop_range,
             scale: None,
             dismissed_hints: Vec::new(),
@@ -750,6 +760,7 @@ impl Default for Project {
         Project {
             tempo: Tempo::new(DEFAULT_BPM),
             meter: Meter::new(TimeSignature::FOUR_FOUR),
+            swing: None,
             length: DEFAULT_BARS * TimeSignature::FOUR_FOUR.bar(),
             loop_range: None,
             scale: None,
@@ -768,6 +779,11 @@ impl Project {
     fn check(&self) -> Result<(), SongError> {
         self.meter.check()?;
         self.tempo.check(self.meter.max_length())?;
+        if let Some(swing) = self.swing
+            && !swing::AMOUNT_RANGE.contains(&swing.amount)
+        {
+            return Err(SongError::SwingAmount(swing.amount));
+        }
         if !self.is_whole_bars(self.length) {
             return Err(SongError::Length(self.length));
         }
@@ -951,6 +967,61 @@ impl Project {
 
     pub fn scale(&self) -> Option<Scale> {
         self.scale
+    }
+
+    /// The swing, if it is on.
+    pub fn swing(&self) -> Option<Swing> {
+        self.swing
+    }
+
+    /// Switches swing on, at its amount clamped to [`swing::AMOUNT_RANGE`], or off.
+    pub fn set_swing(&mut self, swing: Option<Swing>) {
+        self.swing = swing.map(|s| Swing {
+            amount: s
+                .amount
+                .clamp(*swing::AMOUNT_RANGE.start(), *swing::AMOUNT_RANGE.end()),
+            ..s
+        });
+    }
+
+    /// Where `tick` plays, in ticks, unrounded: swung if the song swings.
+    fn played_tick(&self, tick: u32) -> f64 {
+        self.swing
+            .map_or(f64::from(tick), |swing| swing.warp(&self.meter, tick))
+    }
+
+    /// Track `track`'s notes as they play, on the nearest ticks, at least a tick long:
+    /// swung if the song swings, for MIDI export. The swing never reorders them.
+    pub fn played_notes(&self, track: usize) -> Cow<'_, [Note]> {
+        let notes = self.tracks[track].notes();
+        if self.swing.is_none() {
+            return Cow::Borrowed(notes);
+        }
+        let at = |tick| self.played_tick(tick).round() as u32;
+        let swung = notes.iter().map(|note| {
+            let start = at(note.start);
+            Note {
+                start,
+                len: (at(note.end()) - start).max(1),
+                ..*note
+            }
+        });
+        Cow::Owned(swung.collect())
+    }
+
+    /// The note written that plays as `played` (ticks as heard), on the nearest ticks and
+    /// at least a tick long: the swing undone, for a note recorded against it.
+    pub fn written(&self, played: Note) -> Note {
+        let Some(swing) = self.swing else {
+            return played;
+        };
+        let at = |tick| swing.unwarp(&self.meter, f64::from(tick)).round() as u32;
+        let start = at(played.start);
+        Note {
+            start,
+            len: at(played.end()).saturating_sub(start).max(1),
+            ..played
+        }
     }
 
     /// Sets or clears the scale; `false` (and no change) if its root is not a pitch class.
@@ -1299,7 +1370,7 @@ impl Project {
     /// must be saved as version 3 (v0.5 design §6); any of its instruments' counts too.
     /// Each feature adds its condition here as it lands.
     pub fn needs_version_3(&self) -> bool {
-        self.tracks.iter().any(|t| t.instrument.needs_version_3())
+        self.swing.is_some() || self.tracks.iter().any(|t| t.instrument.needs_version_3())
     }
 
     /// Whether any track is soloed, which silences the others.
@@ -1308,10 +1379,13 @@ impl Project {
     }
 
     /// The notes as engine events, and the automation lines, at `sample_rate` (design §7),
-    /// timed through the tempo.
+    /// timed through the tempo. The notes swing if the song does; the automation, the
+    /// end and the time signatures stay where they're written.
     pub fn compile(&self, sample_rate: f32) -> CompiledSong {
         let tempo = self.tempo.map(sample_rate);
         let at = |tick| tempo.sample(tick);
+        // Unswung, the same rounding as `at`.
+        let played = |tick| tempo.exact_sample(self.played_tick(tick)).round() as u64;
         let tracks: Vec<Box<[Event]>> = self
             .tracks
             .iter()
@@ -1320,12 +1394,12 @@ impl Project {
                     .notes
                     .iter()
                     .map(|note| {
-                        let start = at(note.start);
+                        let start = played(note.start);
                         Event {
                             at: start,
                             // From the rounded start to the rounded end, so a note that
                             // ends where the next one starts lets go on the same sample.
-                            hold: at(note.end()) - start,
+                            hold: played(note.end()) - start,
                             key: note.key,
                             vel: note.vel,
                         }
@@ -1467,6 +1541,8 @@ pub enum SongError {
     HintPitchClass(u8),
     TrackCount(usize),
     Mix(MixError),
+    /// A swing amount outside [`swing::AMOUNT_RANGE`].
+    SwingAmount(f32),
     /// An automation point not after the one before, out of its parameter's range, or past
     /// the last whole bar.
     Automation(Param, Point),
@@ -1547,6 +1623,13 @@ impl fmt::Display for SongError {
             }
             Self::TrackCount(n) => write!(f, "a project needs 1 to {MAX_TRACKS} tracks, not {n}"),
             Self::Mix(e) => e.fmt(f),
+            Self::SwingAmount(amount) => write!(
+                f,
+                "swing {} % is outside {} to {} %",
+                amount * 100.0,
+                swing::AMOUNT_RANGE.start() * 100.0,
+                swing::AMOUNT_RANGE.end() * 100.0
+            ),
             Self::Automation(param, point) => {
                 let (name, unit) = match param {
                     Param::Gain => ("gain", " dB"),
@@ -2309,6 +2392,83 @@ mod tests {
         assert_eq!(
             p.tempo().map(48_000.0).tick(bar_2 + 48_000),
             f64::from(BAR + PPQ)
+        );
+    }
+
+    /// Eighths at 62.5 %: the second 8th of a beat plays 120 ticks late, at 600.
+    const SWING: Swing = Swing {
+        unit: crate::swing::SwingUnit::Eighths,
+        amount: 0.625,
+    };
+
+    /// An 8th on the beat, a note from the last 16th of beat 1 into beat 2, and an
+    /// off-beat 8th after the tempo halves at beat 3.
+    fn swung() -> Project {
+        let mut p = Project::default();
+        let lead = p.track_mut(0).unwrap();
+        for (start, len) in [
+            (0, PPQ / 2),
+            (3 * PPQ / 4, PPQ / 2),
+            (2 * PPQ + PPQ / 2, PPQ / 2),
+        ] {
+            lead.add_note(Note::new(start, len, 60));
+        }
+        assert!(p.set_tempo(2 * PPQ, 60.0));
+        p.set_swing(Some(SWING));
+        p
+    }
+
+    #[test]
+    fn swing_plays_each_note_on_the_samples_of_its_warped_ticks() {
+        let p = swung();
+        let song = p.compile(48_000.0);
+        let at = |tick| p.tempo().map(48_000.0).sample(tick);
+        // The first 8th ends at 600, held through the pair's longer half. The note across
+        // the beat starts 3/4 into the short half (780) and ends 1/4 into the next long one
+        // (960 + 300); the 8th after the tempo change starts at 1920 + 600 and ends on the
+        // beat.
+        let expected = [(0, 600), (780, 1260), (2520, 2880)]
+            .map(|(start, end)| (at(start), at(end) - at(start)));
+        let events: Vec<_> = song.events(0).iter().map(|e| (e.at, e.hold)).collect();
+        assert_eq!(events, expected);
+        // What isn't a note stays as written.
+        let mut straight = p.clone();
+        straight.set_swing(None);
+        let plain = straight.compile(48_000.0);
+        assert_eq!(song.tempo(), plain.tempo());
+        assert_eq!(song.end(), plain.end());
+        assert_ne!(song.events(0), plain.events(0));
+    }
+
+    #[test]
+    fn swung_notes_round_to_ticks_as_played_and_back_as_written() {
+        let p = swung();
+        let played = p.played_notes(0);
+        let ticks: Vec<_> = played.iter().map(|n| (n.start, n.len)).collect();
+        assert_eq!(ticks, [(0, 600), (780, 480), (2520, 360)]);
+        let written: Vec<Note> = played.iter().map(|&n| p.written(n)).collect();
+        assert_eq!(written, p.tracks()[0].notes());
+        let mut straight = p.clone();
+        straight.set_swing(None);
+        assert!(matches!(straight.played_notes(0), Cow::Borrowed(_)));
+    }
+
+    #[test]
+    fn a_swing_amount_outside_its_range_is_clamped_or_refused() {
+        let mut p = Project::default();
+        p.set_swing(Some(Swing {
+            amount: 0.9,
+            ..SWING
+        }));
+        assert_eq!(p.swing().unwrap().amount, 0.75);
+        let mut json: serde_json::Value = serde_json::to_value(&p).unwrap();
+        json["swing"]["amount"] = 0.4.into();
+        let refused = serde_json::from_value::<Project>(json).unwrap_err();
+        assert!(
+            refused
+                .to_string()
+                .contains("swing 40 % is outside 50 to 75 %"),
+            "{refused}"
         );
     }
 

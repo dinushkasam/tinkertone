@@ -20,6 +20,7 @@ pub mod offline;
 pub mod partials;
 pub mod rdp;
 pub mod song;
+pub mod swing;
 pub mod tempo;
 pub mod theory;
 mod voice;

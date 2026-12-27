@@ -1,11 +1,12 @@
 //! The transport bar: play/stop, record with its options, the metronome, tempo, time
-//! signature, the loop with its start and end, the song's length, and snap (design §9;
-//! MVP design §2.4, §2.8).
+//! signature, swing, the loop with its start and end, the song's length, and snap (design
+//! §9; MVP design §2.4, §2.8).
 
 use eframe::egui::{ComboBox, DragValue, FontId, Response, RichText, Role, Ui, WidgetInfo};
 use egui_material_icons::icons::{ICON_EXPAND_MORE, ICON_STOP};
 use synth_core::meter::{Meter, SignatureChange};
 use synth_core::song::{BPM_RANGE, PPQ, Project, TimeSignature};
+use synth_core::swing::{AMOUNT_RANGE, Swing, SwingUnit};
 use synth_core::tempo::TempoChange;
 
 use crate::actions::{self, Action, Availability, IconButton, RECORDING};
@@ -22,6 +23,8 @@ const SIXTEENTH: u32 = PPQ / 4;
 const FIRST_LOOP_BARS: u32 = 4;
 /// A menu height that shows every choice, where egui's default would scroll past 6 or so.
 const ALL_IN_VIEW: f32 = f32::INFINITY;
+/// The swing a song gets when it is switched on.
+const FIRST_SWING: f32 = 0.6;
 
 /// The piano roll's snap (MVP design §2.4): a bar or a beat of the time signature in
 /// effect, a note value, a triplet, or none. Its steps count from where that signature
@@ -166,7 +169,8 @@ pub struct TransportOutput {
     pub tempo_changed: bool,
     /// Looping was switched on or off, or the loop moved.
     pub loop_changed: bool,
-    /// The song's length or a time signature changed: the engine needs the song again.
+    /// The song's length, a time signature or the swing changed: the engine needs the song
+    /// again.
     pub song_changed: bool,
 }
 
@@ -233,6 +237,10 @@ impl Transport {
         if chosen != change.signature && project.set_time_signature(change.tick, chosen) {
             out.song_changed = true;
         }
+
+        keep_together(ui, "swing", |ui| {
+            out.song_changed |= swing_controls(ui, project);
+        });
 
         keep_together(ui, "loop", |ui| {
             let looping = project.loop_range().is_some();
@@ -375,6 +383,57 @@ fn shown_loop(project: &Project) -> (u32, u32) {
         .loop_range()
         .or(project.kept_loop_range())
         .unwrap_or_else(first)
+}
+
+/// The Swing menu (off, 8ths or 16ths) and, while it is on, its amount; whether the song's
+/// swing changed.
+fn swing_controls(ui: &mut Ui, project: &mut Project) -> bool {
+    let before = project.swing();
+    let name = |unit| match unit {
+        None => "Off",
+        Some(SwingUnit::Eighths) => "8ths",
+        Some(SwingUnit::Sixteenths) => "16ths",
+    };
+    let mut unit = before.map(|s| s.unit);
+    let label = ui.label("Swing");
+    let menu = ui.label_inputs_by(label.id, |ui| {
+        ComboBox::from_id_salt("swing")
+            .selected_text(name(unit))
+            .width(48.0)
+            .show_ui(ui, |ui| {
+                for choice in [None, Some(SwingUnit::Eighths), Some(SwingUnit::Sixteenths)] {
+                    ui.selectable_value(&mut unit, choice, name(choice));
+                }
+            })
+    });
+    let help = "Plays each pair of 8ths or 16ths long, then short, as a swing feel. The \
+                notes stay where they're written; export and MIDI export swing them as \
+                you hear them.";
+    actions::describe(menu.response, "Swing", help, Ok(()));
+    let mut swing = unit.map(|unit| Swing {
+        unit,
+        amount: before.map_or(FIRST_SWING, |s| s.amount),
+    });
+    if let Some(swing) = &mut swing {
+        let mut percent = (swing.amount * 100.0).round();
+        // Formatted rather than given a suffix, which would name the field "%".
+        let field = DragValue::new(&mut percent)
+            .range(AMOUNT_RANGE.start() * 100.0..=AMOUNT_RANGE.end() * 100.0)
+            .speed(0.1)
+            .custom_formatter(|percent, _| format!("{percent:.0} %"))
+            .custom_parser(|text| text.trim().trim_end_matches('%').trim().parse().ok());
+        let field = ui.name_inputs("Swing amount", |ui| ui.add(field));
+        let help = "The first note's share of each pair: 50 % is straight, 66 % a triplet \
+                    feel, 75 % hard. Drag, or click to type.";
+        if actions::describe(field, "Swing amount", help, Ok(())).changed() {
+            swing.amount = percent.round() / 100.0;
+        }
+    }
+    if swing == before {
+        return false;
+    }
+    project.set_swing(swing);
+    true
 }
 
 /// Play / Stop, Record with a menu of its options, and the metronome (MVP design §2.4):

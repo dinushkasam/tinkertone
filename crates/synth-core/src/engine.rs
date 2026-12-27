@@ -3157,6 +3157,27 @@ mod tests {
     }
 
     #[test]
+    fn swing_leaves_the_metronome_on_the_beat() {
+        // In 6/8 the metronome clicks every 8th, so a swung click would move off its beat.
+        let render = |swing| {
+            let mut project = slowing();
+            assert!(project.set_time_signature(0, TimeSignature { beats: 6, unit: 8 }));
+            project.set_swing(swing);
+            let mut r = Recorder::with(&project);
+            r.tx.push(Command::Metronome(true)).unwrap();
+            r.tx.push(Command::Play).unwrap();
+            r.render(1, 48_000 + 4 * 24_000)
+        };
+        let straight = render(None);
+        assert!(straight.iter().any(|&s| s != 0.0));
+        let hard = crate::swing::Swing {
+            unit: crate::swing::SwingUnit::Eighths,
+            amount: 0.75,
+        };
+        assert!(render(Some(hard)) == straight);
+    }
+
+    #[test]
     fn the_metronome_follows_the_tempo_changes() {
         let mut r = Recorder::with(&slowing());
         r.tx.push(Command::Metronome(true)).unwrap();

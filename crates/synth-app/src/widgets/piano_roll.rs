@@ -1892,6 +1892,35 @@ mod tests {
     }
 
     #[test]
+    fn a_swung_song_shows_its_notes_where_they_are_written() {
+        // A 16th on the off-beat, which hard 8ths swing plays from 720 to 780.
+        let mut project = Project::default();
+        let note = Note::new(PPQ / 2, PPQ / 8, 60);
+        project.track_mut(0).unwrap().add_note(note).unwrap();
+        project.set_swing(Some(synth_core::swing::Swing {
+            unit: synth_core::swing::SwingUnit::Eighths,
+            amount: 0.75,
+        }));
+        let mut h = build(Harness::builder().wgpu(), project);
+        // Zoomed in, so a 16th is 48 pixels wide.
+        h.state_mut().view.zoom = 0.4;
+        h.run();
+        let image = h.render().expect("a wgpu adapter");
+        // Each away from the column lines.
+        let background = colour_at(&h, &image, PPQ + PPQ / 16, 60);
+        assert_ne!(
+            colour_at(&h, &image, 520, 60),
+            background,
+            "where it's written"
+        );
+        assert_eq!(
+            colour_at(&h, &image, 740, 60),
+            background,
+            "not where it plays"
+        );
+    }
+
+    #[test]
     fn the_note_pointed_at_or_being_moved_is_named_by_the_pointer() {
         let mut h = harness_with(&[Note::new(0, PPQ, 60), Note::new(2 * PPQ, PPQ, 61)]);
         h.hover_at(at(&h, 100.0, 60));
