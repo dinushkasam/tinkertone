@@ -581,6 +581,7 @@ impl<'a> PianoRoll<'a> {
         timeline::paint_ruler(
             ui, &painter, ruler_rect, &grid.time, &meter, loop_range, length, playhead,
         );
+        paint_key_changes(ui, &painter, ruler_rect, &grid.time, &meter, &scales);
         let lit = |key: u8| Some(key) == sounding || held.is_some_and(|h| h.is_held(key));
         paint_keys(ui, &painter, keys_rect, &grid, lit);
         paint_velocity(
@@ -1590,6 +1591,51 @@ fn place_at(
     }
 }
 
+/// Each scale change after the start named in the ruler at its bar ("D major", "No scale"),
+/// in muted text after the bar's number, so the roll says where the key changes. A name
+/// that doesn't fit before the next bar line is left out rather than cut short.
+fn paint_key_changes(
+    ui: &Ui,
+    painter: &Painter,
+    rect: Rect,
+    axis: &TimeAxis,
+    meter: &Meter,
+    scales: &Scales,
+) {
+    let painter = painter.with_clip_rect(rect);
+    let muted = theme::palette(ui.visuals()).muted;
+    let font = FontId::proportional(theme::SMALL_SIZE);
+    let numbered = timeline::numbered_bars(meter, axis, axis.tick(rect.right()));
+    for change in scales.changes().skip(1) {
+        let (Some(tick), Some(next)) = (meter.bar_tick(change.bar), meter.bar_tick(change.bar + 1))
+        else {
+            continue;
+        };
+        let (x, end) = (axis.x(f64::from(tick)), axis.x(f64::from(next)));
+        if end < rect.left() || x > rect.right() {
+            continue;
+        }
+        // Past the bar's number where the ruler shows one, as `paint_ruler` lays it out.
+        let number = numbered
+            .iter()
+            .find(|(t, _)| *t == tick)
+            .map_or(0.0, |(_, n)| {
+                let number = painter.layout_no_wrap(n.to_string(), font.clone(), muted);
+                number.size().x + 6.0
+            });
+        let name = change
+            .scale
+            .map_or_else(|| "No scale".to_owned(), |s| s.to_string());
+        let text = painter.layout_no_wrap(name, font.clone(), muted);
+        let left = x + 3.0 + number;
+        if left + text.size().x + 3.0 > end {
+            continue;
+        }
+        let top = rect.center().y - text.size().y / 2.0;
+        painter.galley(pos2(left, top), text, muted);
+    }
+}
+
 /// The grid: rows (in each bar, those off its scale in `scales` shaded; without one, none),
 /// columns, the loop, the stretch past the end, the `ghosts` (other tracks) faintly in their
 /// colours, then `notes`, a ring around each note `hints` are on, and the playhead over
@@ -2266,6 +2312,67 @@ mod tests {
         let f_sharp = at(&h, f64::from(BAR), 66);
         click(&mut h, f_sharp, PointerButton::Primary);
         assert_eq!(notes(&h)[4], Note::new(BAR, PPQ, 66));
+    }
+
+    /// Each text the last frame painted, with where it lies.
+    fn painted_texts(h: &Harness<'_, State>) -> Vec<(String, Rect)> {
+        fn walk(shape: &Shape, out: &mut Vec<(String, Rect)>) {
+            match shape {
+                Shape::Text(text) => out.push((
+                    text.galley.text().to_owned(),
+                    text.galley.rect.translate(text.pos.to_vec2()),
+                )),
+                Shape::Vec(shapes) => shapes.iter().for_each(|s| walk(s, out)),
+                _ => {}
+            }
+        }
+        let mut out = Vec::new();
+        for clipped in &h.output().shapes {
+            walk(&clipped.shape, &mut out);
+        }
+        out
+    }
+
+    #[test]
+    fn the_ruler_names_each_key_change_after_its_bar_number_where_it_fits() {
+        let mut project = Project::default();
+        let c_major = Scale {
+            root: 0,
+            kind: ScaleKind::Major,
+        };
+        assert!(project.set_scale(0, Some(c_major)));
+        assert!(project.set_scale(1, Some(Scale { root: 2, ..c_major })));
+        assert!(project.set_scale(2, None));
+        let mut h = build(Harness::builder(), project);
+        // Bars 192 points wide, so the first three are in view.
+        h.state_mut().view.zoom = 0.05;
+        h.run();
+        let texts = painted_texts(&h);
+        let find = |name: &str| -> Vec<Rect> {
+            (texts.iter().filter(|(t, _)| t == name))
+                .map(|(_, r)| *r)
+                .collect()
+        };
+        // The changes at bars 2 and 3 are named; the start's C major isn't.
+        let d_major = find("D major");
+        assert_eq!(d_major.len(), 1, "{texts:?}");
+        assert_eq!(find("No scale").len(), 1);
+        assert_eq!(find("C major").len(), 0, "the start's scale");
+        // Inside bar 2, after its number.
+        let bar_2 = grid(&h).x(f64::from(BAR));
+        let number = (find("2").into_iter())
+            .find(|r| (r.left() - bar_2).abs() < 6.0)
+            .expect("bar 2's number");
+        assert!(
+            d_major[0].left() > number.right(),
+            "{d_major:?} after {number:?}"
+        );
+        assert!(d_major[0].right() < grid(&h).x(f64::from(2 * BAR)));
+        // Too narrow a bar leaves it out.
+        h.state_mut().view.zoom = 0.01;
+        h.run();
+        let texts = painted_texts(&h);
+        assert!(!texts.iter().any(|(t, _)| t == "D major"), "{texts:?}");
     }
 
     /// The colour of the render at the middle of `key`'s row, `tick` (plus a little) in.
