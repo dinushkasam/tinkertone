@@ -1,6 +1,6 @@
 //! Project files on disk (MVP design §3.4): their bytes come from `synth_core::file`,
-//! which writes version 2 gzipped, and reads gzipped or plain files, upgrading the POC's
-//! version 1.
+//! which writes version 2 gzipped (3 for a song using 0.5's features), and reads gzipped
+//! or plain files, upgrading the POC's version 1.
 
 use std::io::Write;
 use std::path::Path;
@@ -111,7 +111,7 @@ mod tests {
         // Songs saved before were indented plain JSON.
         let value: Value = serde_json::from_str(&file::project_to_json(&p)).unwrap();
         assert_eq!(value["format"], file::PROJECT_FORMAT);
-        assert_eq!(value["version"], file::VERSION);
+        assert_eq!(value["version"], 2);
         std::fs::write(&path, serde_json::to_string_pretty(&value).unwrap()).unwrap();
         assert_eq!(load(&path).unwrap(), p);
         std::fs::remove_dir_all(dir).unwrap();
