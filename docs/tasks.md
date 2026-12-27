@@ -887,7 +887,7 @@ Closed on 2026-12-27, every task done: v0.4.0 is on the site and in the Microsof
 
 Exit: you've decided 0.4's code review's findings, and the ones you approved are fixed (T23.1); the console count, the sheets' header and Export audio's text are fixed (T23.2); the Release and Flathub workflows run on Node 24 (T23.3); 0.5 opens version 3, and saves a song as version 3 only when it needs it (T23.4).
 
-Closed on 2026-12-27, every task done. Its code is reviewed with M24's (T24.6).
+Closed on 2026-12-27, every task done.
 
 Planned in v0.5-design §2 (2026-12-27). Its code is reviewed with M24's (T24.6).
 
