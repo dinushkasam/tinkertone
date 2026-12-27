@@ -4766,6 +4766,43 @@ mod tests {
         h
     }
 
+    #[test]
+    fn the_sound_tab_fits_at_1800_by_1000_with_the_lfos_off() {
+        // Canon in D's ground bass in Sound alone, as the docs' screenshot shows it: the
+        // instrument column, its LFOs off, is no taller than the zone's sections need, so
+        // nothing scrolls.
+        let margin = crate::mockups::HARNESS_MARGIN;
+        let mut h = Harness::builder()
+            .with_size(vec2(1800.0, 1000.0) + vec2(2.0, 2.0) * margin)
+            .with_max_steps(12)
+            .build_ui_state(
+                theme::themed(|ui, app: &mut App| {
+                    app.read_keyboard(&ui.ctx().clone());
+                    app.draw(ui);
+                }),
+                offline_app(None),
+            );
+        h.run();
+        h.get_by_label("Canon in D").click();
+        h.run();
+        h.state_mut().dock = DockState::new(vec![Tab::Sound]);
+        h.run();
+        let track = (h.query_all_by_role_and_label(Role::Button, "Ground bass"))
+            .map(|n| n.rect())
+            .min_by(|a, b| a.left().total_cmp(&b.left()))
+            .expect("the track's button");
+        click_at(&mut h, track.center());
+        let inst = &h.state().project.tracks()[4].instrument;
+        assert_eq!(
+            (inst.name.as_str(), inst.voice.lfos),
+            ("Bass", [None, None])
+        );
+        assert!(
+            h.query_by_role(Role::ScrollBar).is_none(),
+            "the Sound tab scrolls"
+        );
+    }
+
     /// The window with Sound in sight, Init's bake in.
     fn sound_window() -> Harness<'static, App> {
         sound_window_of(no_audio())

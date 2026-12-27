@@ -63,13 +63,13 @@ const HEADER_ROW: f32 = 28.0;
 const AUDITION_HEIGHT: f32 = 52.0;
 /// Width of the right column, the whole instrument's settings.
 const INSTRUMENT_WIDTH: f32 = 348.0;
-/// The instrument column's height, without the LFO section: beside the zone's sections,
-/// the least height they share; below them, its own.
-const INSTRUMENT_HEIGHT: f32 = 526.0;
-/// The LFO section's height, from the rule above it to the one under it: its first row
-/// alone, and with the shown LFO's settings while it is on.
-const LFO_HEIGHT: f32 = 48.0;
-const LFO_ON_HEIGHT: f32 = 124.0;
+/// The instrument column's height, less the LFO section's rows: beside the zone's
+/// sections, the least height they share; below them, its own.
+const INSTRUMENT_HEIGHT: f32 = 520.0;
+/// The LFO section's rows: its first alone, and with the shown LFO's settings while it
+/// is on.
+const LFO_HEIGHT: f32 = 24.0;
+const LFO_ON_HEIGHT: f32 = 100.0;
 /// The least height of Waves and the row of Partials, Noise and Envelopes under it. A
 /// pane shorter than they and the instrument column need scrolls everything above the
 /// audition strip, which stays put.
@@ -1452,7 +1452,8 @@ impl SoundView {
             FontId::proportional(theme::TEXT_SIZE),
             p.muted,
         );
-        y += 24.0 + 20.0;
+        // The knobs' arcs 12 px under Unison, as a section's rows sit under its rule.
+        y += 24.0 + 12.0;
         let step = content.width() / 5.0;
         let centre = |i: f32| pos2(content.left() + step * (i + 0.5), y + 16.0);
         let knobs = [
@@ -1565,11 +1566,9 @@ impl SoundView {
         rule(ui, &p, content, y);
         y += 12.0;
 
-        let height = self.instrument_height(inst) - INSTRUMENT_HEIGHT;
         changed |= self.lfos(ui, content, y, &mut inst.voice.lfos);
-        rule(ui, &p, content, y + height - 12.0);
 
-        // Gain, at the bottom.
+        // Gain, at the bottom, 12 px under the LFO's rows.
         changed |= gain_row(ui, content, &mut inst.gain);
         changed
     }
