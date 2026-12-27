@@ -45,11 +45,10 @@ pub fn write(
 ) -> String {
     let mut r = String::new();
     let w = &mut r;
-    let meets = |f: &Fit| f.check.misses_against(&f.ceiling).is_empty() && f.onset_noise_met();
-    let met = fits.iter().filter(|f| meets(f)).count();
+    let met = fits.iter().filter(|f| f.meets_every_target()).count();
     // Zones meeting every target only for being held to their ceiling somewhere.
     let held = (fits.iter())
-        .filter(|f| meets(f) && !f.check.misses().is_empty())
+        .filter(|f| f.meets_every_target() && !f.check.misses().is_empty())
         .count();
     line(w, &format!("# {}: analysis report", manifest.name));
     line(w, "");
@@ -551,10 +550,10 @@ pub fn write(
     line(w, "");
     let mut any = false;
     for f in fits {
-        let misses = f.check.misses_against(&f.ceiling);
-        if misses.is_empty() && f.onset_noise_met() {
+        if f.meets_every_target() {
             continue;
         }
+        let misses = f.check.misses_against(&f.ceiling);
         any = true;
         let tried: Vec<String> = f
             .attempts

@@ -44,7 +44,8 @@ pub struct Manifest {
     /// violin, which changed sound every three keys too. Default off.
     #[serde(default)]
     pub made: bool,
-    /// With `made`, whether its zones play an attack noise. Off, none does: the made
+    /// With `made`, whether its zones play an attack noise, and for a looping manifest
+    /// (`hold: loop`) whether its held notes play any noise at all. Off, none does: the made
     /// piano's lowest notes' noise, 16–18 dB louder than today's, distorted them, and you
     /// heard them clear without it (T19.13). Default on.
     #[serde(default = "Manifest::on")]

@@ -128,11 +128,13 @@ pub struct RollView {
     pub hints: bool,
     /// The chord picked in the chord helper's strip, which the Draw tool places.
     pub chord: Option<Chord>,
+    /// The chord helper's strip shows the key's seventh chords, not its triads.
+    pub sevenths: bool,
 }
 
 impl Default for RollView {
     /// Bar 1 at the left, C4 in view, a 16th note 24 points wide, the Draw tool, ghost
-    /// notes and the chord helper on, no hints, and nothing selected.
+    /// notes and the chord helper on, no hints, triads, and nothing selected.
     fn default() -> Self {
         Self {
             left: 0.0,
@@ -148,6 +150,7 @@ impl Default for RollView {
             chord_helper: true,
             hints: false,
             chord: None,
+            sevenths: false,
         }
     }
 }
@@ -746,13 +749,15 @@ pub fn chord_name(ui: &mut Ui, keys: &[u8], key: Option<Scale>) {
     }
 }
 
-/// The chord helper's strip (beta design §6.5): `key`'s chords, I to vii°, each a button
-/// named by numeral and symbol, the `picked` one shown on, after the key and whether it
-/// was guessed. A click picks a chord, or picked, puts it back; returns the chord clicked,
-/// to be heard. Without a key, says how to get one.
+/// The chord helper's strip (beta design §6.5): `key`'s chords, I to vii°, or with
+/// `sevenths`, Imaj7 to viiø7, each a button named by numeral and symbol, the `picked` one
+/// shown on, after the key, whether it was guessed and the Sevenths switch. A click picks
+/// a chord, or picked, puts it back; returns the chord clicked, to be heard. Without a
+/// key, says how to get one.
 pub fn chord_strip(
     ui: &mut Ui,
     picked: &mut Option<Chord>,
+    sevenths: &mut bool,
     key: Option<(Scale, bool)>,
 ) -> Option<Chord> {
     let palette = theme::palette(ui.visuals());
@@ -762,11 +767,6 @@ pub fn chord_strip(
         ui.label(RichText::new(hint).color(palette.muted));
         return None;
     };
-    let chords = theory::key_chords(key, false);
-    // A chord from another key isn't in the strip to put back.
-    if picked.is_some_and(|p| !chords.contains(&p)) {
-        *picked = None;
-    }
     let (caption, help) = if guessed {
         let caption = format!("Chords of {} (guessed)", theory::key_name(key));
         let help = "The key the song's notes seem to be in. Choose a Scale to set the key \
@@ -781,6 +781,17 @@ pub fn chord_strip(
     };
     let caption = ui.label(RichText::new(caption).color(palette.muted));
     actions::describe(caption, "Key", help, Ok(()));
+    let switch = ui.checkbox(sevenths, "Sevenths");
+    tours::spot(ui, Spot::Sevenths, switch.rect);
+    let help = "Shows the key's seventh chords: each chord with one more third stacked on \
+                top, as Cmaj7, Dm7 and G7. Off, its triads.";
+    actions::describe(switch, "Sevenths", help, Ok(()));
+    let chords = theory::key_chords(key, *sevenths);
+    // A chord from another key, or a triad once sevenths show, isn't in the strip to put
+    // back.
+    if picked.is_some_and(|p| !chords.contains(&p)) {
+        *picked = None;
+    }
     let place = Action::PlaceChord;
     let keys = actions::keys_text(ui.ctx(), &place.keys()[0]);
     let mut clicked = None;

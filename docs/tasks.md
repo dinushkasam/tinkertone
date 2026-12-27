@@ -887,20 +887,25 @@ Closed on 2026-12-27, every task done: v0.4.0 is on the site and in the Microsof
 
 Exit: you've decided 0.4's code review's findings, and the ones you approved are fixed (T23.1); the console count, the sheets' header and Export audio's text are fixed (T23.2); the Release and Flathub workflows run on Node 24 (T23.3); 0.5 opens version 3, and saves a song as version 3 only when it needs it (T23.4).
 
+Closed on 2026-12-27, every task done.
+
 Planned in v0.5-design §2 (2026-12-27). Its code is reviewed with M24's (T24.6).
 
-- [ ] **T23.1 0.4's code review** (needs nothing) — [#111](https://github.com/dinushkasam/tinkertone/issues/111)
+- [x] **T23.1 0.4's code review** (needs nothing) — [#111](https://github.com/dinushkasam/tinkertone/issues/111)
   - v0.4-design §7 asked for a code review at the end of each milestone, and only M19 had one (#76). Since then, M20–M22 changed 14 files of code, 1,595 lines in and 253 out: most of it the build's made path (`ring.rs`, `ring/held.rs`, `build.rs`, `report.rs`), the rest the app's export and Library.
   - Reviewed in slices side by side, with the changed lines' history and the PRs' earlier reviews. Each finding is checked against the code before it's listed.
   - Done when: you've decided each finding, and the ones you approved are fixed.
-- [ ] **T23.2 The console count, the sheets' header and Export audio's text** (needs nothing) — [#112](https://github.com/dinushkasam/tinkertone/issues/112)
+  - Done on 2026-12-27. The made path was clean. You approved all three findings, and they're fixed: the example songs' headroom test exports with the limiter's ceiling at 0 dB, so a song that reaches the limiter peaks clearly over the clipper's knee rather than on it; `made_noise` is described for held made instruments too; and the Library's overview says its instruments are recorded or designed.
+- [x] **T23.2 The console count, the sheets' header and Export audio's text** (needs nothing) — [#112](https://github.com/dinushkasam/tinkertone/issues/112)
   - `synth-analyze build`'s console line counts a zone as meeting every target without checking its onset noise, which the report checks. One check serves both.
   - `start::header` lays a sheet's title and line out at the full width, then places the close button over them. The line wraps before the button instead, in all five sheets.
   - Export audio's description names MP3 too.
   - Done when: a test catches each of the first two (mutation-checked), and you see the sheets' header right in the app.
-- [ ] **T23.3 The workflows on Node 24** (needs nothing) — [#113](https://github.com/dinushkasam/tinkertone/issues/113)
+  - Done on 2026-12-27. `Fit::meets_every_target` serves the console count and the report alike. A sheet lays out its close button first, so the line wraps before it, which you saw right in renders of all five sheets. At your request, the shortcut overview's names now wrap beside their keys instead of being cut ("Add time signature change"). Each fix has a test that fails without it.
+- [x] **T23.3 The workflows on Node 24** (needs nothing) — [#113](https://github.com/dinushkasam/tinkertone/issues/113)
   - Release uses `actions/checkout`, `upload-artifact` and `download-artifact` at v4, and Flathub `actions/checkout` at v4; v4 targets Node 20, and GitHub warned about them in 0.4's release run. They're pinned by commit at their current releases, as Site's and Downloads' actions are, after reading each new major version's notes for what changed.
   - Done when: a Flathub run, and a draft Release run on a test tag, are green with no Node 20 warning. The test tag and its draft are then deleted.
+  - Done on 2026-12-27 ([#136](https://github.com/dinushkasam/tinkertone/pull/136)). Pinned at checkout v7.0.1, upload-artifact v7.0.2, download-artifact v8.0.2 and flatpak-builder v6.8, all on Node 24. A draft Release run at 0.4.99-beta.1 and two Flathub runs were green with no annotations. The draft, its run and its branch were deleted; a draft makes no tag.
 - [x] **T23.4 Version 3 when a song needs it** (needs nothing) — [#114](https://github.com/dinushkasam/tinkertone/issues/114)
   - v0.5-design §6: 0.5 opens versions 1 to 3, and saves a song or an instrument as version 3 only when it uses one of 0.5's features. Each feature adds its own condition as it lands, with a test.
   - Done when: tests show a version-3 song and instrument opening, and a song and an instrument that 0.4 saved opening and saving again byte for byte, as version 2.
@@ -948,9 +953,10 @@ Exit: songs export as Opus (T25.1); a tempo change can glide to the next (T25.2)
 
 Planned in v0.5-design §4 (2026-12-27).
 
-- [ ] **T25.1 Opus export** (needs nothing) — [#120](https://github.com/dinushkasam/tinkertone/issues/120)
+- [x] **T25.1 Opus export** (needs nothing) — [#120](https://github.com/dinushkasam/tinkertone/issues/120)
   - The fifth format: an Ogg Opus file at 160 kbps from the 48 kHz render, encoded by libopus built from source into the app, as Vorbis is, so no library ships beside the app. symphonia has no Opus decoder, so the tests decode with libopus. Export audio's description names it.
   - Done when: an Opus export decodes to the WAV render, as the OGG Vorbis export is checked, and exports byte-identically twice; and the three platforms' release builds export it.
+  - Done on 2026-12-27. libopus 1.6.1 is built in statically through `opusic-c`, and the Ogg pages are written per RFC 7845. An export decodes to the render's exact length, 21.1 dB above its error, every page's granule position checked; two exports are byte-identical. A draft Release run built it on Linux, macOS and Windows; the export itself runs in the tests on Linux, and the Windows and macOS packages are tried with the release (T27.3).
 - [ ] **T25.2 Tempo ramps** (needs T23.4, T24.2) — [#121](https://github.com/dinushkasam/tinkertone/issues/121)
   - A tempo change can glide to the next, linear in BPM over the beats between them, its timing exact (the integral of 60/BPM). The engine follows it each block (the metronome, a tempo-synced delay or LFO), the tempo lane draws the slope, and MIDI export writes a step each 16th.
   - A synced delay's tap moves on its own each block under a ramp. Today's 20 ms crossfade for a new delay time (`Delay::set_tempo`) holds later changes until it ends, so it would follow a ramp in steps.
@@ -984,10 +990,11 @@ Exit: the twelve tier 4 lessons (42–53) and their Learn pages are in, a test d
 
 Planned in v0.5-design §5 (2026-12-27).
 
-- [ ] **T26.1 The lessons' groundwork** (needs nothing) — [#128](https://github.com/dinushkasam/tinkertone/issues/128)
+- [x] **T26.1 The lessons' groundwork** (needs nothing) — [#128](https://github.com/dinushkasam/tinkertone/issues/128)
   - The chord helper shows a key's seventh chords at a switch; `theory::key_chords` makes them already.
   - The theory core checks two lines against each other: their motion (contrary, oblique, similar, parallel), and parallel fifths and octaves.
   - Done when: tests show the helper's sevenths and each check (mutation-checked).
+  - Done on 2026-12-27. A Sevenths switch beside the chord helper's caption gives C major's Cmaj7, Dm7, Em7, Fmaj7, G7, Am7 and Bm7b5 (Imaj7 to viiø7), and a lesson can point at it (`Spot::Sevenths`). `theory::motions` names each move between two lines, and `theory::parallel_fifths_and_octaves` finds the faults, compound intervals reduced, not across a rest, and not by contrary motion.
 - [ ] **T26.2 Lessons 42–45: sevenths and inversions** (needs T26.1) — [#129](https://github.com/dinushkasam/tinkertone/issues/129)
   - Seventh chords; the dominant seventh; ii–V–I; inversions and the bass. Each with its Learn page and examples.
   - Done when: a test drives each lesson to its end, and you approve each lesson and its page.
