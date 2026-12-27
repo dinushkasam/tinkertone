@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::automation::{Automation, Knot, Param, Point, value_at_sample};
 use crate::effects::{EqCoefficients, EqParams, LimiterCoefficients};
-use crate::engine::{MAX_TRACKS, MasterParams, ReturnParams, Strip};
+use crate::engine::{MAX_TRACKS, MasterParams, Played, ReturnParams, Strip};
 use crate::instrument::{Instrument, InstrumentError, InstrumentV1};
 use crate::meter::{Meter, SignatureChange};
 use crate::mix::{
@@ -990,8 +990,9 @@ impl Project {
             .map_or(f64::from(tick), |swing| swing.warp(&self.meter, tick))
     }
 
-    /// Track `track`'s notes as they play, on the nearest ticks, at least a tick long:
-    /// swung if the song swings, for MIDI export. The swing never reorders them.
+    /// Track `track`'s notes as they play, on the nearest ticks: swung if the song swings,
+    /// for MIDI export. The swing never reorders them. A note whose ends round to one
+    /// tick keeps that end and starts a tick before, so it stays inside the song.
     pub fn played_notes(&self, track: usize) -> Cow<'_, [Note]> {
         let notes = self.tracks[track].notes();
         if self.swing.is_none() {
@@ -999,29 +1000,27 @@ impl Project {
         }
         let at = |tick| self.played_tick(tick).round() as u32;
         let swung = notes.iter().map(|note| {
-            let start = at(note.start);
+            // A note ends on a tick past 0, and the warp never moves a tick earlier.
+            let end = at(note.end());
+            let start = at(note.start).min(end - 1);
             Note {
                 start,
-                len: (at(note.end()) - start).max(1),
+                len: end - start,
                 ..*note
             }
         });
         Cow::Owned(swung.collect())
     }
 
-    /// The note written that plays as `played` (ticks as heard), on the nearest ticks and
-    /// at least a tick long: the swing undone, for a note recorded against it.
-    pub fn written(&self, played: Note) -> Note {
-        let Some(swing) = self.swing else {
-            return played;
-        };
-        let at = |tick| swing.unwarp(&self.meter, f64::from(tick)).round() as u32;
-        let start = at(played.start);
-        Note {
-            start,
-            len: at(played.end()).saturating_sub(start).max(1),
-            ..played
-        }
+    /// The note written that plays as `played`, recorded against the song timed by
+    /// `tempo`: the swing undone on each end's unrounded tick, then rounded once, as
+    /// [`Played::note`] rounds.
+    pub fn written(&self, played: &Played, tempo: &TempoMap) -> Note {
+        played.note_at(|sample| {
+            let tick = tempo.tick(sample);
+            self.swing
+                .map_or(tick, |swing| swing.unwarp(&self.meter, tick))
+        })
     }
 
     /// Sets or clears the scale; `false` (and no change) if its root is not a pitch class.
@@ -2441,16 +2440,51 @@ mod tests {
     }
 
     #[test]
-    fn swung_notes_round_to_ticks_as_played_and_back_as_written() {
+    fn swung_notes_round_to_the_ticks_they_play_on_and_stay_in_the_song() {
         let p = swung();
         let played = p.played_notes(0);
         let ticks: Vec<_> = played.iter().map(|n| (n.start, n.len)).collect();
         assert_eq!(ticks, [(0, 600), (780, 480), (2520, 360)]);
-        let written: Vec<Note> = played.iter().map(|&n| p.written(n)).collect();
-        assert_eq!(written, p.tracks()[0].notes());
         let mut straight = p.clone();
         straight.set_swing(None);
         assert!(matches!(straight.played_notes(0), Cow::Borrowed(_)));
+
+        // The last tick of a one-bar song plays from 3839.5 to 3840 at 75 %: both ends
+        // round to 3840, so it starts a tick before, ending with the song.
+        let mut last = Project::default();
+        assert!(last.set_length(BAR));
+        last.track_mut(0)
+            .unwrap()
+            .add_note(Note::new(BAR - 1, 1, 60));
+        last.set_swing(Some(Swing {
+            amount: 0.75,
+            ..SWING
+        }));
+        let note = last.played_notes(0)[0];
+        assert_eq!((note.start, note.len), (BAR - 1, 1));
+    }
+
+    #[test]
+    fn a_note_recorded_against_swing_is_unwarped_before_it_is_rounded() {
+        // At 120 BPM and 48 kHz, sample 3014 is tick 120.56, which 60 % 8ths play from
+        // written tick 100.47; rounded first, 121 would unwarp to 100.83, so 101.
+        let mut p = Project::default();
+        p.set_swing(Some(Swing {
+            amount: 0.6,
+            ..SWING
+        }));
+        let played = Played {
+            key: 60,
+            vel: 1.0,
+            start: 3014,
+            end: 12_000,
+        };
+        let note = p.written(&played, &p.tempo().map(48_000.0));
+        // Sample 12 000 is tick 480, which plays from written 400.
+        assert_eq!((note.start, note.len), (100, 300));
+        p.set_swing(None);
+        let tempo = p.tempo().map(48_000.0);
+        assert_eq!(p.written(&played, &tempo), played.note(&tempo), "unswung");
     }
 
     #[test]

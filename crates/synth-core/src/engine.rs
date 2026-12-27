@@ -300,7 +300,13 @@ impl Played {
     /// The note it is in a song timed by `tempo`: its start on the nearest tick, and at
     /// least a tick long.
     pub fn note(&self, tempo: &TempoMap) -> Note {
-        let tick = |sample| tempo.tick(sample).round() as u32;
+        self.note_at(|sample| tempo.tick(sample))
+    }
+
+    /// The note it is with `tick` giving each sample's tick, unrounded: its start on the
+    /// nearest tick, and at least a tick long.
+    pub fn note_at(&self, tick: impl Fn(u64) -> f64) -> Note {
+        let tick = |sample| tick(sample).round() as u32;
         let start = tick(self.start);
         Note {
             vel: self.vel,

@@ -729,7 +729,7 @@ impl App {
         let notes: Vec<Note> = played
             .iter()
             .map(|played| {
-                let note = self.project.written(played.note(&tempo));
+                let note = self.project.written(played, &tempo);
                 match snap {
                     Some(snap) => Note {
                         start: snap.nearest(self.project.meter(), f64::from(note.start)),
