@@ -929,7 +929,7 @@ Planned in v0.5-design §3 (2026-12-27).
   - An effect first in a track's strip, off by default (D35, D40): a horn and a drum split at a crossover, each turning at its own rate, slow or fast, speeding up and slowing down between them, heard as movement in level, pitch and stereo.
   - A track with it on saves as version 3.
   - Done when: tests show both speeds and the change between them, the bench's case stays under 50 %, and you choose its voicing by ear, from a few drawn, on the drawbar organ.
-  - Done on 2026-12-27. Each track strip starts with a Rotary section: on or off, and Slow or Fast. You chose voicing A, Classic, by ear; it's fixed once released, since only on and fast are saved. With the rotary on in all 16 tracks, the bench's worst buffer is 21.6 %.
+  - Done on 2026-12-28. Each track strip starts with a Rotary section: on or off, and Slow or Fast. You chose voicing A, Classic, by ear; it's fixed once released, since only on and fast are saved. With the rotary on in all 16 tracks, the bench's worst buffer is 21.6 %.
 - [ ] **T24.4 The spectrum view** (needs nothing) — [#118](https://github.com/dinushkasam/tinkertone/issues/118)
   - While the view is shown, the engine sends the shown strip's sound to the UI through a queue, as it sends the loudness meter's: a track's after its EQ, or the master's. The UI takes its FFT with `realfft`, which synth-core already uses, and draws it behind the EQ curve, 20 Hz to 20 kHz.
   - Done when: a test feeds a sine through a strip and finds the spectrum's peak at its frequency, and you see the view in the app.
