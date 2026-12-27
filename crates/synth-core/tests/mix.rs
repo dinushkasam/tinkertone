@@ -8,8 +8,9 @@ use std::sync::Arc;
 use synth_core::automation::Param;
 use synth_core::curve::Curve;
 use synth_core::effects::{DelayTime, LowCut};
-use synth_core::engine::{Command, GLIDE_SECONDS, ReturnParams, soft_clip};
+use synth_core::engine::{Command, GLIDE_SECONDS, RETURNS, ReturnParams, soft_clip};
 use synth_core::instrument::{Instrument, InstrumentBaker, Sound};
+use synth_core::mix::ExtraReturn;
 use synth_core::offline::Offline;
 use synth_core::song::{BAR, Note, PPQ, Project, Track};
 
@@ -250,6 +251,38 @@ fn a_returns_meter_shows_what_it_adds_to_the_mix() {
 }
 
 #[test]
+fn four_returns_each_play_what_their_own_send_gives_them() {
+    // The reverb, the delay at 0.5 s, a delay at 0.25 s and another reverb.
+    let mut p = project(&[57], 4 * PPQ);
+    let mut returns = *p.returns();
+    returns.delay.params.time = DelayTime::Ms(500.0);
+    let mut short = returns.delay;
+    short.params.time = DelayTime::Ms(250.0);
+    assert!(returns.add(ExtraReturn::Delay(short)));
+    assert!(returns.add(ExtraReturn::Reverb(returns.reverb)));
+    assert!(p.set_returns(returns));
+    let heard = |offline: &Offline| -> Vec<bool> {
+        (0..RETURNS)
+            .map(|bus| offline.shared().return_peaks(bus)[0] > 0.0)
+            .collect()
+    };
+    // Each through its send alone: a reverb sounds at once, a delay at its time.
+    for (bus, sounds_at) in [(0, 0.0), (1, 0.5), (2, 0.25), (3, 0.0)] {
+        let mut sent = p.clone();
+        *sent.track_mut(0).unwrap().send_db_mut(bus) = 0.0;
+        let mut offline = playing(&sent);
+        if sounds_at > 0.0 {
+            left(&mut offline, ((sounds_at - 0.01) * SR) as usize);
+            assert_eq!(heard(&offline), [false; RETURNS], "before return {bus}");
+        }
+        left(&mut offline, (0.1 * SR) as usize);
+        let mut only = [false; RETURNS];
+        only[bus] = true;
+        assert_eq!(heard(&offline), only, "return {bus}");
+    }
+}
+
+#[test]
 fn sends_and_return_levels_glide_without_a_step() {
     let mut p = project(&[57], PPQ / 4);
     p.track_mut(0).unwrap().sends_db[1] = 0.0;
@@ -285,7 +318,7 @@ fn sends_and_return_levels_glide_without_a_step() {
     }
     // The delay's return falls to −6 dB in the middle of the echo.
     let at = delay + 1_200;
-    let [_, params] = p.return_params(SR);
+    let [_, params, ..] = p.return_params(SR);
     let params = ReturnParams {
         gain: 0.5,
         ..params

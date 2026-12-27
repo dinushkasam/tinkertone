@@ -28,7 +28,7 @@ use synth_core::instrument::{
     FilterMode, Instrument, InstrumentBaker, NoiseBand, NoiseFilter, NoiseLayer, Sound, ToneFilter,
     VoiceSettings, Zone,
 };
-use synth_core::mix::{CompressorSettings, MasterBus, Returns};
+use synth_core::mix::{CompressorSettings, ExtraReturn, MasterBus, Returns};
 use synth_core::partials::{Beat, MAX_PARTIALS, Partial, Partials};
 use synth_core::song::{BAR, Note, PPQ, Project, Track};
 use synth_core::wave::Harmonics;
@@ -57,6 +57,9 @@ struct Case {
     name: String,
     project: Project,
     length: Length,
+    /// The delay's return plays the reverb's settings instead: a song's second return is
+    /// always the delay, and a reverb costs more.
+    four_reverbs: bool,
 }
 
 fn main() -> ExitCode {
@@ -66,11 +69,19 @@ fn main() -> ExitCode {
             name: "32 piano voices".to_owned(),
             project: piano_song(),
             length: Length::Looping,
+            four_reverbs: false,
         },
         Case {
             name: "16 tracks, every effect on".to_owned(),
             project: sixteen_tracks(),
             length: Length::Looping,
+            four_reverbs: false,
+        },
+        Case {
+            name: "16 tracks, every effect on, four reverbs".to_owned(),
+            project: with_four_reverbs(sixteen_tracks()),
+            length: Length::Looping,
+            four_reverbs: true,
         },
     ];
     for (file, bytes) in [
@@ -97,12 +108,14 @@ fn main() -> ExitCode {
                 name: "band demo with tempo changes and automation".to_owned(),
                 project: with_tempo_changes_and_automation(project.clone()),
                 length: Length::Whole,
+                four_reverbs: false,
             });
         }
         cases.push(Case {
             name: format!("demo song {file}"),
             project,
             length: Length::Whole,
+            four_reverbs: false,
         });
     }
     cases.retain(|case| {
@@ -126,7 +139,7 @@ fn main() -> ExitCode {
         let mut raw_worst = Duration::ZERO;
         let mut voices = 0;
         for pass in 0..=PASSES {
-            let (times, pass_voices) = render(&case.project, &case.length);
+            let (times, pass_voices) = render(case);
             if pass == 0 {
                 continue;
             }
@@ -192,9 +205,10 @@ impl Stats {
     }
 }
 
-/// Renders `project` through a new engine, as the app plays it. Returns how long each
+/// Renders `case` through a new engine, as the app plays it. Returns how long each
 /// buffer took, and the most voices that sounded at once.
-fn render(project: &Project, length: &Length) -> (Vec<Duration>, u32) {
+fn render(case: &Case) -> (Vec<Duration>, u32) {
+    let (project, length) = (&case.project, &case.length);
     let shared = Arc::new(Shared::default());
     let (mut engine, mut tx, mut rx) = Engine::with_queues(RATE, Arc::clone(&shared));
     let mut baker = InstrumentBaker::new();
@@ -206,7 +220,11 @@ fn render(project: &Project, length: &Length) -> (Vec<Duration>, u32) {
         let strip = track.strip(any_solo, RATE);
         send(Command::SetStrip { track: slot, strip });
     }
-    for (bus, params) in project.return_params(RATE).into_iter().enumerate() {
+    let mut returns = project.return_params(RATE);
+    if case.four_reverbs {
+        returns[1] = returns[0];
+    }
+    for (bus, params) in returns.into_iter().enumerate() {
         send(Command::SetReturn { bus, params });
     }
     send(Command::SetMaster {
@@ -447,6 +465,19 @@ fn sixteen_tracks() -> Project {
     };
     assert!(project.set_master_bus(master));
     assert!(project.set_loop_range(Some((0, 4 * BAR))));
+    project
+}
+
+/// `project` with two reverbs more, every track sending to each; with
+/// [`Case::four_reverbs`], four reverbs play.
+fn with_four_reverbs(mut project: Project) -> Project {
+    let mut returns = *project.returns();
+    let reverb = ExtraReturn::Reverb(returns.reverb);
+    assert!(returns.add(reverb) && returns.add(reverb));
+    assert!(project.set_returns(returns));
+    for t in 0..project.tracks().len() {
+        project.track_mut(t).expect("a track").extra_sends_db = [-9.0, -12.0];
+    }
     project
 }
 

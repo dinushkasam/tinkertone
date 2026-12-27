@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::automation::{Automation, Knot, Param, Point, value_at_sample};
 use crate::effects::{EqCoefficients, EqParams, LimiterCoefficients};
-use crate::engine::{MAX_TRACKS, MasterParams, ReturnParams, Strip};
+use crate::engine::{MAX_TRACKS, MasterParams, RETURNS, ReturnParams, Strip};
 use crate::instrument::{Instrument, InstrumentError, InstrumentV1};
 use crate::meter::{Meter, SignatureChange};
 use crate::mix::{
@@ -272,6 +272,9 @@ pub struct Track {
     /// its bottom.
     #[serde(skip_serializing_if = "mix::sends_off")]
     pub sends_db: [f32; 2],
+    /// Sends to returns 3 and 4, as `sends_db`; off while the song lacks the return.
+    #[serde(skip_serializing_if = "mix::sends_off")]
+    pub extra_sends_db: [f32; 2],
     #[serde(skip_serializing_if = "mix::is_default")]
     automation: Automation,
 }
@@ -292,6 +295,7 @@ impl PartialEq for Track {
             && self.eq == other.eq
             && self.compressor == other.compressor
             && self.sends_db == other.sends_db
+            && self.extra_sends_db == other.extra_sends_db
             && self.automation == other.automation
     }
 }
@@ -312,6 +316,8 @@ struct RawTrack {
     compressor: CompressorSettings,
     #[serde(default = "mix::no_sends")]
     sends_db: [f32; 2],
+    #[serde(default = "mix::no_sends")]
+    extra_sends_db: [f32; 2],
     #[serde(default)]
     automation: Automation,
 }
@@ -335,6 +341,7 @@ impl TryFrom<RawTrack> for Track {
             eq: raw.eq,
             compressor: raw.compressor,
             sends_db: raw.sends_db,
+            extra_sends_db: raw.extra_sends_db,
             automation: raw.automation,
         };
         track.check()?;
@@ -357,7 +364,26 @@ impl Track {
             eq: EqParams::default(),
             compressor: CompressorSettings::default(),
             sends_db: NO_SENDS,
+            extra_sends_db: NO_SENDS,
             automation: Automation::default(),
+        }
+    }
+
+    /// Its sends to every return in the engine's order, in dB.
+    pub fn all_sends_db(&self) -> [f32; RETURNS] {
+        let [a, b] = self.sends_db;
+        let [c, d] = self.extra_sends_db;
+        [a, b, c, d]
+    }
+
+    /// Its send to return `bus` (from 0), in dB.
+    ///
+    /// # Panics
+    /// If `bus` is [`RETURNS`] or more.
+    pub fn send_db_mut(&mut self, bus: usize) -> &mut f32 {
+        match bus {
+            0 | 1 => &mut self.sends_db[bus],
+            _ => &mut self.extra_sends_db[bus - 2],
         }
     }
 
@@ -524,7 +550,8 @@ impl Track {
         if self.colour >= TRACK_COLOURS {
             return Err(SongError::ColourOutOfRange(self.colour));
         }
-        mix::check_track(&self.eq, &self.compressor, self.sends_db).map_err(SongError::Mix)?;
+        mix::check_track(&self.eq, &self.compressor, self.all_sends_db())
+            .map_err(SongError::Mix)?;
         self.automation.check(u32::MAX)?;
         self.instrument.check().map_err(SongError::Instrument)
     }
@@ -555,7 +582,7 @@ impl Track {
         Strip {
             gain_l,
             gain_r,
-            sends: self.sends_db.map(send_gain),
+            sends: self.all_sends_db().map(send_gain),
             eq: EqCoefficients::new(self.eq, sample_rate),
             compressor: self.compressor.coefficients(sample_rate),
         }
@@ -710,6 +737,7 @@ impl TryFrom<ProjectV1> for Project {
                     eq: EqParams::default(),
                     compressor: CompressorSettings::default(),
                     sends_db: NO_SENDS,
+                    extra_sends_db: NO_SENDS,
                     automation: Automation::default(),
                 })
             })
@@ -793,6 +821,9 @@ impl Project {
             return Err(SongError::TrackCount(self.tracks.len()));
         }
         self.tracks.iter().try_for_each(Track::check)?;
+        if let Some(bus) = self.missing_return(&self.returns) {
+            return Err(SongError::SendToMissingReturn(bus));
+        }
         // The song can't run past its last whole bar, so playback would never reach a note
         // there.
         let last = self.meter.max_length();
@@ -1122,13 +1153,43 @@ impl Project {
         &self.returns
     }
 
-    /// Sets the returns; `false` (and no change) if a setting is out of its range.
+    /// Sets the returns; `false` (and no change) if a setting is out of its range, or if a
+    /// track sends to a return they lack ([`Project::remove_return`] takes the sends too).
     pub fn set_returns(&mut self, returns: Returns) -> bool {
-        if returns.check().is_err() {
+        if returns.check().is_err() || self.missing_return(&returns).is_some() {
             return false;
         }
         self.returns = returns;
         true
+    }
+
+    /// Removes return `bus` (from 0), one after the reverb and the delay, and every
+    /// track's send to it; the returns after it move up, their sends with them. `false`
+    /// (and no change) if there is no such return.
+    pub fn remove_return(&mut self, bus: usize) -> bool {
+        let Some(i) = bus.checked_sub(2) else {
+            return false;
+        };
+        if !self.returns.remove(i) {
+            return false;
+        }
+        for track in &mut self.tracks {
+            let sends = &mut track.extra_sends_db;
+            sends[i..].rotate_left(1);
+            sends[sends.len() - 1] = mix::SEND_OFF_DB;
+        }
+        true
+    }
+
+    /// The first return a track sends to that `returns` lacks, from 0.
+    fn missing_return(&self, returns: &Returns) -> Option<usize> {
+        let mut sends = self
+            .tracks
+            .iter()
+            .flat_map(|t| t.all_sends_db().into_iter().enumerate());
+        sends
+            .find(|&(bus, db)| bus >= returns.count() && db > mix::SEND_OFF_DB)
+            .map(|(bus, _)| bus)
     }
 
     /// The master's settings for the engine at `sample_rate`: its gain as a factor, and
@@ -1142,10 +1203,10 @@ impl Project {
         }
     }
 
-    /// Both returns' settings for the engine at `sample_rate`, the reverb's first; a
-    /// delay time set as a note value is timed at the start's tempo, and the engine times
-    /// it again to the tempo at the playhead.
-    pub fn return_params(&self, sample_rate: f32) -> [ReturnParams; 2] {
+    /// Every return's settings for the engine at `sample_rate`, in its order; a delay
+    /// time set as a note value is timed at the start's tempo, and the engine times it
+    /// again to the tempo at the playhead.
+    pub fn return_params(&self, sample_rate: f32) -> [ReturnParams; RETURNS] {
         self.returns.params(self.tempo.at(0).bpm, sample_rate)
     }
 
@@ -1299,7 +1360,7 @@ impl Project {
     /// must be saved as version 3 (v0.5 design §6); any of its instruments' counts too.
     /// Each feature adds its condition here as it lands.
     pub fn needs_version_3(&self) -> bool {
-        self.tracks.iter().any(|t| t.instrument.needs_version_3())
+        self.returns.count() > 2 || self.tracks.iter().any(|t| t.instrument.needs_version_3())
     }
 
     /// Whether any track is soloed, which silences the others.
@@ -1467,6 +1528,8 @@ pub enum SongError {
     HintPitchClass(u8),
     TrackCount(usize),
     Mix(MixError),
+    /// A track's send, on, to a return the song lacks; the return, from 0.
+    SendToMissingReturn(usize),
     /// An automation point not after the one before, out of its parameter's range, or past
     /// the last whole bar.
     Automation(Param, Point),
@@ -1498,6 +1561,11 @@ impl fmt::Display for SongError {
                 GAIN_DB_RANGE.end()
             ),
             Self::PanOutOfRange(pan) => write!(f, "track pan {pan} is outside -1 to 1"),
+            Self::SendToMissingReturn(bus) => write!(
+                f,
+                "a track sends to return {}, which the song doesn't have",
+                bus + 1
+            ),
             Self::ColourOutOfRange(colour) => write!(
                 f,
                 "track colour {colour} is outside 0 to {}",
@@ -2670,6 +2738,28 @@ mod tests {
     }
 
     #[test]
+    fn removing_a_return_takes_its_sends_and_moves_the_next_up_with_its_own() {
+        use crate::mix::{ExtraReturn, SEND_OFF_DB};
+        let mut p = Project::default();
+        let mut returns = *p.returns();
+        let reverb = ExtraReturn::Reverb(returns.reverb);
+        let delay = ExtraReturn::Delay(returns.delay);
+        assert!(returns.add(reverb) && returns.add(delay));
+        assert!(!returns.add(reverb), "four at most");
+        assert!(p.set_returns(returns));
+        p.track_mut(0).unwrap().extra_sends_db = [-6.0, -12.0];
+        assert!(!p.set_returns(Returns::default()), "a track sends to them");
+        assert!(!p.remove_return(1), "the delay stays");
+        assert!(p.remove_return(2));
+        assert_eq!(p.returns().extra(), [delay]);
+        assert_eq!(p.tracks()[0].extra_sends_db, [-12.0, SEND_OFF_DB]);
+        assert!(!p.remove_return(3));
+        assert!(p.remove_return(2));
+        assert_eq!(*p.returns(), Returns::default());
+        assert_eq!(p.tracks()[0].extra_sends_db, NO_SENDS);
+    }
+
+    #[test]
     fn a_tracks_strip_follows_its_gain_pan_mute_solo_and_sends() {
         const RATE: f32 = 48_000.0;
         let gains = |s: Strip| (s.gain_l, s.gain_r);
@@ -2682,7 +2772,7 @@ mod tests {
             close(t.strip(false, RATE), (centre, centre)),
             "-3 dB each side"
         );
-        assert_eq!(t.strip(false, RATE).sends, [0.0, 0.0], "no sends");
+        assert_eq!(t.strip(false, RATE).sends, [0.0; 4], "no sends");
         t.pan = -1.0;
         assert!(close(t.strip(false, RATE), (1.0, 0.0)));
         t.pan = 1.0;
@@ -2693,8 +2783,10 @@ mod tests {
         let (gain_l, gain_r) = gains(t.strip(false, RATE));
         assert!((gain_l * gain_l + gain_r * gain_r - 10_f32.powf(-0.6)).abs() < 1e-6);
         t.sends_db = [0.0, -6.0];
+        t.extra_sends_db = [-6.0, 0.0];
         let sends = t.strip(false, RATE).sends;
         assert!(sends[0] == 1.0 && (sends[1] - 0.501_187).abs() < 1e-6);
+        assert!((sends[2] - 0.501_187).abs() < 1e-6 && sends[3] == 1.0);
         // Silent when muted, or when others are soloed; a soloed track plays.
         t.mute = true;
         assert_eq!(gains(t.strip(false, RATE)), (0.0, 0.0));

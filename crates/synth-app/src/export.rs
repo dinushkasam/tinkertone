@@ -632,6 +632,7 @@ mod tests {
     use synth_core::envelope::{Envelope, Sustain};
     use synth_core::file::{project_from_bytes, project_from_json};
     use synth_core::instrument::{Instrument, Sound};
+    use synth_core::mix::ExtraReturn;
     use synth_core::song::{BAR, Note, PPQ, Track};
 
     use super::*;
@@ -1349,6 +1350,32 @@ mod tests {
             }
         }
         assert!(error < 1e-6, "{:.1} dBFS apart", 20.0 * error.log10());
+    }
+
+    #[test]
+    fn returns_3_and_4_are_heard_in_the_export_and_in_every_stem() {
+        // Every effect on, and two returns more, a reverb and a short delay, which no
+        // track sends to until each in turn has every track's send.
+        let mut p = with_every_effect(song());
+        let mut returns = *p.returns();
+        let mut short = returns.delay;
+        short.params.time = DelayTime::Ms(90.0);
+        assert!(returns.add(ExtraReturn::Reverb(returns.reverb)));
+        assert!(returns.add(ExtraReturn::Delay(short)));
+        assert!(p.set_returns(returns));
+        let (unsent, unsent_stems) = (export(&p), export_stems(&p));
+        for bus in [2, 3] {
+            let mut sent = p.clone();
+            for i in 0..sent.tracks().len() {
+                *sent.track_mut(i).unwrap().send_db_mut(bus) = -6.0;
+            }
+            assert!(export(&sent) != unsent, "return {} in the export", bus + 1);
+            let stems = export_stems(&sent);
+            assert_eq!(stems.len(), unsent_stems.len());
+            for (i, (stem, unsent)) in stems.iter().zip(&unsent_stems).enumerate() {
+                assert!(stem != unsent, "return {} in stem {i}", bus + 1);
+            }
+        }
     }
 
     #[test]

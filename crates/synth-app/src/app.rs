@@ -7582,9 +7582,59 @@ mod tests {
             (None, Role::ComboBox, "Delay time", Choose("1/4"), delay),
             (None, Role::Slider, "Delay feedback", up, delay),
             (None, Role::Slider, "Delay high cut", up, delay),
-            (None, Role::Switch, "Ping-pong", Click, delay),
+            (None, Role::Switch, "Delay ping-pong", Click, delay),
             (None, Role::Slider, "Delay level", down, delay),
         ]);
+    }
+
+    #[test]
+    fn a_return_added_sent_to_and_removed_is_heard_and_undone() {
+        use synth_core::mix::{ExtraReturn, SEND_OFF_DB};
+        let (app, mut engine) = mixing_app();
+        let mut h = mixer_window(app);
+        let before = h.state().project.clone();
+        let base = heard_settled(h.state_mut(), &mut engine);
+        h.get_by_role_and_label(Role::Button, "Add return").click();
+        h.run();
+        h.get_by_role_and_label(Role::Button, "Reverb").click();
+        h.run();
+        let added = h.state().project.clone();
+        assert_eq!(added.returns().extra(), [ExtraReturn::default()]);
+        let send = (h.get_by_role_and_label(Role::Slider, "Track 1 reverb 2 send")).rect();
+        drag(&mut h, send.center(), send.center() + vec2(0.0, -30.0));
+        let sent = h.state().project.clone();
+        assert!(sent.tracks()[0].extra_sends_db[0] > SEND_OFF_DB);
+        let heard = heard_settled(h.state_mut(), &mut engine);
+        assert!(!same_sound(&heard, &base), "the new return is heard");
+        assert!(same_sound(&heard, &heard_in_turn(&[&sent])));
+        // Removed, its send goes with it.
+        h.get_by_role_and_label(Role::Button, "Remove Reverb 2")
+            .click();
+        h.run();
+        assert_eq!(h.state().project, before);
+        let heard = heard_settled(h.state_mut(), &mut engine);
+        assert!(same_sound(&heard, &base), "the engine plays it removed");
+        for (step, undone) in [
+            ("Remove Reverb 2", &sent),
+            ("Change reverb 2 send", &added),
+            ("Add Reverb 2", &before),
+        ] {
+            h.get_by_label("Edit").click();
+            h.run();
+            h.get_by_label(&format!("Undo {step}")).click();
+            h.run();
+            assert_eq!(h.state().project, *undone, "{step} undone");
+            let heard = heard_settled(h.state_mut(), &mut engine);
+            let expected = if step.starts_with("Remove") {
+                heard_in_turn(&[&sent])
+            } else {
+                base.clone()
+            };
+            assert!(
+                same_sound(&heard, &expected),
+                "the engine plays {step} undone"
+            );
+        }
     }
 
     #[test]
@@ -7861,8 +7911,9 @@ mod tests {
             (Role::ComboBox, "Delay time", "Time"),
             (Role::Slider, "Delay feedback", "Feedback"),
             (Role::Slider, "Delay high cut", "High cut"),
-            (Role::Switch, "Ping-pong", "Ping-pong"),
+            (Role::Switch, "Delay ping-pong", "Ping-pong"),
             (Role::Slider, "Delay level", "Level"),
+            (Role::Button, "Add return", "Add return"),
             (Role::Button, "Master EQ", "EQ"),
             (Role::Button, "Master compressor", "Compressor"),
             (Role::Slider, "Limiter ceiling", "Ceiling"),
@@ -11120,7 +11171,7 @@ mod tests {
             12,
             "The Delay's Time is a dotted 1/8. Pick 1/4 from its menu.",
         );
-        h.get_by_role_and_label(Role::Switch, "Ping-pong")
+        h.get_by_role_and_label(Role::Switch, "Delay ping-pong")
             .click_accesskit();
         h.run();
         assert!(h.state().project.returns().delay.params.ping_pong);

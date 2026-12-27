@@ -11,8 +11,9 @@ use rtrb::{Consumer, Producer, PushError, RingBuffer};
 
 use crate::bake::level_for;
 use crate::effects::{
-    Compressor, CompressorCoefficients, Delay, DelayCoefficients, Eq, EqCoefficients, EqParams,
-    Limiter, LimiterCoefficients, LimiterParams, QUIET_LEVEL, Reverb, ReverbCoefficients,
+    Compressor, CompressorCoefficients, Delay, DelayCoefficients, DelayParams, Eq, EqCoefficients,
+    EqParams, Limiter, LimiterCoefficients, LimiterParams, QUIET_LEVEL, Reverb, ReverbCoefficients,
+    ReverbParams,
 };
 use crate::instrument::{BakedInstrument, ZoneChoice};
 use crate::loudness::{Meter, Metered};
@@ -35,8 +36,9 @@ pub const TRACK_VOICES: usize = 32;
 pub const AUDITION_VOICES: usize = 16;
 /// Voices where stolen notes fade out.
 pub const TAIL_VOICES: usize = 8;
-/// The returns: the reverb, fed by each track's send A, and the delay, by send B.
-pub const RETURNS: usize = 2;
+/// The returns: the reverb, fed by each track's send A, the delay, by send B, and up to
+/// two more, each a reverb or a delay, by sends of their own.
+pub const RETURNS: usize = 4;
 /// The reverb's return.
 pub const REVERB_BUS: usize = 0;
 /// The delay's return.
@@ -140,10 +142,10 @@ pub enum Command {
     /// [`GLIDE_SECONDS`], and its EQ and compressor fade to their new settings as long; a
     /// track's first strip takes effect at once.
     SetStrip { track: usize, strip: Strip },
-    /// Sets return `bus`'s settings ([`REVERB_BUS`] or [`DELAY_BUS`]), gliding like a
-    /// strip's, the first at once. Settings for the other return's effect are ignored. A
-    /// delay time set as a note value is timed once the buffer's commands are in, at the
-    /// tempo at the playhead then.
+    /// Sets return `bus`'s settings (below [`RETURNS`]), gliding like a strip's, the first
+    /// at once. Settings for the other effect switch the return to it, starting it silent
+    /// and stopping the one it had. A delay time set as a note value is timed once the
+    /// buffer's commands are in, at the tempo at the playhead then.
     SetReturn { bus: usize, params: ReturnParams },
     /// Sets the master's settings. Its gain glides and its effects fade like a strip's,
     /// the first at once.
@@ -229,7 +231,7 @@ impl Strip {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PreviewMix {
     pub strip: Strip,
-    /// Each return's, the reverb's first, its delay timed as the engine is to play it.
+    /// Each return's, in its order, a delay timed as the engine is to play it.
     pub returns: [ReturnParams; RETURNS],
     pub master: MasterParams,
 }
@@ -530,7 +532,7 @@ pub struct Engine {
     tails: Box<[Voice; TAIL_VOICES]>,
     /// Each track's channel: its EQ, compressor, gains and sends.
     channels: Box<[Channel; MAX_TRACKS]>,
-    /// The reverb's and the delay's returns.
+    /// The returns: the reverb, the delay, and two that are either.
     returns: [Return; RETURNS],
     /// The master's EQ, compressor, gain and limiter.
     master: Master,
@@ -887,7 +889,7 @@ impl Engine {
             .limiter_reduction
             .store(limiter.to_bits(), Ordering::Relaxed);
         let ringing = (self.channels.iter()).any(|c| c.is_heard() && !c.eq.is_silent())
-            || self.returns.iter().any(|r| !r.effect.is_silent())
+            || self.returns.iter().any(|r| !r.is_silent())
             || !self.master.eq.is_silent();
         self.shared
             .effects_ringing
@@ -2036,12 +2038,12 @@ fn run_returns(
     let mut peaks = [[0.0_f32; 2]; RETURNS];
     let returns = returns.iter_mut().zip(buses);
     for (((ret, [ret_l, ret_r]), fed), [peak_l, peak_r]) in returns.zip(fed).zip(&mut peaks) {
-        if !fed && ret.effect.is_silent() {
+        if !fed && ret.is_silent() {
             ret.gain.skip(len as u32);
             continue;
         }
         let (ret_l, ret_r) = (&mut ret_l[..len], &mut ret_r[..len]);
-        ret.effect.process(ret_l, ret_r);
+        ret.process(ret_l, ret_r);
         let wet = ret_l.iter().zip(ret_r.iter());
         for ((&wl, &wr), (l, r)) in wet.zip(left.iter_mut().zip(right.iter_mut())) {
             let gain = ret.gain.next_sample();
@@ -2055,72 +2057,76 @@ fn run_returns(
     peaks
 }
 
-/// A return's effect. The reverb, with its coefficients for eight lines, is boxed to keep
-/// the two the same size.
-#[derive(Clone, Debug)]
-enum ReturnProcessor {
-    Reverb(Box<Reverb>),
-    Delay(Delay),
-}
-
-impl ReturnProcessor {
-    fn process(&mut self, left: &mut [f32], right: &mut [f32]) {
-        match self {
-            Self::Reverb(reverb) => reverb.process(left, right),
-            Self::Delay(delay) => delay.process(left, right),
-        }
-    }
-
-    fn is_silent(&self) -> bool {
-        match self {
-            Self::Reverb(reverb) => reverb.is_silent(),
-            Self::Delay(delay) => delay.is_silent(),
-        }
-    }
-}
-
-/// A return (MVP design §4.3): its effect, and the gain it comes back at.
+/// A return (MVP design §4.3): its effect, and the gain it comes back at. It holds both
+/// effects, each with its memory for the longest settings, so it can become either
+/// without allocating on the audio thread; the one it doesn't play is left alone. The
+/// reverb, with its coefficients for eight lines, is boxed to keep the return small.
 #[derive(Clone, Debug)]
 struct Return {
-    effect: ReturnProcessor,
+    reverb: Box<Reverb>,
+    delay: Delay,
+    /// Whether it plays the delay, not the reverb.
+    is_delay: bool,
     gain: Glide,
-    /// Whether it has had no settings yet: the first take effect at once.
+    /// Whether it has had no settings for its effect yet: the first take effect at once.
     fresh: bool,
 }
 
 impl Return {
-    /// A return at `sample_rate`, with its memory for the longest settings.
+    /// A return at `sample_rate` playing `params`' effect.
     fn new(params: &ReturnParams, sample_rate: f32) -> Self {
-        let effect = match params.effect {
-            ReturnEffect::Reverb(c) => {
-                ReturnProcessor::Reverb(Box::new(Reverb::new(sample_rate, c)))
-            }
-            ReturnEffect::Delay(c) => ReturnProcessor::Delay(Delay::new(sample_rate, c)),
+        let reverb = || ReverbCoefficients::new(ReverbParams::default(), sample_rate);
+        let delay = || DelayCoefficients::new(DelayParams::default(), DEFAULT_BPM, sample_rate);
+        let (reverb, delay) = match params.effect {
+            ReturnEffect::Reverb(c) => (c, delay()),
+            ReturnEffect::Delay(c) => (reverb(), c),
         };
         Self {
-            effect,
+            reverb: Box::new(Reverb::new(sample_rate, reverb)),
+            delay: Delay::new(sample_rate, delay),
+            is_delay: matches!(params.effect, ReturnEffect::Delay(_)),
             gain: Glide::new(params.gain),
             fresh: true,
         }
     }
 
-    /// Glides and fades to `params` over `glide_len` samples, the first at once; settings
-    /// for the other return's effect are ignored.
+    fn process(&mut self, left: &mut [f32], right: &mut [f32]) {
+        if self.is_delay {
+            self.delay.process(left, right);
+        } else {
+            self.reverb.process(left, right);
+        }
+    }
+
+    fn is_silent(&self) -> bool {
+        if self.is_delay {
+            self.delay.is_silent()
+        } else {
+            self.reverb.is_silent()
+        }
+    }
+
+    /// Glides and fades to `params` over `glide_len` samples, the first at once. Settings
+    /// for the other effect switch to it, started silent, the old one's sound stopping.
     fn set(&mut self, params: &ReturnParams, glide_len: u32) {
-        match (&mut self.effect, params.effect) {
-            (ReturnProcessor::Reverb(reverb), ReturnEffect::Reverb(c)) => {
-                reverb.set(c);
+        let is_delay = matches!(params.effect, ReturnEffect::Delay(_));
+        if is_delay != self.is_delay {
+            self.is_delay = is_delay;
+            self.fresh = true;
+        }
+        match params.effect {
+            ReturnEffect::Reverb(c) => {
+                self.reverb.set(c);
                 if self.fresh {
-                    reverb.reset();
+                    self.reverb.reset();
                 }
             }
-            (ReturnProcessor::Delay(delay), ReturnEffect::Delay(c)) => {
-                delay.set(c);
+            ReturnEffect::Delay(c) => {
+                self.delay.set(c);
                 if self.fresh {
-                    delay.reset();
+                    self.delay.reset();
                 }
             }
-            _ => return,
         }
         self.gain.set(params.gain, glide_len);
         self.fresh = false;
@@ -2128,8 +2134,8 @@ impl Return {
 
     /// Times a delay set as a note value at `bpm`.
     fn set_tempo(&mut self, bpm: f64, sample_rate: f32) {
-        if let ReturnProcessor::Delay(delay) = &mut self.effect {
-            delay.set_tempo(bpm, sample_rate);
+        if self.is_delay {
+            self.delay.set_tempo(bpm, sample_rate);
         }
     }
 }
@@ -2230,7 +2236,7 @@ impl PreviewMixer {
     fn is_resting(&self) -> bool {
         self.quiet >= self.rest
             && self.channel.is_silent()
-            && self.returns.iter().all(|r| r.effect.is_silent())
+            && self.returns.iter().all(|r| r.is_silent())
             && self.master.eq.is_silent()
             && self.master.compressor.is_silent()
     }
@@ -3236,10 +3242,7 @@ mod tests {
 
     /// The time the delay return's taps are fading to, in samples.
     fn delay_time(engine: &Engine) -> u32 {
-        match &engine.returns[DELAY_BUS].effect {
-            ReturnProcessor::Delay(delay) => delay.fading_to(),
-            ReturnProcessor::Reverb(_) => unreachable!("the delay bus holds the delay"),
-        }
+        engine.returns[DELAY_BUS].delay.fading_to()
     }
 
     #[test]
@@ -4590,7 +4593,7 @@ mod tests {
         let mix = mix_on();
         // Its export: track 0 of an engine of its own, through the same mix.
         let (mut export, mut export_tx, _rx) = Engine::with_queues(rate, Arc::default());
-        let [reverb, delay] = mix.returns;
+        let [reverb, delay, ..] = mix.returns;
         for command in [
             Command::SetInstrument {
                 slot: 0,
