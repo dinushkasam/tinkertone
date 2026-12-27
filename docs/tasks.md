@@ -941,9 +941,10 @@ Exit: songs export as Opus (T25.1); a tempo change can glide to the next (T25.2)
 
 Planned in v0.5-design §4 (2026-12-27).
 
-- [ ] **T25.1 Opus export** (needs nothing) — [#120](https://github.com/dinushkasam/tinkertone/issues/120)
+- [x] **T25.1 Opus export** (needs nothing) — [#120](https://github.com/dinushkasam/tinkertone/issues/120)
   - The fifth format: an Ogg Opus file at 160 kbps from the 48 kHz render, encoded by libopus built from source into the app, as Vorbis is, so no library ships beside the app. symphonia has no Opus decoder, so the tests decode with libopus. Export audio's description names it.
   - Done when: an Opus export decodes to the WAV render, as the OGG Vorbis export is checked, and exports byte-identically twice; and the three platforms' release builds export it.
+  - Done on 2026-12-27. libopus 1.6.1 is built in statically through `opusic-c`, and the Ogg pages are written per RFC 7845. An export decodes to the render's exact length, 21.1 dB above its error, every page's granule position checked; two exports are byte-identical. A draft Release run built it on Linux, macOS and Windows; the export itself runs in the tests on Linux, and the Windows and macOS packages are tried with the release (T27.3).
 - [ ] **T25.2 Tempo ramps** (needs T23.4, T24.2) — [#121](https://github.com/dinushkasam/tinkertone/issues/121)
   - A tempo change can glide to the next, linear in BPM over the beats between them, its timing exact (the integral of 60/BPM). The engine follows it each block (the metronome, a tempo-synced delay or LFO), the tempo lane draws the slope, and MIDI export writes a step each 16th.
   - A synced delay's tap moves on its own each block under a ramp. Today's 20 ms crossfade for a new delay time (`Delay::set_tempo`) holds later changes until it ends, so it would follow a ramp in steps.
