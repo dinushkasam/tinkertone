@@ -983,10 +983,11 @@ Exit: the twelve tier 4 lessons (42–53) and their Learn pages are in, a test d
 
 Planned in v0.5-design §5 (2026-12-27).
 
-- [ ] **T26.1 The lessons' groundwork** (needs nothing) — [#128](https://github.com/dinushkasam/tinkertone/issues/128)
+- [x] **T26.1 The lessons' groundwork** (needs nothing) — [#128](https://github.com/dinushkasam/tinkertone/issues/128)
   - The chord helper shows a key's seventh chords at a switch; `theory::key_chords` makes them already.
   - The theory core checks two lines against each other: their motion (contrary, oblique, similar, parallel), and parallel fifths and octaves.
   - Done when: tests show the helper's sevenths and each check (mutation-checked).
+  - Done on 2026-12-27. A Sevenths switch beside the chord helper's caption gives C major's Cmaj7, Dm7, Em7, Fmaj7, G7, Am7 and Bm7b5 (Imaj7 to viiø7), and a lesson can point at it (`Spot::Sevenths`). `theory::motions` names each move between two lines, and `theory::parallel_fifths_and_octaves` finds the faults, compound intervals reduced, not across a rest, and not by contrary motion.
 - [ ] **T26.2 Lessons 42–45: sevenths and inversions** (needs T26.1) — [#129](https://github.com/dinushkasam/tinkertone/issues/129)
   - Seventh chords; the dominant seventh; ii–V–I; inversions and the bass. Each with its Learn page and examples.
   - Done when: a test drives each lesson to its end, and you approve each lesson and its page.
