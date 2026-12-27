@@ -901,9 +901,10 @@ Planned in v0.5-design §2 (2026-12-27). Its code is reviewed with M24's (T24.6)
 - [ ] **T23.3 The workflows on Node 24** (needs nothing) — [#113](https://github.com/dinushkasam/tinkertone/issues/113)
   - Release uses `actions/checkout`, `upload-artifact` and `download-artifact` at v4, and Flathub `actions/checkout` at v4; v4 targets Node 20, and GitHub warned about them in 0.4's release run. They're pinned by commit at their current releases, as Site's and Downloads' actions are, after reading each new major version's notes for what changed.
   - Done when: a Flathub run, and a draft Release run on a test tag, are green with no Node 20 warning. The test tag and its draft are then deleted.
-- [ ] **T23.4 Version 3 when a song needs it** (needs nothing) — [#114](https://github.com/dinushkasam/tinkertone/issues/114)
+- [x] **T23.4 Version 3 when a song needs it** (needs nothing) — [#114](https://github.com/dinushkasam/tinkertone/issues/114)
   - v0.5-design §6: 0.5 opens versions 1 to 3, and saves a song or an instrument as version 3 only when it uses one of 0.5's features. Each feature adds its own condition as it lands, with a test.
   - Done when: tests show a version-3 song and instrument opening, and a song and an instrument that 0.4 saved opening and saving again byte for byte, as version 2.
+  - Done on 2026-12-27. `Project::needs_version_3` and `Instrument::needs_version_3` choose the version written; neither has a condition yet, so every file still saves as version 2. A song and an instrument saved by 0.4's code (`crates/synth-app/testdata/v0.4/`) open and save again byte for byte.
 
 ## M24 — Sound tools
 
