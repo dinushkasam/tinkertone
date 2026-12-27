@@ -875,7 +875,7 @@ mod tests {
         assert_eq!(tags.data[..8], *b"OpusTags");
         assert!(head.last_in_page() && tags.last_in_page());
         let mut decoder = Decoder::new(Channels::Stereo, SampleRate::Hz48000).unwrap();
-        let (mut frames, mut end) = (Vec::new(), None);
+        let (mut frames, mut end, mut pages) = (Vec::new(), None, 0);
         // Room for the most an Opus packet holds, 120 ms.
         let mut decoded = [[0.0; 2]; 5_760];
         while let Some(packet) = ogg.read_packet().unwrap() {
@@ -884,10 +884,17 @@ mod tests {
             let room = decoded.as_flattened_mut();
             let n = (decoder.decode_float_to_slice(&packet.data, room, false)).unwrap();
             frames.extend_from_slice(&decoded[..n]);
+            // Every page before the last is stamped with the frames ended on it and
+            // before, pre-skip included, which players seek by (RFC 7845 §4).
+            if packet.last_in_page() && !packet.last_in_stream() {
+                assert_eq!(packet.absgp_page() as usize, frames.len(), "page granule");
+                pages += 1;
+            }
             end = packet
                 .last_in_stream()
                 .then(|| packet.absgp_page() as usize);
         }
+        assert!(pages > 0, "audio on more than one page");
         frames.drain(end.unwrap()..);
         frames.drain(..pre_skip);
         frames
