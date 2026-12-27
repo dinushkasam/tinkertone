@@ -46,8 +46,11 @@ fn track<'h>(h: &'h Harness<'_, App>, name: &str) -> &'h Track {
     tracks.iter().find(|t| t.name == name).expect("the track")
 }
 
-/// Drags the fader `name` `by` points down (up, if negative), by the mouse.
+/// Drags the fader `name` `by` points down (up, if negative), by the mouse, once scrolled
+/// into sight: in a short pane the Mixer can show a strip's top and not its fader.
 fn drag_fader(h: &mut Harness<'_, App>, name: &str, by: f32) {
+    h.get_by_role_and_label(Role::Slider, name).scroll_to_me();
+    h.run();
     let at = h.get_by_role_and_label(Role::Slider, name).rect().center();
     drag(h, at, at + vec2(0.0, by));
 }

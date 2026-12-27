@@ -6,8 +6,8 @@
 use eframe::egui::Popup;
 use eframe::egui::{
     self, Align2, Color32, ComboBox, CornerRadius, DragValue, FontId, Grid, Id, Mesh, Painter,
-    PopupCloseBehavior, Pos2, Rect, RectAlign, Response, RichText, Role, Sense, Shape, Slider,
-    Stroke, StrokeKind, Ui, UiBuilder, WidgetInfo, pos2, text::LayoutJob, vec2,
+    PopupCloseBehavior, Pos2, Rect, RectAlign, Response, RichText, Role, ScrollArea, Sense, Shape,
+    Slider, Stroke, StrokeKind, Ui, UiBuilder, WidgetInfo, pos2, text::LayoutJob, vec2,
 };
 use egui_material_icons::MaterialIcon;
 use egui_material_icons::icons::{ICON_ADD, ICON_DELETE, ICON_POWER_SETTINGS_NEW};
@@ -154,13 +154,14 @@ impl StripMeters {
     }
 }
 
-/// The Mixer's own state: its meters.
+/// The Mixer's own state: its meters, and how far down it is scrolled.
 #[derive(Default)]
 pub struct Mixer {
     tracks: [StripMeters; MAX_TRACKS],
     returns: [StripMeters; RETURNS],
     master: StripMeters,
     limiter: Reduction,
+    scroll_y: f32,
 }
 
 /// What the Mixer changed this frame, for the app to send to the engine.
@@ -180,16 +181,23 @@ pub struct MixerOutput {
     pub selected: bool,
 }
 
-/// Where the strips go: their width, and the size of everything they cover.
+/// Where the strips go: their width, the size of everything they cover, and how wide the
+/// tracks' and returns' strips are together, which scroll beside the master's.
 struct Geometry {
     width: f32,
     size: egui::Vec2,
+    strips: f32,
+    /// Whether the master's strip stays at the pane's right edge, the others scrolling
+    /// beside it; else it scrolls with them, after the returns.
+    pinned: bool,
 }
 
 impl Geometry {
     /// Strips for `tracks` tracks and `returns` returns in a pane `available` big: as wide
     /// as fit, within [`MIN_WIDTH`] and [`MAX_WIDTH`], and as tall as the pane, but at
-    /// least tall enough for every section.
+    /// least tall enough for every section. The master's stays at the pane's right edge
+    /// if two strips fit beside it: with fewer, a tour's step, which wants a whole strip
+    /// in sight, would pull the strips back as they scroll past.
     fn new(available: egui::Vec2, tracks: usize, returns: usize) -> Self {
         let strips = tracks + returns;
         let add = if returns < RETURNS {
@@ -197,16 +205,43 @@ impl Geometry {
         } else {
             0.0
         };
-        let gaps = (strips - 2) as f32 * STRIP_GAP + 2.0 * GROUP_GAP + add;
-        let room = available.x - 2.0 * PAD - gaps - MASTER_EXTRA;
+        let gaps = (strips - 2) as f32 * STRIP_GAP + GROUP_GAP + add;
+        let room = available.x - 2.0 * PAD - gaps - GROUP_GAP - MASTER_EXTRA;
         let width = (room / (strips + 1) as f32)
             .clamp(MIN_WIDTH, MAX_WIDTH)
             .floor();
-        let needed = (strips + 1) as f32 * width + gaps + MASTER_EXTRA + 2.0 * PAD;
         let height = HEADER + EQ + COMP + sends_height(returns) + PAN + FADER_MIN + 2.0 * PAD;
+        let beside = available.x - 2.0 * PAD - GROUP_GAP - (width + MASTER_EXTRA);
         Self {
             width,
-            size: vec2(available.x.max(needed), available.y.max(height)),
+            size: vec2(available.x, available.y.max(height)),
+            strips: strips as f32 * width + gaps,
+            pinned: beside >= 2.0 * width + STRIP_GAP,
+        }
+    }
+
+    /// The master strip's width.
+    fn master(&self) -> f32 {
+        self.width + MASTER_EXTRA
+    }
+
+    /// How wide the view the strips scroll in is, inside the pane's padding: beside the
+    /// master's while it is pinned, else the pane's.
+    fn view(&self) -> f32 {
+        if self.pinned {
+            self.size.x - 2.0 * PAD - GROUP_GAP - self.master()
+        } else {
+            self.size.x - 2.0 * PAD
+        }
+    }
+
+    /// How wide what scrolls is, inside the pane's padding: the tracks' and returns'
+    /// strips, and the master's after them unless it is pinned.
+    fn scrolled(&self) -> f32 {
+        if self.pinned {
+            self.strips
+        } else {
+            self.strips + GROUP_GAP + self.master()
         }
     }
 }
@@ -274,86 +309,125 @@ impl Mixer {
             .collect();
         let sends = sends_height(names.len());
         let geometry = Geometry::new(ui.available_size(), count, names.len());
-        let (content, _) = ui.allocate_exact_size(geometry.size, Sense::hover());
-        let body = content.shrink(PAD);
+        let (pane, _) = ui.allocate_exact_size(ui.available_size(), Sense::hover());
         let width = geometry.width;
-        let strip_at =
-            |x: f32, w: f32| Rect::from_min_max(pos2(x, body.top()), pos2(x + w, body.bottom()));
         let base = ui.make_persistent_id("mixer");
         let mut out = MixerOutput::default();
-
-        let mut x = body.left();
-        let mut spots = Vec::with_capacity(count);
-        for (i, meters) in self.tracks.iter_mut().enumerate().take(count) {
-            let rect = strip_at(x, width);
-            let is_selected = *selected == i;
-            let track = project.track_mut(i).expect("an existing track");
-            let strip = TrackStrip {
-                id: base.with(("track", i)),
-                track,
-                place: i,
-                meters,
-                selected: is_selected,
-                locked,
-                playhead,
-                returns: &names,
-                sends,
-            };
-            let (changed, clicked, places) = strip.show(ui, rect);
-            spots.push(places);
-            // The strip takes an instrument dragged from the Library.
-            library::drop_target(ui, rect, i);
-            out.mix |= changed;
-            if clicked && !is_selected {
-                *selected = i;
-                out.selected = true;
-            }
-            x += width + STRIP_GAP;
-        }
-        // Every strip's controls work in the tours' steps, the first strip's spotlit; it
-        // is scrolled to only while no strip's is in sight, so a later one stays.
-        for (k, spot) in STRIP_SPOTS.into_iter().enumerate() {
-            tours::spots(ui, spot, spots.iter().map(|places| places[k]));
-        }
-        x += GROUP_GAP - STRIP_GAP;
         let mut returns = *project.returns();
         let mut removed = None;
-        for (bus, meters) in self.returns.iter_mut().enumerate().take(names.len()) {
-            let rect = strip_at(x, width);
-            let strip = ReturnStrip {
-                id: base.with(("return", bus)),
-                name: &names[bus],
-                meters,
-                sends,
-            };
-            match bus {
-                0 => strip.reverb(ui, rect, Some(Spot::Reverb), &mut returns.reverb),
-                1 => strip.delay(ui, rect, Some(Spot::Delay), &mut returns.delay, bpm),
-                _ => {
-                    match &mut returns.extra_mut()[bus - 2] {
-                        ExtraReturn::Reverb(params) => strip.reverb(ui, rect, None, params),
-                        ExtraReturn::Delay(params) => strip.delay(ui, rect, None, params, bpm),
+
+        let mut bus = *project.master_bus();
+        let mut gain = project.master_gain_db();
+        let mut master = Some(MasterStrip {
+            id: base.with("master"),
+            bus: &mut bus,
+            gain: &mut gain,
+            meters: &mut self.master,
+            limiter: self.limiter.db,
+            loudness: levels.loudness,
+            sends,
+        });
+
+        // The strips scroll either way in a view of their own. While pinned, the master's,
+        // beside it at the pane's right edge, scrolls up and down with them in a column of
+        // its own, so it stays in sight. Each scroll area takes the scrolls asked of the
+        // controls in it (a tour's spot, a control given the focus), so the two follow each
+        // other: the strips the master's last height, and the master theirs.
+        let view = Rect::from_min_size(pane.min, vec2(PAD + geometry.view(), pane.height()));
+        let master_x = view.right() + GROUP_GAP;
+        let mut view_ui = ui.new_child(UiBuilder::new().max_rect(view));
+        let scrolled = ScrollArea::both()
+            .id_salt(base.with("strips"))
+            .auto_shrink(false)
+            .vertical_scroll_offset(self.scroll_y)
+            .show(&mut view_ui, |ui| {
+                let size = vec2(PAD + geometry.scrolled() + PAD, geometry.size.y);
+                let (content, _) = ui.allocate_exact_size(size, Sense::hover());
+                let strips =
+                    Rect::from_min_max(content.min + vec2(PAD, PAD), content.max - vec2(0.0, PAD));
+                let strip_at = |x: f32, w: f32| {
+                    Rect::from_min_max(pos2(x, strips.top()), pos2(x + w, strips.bottom()))
+                };
+                let mut x = strips.left();
+                let mut spots = Vec::with_capacity(count);
+                for (i, meters) in self.tracks.iter_mut().enumerate().take(count) {
+                    let rect = strip_at(x, width);
+                    let is_selected = *selected == i;
+                    let track = project.track_mut(i).expect("an existing track");
+                    let strip = TrackStrip {
+                        id: base.with(("track", i)),
+                        track,
+                        place: i,
+                        meters,
+                        selected: is_selected,
+                        locked,
+                        playhead,
+                        returns: &names,
+                        sends,
+                    };
+                    let (changed, clicked, places) = strip.show(ui, rect);
+                    spots.push(places);
+                    // The strip takes an instrument dragged from the Library.
+                    library::drop_target(ui, rect, i);
+                    out.mix |= changed;
+                    if clicked && !is_selected {
+                        *selected = i;
+                        out.selected = true;
                     }
-                    let at = pos2(rect.right() - INSET - 10.0, rect.top() + 22.0);
-                    let help = "Removes the return, and every track's send to it.";
-                    let name = format!("Remove {}", names[bus]);
-                    let id = base.with(("remove return", bus));
-                    if icon_button(ui, at, id, &name, "Remove return", help, ICON_DELETE).clicked()
+                    x += width + STRIP_GAP;
+                }
+                // Every strip's controls work in the tours' steps, the first strip's spotlit; it
+                // is scrolled to only while no strip's is in sight, so a later one stays.
+                for (k, spot) in STRIP_SPOTS.into_iter().enumerate() {
+                    tours::spots(ui, spot, spots.iter().map(|places| places[k]));
+                }
+                x += GROUP_GAP - STRIP_GAP;
+                for (bus, meters) in self.returns.iter_mut().enumerate().take(names.len()) {
+                    let rect = strip_at(x, width);
+                    let strip = ReturnStrip {
+                        id: base.with(("return", bus)),
+                        name: &names[bus],
+                        meters,
+                        sends,
+                    };
+                    match bus {
+                        0 => strip.reverb(ui, rect, Some(Spot::Reverb), &mut returns.reverb),
+                        1 => strip.delay(ui, rect, Some(Spot::Delay), &mut returns.delay, bpm),
+                        _ => {
+                            match &mut returns.extra_mut()[bus - 2] {
+                                ExtraReturn::Reverb(params) => strip.reverb(ui, rect, None, params),
+                                ExtraReturn::Delay(params) => {
+                                    strip.delay(ui, rect, None, params, bpm)
+                                }
+                            }
+                            let at = pos2(rect.right() - INSET - 10.0, rect.top() + 22.0);
+                            let help = "Removes the return, and every track's send to it.";
+                            let name = format!("Remove {}", names[bus]);
+                            let id = base.with(("remove return", bus));
+                            if icon_button(ui, at, id, &name, "Remove return", help, ICON_DELETE)
+                                .clicked()
+                            {
+                                removed = Some(bus);
+                            }
+                        }
+                    }
+                    x += width + STRIP_GAP;
+                }
+                if names.len() < RETURNS {
+                    let rect = Rect::from_min_size(pos2(x, strips.top()), vec2(ADD_WIDTH, 40.0));
+                    if let Some(bus) = add_return(ui, rect, base.with("add return"))
+                        && returns.add(bus)
                     {
-                        removed = Some(bus);
+                        out.step = Some(format!("Add {}", return_name(&returns, names.len())));
                     }
                 }
-            }
-            x += width + STRIP_GAP;
-        }
-        if names.len() < RETURNS {
-            let rect = Rect::from_min_size(pos2(x, body.top()), vec2(ADD_WIDTH, 40.0));
-            if let Some(bus) = add_return(ui, rect, base.with("add return"))
-                && returns.add(bus)
-            {
-                out.step = Some(format!("Add {}", return_name(&returns, names.len())));
-            }
-        }
+                if !geometry.pinned
+                    && let Some(master) = master.take()
+                {
+                    let left = strips.left() + geometry.strips + GROUP_GAP;
+                    master.show(ui, strip_at(left, geometry.master()));
+                }
+            });
         if returns != *project.returns() && project.set_returns(returns) {
             out.returns = true;
         }
@@ -365,20 +439,25 @@ impl Mixer {
             out.step = Some(format!("Remove {}", names[bus]));
         }
 
-        let master_width = width + MASTER_EXTRA;
-        let rect = strip_at(body.right() - master_width, master_width);
-        let mut bus = *project.master_bus();
-        let mut gain = project.master_gain_db();
-        let master = MasterStrip {
-            id: base.with("master"),
-            bus: &mut bus,
-            gain: &mut gain,
-            meters: &mut self.master,
-            limiter: self.limiter.db,
-            loudness: levels.loudness,
-            sends,
-        };
-        master.show(ui, rect);
+        self.scroll_y = scrolled.state.clamped_offset().y;
+        if let Some(master) = master {
+            let column = Rect::from_min_max(
+                pos2(master_x, pane.top()),
+                pos2(pane.right() - PAD, pane.bottom()),
+            );
+            let mut column_ui = ui.new_child(UiBuilder::new().max_rect(column));
+            let followed = ScrollArea::vertical()
+                .id_salt(base.with("master column"))
+                .auto_shrink(false)
+                .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+                .vertical_scroll_offset(self.scroll_y)
+                .show(&mut column_ui, |ui| {
+                    let size = vec2(geometry.master(), geometry.size.y);
+                    let (content, _) = ui.allocate_exact_size(size, Sense::hover());
+                    master.show(ui, content.shrink2(vec2(0.0, PAD)));
+                });
+            self.scroll_y = followed.state.clamped_offset().y;
+        }
         if gain != project.master_gain_db() {
             project.set_master_gain_db(gain);
             out.master = true;
@@ -1978,11 +2057,16 @@ mod tests {
         let pane = vec2(1_000.0, 400.0);
         let few = Geometry::new(pane, 2, 2);
         assert_eq!(few.width, MAX_WIDTH);
-        assert_eq!(few.size.x, pane.x, "two tracks fit");
+        assert!(few.pinned && few.strips <= few.view(), "two tracks fit");
         let many = Geometry::new(pane, MAX_TRACKS, RETURNS);
         assert_eq!(many.width, MIN_WIDTH);
-        assert!(many.size.x > pane.x);
+        assert!(many.pinned, "the master stays in the pane");
+        assert!(many.strips > many.view(), "the others scroll beside it");
         assert!(many.size.y > pane.y, "too short for a fader");
+        // Too narrow for two strips beside the master: it scrolls with them.
+        let narrow = Geometry::new(vec2(400.0, 400.0), 2, 2);
+        assert!(!narrow.pinned);
+        assert!(narrow.scrolled() > narrow.view(), "the master too scrolls");
     }
 
     #[test]

@@ -2753,15 +2753,17 @@ impl TabViewer for Views<'_> {
         false
     }
 
-    /// Arrange, the piano roll, the Drum grid, Sound and the Library scroll themselves
-    /// (Sound keeps its audition strip in place below what scrolls); the Mixer scrolls
-    /// either way when its strips don't fit, and Learn up and down.
+    /// Arrange, the piano roll, the Drum grid, Sound, the Library and the Mixer scroll
+    /// themselves (Sound keeps its audition strip in place below what scrolls, and the
+    /// Mixer its master strip beside what scrolls); Learn scrolls up and down.
     fn scroll_bars(&self, tab: &Tab) -> [bool; 2] {
         match tab {
-            Tab::Arrange | Tab::PianoRoll | Tab::DrumGrid | Tab::Sound | Tab::Library => {
-                [false, false]
-            }
-            Tab::Mixer => [true, true],
+            Tab::Arrange
+            | Tab::PianoRoll
+            | Tab::DrumGrid
+            | Tab::Sound
+            | Tab::Library
+            | Tab::Mixer => [false, false],
             Tab::Learn => [false, true],
         }
     }
@@ -7638,6 +7640,34 @@ mod tests {
                 "the engine plays {step} undone"
             );
         }
+    }
+
+    #[test]
+    fn the_master_strip_stays_in_sight_beside_strips_that_scroll() {
+        let (mut app, _engine) = mixing_app();
+        while app.project.tracks().len() < MAX_TRACKS {
+            let name = format!("Track {}", app.project.tracks().len() + 1);
+            app.project
+                .add_track(Track::new(name, Instrument::init()))
+                .unwrap();
+        }
+        let mut h = mixer_window(app);
+        let window = h.ctx.content_rect();
+        let master = h.get_by_role_and_label(Role::Slider, "Master gain").rect();
+        assert!(window.contains_rect(master), "{master:?} in {window:?}");
+        let first = h.get_by_role_and_label(Role::Slider, "Track 1 gain").rect();
+        assert!(
+            window.contains_rect(first),
+            "the first track's in sight too"
+        );
+        // The last track's strip is past the view, and scrolls to beside the master.
+        let last = format!("Track {MAX_TRACKS} gain");
+        let hidden = h.get_by_role_and_label(Role::Slider, &last).rect();
+        assert!(hidden.left() > master.left(), "{hidden:?}");
+        h.get_by_role_and_label(Role::Slider, &last).scroll_to_me();
+        h.run();
+        let shown = h.get_by_role_and_label(Role::Slider, &last).rect();
+        assert!(shown.right() < master.left(), "{shown:?} beside {master:?}");
     }
 
     #[test]
