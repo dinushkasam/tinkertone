@@ -433,7 +433,9 @@ fn swing_controls(ui: &mut Ui, project: &mut Project) -> bool {
     );
     let response = actions::describe(response, "Swing", &help, Ok(()));
     let mut swing = before;
-    Popup::from_toggle_button_response(&response)
+    // A menu, so screen readers hear one and the arrow keys move through its choices; it
+    // stays open until a click outside, so the amount can follow the choice.
+    Popup::menu(&response)
         .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
         .show(|ui| swing_menu(ui, &mut swing));
     if swing == before {

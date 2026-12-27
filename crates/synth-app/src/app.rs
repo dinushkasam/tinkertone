@@ -6358,6 +6358,29 @@ mod tests {
     }
 
     #[test]
+    fn the_swing_button_opens_a_menu_the_arrow_keys_move_through() {
+        use egui_kittest::kittest::NodeT;
+        let mut h = window(offline_app(None));
+        h.get_by_label("Swing").focus();
+        h.run();
+        h.key_press(Key::Enter);
+        h.run();
+        let mut menu = h.get_by_label("Off");
+        while menu.accesskit_node().role() != Role::Menu {
+            menu = menu.parent().expect("the choices are in a menu");
+        }
+        for choice in ["Off", "8ths"] {
+            h.key_press(Key::ArrowDown);
+            h.run();
+            assert!(h.get_by_label(choice).is_focused(), "{choice}");
+        }
+        h.key_press(Key::Enter);
+        h.run();
+        let swing = h.state().project.swing().map(|s| s.unit);
+        assert_eq!(swing, Some(SwingUnit::Eighths));
+    }
+
+    #[test]
     fn the_time_signature_menu_keeps_to_the_change_it_opened_on_as_the_playhead_moves() {
         let mut app = offline_app(None);
         let mut engine = last_engine();
