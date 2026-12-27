@@ -120,27 +120,31 @@ fn three_sevenths(now: &Seen) -> Said {
 }
 
 /// Lesson 43's tritone let go: F and B held together, then, later, the E a semitone under
-/// that F and the C a semitone over that B held together, in any octaves.
+/// that F and the C a semitone over that B held together, in any octaves, with that F and
+/// B let go: E and C added to a tritone still held haven't resolved it.
 fn tritone_let_go(now: &Seen, base: &Seen) -> Said {
     let heard: Vec<Vec<u8>> = now.heard.together(base.played()).collect();
-    // Each F and B sounding together, as the keys they then go to: down from F, up from B.
+    // The latest F and B sounding together, with the keys they go to: down from F, up
+    // from B.
     let mut wanted = None;
     for keys in &heard {
-        if let Some((e, c)) = wanted
+        if let Some((f, b, e, c)) = wanted
             && keys.contains(&e)
             && keys.contains(&c)
+            && !keys.contains(&f)
+            && !keys.contains(&b)
         {
             return Ok(());
         }
         let f = keys.iter().find(|&&k| theory::pitch_class(k) == 5);
         let b = keys.iter().find(|&&k| theory::pitch_class(k) == 11);
         if let (Some(&f), Some(&b)) = (f, b) {
-            wanted = Some((f - 1, b + 1));
+            wanted = Some((f, b, f - 1, b + 1));
         }
     }
     match wanted {
         None => Err("Hold F and B down together: F and J on your computer keyboard.".into()),
-        Some((e, c)) => {
+        Some((_, _, e, c)) => {
             // The computer keyboard's keys, where it plays them.
             let keys = if (e, c) == (E4, C5) { ": D and K" } else { "" };
             Err(format!(
@@ -163,9 +167,10 @@ fn two_five_one(now: &Seen) -> Said {
     progression(shown(now), C_MAJOR, &["ii7", "V7", "Imaj7"])
 }
 
-/// The bass of each of bars 1 to 4 in lesson 45's song, with the chord over it: track 0's
-/// lowest note starting as the bar does, under all of the Chords track's notes sounding
-/// then, and a note of the chord they make.
+/// The bass of each of bars 1 to 4 in lesson 45's song: track 0's lowest note sounding as
+/// the bar starts, a note held over from the bar before included, under all of the Chords
+/// track's notes sounding then, and a note of the chord they make. A note must start there
+/// too, so the line moves on each bar.
 fn basses(now: &Seen) -> Result<Vec<u8>, Cow<'static, str>> {
     let (bass, chords) = (notes_of(now, 0), notes_of(now, 1));
     if bass.is_empty() && now.selected != 0 {
@@ -184,8 +189,8 @@ fn basses(now: &Seen) -> Result<Vec<u8>, Cow<'static, str>> {
         }
         .name(Some(C_MAJOR));
         let notes = tones(chord, C_MAJOR);
-        let starting = (bass.iter()).filter(|note| note.start == tick);
-        let Some(key) = starting.map(|note| note.key).min() else {
+        let started = bass.iter().any(|note| note.start == tick);
+        let Some(&key) = sounding(bass, tick).first().filter(|_| started) else {
             return Err(format!(
                 "Bar {n} needs a bass note at its very start: one of {name}'s notes, {notes}."
             )
@@ -305,8 +310,8 @@ fn seventh_chords() -> Lesson {
         steps: vec![
             Step {
                 heading: "One more note",
-                text: "A triad is a chord of three notes: a root, a third above it and a \
-                       fifth above that. Stack one more third on top and you have a seventh \
+                text: "A triad is a chord of three notes: a root, a third above the root \
+                       and a fifth above the root. Stack one more third on top and you have a seventh \
                        chord, four notes. Its top note is a seventh above the root, 10 or 11 \
                        semitones: on C, that's Bb or B."
                     .to_owned(),
@@ -531,9 +536,9 @@ fn the_dominant_seventh() -> Lesson {
             },
             Step {
                 heading: "Place V7 and I",
-                text: "Bars 1 and 2 hold I and IV, C and F. Click Sevenths, beside the key, \
-                       then place V7 G7 at the start of bar 3. Then click Sevenths again for \
-                       the triads, and place I C at the start of bar 4."
+                text: "Bars 1 and 2 hold I and IV, C and F. With Sevenths on, beside the key, \
+                       place V7 G7 at the start of bar 3. Then turn Sevenths off for the \
+                       triads, and place I C at the start of bar 4."
                     .to_owned(),
                 kind: Kind::Do {
                     target: Some(Target::Spot(Spot::ChordHelper)),
@@ -580,10 +585,10 @@ fn ii_v_i() -> Lesson {
             Step {
                 heading: "ii–V–I",
                 text: "ii–V–I is three chords that lead home: ii, then V, then I. With \
-                       sevenths, in C major, they're Dm7, G7 and Cmaj7. Each root is 7 \
-                       semitones above the next, D to G to C, the strongest step between two \
-                       roots, so the row lands firmly on I. Jazz is full of it, and pop and \
-                       soul songs use it too."
+                       sevenths, in C major, they're Dm7, G7 and Cmaj7. Each root is a \
+                       fifth above the next: D is a fifth above G, and G a fifth above C. \
+                       That's the strongest step between two roots, so the row lands firmly \
+                       on I. Jazz is full of it, and pop and soul songs use it too."
                     .to_owned(),
                 kind: Kind::Explain {
                     examples: vec![Example {
@@ -662,8 +667,8 @@ fn ii_v_i() -> Lesson {
             ),
             Step {
                 heading: "What you learnt",
-                text: "ii–V–I leads home in three chords, each root 7 semitones above the \
-                       next: Dm7, G7 and Cmaj7 in C major. Written in Roman numerals, it works \
+                text: "ii–V–I leads home in three chords, each root a fifth above the next: \
+                       Dm7, G7 and Cmaj7 in C major. Written in Roman numerals, it works \
                        in every key: Gm7, C7 and Fmaj7 in F major."
                     .to_owned(),
                 kind: Kind::Recap,
@@ -974,6 +979,11 @@ mod tests {
         assert_eq!(said(played(&[f, b, -f, -b, e, -e, c, -c])), now);
         assert_eq!(said(played(&[e, c, -e, -c, f, b])), now, "E and C first");
         assert_eq!(played(&[f, b, -f, -b, e, c]), Ok(()));
+        // E and C added while F and B still sound haven't resolved them, even once F and B
+        // go; held again on their own, they have.
+        assert_eq!(said(played(&[f, b, e, c])), now);
+        assert_eq!(said(played(&[f, b, e, c, -f, -b])), now);
+        assert_eq!(played(&[f, b, e, c, -f, -b, -e, -c, e, c]), Ok(()));
         // B3 under F4 goes in, to C4 and E4; the keys aren't the computer keyboard's.
         let b3 = i16::from(B3);
         assert_eq!(
@@ -1010,6 +1020,18 @@ mod tests {
         assert_eq!(
             said(walk([C3, D3, E3, C4])),
             "Bar 4's bass note, C4, isn't under the chords. Write it below C4."
+        );
+        // A lower note held on under the line is the bass: C3 held four bars under D3, E3
+        // and F3 stays on C.
+        let mut held = with_bass(&[]);
+        let track = held.project.to_mut().track_mut(0).unwrap();
+        track.add_note(Note::new(0, 4 * BAR, C3)).unwrap();
+        for (bar, key) in [(1, D3), (2, E3), (3, F3)] {
+            track.add_note(Note::new(bar * BAR, BAR, key)).unwrap();
+        }
+        assert_eq!(
+            said(walking(&held)),
+            "Bar 2's bass note, C3, isn't in G. Try one of its notes: G, B and D."
         );
         // A note held over from bar 3 isn't bar 4's: the line needs a note there.
         assert_eq!(

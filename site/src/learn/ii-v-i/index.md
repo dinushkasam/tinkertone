@@ -10,7 +10,7 @@
 |---|---|---|---|
 | In C major | Dm7 | G7 | Cmaj7 |
 
-Each root is 7 semitones above the next, D to G to C: the strongest step between two roots, so the row lands firmly on I. Jazz is full of it, and pop and soul songs use it too.
+Each root is a **fifth** above the next: D is a fifth above G, and G a fifth above C. That's the strongest step between two roots, so the row lands firmly on I. Jazz is full of it, and pop and soul songs use it too.
 
 **Listen: ii7–V7–Imaj7 in C major.** Dm7, G7 and Cmaj7, each root low and the chord's other notes close together above it.
 
@@ -36,4 +36,4 @@ Learn it once and you can find it anywhere.
 
 With **Sevenths** on in the chord strip, ii7 Dm7, V7 G7 and Imaj7 Cmaj7 are buttons of their own: click one to hear and pick it, then click in the grid to place it.
 
-**Words on this page:** [ii–V–I](../glossary.md#iivi), [seventh chord](../glossary.md#seventh-chord), [Roman numeral](../glossary.md#roman-numeral).
+**Words on this page:** [ii–V–I](../glossary.md#iivi), [fifth](../glossary.md#fifth), [seventh chord](../glossary.md#seventh-chord), [Roman numeral](../glossary.md#roman-numeral).

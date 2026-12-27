@@ -29,6 +29,6 @@ V7 going to I comes home. Going to another chord, such as Am, vi, it surprises: 
 
 ## In TinkerTone
 
-Click **Sevenths** beside the key in the chord strip to place V7 G7, and click it again for the triads to place I C.
+With **Sevenths** on, beside the key in the chord strip, place V7 G7. Then turn Sevenths off for the triads, and place I C.
 
 **Words on this page:** [dominant seventh](../glossary.md#dominant-seventh), [tritone](../glossary.md#tritone), [resolve](../glossary.md#resolve).

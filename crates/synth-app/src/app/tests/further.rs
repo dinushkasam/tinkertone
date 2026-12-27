@@ -3,7 +3,8 @@
 //! saying what to try are checked word for word, as tiers 1 and 2's are.
 
 use super::first_music::{
-    answer, clear_of_the_spotlight, done, finish, keys_of, lesson, next, play, roll_at, says, write,
+    answer, clear_of_the_spotlight, done, finish, keys_of, lesson, lesson_after, next, play,
+    roll_at, says, step, write,
 };
 use super::*;
 
@@ -163,6 +164,23 @@ fn the_dominant_seventh_lets_the_tritone_go_then_places_v7_and_i_at_pro() {
     done(&mut h, 4);
     play(&mut h, 5);
     finish(&mut h, 6);
+}
+
+#[test]
+fn the_dominant_seventh_starts_with_sevenths_on_as_seventh_chords_leaves_them() {
+    let (mut h, _engine) = lesson_after(Assist::Standard, "The dominant seventh", |app| {
+        app.roll.sevenths = true;
+    });
+    for press in ["Next", "Next", "The second", "Next", "Skip"] {
+        card_button(&mut h, press);
+    }
+    assert_eq!(step(&h), 4);
+    // As the card says: V7 G7 with Sevenths on, then off for I C.
+    place(&mut h, "V7 G7", 2 * BAR, C4);
+    says(&h, 4, "Bar 4 has no chord yet. It needs I, C (C, E and G).");
+    sevenths(&mut h);
+    place(&mut h, "I C", 3 * BAR, C4);
+    done(&mut h, 4);
 }
 
 #[test]

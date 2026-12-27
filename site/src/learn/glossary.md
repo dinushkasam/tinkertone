@@ -197,7 +197,7 @@ A short group of notes that belongs together, such as a bar of a tune. Songs rep
 
 ## ii–V–I
 
-Three chords that lead home, each root 7 semitones above the next: Dm7, G7 and Cmaj7 in C major. [ii–V–I](ii-v-i/index.md#three-chords-that-lead-home)
+Three chords that lead home, each root a fifth above the next: Dm7, G7 and Cmaj7 in C major. [ii–V–I](ii-v-i/index.md#three-chords-that-lead-home)
 
 ## Inversion
 
