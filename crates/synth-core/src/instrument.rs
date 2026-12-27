@@ -867,6 +867,13 @@ impl Sound {
 }
 
 impl Instrument {
+    /// Whether the instrument uses one of 0.5's features, which 0.4 would open and lose,
+    /// so it must be saved as version 3 (v0.5 design §6). None exists yet: each adds its
+    /// condition here as it lands.
+    pub fn needs_version_3(&self) -> bool {
+        false
+    }
+
     /// "Init": Init's sound everywhere, at the default gain (design §10).
     pub fn init() -> Instrument {
         Instrument::new("Init", Sound::init())

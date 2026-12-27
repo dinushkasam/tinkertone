@@ -32,6 +32,8 @@ hound.workspace = true
 # MP3 export, through LAME's library beside the app (beta design §4.1).
 lame.workspace = true
 midir.workspace = true
+ogg.workspace = true
+opusic-c.workspace = true
 parking_lot.workspace = true
 realfft.workspace = true
 rfd.workspace = true

@@ -36,6 +36,11 @@ image = { version = "0.25", default-features = false, features = ["png"] }
 midir = "0.11"
 # MIDI files (MVP design §4.5), without the `parallel` feature's thread pool.
 midly = { version = "0.5", default-features = false, features = ["std"] }
+# The Ogg container of Opus exports (v0.5 design §4), pure Rust; also reads them back in tests.
+ogg = "0.9"
+# Opus export (v0.5 design §4): libopus, built from its bundled source with CMake and linked
+# in statically, so no library ships beside the app.
+opusic-c = { version = "1.6", default-features = false, features = ["bundled"] }
 # Locks without poisoning, shared by the MIDI devices' threads.
 parking_lot = "0.12"
 proptest = "1.12"

@@ -438,7 +438,7 @@ impl Action {
             ),
             Action::ExportAudio => Info::new(
                 "Export audio…",
-                "Renders the song to a WAV, FLAC or OGG Vorbis file; the file type picks which.",
+                "Renders the song to a WAV, FLAC, OGG Vorbis, MP3 or Opus file; the file type picks which.",
             )
             .keys(Group::File, const { &[ctrl(Key::E)] }),
             Action::ExportStems => Info::new(

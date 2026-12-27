@@ -16,14 +16,14 @@ pub fn built_in() -> Vec<Instrument> {
         .collect()
 }
 
-/// Reads an instrument file, gzipped or plain, checking it like any other: version 2, or
-/// a POC preset file, upgraded.
+/// Reads an instrument file, gzipped or plain, checking it like any other: version 2 or
+/// 3, or a POC preset file, upgraded.
 pub fn load(path: &Path) -> Result<Instrument, String> {
     let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
     file::instrument_from_bytes(&bytes)
 }
 
-/// Writes an instrument file, version 2, gzipped.
+/// Writes an instrument file, version 2 (3 if it uses 0.5's features), gzipped.
 pub fn save(path: &Path, instrument: &Instrument) -> Result<(), String> {
     std::fs::write(path, file::instrument_to_bytes(instrument)).map_err(|e| e.to_string())
 }
