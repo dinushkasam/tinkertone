@@ -1327,11 +1327,16 @@ mod tests {
             include_bytes!("../../../examples/quiet-chorale.synth.json"),
         ];
         for bytes in songs {
-            let project = project_from_bytes(bytes).unwrap();
+            let mut project = project_from_bytes(bytes).unwrap();
             assert!(project.tracks().len() >= 2);
+            // The limiter's default ceiling is the clipper's knee, so it would hold a mix
+            // that is too loud at the knee's exact value. At 0 dB, such a mix goes past it.
+            let mut master = *project.master_bus();
+            master.limiter.ceiling_db = 0.0;
+            assert!(project.set_master_bus(master));
             let (_, frames) = read(&export(&project));
             assert!(frames.len() > song_end(&project));
-            // The mix leaves headroom: the clipper never bends it.
+            // The mix leaves headroom: neither the limiter nor the clipper bends it.
             let peak = frames.iter().flatten().fold(0.0_f32, |m, s| m.max(s.abs()));
             assert!(peak > 0.1 && peak < CLIP_KNEE, "peak {peak}");
         }
