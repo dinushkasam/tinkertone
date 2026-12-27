@@ -898,7 +898,7 @@ Planned in v0.5-design §2 (2026-12-27). Its code is reviewed with M24's (T24.6)
   - `start::header` lays a sheet's title and line out at the full width, then places the close button over them. The line wraps before the button instead, in all five sheets.
   - Export audio's description names MP3 too.
   - Done when: a test catches each of the first two (mutation-checked), and you see the sheets' header right in the app.
-  - Done on 2026-12-27. `Fit::meets_every_target` serves the console count and the report alike. A sheet lays out its close button first, so the line wraps before it. Each fix has a test that fails without it.
+  - Done on 2026-12-27. `Fit::meets_every_target` serves the console count and the report alike. A sheet lays out its close button first, so the line wraps before it, which you saw right in renders of all five sheets. At your request, the shortcut overview's names now wrap beside their keys instead of being cut ("Add time signature change"). Each fix has a test that fails without it.
 - [x] **T23.3 The workflows on Node 24** (needs nothing) — [#113](https://github.com/dinushkasam/tinkertone/issues/113)
   - Release uses `actions/checkout`, `upload-artifact` and `download-artifact` at v4, and Flathub `actions/checkout` at v4; v4 targets Node 20, and GitHub warned about them in 0.4's release run. They're pinned by commit at their current releases, as Site's and Downloads' actions are, after reading each new major version's notes for what changed.
   - Done when: a Flathub run, and a draft Release run on a test tag, are green with no Node 20 warning. The test tag and its draft are then deleted.
