@@ -137,6 +137,12 @@ fn main() -> ExitCode {
                 length: Length::Whole,
                 four_reverbs: false,
             });
+            cases.push(Case {
+                name: "band demo with everything on".to_owned(),
+                project: with_everything(with_a_ride_in_eighths(project.clone())),
+                length: Length::Whole,
+                four_reverbs: true,
+            });
         }
         cases.push(Case {
             name: format!("demo song {file}"),
@@ -415,7 +421,14 @@ fn piano_song() -> Project {
 fn with_lfos(mut project: Project) -> Project {
     let track = project.track_mut(0).expect("a track");
     let mut inst = (*track.instrument).clone();
-    inst.voice.lfos = [
+    inst.voice.lfos = costly_lfos();
+    track.instrument = Arc::new(inst);
+    project
+}
+
+/// Two LFOs on the targets that cost the most, as [`with_lfos`] gives.
+fn costly_lfos() -> [Option<Lfo>; 2] {
+    [
         Some(Lfo {
             shape: LfoShape::Sine,
             rate: LfoRate::Hz(6.0),
@@ -432,9 +445,7 @@ fn with_lfos(mut project: Project) -> Project {
             target: LfoTarget::Pan,
             sync: LfoSync::Beat,
         }),
-    ];
-    track.instrument = Arc::new(inst);
-    project
+    ]
 }
 
 /// Every built-in preset.
@@ -460,34 +471,7 @@ fn presets() -> Vec<Instrument> {
 /// Each track plays the built-in presets in turn, a four-note chord on every beat of the
 /// 4-bar loop, panned across the field.
 fn sixteen_tracks() -> Project {
-    let eq = EqParams {
-        on: true,
-        low_cut: LowCut {
-            on: true,
-            freq_hz: 40.0,
-        },
-        low_shelf: Shelf {
-            freq_hz: 200.0,
-            gain_db: -2.0,
-        },
-        peak: Peak {
-            freq_hz: 1_000.0,
-            gain_db: 3.0,
-            q: 1.5,
-        },
-        high_shelf: Shelf {
-            freq_hz: 6_000.0,
-            gain_db: 2.0,
-        },
-    };
-    let compressor = CompressorSettings {
-        on: true,
-        params: CompressorParams {
-            threshold_db: -30.0,
-            makeup_db: 6.0,
-            ..CompressorParams::default()
-        },
-    };
+    let (eq, compressor) = every_effect();
     let presets = presets();
     let mut project = Project::default();
     for t in 0..16 {
@@ -522,6 +506,40 @@ fn sixteen_tracks() -> Project {
     assert!(project.set_master_bus(master));
     assert!(project.set_loop_range(Some((0, 4 * BAR))));
     project
+}
+
+/// An EQ with every band on (low cut, both shelves and the peak) and a compressor that
+/// works on most of what it hears.
+fn every_effect() -> (EqParams, CompressorSettings) {
+    let eq = EqParams {
+        on: true,
+        low_cut: LowCut {
+            on: true,
+            freq_hz: 40.0,
+        },
+        low_shelf: Shelf {
+            freq_hz: 200.0,
+            gain_db: -2.0,
+        },
+        peak: Peak {
+            freq_hz: 1_000.0,
+            gain_db: 3.0,
+            q: 1.5,
+        },
+        high_shelf: Shelf {
+            freq_hz: 6_000.0,
+            gain_db: 2.0,
+        },
+    };
+    let compressor = CompressorSettings {
+        on: true,
+        params: CompressorParams {
+            threshold_db: -30.0,
+            makeup_db: 6.0,
+            ..CompressorParams::default()
+        },
+    };
+    (eq, compressor)
 }
 
 /// `project` with two reverbs more, every track sending to each; with
@@ -590,6 +608,46 @@ fn with_a_ride_in_eighths(mut project: Project) -> Project {
         let mut hit = Note::new(tick, PPQ / 4, RIDE);
         hit.vel = 0.33;
         track.add_note(hit).expect("room for a note");
+    }
+    project
+}
+
+/// `project` with everything on at once: every track's EQ and compressor, every track
+/// sending to the reverb, the delay and two reverbs more (with [`Case::four_reverbs`],
+/// four reverbs play), every track's rotary speaker on, turning fast, two LFOs on every
+/// instrument as [`with_lfos`] gives, the master's EQ and compressor, and a tempo that
+/// glides from 120 BPM to 140 over 8 bars, back over the next 8, and so on to the end.
+fn with_everything(project: Project) -> Project {
+    let mut project = with_rotary(with_four_reverbs(project));
+    let (eq, compressor) = every_effect();
+    for t in 0..project.tracks().len() {
+        let track = project.track_mut(t).expect("a track");
+        (track.eq, track.compressor) = (eq, compressor);
+        track.sends_db = [-6.0, -12.0];
+        let mut inst = (*track.instrument).clone();
+        inst.voice.lfos = costly_lfos();
+        track.instrument = Arc::new(inst);
+    }
+    let master = MasterBus {
+        eq,
+        compressor,
+        limiter: LimiterParams::default(),
+    };
+    assert!(project.set_master_bus(master));
+    let eight_bars = 8 * project.meter().at(0).signature.bar();
+    let changes: Vec<u32> = (eight_bars..project.length())
+        .step_by(eight_bars as usize)
+        .collect();
+    for (i, &tick) in changes.iter().enumerate() {
+        assert!(project.set_tempo(tick, if i % 2 == 0 { 140.0 } else { 120.0 }));
+    }
+    // Every change but the last glides to the next.
+    assert!(project.set_tempo(0, 120.0));
+    for tick in std::iter::once(0)
+        .chain(changes.iter().copied())
+        .take(changes.len())
+    {
+        assert!(project.set_tempo_ramp(tick, true));
     }
     project
 }
