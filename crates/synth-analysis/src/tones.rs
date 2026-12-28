@@ -122,24 +122,11 @@ pub fn fit(signal: &[f32], sample_rate: f32, note: &Note, most: usize) -> Option
                 .map(|m| 0.5 * (m.gain * fall(m.decay, t)).powi(2))
                 .sum()
         };
-        let loudest = powers.iter().map(|p| p[g]).fold(0.0_f32, f32::max);
-        let heard = loudest * 10.0_f32.powf(-GROUP_RANGE_DB / 10.0);
-        let mut last = None;
-        let mut lift: Vec<f32> = (0..n)
-            .map(|j| {
-                let model = modelled(j as f32 / fr);
-                if powers[j][g] >= heard && model > 0.0 {
-                    let l = (shares[j][g] * powers[j][g] / model).sqrt().min(MOST_LIFT);
-                    last = Some(l);
-                }
-                last.unwrap_or(0.0)
-            })
-            .collect();
-        // Frames before the first heard one take its level.
-        let first = lift.iter().copied().find(|&l| l > 0.0).unwrap_or(1.0);
-        for l in lift.iter_mut().take_while(|l| **l == 0.0) {
-            *l = first;
-        }
+        let power: Vec<f32> = powers.iter().map(|p| p[g]).collect();
+        let share: Vec<f32> = shares.iter().map(|s| s[g]).collect();
+        let Some(lift) = lifts(&power, &share, |j| modelled(j as f32 / fr)) else {
+            continue;
+        };
         let smoothed = smooth_db(&lift);
         let peak = smoothed.iter().copied().fold(0.0_f32, f32::max);
         if peak <= 0.0 {
@@ -151,6 +138,10 @@ pub fn fit(signal: &[f32], sample_rate: f32, note: &Note, most: usize) -> Option
         *level = smoothed.iter().map(|l| l / peak).collect();
     }
     tones.retain(|t| !levels[t.group].is_empty());
+    // Every group measured silent as tones: the partials and the noise play the note.
+    if tones.is_empty() {
+        return None;
+    }
     // A note that rings as tones plays noise only for its strike: the engine's noise
     // bands fall 12 dB an octave at most, so noise kept on under a cymbal's few per cent
     // that aren't tonal would hiss far over the recording above 12 kHz.
@@ -185,6 +176,30 @@ pub fn fit(signal: &[f32], sample_rate: f32, note: &Note, most: usize) -> Option
         noise,
         noise_freqs,
     })
+}
+
+/// How far one group's level lifts its tones over their own fall, frame by frame: what
+/// brings `model(j)`, their power at frame `j`, to the group's tonal power there, its
+/// `power` times its tonal `share`, within [`MOST_LIFT`]. A frame is measured where its
+/// power is within [`GROUP_RANGE_DB`] of the group's loudest and the tones sound; one that
+/// isn't holds the last measured lift, and those before the first measured frame take
+/// its. A measured zero (no tonal power at all, as at a strike that is all noise) stays
+/// zero. None if no frame is measured.
+fn lifts(power: &[f32], share: &[f32], model: impl Fn(usize) -> f32) -> Option<Vec<f32>> {
+    let loudest = power.iter().copied().fold(0.0_f32, f32::max);
+    let heard = loudest * 10.0_f32.powf(-GROUP_RANGE_DB / 10.0);
+    let mut last = None;
+    let held: Vec<Option<f32>> = (0..power.len())
+        .map(|j| {
+            let model = model(j);
+            if power[j] >= heard && power[j] > 0.0 && model > 0.0 {
+                last = Some((share[j] * power[j] / model).sqrt().min(MOST_LIFT));
+            }
+            last
+        })
+        .collect();
+    let first = held.iter().flatten().copied().next()?;
+    Some(held.into_iter().map(|l| l.unwrap_or(first)).collect())
 }
 
 /// A tone's level `t` seconds on against its start, falling 60 dB in `decay` seconds.
@@ -561,6 +576,20 @@ mod tests {
             (20.0 * (level / expected).log10()).abs() < 2.0,
             "{level} for {expected}"
         );
+    }
+
+    #[test]
+    fn a_measured_zero_stays_zero_and_only_unmeasured_frames_take_the_first_measure() {
+        let model = |_| 1.0;
+        // No tonal power in the first two frames, measured there: they stay silent.
+        let lift = lifts(&[1.0; 4], &[0.0, 0.0, 0.25, 0.25], model).unwrap();
+        assert_eq!(lift, [0.0, 0.0, 0.5, 0.5]);
+        // Too quiet to measure in the first two: they take the first measured lift.
+        let lift = lifts(&[0.0, 0.0, 1.0, 1.0], &[0.0, 0.0, 0.25, 0.25], model).unwrap();
+        assert_eq!(lift, [0.5, 0.5, 0.5, 0.5]);
+        // Never measured: no level.
+        assert_eq!(lifts(&[0.0; 4], &[0.5; 4], model), None);
+        assert_eq!(lifts(&[1.0; 4], &[0.5; 4], |_| 0.0), None);
     }
 
     #[test]
