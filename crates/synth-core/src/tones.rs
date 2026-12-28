@@ -295,6 +295,15 @@ pub(crate) struct ToneBank {
     owner: Owner,
     /// The engine block it last played in.
     played: u64,
+    /// The baked tones it was started for, by their address, and where each of their
+    /// groups starts in it: a live edit to the instrument hands its voices new tones,
+    /// which may lay out otherwise, and the bank starts afresh for them
+    /// ([`ToneBank::matches`]).
+    source: usize,
+    groups: usize,
+    starts: [usize; MAX_TONE_GROUPS],
+    /// Whether its next render fades in, as it starts afresh for edited tones.
+    fading_in: bool,
 }
 
 impl ToneBank {
@@ -318,6 +327,10 @@ impl ToneBank {
             zone: usize::MAX,
         },
         played: 0,
+        source: 0,
+        groups: 0,
+        starts: [0; MAX_TONE_GROUPS],
+        fading_in: false,
     };
 
     /// Starts `tones` for a note at `freq` Hz, `from` seconds in (a legato note's zone
@@ -328,6 +341,7 @@ impl ToneBank {
         self.re = [[0.0; LANES]; BANK_LANES];
         self.im = [[0.0; LANES]; BANK_LANES];
         self.sounding = [0; MAX_TONE_GROUPS];
+        self.fading_in = false;
         for (g, group) in tones.groups.iter().enumerate() {
             let mut clock = EnvelopeClock::START;
             clock.advance(&group.level, from);
@@ -351,6 +365,58 @@ impl ToneBank {
         self.turns(tones, freq, sr, true);
         self.elapsed = from;
         self.released = false;
+        self.source = std::ptr::from_ref(tones) as usize;
+        self.groups = tones.groups.len();
+        for (start, group) in self.starts.iter_mut().zip(&tones.groups) {
+            *start = group.start;
+        }
+    }
+
+    /// Whether it plays `tones`, those it was started for: the same, at the same address,
+    /// laid out alike. Freed and baked again, other tones could take the address, so the
+    /// layout is checked too, as rendering one group's count of tones from another's would
+    /// read past its end.
+    fn matches(&self, tones: &BakedTones) -> bool {
+        self.source == std::ptr::from_ref(tones) as usize
+            && self.groups == tones.groups.len()
+            && (tones.groups.iter().zip(&self.starts).zip(&self.sounding)).all(
+                |((group, &start), &sounding)| {
+                    group.start == start && sounding <= group.tones.len()
+                },
+            )
+    }
+
+    /// Adds its tones' next `out.len()` samples to `out` fading out to silence along a
+    /// straight line, as they were started, without the tones they were started for: an
+    /// edit has replaced those. It is then silent.
+    fn fade_out(&mut self, out: &mut [f32]) {
+        let n = out.len();
+        let mut sums = [[0.0_f32; LANES]; BLOCK_LEN];
+        let sums = &mut sums[..n];
+        for g in 0..self.groups {
+            let lanes = self.starts[g] / LANES..(self.starts[g] + self.sounding[g]).div_ceil(LANES);
+            for lane in lanes {
+                let (mut re, mut im) = (self.re[lane], self.im[lane]);
+                let cos: [f32; LANES] =
+                    std::array::from_fn(|l| self.cos[lane][l] * self.fall[lane][l]);
+                let sin: [f32; LANES] =
+                    std::array::from_fn(|l| self.sin[lane][l] * self.fall[lane][l]);
+                for sum in sums.iter_mut() {
+                    for l in 0..LANES {
+                        sum[l] += im[l];
+                        let turned = re[l] * cos[l] - im[l] * sin[l];
+                        im[l] = re[l] * sin[l] + im[l] * cos[l];
+                        re[l] = turned;
+                    }
+                }
+            }
+        }
+        for (i, (o, sum)) in out.iter_mut().zip(sums.iter()).enumerate() {
+            *o += (1.0 - (i + 1) as f32 / n as f32) * sum.iter().sum::<f32>();
+        }
+        self.re = [[0.0; LANES]; BANK_LANES];
+        self.im = [[0.0; LANES]; BANK_LANES];
+        self.sounding = [0; MAX_TONE_GROUPS];
     }
 
     /// Works each sounding tone's fall per sample out for its zone's clocks moving `pace`
@@ -439,8 +505,16 @@ impl ToneBank {
                 self.im[lane] = im;
             }
         }
-        for (o, sum) in out.iter_mut().zip(sums.iter()) {
-            *o += sum.iter().sum::<f32>();
+        // Started afresh for edited tones, it rises along a straight line over its first
+        // render, as the old ones fell over the last.
+        let fading_in = std::mem::take(&mut self.fading_in);
+        for (i, (o, sum)) in out.iter_mut().zip(sums.iter()).enumerate() {
+            let rise = if fading_in {
+                (i + 1) as f32 / n as f32
+            } else {
+                1.0
+            };
+            *o += rise * sum.iter().sum::<f32>();
         }
         self.elapsed += dt;
         // Tones that have faded out past half the sample rate are silent for good.
@@ -538,7 +612,24 @@ impl ToneBanks {
                 *state = ToneState::Bank(i);
                 i
             }
-            ToneState::Bank(i) if self.banks[i].owner == owner => i,
+            ToneState::Bank(i) if self.banks[i].owner == owner => {
+                // A live edit has replaced the tones: the old ones fade out over this
+                // render, and the new ones start afresh where the note has got to over the
+                // next, fading in.
+                let bank = &mut self.banks[i];
+                if !bank.matches(tones) {
+                    bank.played = self.block;
+                    if bank.sounding.iter().any(|&s| s > 0) {
+                        bank.fade_out(out);
+                        bank.elapsed += (out.len() as f64 * pace) as f32 / sample_rate;
+                        return;
+                    }
+                    let elapsed = bank.elapsed;
+                    bank.start(tones, (freq, pace, elapsed), sample_rate);
+                    bank.fading_in = true;
+                }
+                i
+            }
             ToneState::Bank(_) => {
                 *state = ToneState::Gone;
                 return;
@@ -947,6 +1038,83 @@ mod tests {
         let (before, after) = (&left[0..14_400], &left[48_000..72_000]);
         assert!(amplitude_at(before, base) > 10.0 * amplitude_at(before, 2.0 * base));
         assert!(amplitude_at(after, 2.0 * base) > 10.0 * amplitude_at(after, base));
+    }
+
+    #[test]
+    fn a_live_edit_to_fewer_or_more_tones_plays_on_without_a_jump() {
+        use crate::engine::Command;
+        use crate::instrument::{Instrument, InstrumentBaker, Sound, Zone};
+        use crate::offline::Offline;
+        // A cymbal of `count` low tones in one group, ringing on.
+        let cymbal = |count: usize| {
+            let mut sound = Sound::init();
+            sound.tone_gain = 0.0;
+            sound.amp = through(&[(0.0, 1.0), (5.0, 1.0), (5.01, 0.0)]);
+            let tones = (0..count)
+                .map(|i| tone(0.5 + 0.25 * i as f32, 0.2, 1_000.0))
+                .collect();
+            sound.tones = Some(
+                Tones::new(vec![ToneGroup {
+                    level: flat(1.0),
+                    tones,
+                }])
+                .unwrap(),
+            );
+            let zone = Zone {
+                fixed_pitch: true,
+                ..Zone::everywhere(sound)
+            };
+            let inst = Instrument::from_zones("Cymbal", vec![zone]).unwrap();
+            std::sync::Arc::new(InstrumentBaker::new().bake(&inst))
+        };
+        let mut offline = Offline::new(48_000.0);
+        offline.leave_out_master();
+        offline.send(Command::SetInstrument {
+            slot: 0,
+            inst: cymbal(5),
+        });
+        offline.send(Command::NoteOn {
+            slot: 0,
+            key: 60,
+            vel: 1.0,
+        });
+        let mut left: Vec<f32> = Vec::new();
+        let mut render = |offline: &mut Offline, frames: usize| {
+            let out = offline.render(frames);
+            left.extend(out.iter().step_by(2));
+        };
+        render(&mut offline, 4_800);
+        offline.send(Command::SetInstrument {
+            slot: 0,
+            inst: cymbal(2),
+        });
+        render(&mut offline, 4_800);
+        offline.send(Command::SetInstrument {
+            slot: 0,
+            inst: cymbal(7),
+        });
+        render(&mut offline, 4_800);
+        let most_step = |s: &[f32]| {
+            (1..s.len())
+                .map(|i| (s[i] - s[i - 1]).abs())
+                .fold(0.0, f32::max)
+        };
+        // Steadily ringing, no sample moves further than the tones' own swings allow; across
+        // each edit, no further than half as much again.
+        let steady = most_step(&left[2_400..4_800]);
+        assert!(
+            most_step(&left[4_700..5_200]) < 1.5 * steady,
+            "into two tones"
+        );
+        let seven = most_step(&left[12_000..14_400]);
+        assert!(
+            most_step(&left[9_500..10_000]) < 1.5 * seven.max(steady),
+            "into seven"
+        );
+        // The new tones sound once each edit has settled.
+        let rms = |s: &[f32]| (s.iter().map(|x| x * x).sum::<f32>() / s.len() as f32).sqrt();
+        assert!(rms(&left[7_000..9_000]) > 0.1 * rms(&left[2_400..4_800]));
+        assert!(rms(&left[12_000..14_400]) > rms(&left[7_000..9_000]));
     }
 
     #[test]
