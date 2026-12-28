@@ -32,13 +32,13 @@ The lesson's song starts with the Delay's Feedback at 70 %. There, each repeat c
 
 ## Sends and returns
 
-A track doesn't hold its own reverb and delay. Its two **sends**, **Reverb** and **Delay**, pass some of it to the **Reverb** and **Delay** strips, the **returns**, which play their effect back into the mix. Every track sends to the same two returns.
+A track doesn't hold its own reverb and delay. Its **sends** pass some of it to the **returns**, strips that play their effect back into the mix. A new song has two returns, **Reverb** and **Delay**, so every track has a Reverb send and a Delay send, and every track sends to the same returns. **Add return** adds a third or a fourth, a reverb or a delay: it brings a send on every track and a strip of its own, before the Master strip.
 
 A send knob all the way down, at −∞ dB, sends nothing. A little goes a long way: the lesson asks for −20 dB or over.
 
 ## In TinkerTone
 
-The sends are the two knobs under the compressor on each track's strip. The Reverb and Delay strips come after the tracks' strips, before Master.
+The sends are the knobs under the compressor on each track's strip, one for each return. The returns' strips come after the tracks' strips, before Master, which stays at the right.
 
 1. Turn the **Lead**'s **Reverb** and **Delay** sends up to −20 dB or over: drag each knob up.
 2. On the **Delay** strip, pick the dotted 1/8, shown as **1/8.**, from the **Time** menu. If the Time shows ms, click **Note** first.
