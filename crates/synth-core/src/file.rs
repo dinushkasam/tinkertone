@@ -487,6 +487,43 @@ mod tests {
     }
 
     #[test]
+    fn a_song_with_a_send_or_brightness_lane_saves_as_version_3_and_without_as_0_4_did() {
+        use crate::automation::Param;
+        for (param, value, saved_as) in [
+            (Param::Send(1), -9.0, ("sends_db", 1)),
+            (Param::Brightness, 1.5, ("brightness", usize::MAX)),
+        ] {
+            let mut song = project_from_json(SONG_V0_4).unwrap();
+            assert!(song.set_point(0, param, BAR, value));
+            let saved = project_to_json(&song);
+            let value_json: Value = serde_json::from_str(&saved).unwrap();
+            assert_eq!(value_json["version"], 3, "{param:?}");
+            let line = &value_json["tracks"][0]["automation"][saved_as.0];
+            let line = if saved_as.1 == usize::MAX {
+                line
+            } else {
+                assert_eq!(line[0], serde_json::json!([]), "the other sends, empty");
+                &line[saved_as.1]
+            };
+            let point = serde_json::json!([{"tick": BAR, "value": value}]);
+            assert_eq!(*line, point, "{param:?}");
+            assert_eq!(project_from_json(&saved).unwrap(), song);
+            // Its point deleted, it saves as 0.4 did.
+            assert!(song.remove_point(0, param, BAR));
+            assert_eq!(project_to_json(&song), SONG_V0_4, "{param:?}");
+        }
+        // A send lane to a return the song lacks, or a value out of range, is refused.
+        let mut value: Value = serde_json::from_str(SONG_V0_4).unwrap();
+        let point = serde_json::json!([{"tick": 0, "value": -6.0}]);
+        value["tracks"][0]["automation"] = serde_json::json!({"sends_db": [[], [], point, []]});
+        assert!(project_from_json(&value.to_string()).is_err());
+        let point = serde_json::json!([{"tick": 0, "value": 5.0}]);
+        value["tracks"][0]["automation"] = serde_json::json!({"brightness": point});
+        let error = project_from_json(&value.to_string()).unwrap_err();
+        assert!(error.contains("brightness automation"), "{error}");
+    }
+
+    #[test]
     fn an_instrument_keeps_its_category_and_one_without_is_my_own() {
         for category in Category::ALL {
             let mut instrument = Instrument::init();

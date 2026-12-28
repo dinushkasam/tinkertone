@@ -405,9 +405,20 @@ impl Track {
         &self.notes
     }
 
-    /// Its gain and pan automation.
+    /// Its automation.
     pub fn automation(&self) -> &Automation {
         &self.automation
+    }
+
+    /// `param`'s setting where no line moves it: the fader, the pan, the send, or no
+    /// change of brightness.
+    pub fn setting(&self, param: Param) -> f32 {
+        match param {
+            Param::Gain => self.gain_db,
+            Param::Pan => self.pan,
+            Param::Send(n) => self.all_sends_db()[usize::from(n)],
+            Param::Brightness => 0.0,
+        }
     }
 
     /// Adds `note` after any that start at the same tick; returns its index, or `None` if
@@ -572,9 +583,9 @@ impl Track {
     /// The track's mixer strip (MVP design §4.3) at `sample_rate`: its gain, with its pan
     /// as a constant-power balance (each side −3 dB at the centre), silent if muted or if
     /// other tracks are soloed (`any_solo`) and this one isn't; its sends after them; and
-    /// its rotary speaker's, EQ's and compressor's coefficients. An automated gain or pan follows its line in
-    /// place of the fader, which the engine applies after the strip: here it counts as
-    /// 0 dB, or as both sides at full.
+    /// its rotary speaker's, EQ's and compressor's coefficients. An automated gain, pan or
+    /// send follows its line in place of the fader or knob, which the engine applies after
+    /// the strip: here it counts as 0 dB, or as both sides at full.
     pub fn strip(&self, any_solo: bool, sample_rate: f32) -> Strip {
         let (gain_l, gain_r) = if self.mute || (any_solo && !self.solo) {
             (0.0, 0.0)
@@ -595,7 +606,13 @@ impl Track {
         Strip {
             gain_l,
             gain_r,
-            sends: self.all_sends_db().map(send_gain),
+            sends: std::array::from_fn(|bus| {
+                if self.automation.is_automated(Param::Send(bus as u8)) {
+                    1.0
+                } else {
+                    send_gain(self.all_sends_db()[bus])
+                }
+            }),
             rotary: RotaryCoefficients::new(self.rotary, sample_rate),
             eq: EqCoefficients::new(self.eq, sample_rate),
             compressor: self.compressor.coefficients(sample_rate),
@@ -1216,8 +1233,9 @@ impl Project {
     /// a track the project lacks, or a tick past the song's end.
     pub fn set_point(&mut self, track: usize, param: Param, tick: u32, value: f32) -> bool {
         let range = param.range();
+        let missing = matches!(param, Param::Send(n) if usize::from(n) >= self.returns.count());
         match self.tracks.get_mut(track) {
-            Some(track) if !value.is_nan() && tick <= self.length => {
+            Some(track) if !value.is_nan() && tick <= self.length && !missing => {
                 let value = value.clamp(*range.start(), *range.end());
                 track.automation.line_mut(param).set(tick, value);
                 true
@@ -1334,19 +1352,20 @@ impl Project {
             let sends = &mut track.extra_sends_db;
             sends[i..].rotate_left(1);
             sends[sends.len() - 1] = mix::SEND_OFF_DB;
+            track.automation.remove_send(bus);
         }
         true
     }
 
     /// The first return a track sends to that `returns` lacks, from 0.
     fn missing_return(&self, returns: &Returns) -> Option<usize> {
-        let mut sends = self
-            .tracks
-            .iter()
-            .flat_map(|t| t.all_sends_db().into_iter().enumerate());
-        sends
-            .find(|&(bus, db)| bus >= returns.count() && db > mix::SEND_OFF_DB)
-            .map(|(bus, _)| bus)
+        let used = |t: &Track, bus: usize| {
+            t.all_sends_db()[bus] > mix::SEND_OFF_DB
+                || t.automation.is_automated(Param::Send(bus as u8))
+        };
+        let mut sends = (self.tracks.iter())
+            .flat_map(|t| (returns.count()..RETURNS).filter(move |&bus| used(t, bus)));
+        sends.next()
     }
 
     /// The master's settings for the engine at `sample_rate`: its gain as a factor, and
@@ -1525,10 +1544,11 @@ impl Project {
             || self.swing.is_some()
             || self.scales.has_changes()
             || self.tempo.has_ramps()
-            || self
-                .tracks
-                .iter()
-                .any(|t| t.instrument.needs_version_3() || t.rotary != RotaryParams::default())
+            || self.tracks.iter().any(|t| {
+                t.instrument.needs_version_3()
+                    || t.rotary != RotaryParams::default()
+                    || t.automation.needs_version_3()
+            })
     }
 
     /// Whether any track is soloed, which silences the others.
@@ -1565,7 +1585,7 @@ impl Project {
                     .collect()
             })
             .collect();
-        let automation: Vec<[Box<[Knot]>; 2]> = (self.tracks.iter())
+        let automation: Vec<[Box<[Knot]>; Param::COUNT]> = (self.tracks.iter())
             .map(|track| track.automation.compile(&self.tempo, &tempo))
             .collect();
         let mut knots: Vec<u64> = (automation.iter().flatten().flatten())
@@ -1616,8 +1636,9 @@ pub struct Event {
 pub struct CompiledSong {
     /// One list per track (the track's instrument slot), sorted by `at`.
     tracks: Vec<Box<[Event]>>,
-    /// Per track, its gain's and its pan's lines in samples: empty where not automated.
-    automation: Vec<[Box<[Knot]>; 2]>,
+    /// Per track, its lines in samples in [`Param::ALL`]'s order: empty where not
+    /// automated.
+    automation: Vec<[Box<[Knot]>; Param::COUNT]>,
     /// Every line's knots' samples, in order: blocks are cut there.
     knots: Box<[u64]>,
     end: u64,
@@ -1635,16 +1656,23 @@ impl CompiledSong {
         self.tracks.len()
     }
 
-    /// Track `track`'s automation at `sample`, which falls on `tick`, as left and right
-    /// gains to put after its strip's: its gain line's level, by the balance of its pan
-    /// line; 1 for a line without points, and both 1 for a track the song doesn't have.
-    pub(crate) fn automation(&self, track: usize, sample: u64, tick: f64) -> [f32; 2] {
-        let Some([gain, pan]) = self.automation.get(track) else {
-            return [1.0; 2];
+    /// Track `track`'s automation at `sample`, which falls on `tick`: as left and right
+    /// gains to put after its strip's, its gain line's level by the balance of its pan
+    /// line; its sends' gains, to put after the strip's; and its brightness in octaves.
+    /// A line without points counts as 1 (or 0 octaves), and so does every line of a track
+    /// the song doesn't have.
+    pub(crate) fn automation(&self, track: usize, sample: u64, tick: f64) -> Lines {
+        let Some(lines) = self.automation.get(track) else {
+            return Lines::NONE;
         };
-        let level = value_at_sample(gain, sample, tick).map_or(1.0, db_to_gain);
-        let (left, right) = value_at_sample(pan, sample, tick).map_or((1.0, 1.0), balance);
-        [level * left, level * right]
+        let at = |param: Param| value_at_sample(&lines[param.index()], sample, tick);
+        let level = at(Param::Gain).map_or(1.0, db_to_gain);
+        let (left, right) = at(Param::Pan).map_or((1.0, 1.0), balance);
+        Lines {
+            gains: [level * left, level * right],
+            sends: std::array::from_fn(|bus| at(Param::Send(bus as u8)).map_or(1.0, send_gain)),
+            octaves: at(Param::Brightness).unwrap_or(0.0),
+        }
     }
 
     /// The sample of the first knot of any automation line after `sample`, if any.
@@ -1671,6 +1699,23 @@ impl CompiledSong {
         self.meter
             .last_reached(|tick| self.tempo.sample(tick) <= sample)
     }
+}
+
+/// A track's automation at one sample, for the engine ([`CompiledSong::automation`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Lines {
+    pub gains: [f32; 2],
+    pub sends: [f32; RETURNS],
+    pub octaves: f32,
+}
+
+impl Lines {
+    /// No line: nothing moved.
+    pub const NONE: Lines = Lines {
+        gains: [1.0; 2],
+        sends: [1.0; RETURNS],
+        octaves: 0.0,
+    };
 }
 
 /// What makes a track or project invalid.
@@ -1812,8 +1857,10 @@ impl fmt::Display for SongError {
             ),
             Self::Automation(param, point) => {
                 let (name, unit) = match param {
-                    Param::Gain => ("gain", " dB"),
-                    Param::Pan => ("pan", ""),
+                    Param::Gain => (String::from("gain"), " dB"),
+                    Param::Pan => (String::from("pan"), ""),
+                    Param::Send(n) => (format!("send {}", n + 1), " dB"),
+                    Param::Brightness => (String::from("brightness"), " octaves"),
                 };
                 let range = param.range();
                 write!(
@@ -3173,6 +3220,41 @@ mod tests {
         assert!(p.remove_return(2));
         assert_eq!(*p.returns(), Returns::default());
         assert_eq!(p.tracks()[0].extra_sends_db, NO_SENDS);
+    }
+
+    #[test]
+    fn removing_a_return_takes_its_send_lane_and_moves_the_next_up_with_its_own() {
+        use crate::mix::ExtraReturn;
+        let mut p = Project::default();
+        let send = |n| Param::Send(n);
+        assert!(!p.set_point(0, send(2), 0, -6.0), "no third return yet");
+        let mut returns = *p.returns();
+        let reverb = ExtraReturn::Reverb(returns.reverb);
+        assert!(returns.add(reverb) && returns.add(reverb));
+        assert!(p.set_returns(returns));
+        assert!(p.set_point(0, send(2), 0, -6.0));
+        assert!(p.set_point(0, send(3), BAR, -12.0));
+        assert!(!p.set_returns(Returns::default()), "a lane sends to them");
+        // The strip leaves an automated send at full, for its line to set.
+        assert_eq!(
+            p.tracks()[0].strip(false, 48_000.0).sends,
+            [0.0, 0.0, 1.0, 1.0]
+        );
+        let points = |p: &Project, n| p.tracks()[0].automation().line(send(n)).points().to_vec();
+        assert!(p.remove_return(2));
+        assert_eq!(
+            points(&p, 2),
+            [Point {
+                tick: BAR,
+                value: -12.0
+            }]
+        );
+        assert_eq!(points(&p, 3), []);
+        assert!(!p.set_point(0, send(3), 0, -6.0), "return 4 is gone");
+        assert!(p.remove_return(2));
+        assert_eq!(points(&p, 2), []);
+        assert!(!p.tracks()[0].automation().needs_version_3());
+        assert_eq!(p.tracks()[0].strip(false, 48_000.0).sends, [0.0; 4]);
     }
 
     #[test]

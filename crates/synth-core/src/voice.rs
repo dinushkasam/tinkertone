@@ -519,6 +519,8 @@ impl Voice {
     /// zone weights. The LFOs, from `clock` for those that follow the beat, move the pitch,
     /// level, tone filter and place from their values at the block's start to those at its
     /// end; the partials take the pitch at the start, as they take the pitch envelope's.
+    /// The track's `brightness` lines, in octaves at the block's start and end, add to the
+    /// tone filter's cutoff as the LFOs' octaves do.
     /// The zones plan their partials first, so that each skips those more than 90 dB below
     /// the voice's loudest. The voice ends when every zone's amp curve
     /// has, and the level curve of any noise playing at its own level, fading out over
@@ -529,7 +531,7 @@ impl Voice {
     pub(crate) fn render(
         &mut self,
         inst: Option<&BakedInstrument>,
-        (sample_rate, clock, banks): (f32, LfoClock, &mut ToneBanks),
+        (sample_rate, clock, banks, brightness): (f32, LfoClock, &mut ToneBanks, [f32; 2]),
         left: &mut [f32],
         right: &mut [f32],
     ) {
@@ -553,7 +555,8 @@ impl Voice {
         let gain = (gain * level * db[0], gain * self.level * db[1]);
         let filter = inst.filter.as_ref().map(|filter| {
             let shift = filter.velocity_octaves * self.vel + self.variation.octaves;
-            (filter, moves.octaves.map(|octaves| shift + octaves))
+            let octaves = [0, 1].map(|end| moves.octaves[end] + brightness[end]);
+            (filter, octaves.map(|octaves| shift + octaves))
         });
         let moved = Moved {
             pitch: moves.cents.map(|cents| f64::from(cents / 1200.0).exp2()),
@@ -1312,7 +1315,12 @@ mod tests {
         let mut left = vec![0.0; blocks * BLOCK];
         let mut right = left.clone();
         for (l, r) in left.chunks_mut(BLOCK).zip(right.chunks_mut(BLOCK)) {
-            voice.render(Some(inst), (SR, CLOCK, &mut ToneBanks::new(SR)), l, r);
+            voice.render(
+                Some(inst),
+                (SR, CLOCK, &mut ToneBanks::new(SR), [0.0; 2]),
+                l,
+                r,
+            );
         }
         left
     }
@@ -1324,7 +1332,7 @@ mod tests {
         let (mut left, mut right) = ([0.0; BLOCK], [0.0; BLOCK]);
         v.render(
             Some(&inst),
-            (SR, CLOCK, &mut ToneBanks::new(SR)),
+            (SR, CLOCK, &mut ToneBanks::new(SR), [0.0; 2]),
             &mut left,
             &mut right,
         );
@@ -1370,7 +1378,7 @@ mod tests {
             let (mut l, mut r) = ([0.0], [0.0]);
             v.render(
                 Some(&inst),
-                (SR, CLOCK, &mut ToneBanks::new(SR)),
+                (SR, CLOCK, &mut ToneBanks::new(SR), [0.0; 2]),
                 &mut l,
                 &mut r,
             );
@@ -1395,7 +1403,7 @@ mod tests {
         let mut v = started(69, &inst);
         v.render(
             None,
-            (SR, CLOCK, &mut ToneBanks::new(SR)),
+            (SR, CLOCK, &mut ToneBanks::new(SR), [0.0; 2]),
             &mut [0.0; BLOCK],
             &mut [0.0; BLOCK],
         );
@@ -1415,7 +1423,7 @@ mod tests {
         let (mut left, mut right) = (vec![0.0; 80], vec![0.0; 80]);
         v.render(
             Some(&inst),
-            (16_000.0, CLOCK, &mut ToneBanks::new(16_000.0)),
+            (16_000.0, CLOCK, &mut ToneBanks::new(16_000.0), [0.0; 2]),
             &mut left,
             &mut right,
         );
@@ -1477,7 +1485,7 @@ mod tests {
         for (l, r) in left.chunks_mut(BLOCK).zip(right.chunks_mut(BLOCK)) {
             v.render(
                 Some(&inst),
-                (16_000.0, CLOCK, &mut ToneBanks::new(16_000.0)),
+                (16_000.0, CLOCK, &mut ToneBanks::new(16_000.0), [0.0; 2]),
                 l,
                 r,
             );

@@ -436,7 +436,8 @@ fn sends_and_return_levels_glide_without_a_step() {
     let send = strip.sends[1];
     let end = silent_from(&steady[..delay]);
     for k in latency..end {
-        let share = along(k - latency, 2_400);
+        // A send glides as a track's level does: its first sample still has the old gain.
+        let share = along(k - latency, 2_401);
         let expected = (1.0 + share * (send - 1.0)) * steady[k];
         let got = changed[delay + k];
         if share < 1.0 {
@@ -763,5 +764,199 @@ fn automation_runs_straight_in_ticks_through_a_tempo_ramp() {
             (got - want).abs() < 1e-3,
             "tick {tick}: {got} dB, not {want}"
         );
+    }
+}
+
+/// A saw playing a 16th at each of `beats`, sent through the delay at `delay_ms` without
+/// feedback; the send knob off unless `send_db`.
+fn echoed(beats: &[u32], delay_ms: f32, send_db: Option<f32>) -> Project {
+    let mut p = Project::default();
+    let mut track = Track::new("Saw", saw());
+    for &beat in beats {
+        track.add_note(Note::new(beat * PPQ, PPQ / 4, 57)).unwrap();
+    }
+    if let Some(db) = send_db {
+        track.sends_db[1] = db;
+    }
+    *p.track_mut(0).unwrap() = track;
+    let mut returns = *p.returns();
+    returns.delay.params.time = DelayTime::Ms(delay_ms);
+    returns.delay.params.feedback = 0.0;
+    assert!(p.set_returns(returns));
+    p
+}
+
+/// The send's gain at engine sample `sample`, as the echo `delay` samples later in `out`
+/// against the one in `full`, sent at 0 dB.
+fn send_at(out: &[f32], full: &[f32], sample: usize, delay: usize) -> f32 {
+    let k = sample + delay + Offline::new(SR).latency();
+    assert!(full[k].abs() > 1e-3, "sample {sample}: the echo sounds");
+    out[k] / full[k]
+}
+
+#[test]
+fn a_send_lane_sets_the_send_at_its_points_between_them_and_after_a_seek() {
+    // A 16th on each beat, echoed a quarter second later, between the notes. The knob is
+    // off; the line climbs from −20 dB to 0 dB, then falls to −10 dB, each point an 8th
+    // of a beat into a note.
+    let beats = [0, 1, 2, 3];
+    let full = render(&echoed(&beats, 250.0, Some(0.0)), 2.5);
+    let mut p = echoed(&beats, 250.0, None);
+    let points = [
+        (PPQ / 8, -20.0),
+        (PPQ + PPQ / 8, 0.0),
+        (2 * PPQ + PPQ / 8, -10.0),
+    ];
+    for (tick, db) in points {
+        assert!(p.set_point(0, Param::Send(1), tick, db));
+    }
+    let out = render(&p, 2.5);
+    let delay = SR as usize / 4;
+    let at = |tick: u32| p.tempo().map(SR).sample(tick) as usize;
+    let between = -20.0 + 20.0 * (PPQ - PPQ / 8 + 30) as f32 / PPQ as f32;
+    let checks = [
+        ("before the first point", 1_000, -20.0),
+        ("the first point", at(points[0].0), -20.0),
+        ("between", at(PPQ + 30), between),
+        ("the second point", at(points[1].0), 0.0),
+        ("the third point", at(points[2].0), -10.0),
+        ("after the last point", at(3 * PPQ + PPQ / 8), -10.0),
+    ];
+    for (name, sample, db) in checks {
+        let got = send_at(&out, &full, sample, delay);
+        let want = 10_f32.powf(db / 20.0);
+        assert!((got / want - 1.0).abs() < 1e-3, "{name}: {got}, not {want}");
+    }
+    // Seeking back from past the second point to just before the third beat: the send
+    // glides to the line there and follows it on.
+    let mut offline = playing(&p);
+    left(&mut offline, 40_000);
+    let seek = at(2 * PPQ) - 500;
+    offline.send(Command::Seek(seek as u64));
+    let after = left(&mut offline, 2 * SR as usize - seek);
+    let shifted = |sample: usize| sample - seek;
+    for (name, tick, db) in [
+        ("the third point", points[2].0, -10.0),
+        ("after it", 3 * PPQ + PPQ / 8, -10.0),
+    ] {
+        let sample = at(tick);
+        let k = shifted(sample) + delay + Offline::new(SR).latency();
+        let got = after[k] / full[sample + delay + Offline::new(SR).latency()];
+        let want = 10_f32.powf(db / 20.0);
+        assert!(
+            (got / want - 1.0).abs() < 1e-3,
+            "after the seek, {name}: {got}, not {want}"
+        );
+    }
+}
+
+#[test]
+fn a_send_lane_runs_straight_in_ticks_through_a_tempo_ramp() {
+    // 60 BPM glides to 120 over bar 1, a 16th every other beat echoed half a second
+    // later; the send line from −30 dB at the start to 0 dB at bar 2.
+    let beats = [0, 2];
+    let ramped = |mut p: Project| {
+        assert!(p.set_tempo(0, 60.0) && p.set_tempo(BAR, 120.0));
+        assert!(p.set_tempo_ramp(0, true));
+        p
+    };
+    let full = render(&ramped(echoed(&beats, 500.0, Some(0.0))), 4.0);
+    let mut p = ramped(echoed(&beats, 500.0, None));
+    for (tick, db) in [(0, -30.0), (BAR, 0.0)] {
+        assert!(p.set_point(0, Param::Send(1), tick, db));
+    }
+    let out = render(&p, 4.0);
+    let map = p.tempo().map(SR);
+    for tick in [PPQ / 16, PPQ / 8, 2 * PPQ + PPQ / 16, 2 * PPQ + PPQ / 8] {
+        let sample = map.sample(tick) as usize;
+        let got = 20.0 * send_at(&out, &full, sample, SR as usize / 2).log10();
+        let want = -30.0 + 30.0 * map.tick(sample as u64) as f32 / BAR as f32;
+        assert!(
+            (got - want).abs() < 1e-2,
+            "tick {tick}: {got} dB, not {want}"
+        );
+    }
+}
+
+/// A saw through a 1 kHz low-pass, playing an 8th on each beat of two bars.
+fn filtered() -> Project {
+    use synth_core::instrument::{FilterMode, ToneFilter};
+    let mut inst = saw();
+    inst.filter = Some(ToneFilter {
+        mode: FilterMode::LowPass,
+        cutoff_hz: 1_000.0,
+        resonance: 0.3,
+        key_track: 0.0,
+        velocity_octaves: 0.0,
+        envelope: None,
+    });
+    let mut p = Project::default();
+    let mut track = Track::new("Filtered", inst);
+    for beat in 0..8 {
+        track.add_note(Note::new(beat * PPQ, PPQ / 2, 57)).unwrap();
+    }
+    *p.track_mut(0).unwrap() = track;
+    p
+}
+
+/// `p` with its filter's cutoff moved by `octaves`.
+fn cutoff_moved(p: &Project, octaves: f32) -> Project {
+    let mut p = p.clone();
+    let track = p.track_mut(0).unwrap();
+    let mut inst = (*track.instrument).clone();
+    inst.filter.as_mut().unwrap().cutoff_hz *= octaves.exp2();
+    track.instrument = Arc::new(inst);
+    p
+}
+
+/// The largest difference between `a` and `b` over the beat from `beat`'s start, against
+/// `b`'s peak there.
+fn beat_apart(a: &[f32], b: &[f32], beat: usize, offset: usize) -> f32 {
+    let latency = Offline::new(SR).latency();
+    let range = |beat: usize| beat * SR as usize / 2 + latency;
+    let (a, b) = (
+        &a[range(beat) - offset..range(beat + 1) - offset],
+        &b[range(beat)..range(beat + 1)],
+    );
+    let peak = b.iter().fold(0.0_f32, |m, s| m.max(s.abs()));
+    assert!(peak > 1e-2, "beat {beat} sounds");
+    let apart = a
+        .iter()
+        .zip(b)
+        .fold(0.0_f32, |m, (a, b)| m.max((a - b).abs()));
+    apart / peak
+}
+
+#[test]
+fn a_brightness_lane_moves_the_cutoff_at_its_points_and_after_a_seek() {
+    // Down an octave until beat 2, then up to an octave up by beat 4, held there: each
+    // beat on a flat stretch plays as the cutoff moved that far.
+    let plain = filtered();
+    let mut p = plain.clone();
+    for (tick, octaves) in [(0, -1.0), (2 * PPQ, -1.0), (4 * PPQ, 1.0)] {
+        assert!(p.set_point(0, Param::Brightness, tick, octaves));
+    }
+    let out = render(&p, 4.5);
+    let moved = |octaves| render(&cutoff_moved(&plain, octaves), 4.5);
+    let (low, high) = (moved(-1.0), moved(1.0));
+    assert!(
+        beat_apart(&low, &high, 0, 0) > 0.1,
+        "an octave either way sounds apart"
+    );
+    for (beat, want) in [(0, &low), (1, &low), (4, &high), (5, &high), (7, &high)] {
+        let apart = beat_apart(&out, want, beat, 0);
+        assert!(apart < 1e-4, "beat {beat}: {apart}");
+    }
+    // Between: neither.
+    assert!(beat_apart(&out, &low, 3, 0) > 1e-2 && beat_apart(&out, &high, 3, 0) > 1e-2);
+    // Seeking back to just before beat 5 from between beats 7 and 8.
+    let mut offline = playing(&p);
+    left(&mut offline, 69 * SR as usize / 20);
+    let seek = 5 * SR as usize / 2 - 500;
+    offline.send(Command::Seek(seek as u64));
+    let after = left(&mut offline, 2 * SR as usize);
+    for beat in [5, 6] {
+        let apart = beat_apart(&after, &high, beat, seek);
+        assert!(apart < 1e-4, "after the seek, beat {beat}: {apart}");
     }
 }

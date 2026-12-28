@@ -1141,6 +1141,60 @@ mod tests {
     }
 
     #[test]
+    fn send_and_brightness_lanes_export_and_stem_as_the_settings_they_hold() {
+        use synth_core::instrument::{FilterMode, ToneFilter};
+        // The piano through a 1.5 kHz low-pass, a third return, sent nothing by the knobs.
+        let mut p = song();
+        let mut piano = (*p.tracks()[0].instrument).clone();
+        piano.filter = Some(ToneFilter {
+            mode: FilterMode::LowPass,
+            cutoff_hz: 1_500.0,
+            resonance: 0.2,
+            key_track: 0.0,
+            velocity_octaves: 0.0,
+            envelope: None,
+        });
+        p.track_mut(0).unwrap().instrument = Arc::new(piano);
+        let mut returns = *p.returns();
+        assert!(returns.add(ExtraReturn::Reverb(returns.reverb)));
+        assert!(p.set_returns(returns));
+        // Each lane holds one value from its point at bar 1 on: as the knob set there.
+        let mut knobs = p.clone();
+        let track = knobs.track_mut(0).unwrap();
+        (track.sends_db[1], track.extra_sends_db[0]) = (-6.0, -12.0);
+        let mut moved = (*track.instrument).clone();
+        moved.filter.as_mut().unwrap().cutoff_hz *= 2_f32.powf(-1.5);
+        track.instrument = Arc::new(moved);
+        let mut lanes = p.clone();
+        for (param, value) in [
+            (Param::Send(1), -6.0),
+            (Param::Send(2), -12.0),
+            (Param::Brightness, -1.5),
+        ] {
+            assert!(lanes.set_point(0, param, 0, value));
+        }
+        let decoded = |p: &Project| {
+            let mix = read(&export(p)).1;
+            let stems = export_stems(p)
+                .iter()
+                .map(|s| read(s).1)
+                .collect::<Vec<_>>();
+            (mix, stems)
+        };
+        let ((mix, stems), (want, want_stems)) = (decoded(&lanes), decoded(&knobs));
+        assert!(decoded(&p).0 != want, "the lanes' settings are heard");
+        let apart = |a: &[[f32; 2]], b: &[[f32; 2]]| {
+            assert_eq!(a.len(), b.len());
+            (a.iter().flatten().zip(b.iter().flatten()))
+                .fold(0.0_f32, |m, (a, b)| m.max((a - b).abs()))
+        };
+        assert!(apart(&mix, &want) < 1e-4, "the mix: {}", apart(&mix, &want));
+        for (i, (stem, want)) in stems.iter().zip(&want_stems).enumerate() {
+            assert!(apart(stem, want) < 1e-4, "stem {i}: {}", apart(stem, want));
+        }
+    }
+
+    #[test]
     fn swing_off_or_straight_exports_byte_identically() {
         let mut p = song();
         let plain = export(&p);

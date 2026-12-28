@@ -41,6 +41,8 @@ pub const GAIN_AUTOMATED: &str =
     "It follows the track's volume automation in Arrange. Clear it there to set it here.";
 pub const PAN_AUTOMATED: &str =
     "It follows the track's pan automation in Arrange. Clear it there to set it here.";
+pub const SEND_AUTOMATED: &str =
+    "It follows the track's send automation in Arrange. Clear it there to set it here.";
 
 /// Heights of a strip's sections, top to bottom, px. The fader takes the rest. The sends
 /// take a row for each two returns.
@@ -720,9 +722,24 @@ impl TrackStrip<'_> {
             let what = format!("{} send", label.to_lowercase());
             let travel = Travel::linear(SEND_DB_RANGE, SEND_OFF_DB);
             let name = format!("{name} {what}");
-            let send = track.send_db_mut(bus);
-            let knob = Knob::new(send, travel, label, send_text, &help).name(&name);
-            changed |= knob.show(ui, pos2(x, y), id.with(&what)).changed();
+            // While automated, it shows the line's value at the playhead, locked.
+            let line = (track.automation().line(Param::Send(bus as u8))).value(playhead);
+            let mut value = line.unwrap_or(track.all_sends_db()[bus]);
+            let mut send_ui = ui.new_child(UiBuilder::new().max_rect(sends));
+            if line.is_some() {
+                send_ui.disable();
+            }
+            let knob = Knob::new(&mut value, travel, label, send_text, &help)
+                .name(&name)
+                .why_disabled(SEND_AUTOMATED);
+            if knob
+                .show(&mut send_ui, pos2(x, y), id.with(&what))
+                .changed()
+                && line.is_none()
+            {
+                *track.send_db_mut(bus) = value;
+                changed = true;
+            }
         }
 
         let pan = s.next(PAN);

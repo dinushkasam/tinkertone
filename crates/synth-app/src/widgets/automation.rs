@@ -1,5 +1,5 @@
-//! An automation lane (beta design §3.3): under a track's lane in Arrange, the line its
-//! volume or its pan follows, through its points.
+//! An automation lane (beta design §3.3, v0.5 design §4): under a track's lane in
+//! Arrange, the line its volume, pan, a send or its brightness follows, through its points.
 //!
 //! - Click the lane: a point there, on the snap, at the value its height stands for (the
 //!   point already on that tick takes the value).
@@ -15,13 +15,14 @@ use eframe::egui::{
     Stroke, Ui, WidgetInfo, pos2, vec2,
 };
 use synth_core::automation::{Param, Point};
+use synth_core::mix::Returns;
 use synth_core::song::Project;
 
 use super::ARROWS;
 use super::knob::Travel;
 use super::timeline::{self, TimeAxis};
 use crate::actions;
-use crate::mixer::db_text;
+use crate::mixer::{db_text, return_name, send_text, signed};
 use crate::theme;
 use crate::tracks::{name_stand_in, pan_label};
 use crate::transport::{Snap, position_text};
@@ -33,6 +34,7 @@ const POINT_RADIUS: f32 = 4.0;
 /// How much ↑ or ↓ changes a focused point's value.
 const GAIN_STEP_DB: f32 = 1.0;
 const PAN_STEP: f32 = 0.05;
+const OCTAVE_STEP: f32 = 0.1;
 pub const HINT: &str = "Click to add a point · drag one to move it · click one to set its value \
                         or delete it";
 
@@ -46,11 +48,14 @@ pub struct FocusedPoint {
     pub tick: u32,
 }
 
-/// What the lane of `param` is called, and what its points are named after.
-pub fn param_name(param: Param) -> &'static str {
+/// What the lane of `param` is called, and what its points are named after: a send by
+/// its return in `returns`, as "Reverb 2 send".
+pub fn param_name(param: Param, returns: &Returns) -> String {
     match param {
-        Param::Gain => "Volume",
-        Param::Pan => "Pan",
+        Param::Gain => "Volume".to_owned(),
+        Param::Pan => "Pan".to_owned(),
+        Param::Send(n) => format!("{} send", return_name(returns, usize::from(n))),
+        Param::Brightness => "Brightness".to_owned(),
     }
 }
 
@@ -59,6 +64,8 @@ fn value_text(param: Param, value: f32) -> String {
     match param {
         Param::Gain => db_text(value),
         Param::Pan => pan_label(value),
+        Param::Send(_) => send_text(value),
+        Param::Brightness => format!("{} oct", signed(value, 1, true)),
     }
 }
 
@@ -88,7 +95,7 @@ impl Lane<'_> {
         let lane = ui.interact(rect, self.id, Sense::CLICK);
         let t = &project.tracks()[track];
         let name = name_stand_in(&t.name, track).unwrap_or_else(|| t.name.clone());
-        let what = param_name(param).to_lowercase();
+        let what = param_name(param, project.returns()).to_lowercase();
         let label = format!("{name} {what} lane");
         lane.widget_info(|| WidgetInfo::labeled(Role::Canvas, true, &label));
         actions::status_hint(&lane, HINT);
@@ -138,10 +145,7 @@ impl Lane<'_> {
             _ => point,
         };
         let t = &project.tracks()[track];
-        let held = match param {
-            Param::Gain => t.gain_db,
-            Param::Pan => t.pan,
-        };
+        let held = t.setting(param);
         let mut line: Vec<_> = (points.iter().enumerate())
             .map(|(i, &p)| {
                 let p = shown(i, p);
@@ -217,8 +221,9 @@ impl Lane<'_> {
                 let along = presses(Key::ArrowRight) - presses(Key::ArrowLeft);
                 let up = presses(Key::ArrowUp) - presses(Key::ArrowDown);
                 let step = match param {
-                    Param::Gain => GAIN_STEP_DB,
+                    Param::Gain | Param::Send(_) => GAIN_STEP_DB,
                     Param::Pan => PAN_STEP,
+                    Param::Brightness => OCTAVE_STEP,
                 };
                 let mut to = Point {
                     tick: point.tick,
@@ -255,16 +260,17 @@ impl Lane<'_> {
             };
             painter.circle(centre, POINT_RADIUS, fill, Stroke::new(1.0, palette.panel));
 
+            let name = param_name(param, project.returns());
             Popup::from_toggle_button_response(&response)
                 .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
                 .show(|ui| {
                     let mut value = point.value;
                     let field = ui
                         .horizontal(|ui| {
-                            let label = ui.label(param_name(param));
+                            let label = ui.label(&name);
                             let range = param.range();
                             let field = match param {
-                                Param::Gain => DragValue::new(&mut value)
+                                Param::Gain | Param::Send(_) => DragValue::new(&mut value)
                                     .range(range)
                                     .speed(0.1)
                                     .fixed_decimals(1)
@@ -273,6 +279,11 @@ impl Lane<'_> {
                                     .range(range)
                                     .speed(0.01)
                                     .fixed_decimals(2),
+                                Param::Brightness => DragValue::new(&mut value)
+                                    .range(range)
+                                    .speed(0.01)
+                                    .fixed_decimals(2)
+                                    .suffix(" octaves"),
                             };
                             ui.add(field).labelled_by(label.id)
                         })
@@ -283,8 +294,16 @@ impl Lane<'_> {
                             "Where the track sits here, −1 (left) to 1 (right): drag, or click \
                              to type."
                         }
+                        Param::Send(_) => {
+                            "How much goes to the return here, −60 (none) to +12 dB: drag, or \
+                             click to type."
+                        }
+                        Param::Brightness => {
+                            "How far the tone filter's cutoff moves here, −4 to +4 octaves: \
+                             drag, or click to type."
+                        }
                     };
-                    actions::describe(field, param_name(param), help, Ok(()));
+                    actions::describe(field, &name, help, Ok(()));
                     if value != point.value {
                         changed |= project.set_point(track, param, point.tick, value);
                     }

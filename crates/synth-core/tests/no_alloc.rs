@@ -361,9 +361,9 @@ fn applying_commands_and_rendering_do_not_allocate() {
     }
     tx.push(Command::NoteOff { key: 50 }).unwrap();
     // A song of 40 overlapping notes on 32 voices (steals again), looping every 1000
-    // samples or so, through a tempo ramp and change, which time the delay again, its gain and pan
-    // automated across the change, and with a time signature change, which the metronome
-    // looks up.
+    // samples or so, through a tempo ramp and change, which time the delay again, its gain,
+    // pan, sends and brightness automated across the change, and with a time signature
+    // change, which the metronome looks up.
     let mut project = Project::default();
     let track = project.track_mut(0).unwrap();
     for i in 0..40 {
@@ -374,6 +374,9 @@ fn applying_commands_and_rendering_do_not_allocate() {
     for (tick, db, pan) in [(5, -12.0, -1.0), (30, 0.0, 0.5), (35, -6.0, 1.0)] {
         assert!(project.set_point(0, Param::Gain, tick, db));
         assert!(project.set_point(0, Param::Pan, tick, pan));
+        assert!(project.set_point(0, Param::Send(0), tick, db));
+        assert!(project.set_point(0, Param::Send(1), tick, db - 6.0));
+        assert!(project.set_point(0, Param::Brightness, tick, 2.0 * pan));
     }
     let three_four = TimeSignature { beats: 3, unit: 4 };
     assert!(project.set_time_signature(BAR, three_four));

@@ -49,6 +49,7 @@ use super::timeline::{self, RULER_HEIGHT, RULER_HINT, RulerOutput, TimeAxis};
 use crate::actions::{self, Action, RECORDING};
 use crate::explain::{self, Explanation};
 use crate::library;
+use crate::mixer::return_name;
 use crate::theme;
 use crate::tours::{self, Spot};
 use crate::tracks::name_stand_in;
@@ -426,6 +427,13 @@ impl<'a> Arrange<'a> {
         let (outer, card) = whole.split_left_right_at_x(whole.right() - card);
         view.beside = header + card.width();
         let areas = layout(outer, explanation.is_some());
+        // A send lane whose return is gone closes.
+        let count = project.returns().count();
+        for open in &mut view.automation {
+            if matches!(*open, Some(Param::Send(n)) if usize::from(n) >= count) {
+                *open = None;
+            }
+        }
         let lanes = Lanes::new(areas.lanes, project.tracks().len(), view.automation);
 
         scroll_and_zoom(ui, view, outer, areas.lanes);
@@ -509,7 +517,7 @@ impl<'a> Arrange<'a> {
             &painter,
             areas.column,
             &lanes,
-            project.tracks(),
+            project,
             selected,
             explanation,
         );
@@ -536,7 +544,7 @@ impl<'a> Arrange<'a> {
                     track,
                     param,
                     playhead,
-                    id: id.with(("automation lane", track, param_name(param))),
+                    id: id.with(("automation lane", track, param)),
                 };
                 out.automation_changed |= lane.show(ui, project, &mut view.focused_point);
             }
@@ -1424,8 +1432,8 @@ fn automation_menu(
     let name = name_stand_in(&t.name, track).unwrap_or_else(|| t.name.clone());
     let name = format!("{name} automation");
     response.widget_info(|| WidgetInfo::labeled(Role::Button, true, &name));
-    let help = "Shows a lane under the track for its volume or its pan: the line through its \
-                points sets them as the song plays.";
+    let help = "Shows a lane under the track for its volume, pan, a send or its brightness: \
+                the line through its points sets it as the song plays.";
     let response = actions::describe(response, &name, help, Ok(()));
     let palette = theme::palette(ui.visuals());
     let automated = Param::ALL.iter().any(|&p| t.automation().is_automated(p));
@@ -1448,36 +1456,45 @@ fn automation_menu(
     Popup::from_toggle_button_response(&response)
         .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
         .show(|ui| {
-            for (choice, text, help) in [
-                (
-                    None,
-                    "No automation lane",
-                    "Hides the lane; its points stay.",
-                ),
-                (
-                    Some(Param::Gain),
-                    "Volume lane",
-                    "The track's volume, −60 to +12 dB.",
-                ),
-                (
-                    Some(Param::Pan),
-                    "Pan lane",
-                    "Where the track sits, left to right.",
-                ),
-            ] {
-                let item = ui.selectable_value(open, choice, text);
-                if actions::describe(item, text, help, Ok(())).clicked() {
+            let returns = project.returns();
+            // Only the returns the song has.
+            let params = Param::ALL
+                .into_iter()
+                .filter(|&p| !matches!(p, Param::Send(n) if usize::from(n) >= returns.count()));
+            let lanes = params.clone().map(|p| {
+                let help = match p {
+                    Param::Gain => "The track's volume, −60 to +12 dB.".to_owned(),
+                    Param::Pan => "Where the track sits, left to right.".to_owned(),
+                    Param::Send(n) => format!(
+                        "How much of the track goes to the {} return, −60 to +12 dB.",
+                        return_name(returns, usize::from(n)).to_lowercase()
+                    ),
+                    Param::Brightness => "Moves the tone filter's cutoff on every note of the \
+                                          track, up to 4 octaves either way."
+                        .to_owned(),
+                };
+                (Some(p), format!("{} lane", param_name(p, returns)), help)
+            });
+            let none = (
+                None,
+                "No automation lane".to_owned(),
+                "Hides the lane; its points stay.".to_owned(),
+            );
+            for (choice, text, help) in std::iter::once(none).chain(lanes) {
+                let item = ui.selectable_value(open, choice, &text);
+                if actions::describe(item, &text, &help, Ok(())).clicked() {
                     ui.close();
                 }
             }
             ui.separator();
-            for param in Param::ALL {
+            for param in params.collect::<Vec<_>>() {
                 let ticks: Vec<u32> = (project.tracks()[track].automation().line(param))
                     .points()
                     .iter()
                     .map(|p| p.tick)
                     .collect();
-                let text = format!("Clear {} automation", param_name(param).to_lowercase());
+                let name = param_name(param, project.returns()).to_lowercase();
+                let text = format!("Clear {name} automation");
                 let button = ui.add_enabled(!ticks.is_empty(), Button::new(&text));
                 let help = "Deletes every point of the line, so the Mixer sets it again.";
                 let why = if ticks.is_empty() {
@@ -1504,10 +1521,11 @@ fn paint_headers(
     painter: &Painter,
     column: Rect,
     lanes: &Lanes,
-    tracks: &[Track],
+    project: &Project,
     selected: usize,
     explanation: Option<&Explanation>,
 ) {
+    let tracks = project.tracks();
     let palette = theme::palette(ui.visuals());
     let painter = painter.with_clip_rect(column.intersect(painter.clip_rect()));
     painter.rect_filled(column, 0.0, palette.panel);
@@ -1558,7 +1576,7 @@ fn paint_headers(
             painter.text(
                 at,
                 Align2::LEFT_CENTER,
-                param_name(param),
+                param_name(param, project.returns()),
                 font,
                 palette.muted,
             );

@@ -19,7 +19,7 @@ use crate::instrument::{BakedInstrument, ZoneChoice};
 use crate::lfo::LfoClock;
 use crate::loudness::{Meter, Metered};
 use crate::mix::{CompressorSettings, ReturnId, Returns};
-use crate::song::{CompiledSong, DEFAULT_BPM, Event, Note, PPQ, moved_place};
+use crate::song::{CompiledSong, DEFAULT_BPM, Event, Lines, Note, PPQ, moved_place};
 use crate::tempo::TempoMap;
 use crate::tones::ToneBanks;
 use crate::voice::Voice;
@@ -1042,7 +1042,12 @@ impl Engine {
                 sounding = true;
             }
             let inst = self.slots.get(voice.slot).and_then(Option::as_deref);
-            voice.render(inst, (clock.0, clock.1, &mut self.tone_banks), bus_l, bus_r);
+            voice.render(
+                inst,
+                (clock.0, clock.1, &mut self.tone_banks, [0.0; 2]),
+                bus_l,
+                bus_r,
+            );
         }
         if sounding {
             add_at(CENTRE, bus_l, bus_r, left, right);
@@ -1063,6 +1068,12 @@ impl Engine {
         for (track, pool) in self.tracks.iter_mut().enumerate() {
             let inst = self.slots[track].as_deref();
             let tails = self.tails.iter_mut().filter(|v| v.song && v.slot == track);
+            // Automation, in place of the fader and the knobs: the line from the block's
+            // start toward the next block's.
+            let line = (self.song.as_ref().zip(ends)).map_or([Lines::NONE; 2], |(song, ends)| {
+                ends.map(|(sample, tick)| song.automation(track, sample, tick))
+            });
+            let octaves = line.map(|l| l.octaves);
             let mut sounding = false;
             for voice in pool.iter_mut().chain(tails).filter(|v| !v.is_off()) {
                 if !sounding {
@@ -1070,20 +1081,16 @@ impl Engine {
                     bus_r.fill(0.0);
                     sounding = true;
                 }
-                voice.render(inst, (clock.0, clock.1, &mut self.tone_banks), bus_l, bus_r);
+                let block = (clock.0, clock.1, &mut self.tone_banks, octaves);
+                voice.render(inst, block, bus_l, bus_r);
             }
             let channel = &mut self.channels[track];
-            // Automation, in place of the fader: the line from the block's start toward
-            // the next block's.
-            let line = (self.song.as_ref().zip(ends)).map_or([[1.0; 2]; 2], |(song, ends)| {
-                ends.map(|(sample, tick)| song.automation(track, sample, tick))
-            });
-            channel.level.begin(line[0], self.glide_len);
+            channel.begin(&line[0], self.glide_len);
             if !sounding {
                 if channel.is_silent() {
                     // Nothing to hear: its level and sends glide on, so its next note
                     // starts where they are.
-                    channel.skip(line[1], len as u32);
+                    channel.skip(&line[1], len as u32);
                     if self.tap == Some(Tap::Track(track)) {
                         // Silence, so the spectrum falls rather than holding its last.
                         send_tapped(&mut self.spectrum, std::iter::repeat_n(0.0, len));
@@ -1103,9 +1110,13 @@ impl Engine {
             channel.compressor.process(bus_l, bus_r);
             let reduction = channel.compressor.gain_reduction_db();
             self.reductions[track] = self.reductions[track].max(reduction);
-            channel.level.apply(line, self.glide_len, bus_l, bus_r);
+            channel
+                .level
+                .apply(line.map(|l| l.gains), self.glide_len, bus_l, bus_r);
+            let (buses, fed) = (&mut self.return_buses, &mut fed);
+            let lines = [&line[0], &line[1]];
             let peaks =
-                channel.mix_into(bus_l, bus_r, left, right, &mut self.return_buses, &mut fed);
+                channel.mix_into(lines, self.glide_len, bus_l, bus_r, left, right, buses, fed);
             let held = &mut self.peaks[track];
             *held = [held[0].max(peaks[0]), held[1].max(peaks[1])];
         }
@@ -1135,13 +1146,18 @@ impl Engine {
                 bus_r.fill(0.0);
                 sounding = true;
             }
-            voice.render(inst, (clock.0, clock.1, &mut self.tone_banks), bus_l, bus_r);
+            voice.render(
+                inst,
+                (clock.0, clock.1, &mut self.tone_banks, [0.0; 2]),
+                bus_l,
+                bus_r,
+            );
         }
         // No automation: the level's lines stay at 1.
-        let line = [[1.0; 2]; 2];
-        mixer.channel.level.begin(line[0], self.glide_len);
+        let line = Lines::NONE;
+        mixer.channel.begin(&line, self.glide_len);
         if !sounding && mixer.is_resting() {
-            mixer.channel.skip(line[1], len as u32);
+            mixer.channel.skip(&line, len as u32);
             for ret in &mut mixer.returns {
                 ret.gain.skip(len as u32);
             }
@@ -1165,10 +1181,23 @@ impl Engine {
             channel.rotary.process(bus_l, bus_r);
             channel.eq.process(bus_l, bus_r);
             channel.compressor.process(bus_l, bus_r);
-            channel.level.apply(line, self.glide_len, bus_l, bus_r);
-            channel.mix_into(bus_l, bus_r, left, right, &mut self.return_buses, &mut fed);
+            channel
+                .level
+                .apply([line.gains; 2], self.glide_len, bus_l, bus_r);
+            let buses = &mut self.return_buses;
+            let lines = [&line; 2];
+            channel.mix_into(
+                lines,
+                self.glide_len,
+                bus_l,
+                bus_r,
+                left,
+                right,
+                buses,
+                &mut fed,
+            );
         } else {
-            channel.skip(line[1], len as u32);
+            channel.skip(&line, len as u32);
         }
         let buses = &mut self.return_buses;
         run_returns(&mut mixer.returns, buses, fed, left, right, self.glide_len);
@@ -1905,7 +1934,7 @@ impl Engine {
         self.tracks[track..].rotate_left(1);
         self.slots[track..MAX_TRACKS].rotate_left(1);
         self.channels[track..].rotate_left(1);
-        self.channels[last].level.freeze(self.glide_len);
+        self.channels[last].freeze(self.glide_len);
         // Voices name the slot of their instrument.
         for (slot, pool) in self.tracks.iter_mut().enumerate().skip(track) {
             for voice in pool {
@@ -2104,15 +2133,15 @@ fn add_at(
 }
 
 /// A track's channel (MVP design §4.3): its rotary speaker, EQ and compressor, then its
-/// level (its strip's gains times its automation's) and post-fader sends, each gliding to
-/// new values.
+/// level and post-fader sends, each its strip's gains times its automation's, gliding to
+/// new values ([`Level`]).
 #[derive(Clone, Debug)]
 struct Channel {
     rotary: Rotary,
     eq: Eq,
     compressor: Compressor,
-    level: Level,
-    sends: [Glide; RETURNS],
+    level: Level<2>,
+    sends: [Level<1>; RETURNS],
     /// Whether it has had no strip yet: the first one takes effect at once.
     fresh: bool,
 }
@@ -2126,7 +2155,7 @@ impl Channel {
             eq: Eq::new(sample_rate, strip.eq),
             compressor: Compressor::new(sample_rate, strip.compressor),
             level: Level::new([strip.gain_l, strip.gain_r]),
-            sends: [Glide::new(0.0); RETURNS],
+            sends: [Level::new([0.0]); RETURNS],
             fresh: true,
         }
     }
@@ -2137,7 +2166,7 @@ impl Channel {
         let gains = [strip.gain_l, strip.gain_r];
         self.level.set_strip(gains, glide_len, self.fresh);
         for (send, &gain) in self.sends.iter_mut().zip(&strip.sends) {
-            send.set(gain, glide_len);
+            send.set_strip([gain], glide_len, self.fresh);
         }
         self.rotary.set(strip.rotary);
         self.eq.set(strip.eq);
@@ -2161,22 +2190,43 @@ impl Channel {
         self.level.is_heard()
     }
 
+    /// Starts a block whose automation's lines start at `start` ([`Level::begin`]).
+    fn begin(&mut self, start: &Lines, glide_len: u32) {
+        self.level.begin(start.gains, glide_len);
+        for (send, &gain) in self.sends.iter_mut().zip(&start.sends) {
+            send.begin([gain], glide_len);
+        }
+    }
+
     /// Moves its level and sends on `samples` samples, over which its automation's lines
-    /// end at `line`, and its rotary speaker turns on.
-    fn skip(&mut self, line: [f32; 2], samples: u32) {
+    /// end at `end`, and its rotary speaker turns on.
+    fn skip(&mut self, end: &Lines, samples: u32) {
         self.rotary.skip(samples);
-        self.level.skip(line, samples);
-        for glide in &mut self.sends {
-            glide.skip(samples);
+        self.level.skip(end.gains, samples);
+        for (send, &gain) in self.sends.iter_mut().zip(&end.sends) {
+            send.skip([gain], samples);
+        }
+    }
+
+    /// Holds its level and sends where they are, for a channel whose track is gone
+    /// ([`Level::freeze`]).
+    fn freeze(&mut self, glide_len: u32) {
+        self.level.freeze(glide_len);
+        for send in &mut self.sends {
+            send.freeze(glide_len);
         }
     }
 
     /// Adds the stereo bus `bus_l`, `bus_r`, already through its level, to `left` and
     /// `right`, then through each send that isn't silent into its return's bus in
-    /// `returns`, marking it `fed`; the sends gliding a sample at a time. Returns the
-    /// block's left and right peaks.
+    /// `returns`, marking it `fed`; the sends following their lines, from `line[0]` toward
+    /// `line[1]`, and gliding, a sample at a time. Returns the block's left and right
+    /// peaks.
+    #[allow(clippy::too_many_arguments)]
     fn mix_into(
         &mut self,
+        line: [&Lines; 2],
+        glide_len: u32,
         bus_l: &[f32],
         bus_r: &[f32],
         left: &mut [f32],
@@ -2192,17 +2242,25 @@ impl Channel {
             peak_l = peak_l.max(bl.abs());
             peak_r = peak_r.max(br.abs());
         }
-        for ((send, [ret_l, ret_r]), fed) in self.sends.iter_mut().zip(returns).zip(fed) {
-            if send.is_zero() {
+        let len = bus_l.len() as u32;
+        let step = 1.0 / len as f32;
+        let sends = self.sends.iter_mut().zip(returns).zip(fed).enumerate();
+        for (bus, ((send, [ret_l, ret_r]), fed)) in sends {
+            let ends = line.map(|l| [l.sends[bus]]);
+            if send.is_still(ends[0], ends[1]) && send.strip[0] * ends[0][0] == 0.0 {
+                send.skip(ends[1], len);
                 continue;
             }
             *fed = true;
             let bus = bus_l.iter().zip(bus_r.iter());
-            for ((&bl, &br), (l, r)) in bus.zip(ret_l.iter_mut().zip(ret_r.iter_mut())) {
-                let gain = send.next_sample();
+            for (i, ((&bl, &br), (l, r))) in
+                bus.zip(ret_l.iter_mut().zip(ret_r.iter_mut())).enumerate()
+            {
+                let [gain] = send.at(i, ends, step, glide_len);
                 *l += gain * bl;
                 *r += gain * br;
             }
+            send.skip(ends[1], len);
         }
         [peak_l, peak_r]
     }
@@ -2563,22 +2621,22 @@ fn fade_out_in(tails: &mut [Voice], stolen: &Voice) {
 /// first strip, and the first lines in the engine's first block, take effect at once, so
 /// an export starts on them.
 #[derive(Clone, Copy, Debug)]
-struct Level {
-    strip: [f32; 2],
+struct Level<const N: usize> {
+    strip: [f32; N],
     /// The lines' gains where the last block ended.
-    line: [f32; 2],
+    line: [f32; N],
     /// While a jump glides: the level it glides from, and how many samples are left.
-    from: [f32; 2],
+    from: [f32; N],
     left: u32,
     /// Whether it has had no lines yet.
     fresh: bool,
 }
 
-impl Level {
-    const fn new(strip: [f32; 2]) -> Self {
+impl<const N: usize> Level<N> {
+    const fn new(strip: [f32; N]) -> Self {
         Self {
             strip,
-            line: [1.0; 2],
+            line: [1.0; N],
             from: strip,
             left: 0,
             fresh: true,
@@ -2587,17 +2645,17 @@ impl Level {
 
     /// The level the next sample would have: the strip's times the lines', or on the way
     /// there.
-    fn gains(&self, glide_len: u32) -> [f32; 2] {
-        let target = [0, 1].map(|side| self.strip[side] * self.line[side]);
+    fn gains(&self, glide_len: u32) -> [f32; N] {
+        let target: [f32; N] = std::array::from_fn(|side| self.strip[side] * self.line[side]);
         if self.left == 0 {
             return target;
         }
         let share = self.left as f32 / glide_len as f32;
-        [0, 1].map(|side| target[side] + (self.from[side] - target[side]) * share)
+        std::array::from_fn(|side| target[side] + (self.from[side] - target[side]) * share)
     }
 
     /// Glides to `strip` over `glide_len` samples from the next block on, or takes it `at_once`.
-    fn set_strip(&mut self, strip: [f32; 2], glide_len: u32, at_once: bool) {
+    fn set_strip(&mut self, strip: [f32; N], glide_len: u32, at_once: bool) {
         if at_once || glide_len == 0 {
             self.strip = strip;
             self.left = 0;
@@ -2610,7 +2668,7 @@ impl Level {
 
     /// Starts a block whose lines start at `start`: lines that don't start where the last
     /// block's ended have jumped, and the level glides to them over `glide_len` samples.
-    fn begin(&mut self, start: [f32; 2], glide_len: u32) {
+    fn begin(&mut self, start: [f32; N], glide_len: u32) {
         if self.fresh {
             (self.line, self.fresh) = (start, false);
         } else if start != self.line {
@@ -2622,58 +2680,67 @@ impl Level {
         }
     }
 
-    /// Puts the stereo bus `bus_l`, `bus_r` through the level, over a block whose lines run
-    /// from `start` toward `end`, where the next block starts.
-    fn apply(
-        &mut self,
-        [start, end]: [[f32; 2]; 2],
-        glide_len: u32,
-        bus_l: &mut [f32],
-        bus_r: &mut [f32],
-    ) {
-        let len = bus_l.len() as u32;
-        let strip = self.strip;
-        if self.left == 0 && start == end {
-            let gains = [0, 1].map(|side| strip[side] * start[side]);
-            for (l, r) in bus_l.iter_mut().zip(bus_r.iter_mut()) {
-                *l *= gains[0];
-                *r *= gains[1];
-            }
-            self.skip(end, len);
-            return;
+    /// Whether the block, whose lines run from `start` to `end`, holds one level
+    /// throughout: nothing glides and the lines stand still.
+    fn is_still(&self, start: [f32; N], end: [f32; N]) -> bool {
+        self.left == 0 && start == end
+    }
+
+    /// The level at sample `i` of a block whose lines run from `start` toward `end`, `step`
+    /// its length's reciprocal.
+    fn at(&self, i: usize, [start, end]: [[f32; N]; 2], step: f32, glide_len: u32) -> [f32; N] {
+        let along = i as f32 * step;
+        let mut gains: [f32; N] = std::array::from_fn(|side| {
+            self.strip[side] * (start[side] + (end[side] - start[side]) * along)
+        });
+        let left = self.left.saturating_sub(i as u32);
+        if left > 0 {
+            let share = left as f32 / glide_len as f32;
+            gains =
+                std::array::from_fn(|side| gains[side] + (self.from[side] - gains[side]) * share);
         }
-        let step = 1.0 / len as f32;
-        for (i, (l, r)) in bus_l.iter_mut().zip(bus_r.iter_mut()).enumerate() {
-            let along = i as f32 * step;
-            let line = [0, 1].map(|side| start[side] + (end[side] - start[side]) * along);
-            let mut gains = [0, 1].map(|side| strip[side] * line[side]);
-            let left = self.left.saturating_sub(i as u32);
-            if left > 0 {
-                let share = left as f32 / glide_len as f32;
-                gains = [0, 1].map(|side| gains[side] + (self.from[side] - gains[side]) * share);
-            }
-            *l *= gains[0];
-            *r *= gains[1];
-        }
-        self.skip(end, len);
+        gains
     }
 
     /// Moves on a block of `samples` samples, whose lines end at `end`.
-    fn skip(&mut self, end: [f32; 2], samples: u32) {
+    fn skip(&mut self, end: [f32; N], samples: u32) {
         self.line = end;
         self.left = self.left.saturating_sub(samples);
     }
 
     /// Whether it lets anything through: the strip isn't silent, or it is still gliding.
     fn is_heard(&self) -> bool {
-        self.left > 0 || self.strip != [0.0; 2]
+        self.left > 0 || self.strip != [0.0; N]
     }
 
     /// Holds the level where it is, on its own, for a channel whose track is gone: what
     /// lines come after it count for nothing, and nothing glides.
     fn freeze(&mut self, glide_len: u32) {
         self.strip = self.gains(glide_len);
-        (self.line, self.left) = ([1.0; 2], 0);
+        (self.line, self.left) = ([1.0; N], 0);
+    }
+}
+
+impl Level<2> {
+    /// Puts the stereo bus `bus_l`, `bus_r` through the level, over a block whose lines run
+    /// from `start` toward `end`, where the next block starts.
+    fn apply(&mut self, line: [[f32; 2]; 2], glide_len: u32, bus_l: &mut [f32], bus_r: &mut [f32]) {
+        let len = bus_l.len() as u32;
+        if self.is_still(line[0], line[1]) {
+            let gains = [0, 1].map(|side| self.strip[side] * line[0][side]);
+            for (l, r) in bus_l.iter_mut().zip(bus_r.iter_mut()) {
+                *l *= gains[0];
+                *r *= gains[1];
+            }
+        } else {
+            let step = 1.0 / len as f32;
+            for (i, (l, r)) in bus_l.iter_mut().zip(bus_r.iter_mut()).enumerate() {
+                let gains = self.at(i, line, step, glide_len);
+                *l *= gains[0];
+                *r *= gains[1];
+            }
+        }
+        self.skip(line[1], len);
     }
 }
 
