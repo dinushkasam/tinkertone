@@ -111,6 +111,19 @@ impl<C: Copy + PartialEq> Fade<C> {
         }
     }
 
+    /// Fades from the set in place to `value`, even an equal one, at once: any fade under
+    /// way ends where it is.
+    fn start(&mut self, value: C) {
+        *self = Self {
+            from: self.to,
+            to: value,
+            t: 0.0,
+            pending: None,
+            remaining: self.len,
+            len: self.len,
+        };
+    }
+
     /// Ends any fade on the latest set given.
     fn land(&mut self) {
         let latest = self.pending.take().unwrap_or(self.to);

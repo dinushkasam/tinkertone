@@ -13,6 +13,8 @@ pub const DRUM_CHANNEL: u8 = 9;
 /// The tempo of a file without one, as the MIDI standard has it.
 const DEFAULT_BPM: f64 = 120.0;
 const MICROS_PER_MINUTE: f64 = 60_000_000.0;
+/// A 16th note in ticks: how often a tempo ramp steps in a MIDI file.
+const SIXTEENTH: u32 = PPQ / 4;
 /// The longest gap one event's delta time spans.
 const MAX_DELTA: u32 = (1 << 28) - 1;
 /// MIDI's channels and keys.
@@ -175,6 +177,7 @@ pub fn read(bytes: &[u8]) -> Result<MidiSong, String> {
     let mut tempo = vec![TempoChange {
         tick: 0,
         bpm: DEFAULT_BPM,
+        ramp: false,
     }];
     let ticked = tempos
         .into_iter()
@@ -187,7 +190,11 @@ pub fn read(bytes: &[u8]) -> Result<MidiSong, String> {
         let bpm = (MICROS_PER_MINUTE / f64::from(micros) * 100.0).round() / 100.0;
         match tempo.last_mut() {
             Some(last) if last.tick == tick => last.bpm = bpm,
-            _ => tempo.push(TempoChange { tick, bpm }),
+            _ => tempo.push(TempoChange {
+                tick,
+                bpm,
+                ramp: false,
+            }),
         }
     }
     let end = tick(end).unwrap_or(u32::MAX);
@@ -275,9 +282,26 @@ pub fn write(tempo: &Tempo, meter: &Meter, length: u32, tracks: &[TrackOut]) -> 
     let timing = Timing::Metrical(u15::new(PPQ as u16));
     let mut smf = Smf::new(Header::new(Format::Parallel, timing));
     let micros = |bpm: f64| u24::new((MICROS_PER_MINUTE / bpm).round() as u32);
-    let tempos = tempo
-        .changes()
-        .map(|change| (change.tick, MetaMessage::Tempo(micros(change.bpm))));
+    // MIDI has no ramps: a ramp is a step each 16th, at the 16th's mean tempo, so each 16th
+    // lasts as long as it plays.
+    let map = &tempo.map(1.0);
+    let nexts = tempo.changes().skip(1).map(|c| Some(c.tick)).chain([None]);
+    let tempos = tempo.changes().zip(nexts).flat_map(|(change, next)| {
+        // A ramp always has a next change to glide to.
+        let end = next.filter(|_| change.ramp).unwrap_or(change.tick + 1);
+        (change.tick..end)
+            .step_by(SIXTEENTH as usize)
+            .map(move |tick| {
+                let to = (tick + SIXTEENTH).min(end);
+                let seconds = map.exact_sample(f64::from(to)) - map.exact_sample(f64::from(tick));
+                let bpm = if change.ramp {
+                    f64::from(to - tick) * 60.0 / (f64::from(PPQ) * seconds)
+                } else {
+                    change.bpm
+                };
+                (tick, MetaMessage::Tempo(micros(bpm)))
+            })
+    });
     let signatures = meter.changes().map(|change| {
         let TimeSignature { beats, unit } = change.signature;
         // MIDI clocks run at 24 to a quarter note.
@@ -526,7 +550,11 @@ mod tests {
         assert_eq!((song.meter, song.end), (Meter::new(three_four), 1920));
         let changes = |list: &[(u32, f64)]| -> Vec<TempoChange> {
             list.iter()
-                .map(|&(tick, bpm)| TempoChange { tick, bpm })
+                .map(|&(tick, bpm)| TempoChange {
+                    tick,
+                    bpm,
+                    ramp: false,
+                })
                 .collect()
         };
         assert_eq!(song.tempo, changes(&[(0, 120.0), (960, 240.0)]));
@@ -571,6 +599,27 @@ mod tests {
         let mut kept = Meter::new(six_eight);
         kept.set(2, three_four);
         assert_eq!(meter, kept);
+    }
+
+    #[test]
+    fn a_ramp_is_written_as_a_step_each_16th_at_its_mean_tempo() {
+        // 60 BPM gliding to 120 over bar 1 takes 4 · ln 2 seconds.
+        let mut ramp = Tempo::new(60.0);
+        ramp.set(4 * PPQ, 120.0);
+        assert!(ramp.set_ramp(0, true));
+        let four = Meter::new(TimeSignature::FOUR_FOUR);
+        let song = read(&write(&ramp, &four, 8 * PPQ, &[])).unwrap();
+        let ticks: Vec<u32> = song.tempo.iter().map(|c| c.tick).collect();
+        let sixteenths: Vec<u32> = (0..16).map(|i| i * SIXTEENTH).chain([4 * PPQ]).collect();
+        assert_eq!(ticks, sixteenths);
+        for (i, step) in song.tempo[..16].iter().enumerate() {
+            let (from, to) = (60.0 + 3.75 * i as f64, 63.75 + 3.75 * i as f64);
+            assert!(from < step.bpm && step.bpm < to, "{i}: {}", step.bpm);
+        }
+        assert_eq!(song.tempo[16].bpm, 120.0);
+        // A 16th at each step's tempo: together, the ramp's length.
+        let seconds: f64 = song.tempo[..16].iter().map(|c| 15.0 / c.bpm).sum();
+        assert!((seconds - 4.0 * 2_f64.ln()).abs() < 1e-3, "{seconds}");
     }
 
     #[test]

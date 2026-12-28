@@ -733,3 +733,35 @@ fn automation_follows_its_line_while_the_track_is_silent() {
         );
     }
 }
+
+#[test]
+fn automation_runs_straight_in_ticks_through_a_tempo_ramp() {
+    // A held A2 while 60 BPM glides to 120 over bar 1, its gain line from −30 dB at the
+    // start to 0 dB at bar 2: at each sample, the line's value at that sample's tick.
+    // Straight in samples, it would be 2.5 dB louder halfway.
+    let mut plain = project(&[45], 2 * BAR);
+    assert!(plain.set_tempo(0, 60.0) && plain.set_tempo(BAR, 120.0));
+    assert!(plain.set_tempo_ramp(0, true));
+    let mut automated = plain.clone();
+    for (tick, db) in [(0, -30.0), (BAR, 0.0)] {
+        assert!(automated.set_point(0, Param::Gain, tick, db));
+    }
+    let map = plain.tempo().map(SR);
+    let latency = Offline::new(SR).latency();
+    let frames = map.sample(BAR) as usize + latency + 1_000;
+    let left = |p: &Project| left(&mut playing(p), frames);
+    let (plain, automated) = (left(&plain), left(&automated));
+    for tick in [PPQ / 2, PPQ + 100, 2 * PPQ, 3 * PPQ + 333] {
+        // The first sample from the tick's on where the note is well away from 0.
+        let from = map.sample(tick) as usize;
+        let sample = (from..).find(|&i| plain[i + latency].abs() > 0.05).unwrap();
+        let want = -30.0 + 30.0 * map.tick(sample as u64) / f64::from(BAR);
+        let got = db(f64::from(
+            automated[sample + latency] / plain[sample + latency],
+        ));
+        assert!(
+            (got - want).abs() < 1e-3,
+            "tick {tick}: {got} dB, not {want}"
+        );
+    }
+}

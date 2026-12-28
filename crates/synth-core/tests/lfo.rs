@@ -228,6 +228,39 @@ fn a_rate_in_note_values_follows_the_songs_tempo() {
 }
 
 #[test]
+fn a_rate_in_note_values_follows_a_tempo_ramp_from_the_note_or_the_beat() {
+    // 60 BPM gliding to 180 over bar 1: an 8th-note square flips on every 8th, where the
+    // tempo map puts it, whether it counts from the note or takes the song's position.
+    let mut project = Project::default();
+    assert!(project.set_tempo(0, 60.0) && project.set_tempo(4 * PPQ, 180.0));
+    assert!(project.set_tempo_ramp(0, true));
+    let map = project.tempo().map(SR);
+    let seconds = |tick: u32| map.exact_sample(f64::from(tick)) / f64::from(SR);
+    for sync in [LfoSync::Note, LfoSync::Beat] {
+        let lfo = Lfo {
+            rate: LfoRate::Note(0.25),
+            sync,
+            ..square(LfoTarget::Pitch, 100.0)
+        };
+        let mut song = project.clone();
+        let track = song.track_mut(0).unwrap();
+        track.instrument = Arc::new(instrument(lfo));
+        track.add_note(Note::new(0, 8 * PPQ, 69)).unwrap();
+        let mut offline = engine(&song.tracks()[0].instrument);
+        offline.send(Command::SetSong(Arc::new(song.compile(SR))));
+        offline.send(Command::Play);
+        let (out, _) = render(&mut offline, seconds(5 * PPQ) as f32);
+        for eighth in 0..9 {
+            let (from, to) = (seconds(eighth * PPQ / 2), seconds((eighth + 1) * PPQ / 2));
+            let margin = 0.15 * (to - from);
+            let want = if eighth % 2 == 0 { 100.0 } else { -100.0 };
+            let got = cents(&out, from + margin, to - margin);
+            assert_near(got, want, 0.5, &format!("{sync:?}, 8th {eighth}"));
+        }
+    }
+}
+
+#[test]
 fn the_fade_in_brings_the_depth_in_over_its_time() {
     // A square at 0.05 Hz holds +depth for the first 10 s; the fade takes it there in
     // a straight line over 1 s, and the pitch's cents follow.

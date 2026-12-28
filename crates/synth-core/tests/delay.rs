@@ -163,3 +163,101 @@ fn a_delay_falls_silent_with_its_last_echo_and_a_longer_time_then_replays_nothin
     delay.process(&mut l, &mut r);
     assert!(l.iter().chain(&r).all(|&s| s == 0.0));
 }
+
+#[test]
+fn under_a_tempo_ramp_each_echo_lands_where_the_tempo_puts_its_tap() {
+    // A quarter note while the tempo glides from 90 to 130 BPM over 2 s, given block by
+    // block as the engine gives it: each block's tap glides to the time at its end.
+    const BLOCK: usize = 32;
+    let ramp = 96_000.0;
+    let bpm = |at: f64| 90.0 + 40.0 * (at / ramp).min(1.0);
+    let time = |at: f64| 60.0 / bpm(at) * f64::from(SR);
+    let quarter = params(DelayTime::Note(0.25), 0.0, 20_000.0, false);
+    let mut delay = Delay::new(SR, DelayCoefficients::new(quarter, bpm(0.0), SR));
+    let n = 160_000;
+    let impulses: Vec<usize> = (0..130_000).step_by(3_001).collect();
+    let mut l = vec![0.0_f32; n];
+    for &i in &impulses {
+        l[i] = 1.0;
+    }
+    let mut r = l.clone();
+    for (block, (bl, br)) in l.chunks_mut(BLOCK).zip(r.chunks_mut(BLOCK)).enumerate() {
+        delay.glide_tempo(bpm(((block + 1) * BLOCK) as f64), SR);
+        delay.process(bl, br);
+    }
+    for &i in &impulses {
+        // Each block's tap reaches the time at its end on its last sample, so sample m
+        // reads time(m + 1) back: its echo of i is where m - time(m + 1) = i.
+        let (mut lo, mut hi) = (i as f64, i as f64 + 40_000.0);
+        for _ in 0..60 {
+            let mid = 0.5 * (lo + hi);
+            if mid - time(mid + 1.0) < i as f64 {
+                lo = mid
+            } else {
+                hi = mid
+            }
+        }
+        let around = (lo as usize - 4)..(lo as usize + 6);
+        let weight: f32 = l[around.clone()].iter().sum();
+        let centre: f64 = around
+            .clone()
+            .map(|m| m as f64 * f64::from(l[m]))
+            .sum::<f64>()
+            / f64::from(weight);
+        // The shortening tap squeezes each echo, as a tape's pitch rises: under the ramp
+        // it sums to a little under 1.
+        assert!((0.8..=1.0).contains(&weight), "impulse {i}: {weight}");
+        assert!(
+            (centre - lo).abs() < 0.1,
+            "impulse {i}: at {centre}, not {lo}"
+        );
+        l[around].fill(0.0);
+    }
+    // Nothing else sounds: no crossfade's second tap.
+    assert!(l.iter().all(|&s| s == 0.0));
+}
+
+#[test]
+fn a_new_time_or_setting_mid_ramp_crossfades_from_the_tap_between_samples() {
+    // A 3 kHz sine through a quarter note's echo, the tap glided to 24 000.5 samples
+    // and held there; then a tempo step, or a new feedback, crossfades it away. A jump
+    // to a whole sample would put a kink in the sine, a peak in its second difference.
+    const BLOCK: usize = 32;
+    let half = 2_880_000.0 / 24_000.5;
+    let quarter = params(DelayTime::Note(0.25), 0.0, 20_000.0, false);
+    let w = 2.0 * std::f64::consts::PI * 3_000.0 / f64::from(SR);
+    let n = 30_000;
+    let interrupted = 28_000;
+    for interrupt in [
+        (|delay: &mut Delay| delay.set_tempo(120.0, SR)) as fn(&mut Delay),
+        |delay| {
+            let fed = params(DelayTime::Note(0.25), 0.3, 20_000.0, false);
+            delay.set(DelayCoefficients::new(fed, 2_880_000.0 / 24_000.5, SR));
+        },
+    ] {
+        let mut delay = Delay::new(SR, DelayCoefficients::new(quarter, 120.0, SR));
+        let mut l: Vec<f32> = (0..n).map(|i| (w * i as f64).sin() as f32).collect();
+        let mut r = l.clone();
+        let blocks = l.chunks_mut(BLOCK).zip(r.chunks_mut(BLOCK)).enumerate();
+        for (block, (bl, br)) in blocks {
+            let at = block * BLOCK;
+            if at == interrupted {
+                interrupt(&mut delay);
+            } else if at < interrupted {
+                // Over 16 blocks from sample 25 600, the tap glides by half a sample.
+                let along = (at.saturating_sub(25_600) as f64 / (16 * BLOCK) as f64).min(1.0);
+                delay.glide_tempo(120.0 + (half - 120.0) * along, SR);
+            }
+            delay.process(bl, br);
+        }
+        let kink = |from: usize, to: usize| {
+            (from..to)
+                .map(|i| (l[i + 1] - 2.0 * l[i] + l[i - 1]).abs())
+                .fold(0.0, f32::max)
+        };
+        let held = kink(26_500, interrupted);
+        assert!(held > 0.1, "the echo sounds: {held}");
+        let after = kink(interrupted - 10, interrupted + 1_200);
+        assert!(after < 1.05 * held, "{after} after, {held} before");
+    }
+}

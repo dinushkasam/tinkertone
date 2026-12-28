@@ -461,6 +461,32 @@ mod tests {
     }
 
     #[test]
+    fn a_song_with_a_tempo_ramp_saves_as_version_3_and_without_as_0_4_did() {
+        // The song glides from 120 BPM at the start to 96.5 at bar 5, then on to 140.
+        let mut song = project_from_json(SONG_V0_4).unwrap();
+        assert!(song.set_tempo(8 * BAR, 140.0));
+        assert!(song.set_tempo_ramp(0, true) && song.set_tempo_ramp(4 * BAR, true));
+        let saved = project_to_json(&song);
+        let value: Value = serde_json::from_str(&saved).unwrap();
+        assert_eq!(value["version"], 3);
+        assert_eq!(value["tempo_ramp"], true);
+        assert_eq!(value["tempo_changes"][0]["ramp"], true);
+        assert_eq!(
+            value["tempo_changes"][1].get("ramp"),
+            None,
+            "the last steps"
+        );
+        assert_eq!(project_from_json(&saved).unwrap(), song);
+        // Back to steps, it saves as 0.4 did.
+        assert!(song.remove_tempo_change(8 * BAR) && song.set_tempo_ramp(0, false));
+        assert!(
+            !song.tempo().has_ramps(),
+            "the change left last stops gliding"
+        );
+        assert_eq!(project_to_json(&song), SONG_V0_4);
+    }
+
+    #[test]
     fn an_instrument_keeps_its_category_and_one_without_is_my_own() {
         for category in Category::ALL {
             let mut instrument = Instrument::init();

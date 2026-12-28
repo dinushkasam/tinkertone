@@ -214,14 +214,19 @@ pub fn moved_track(old: &[Track], new: &[Track]) -> Option<(usize, usize)> {
         .find(|&(from, to)| (0..count).all(|i| new[moved_place(from, to, i)] == old[i]))
 }
 
-/// What an edit did to the tempo: a change added, deleted or moved, or a tempo changed.
+/// What an edit did to the tempo: a change added, deleted or moved, a glide set or
+/// cleared, or a tempo changed.
 fn tempo_step(old: &Tempo, new: &Tempo) -> &'static str {
+    let glides = |tempo: &Tempo| tempo.changes().filter(|c| c.ramp).count();
+    let glide = glides(new).cmp(&glides(old));
     let ticks = |tempo: &Tempo| tempo.changes().map(|c| c.tick).collect::<Vec<_>>();
     let (old, new) = (ticks(old), ticks(new));
     match new.len().cmp(&old.len()) {
         Ordering::Greater => "Add tempo change",
         Ordering::Less => "Delete tempo change",
         Ordering::Equal if old != new => "Move tempo change",
+        Ordering::Equal if glide == Ordering::Greater => "Glide to the next tempo",
+        Ordering::Equal if glide == Ordering::Less => "Step to the next tempo",
         Ordering::Equal => "Change tempo",
     }
 }
