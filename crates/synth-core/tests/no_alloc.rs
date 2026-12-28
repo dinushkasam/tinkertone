@@ -9,7 +9,7 @@ use synth_core::curve::{Curve, Interp, Point};
 use synth_core::effects::{
     Compressor, CompressorCoefficients, CompressorParams, Delay, DelayCoefficients, DelayParams,
     DelayTime, Eq, EqCoefficients, EqParams, Limiter, LimiterCoefficients, LimiterParams, LowCut,
-    Peak, Reverb, ReverbCoefficients, ReverbParams,
+    Peak, Reverb, ReverbCoefficients, ReverbParams, Rotary, RotaryCoefficients, RotaryParams,
 };
 use synth_core::engine::{Command, Engine, MidiEvent, PREVIEW_SLOT, PreviewMix, Retired, Strip};
 use synth_core::envelope::{Envelope, Sustain};
@@ -204,9 +204,9 @@ fn crossfading_instrument() -> Instrument {
     inst
 }
 
-/// A track's strip, and the returns' and master's settings, with every effect on: a
-/// resonant EQ, compressors working hard, both sends up and the limiter's ceiling low.
-/// `shift` moves each setting, for a second set to change to.
+/// A track's strip, and the returns' and master's settings, with every effect on: the
+/// rotary speaker, a resonant EQ, compressors working hard, both sends up and the
+/// limiter's ceiling low. `shift` moves each setting, for a second set to change to.
 fn effects_on(project: &mut Project, shift: f32) -> (Strip, [Command; 3]) {
     let rate = 48_000.0;
     let mut eq = EqParams {
@@ -232,6 +232,10 @@ fn effects_on(project: &mut Project, shift: f32) -> (Strip, [Command; 3]) {
     };
     let mut track = Track::new("Effects", Instrument::init());
     (track.eq, track.compressor) = (eq, compressor);
+    track.rotary = RotaryParams {
+        on: true,
+        fast: shift > 0.5,
+    };
     track.sends_db = [-3.0 * shift, -6.0 + 3.0 * shift];
     let mut returns = Returns::default();
     returns.reverb.params.size = 0.3 + 0.5 * shift;
@@ -679,6 +683,11 @@ fn effects_do_not_allocate_as_they_process_or_change() {
     let reverb_later = ReverbCoefficients::new(reverb_params(1.0), sr);
     let delay_later = DelayCoefficients::new(delay_params(DelayTime::Note(0.25), true), 100.0, sr);
     let limiter_later = LimiterCoefficients::new(LimiterParams { ceiling_db: -3.0 }, sr);
+    let rotary_params = |on, fast| RotaryParams { on, fast };
+    let rotary_fast = RotaryCoefficients::new(rotary_params(true, true), sr);
+    let rotary_off = RotaryCoefficients::new(rotary_params(false, true), sr);
+    let rotary_on = RotaryCoefficients::new(rotary_params(true, false), sr);
+    let mut rotary = Rotary::new(sr, rotary_on);
     let mut eq = Eq::new(sr, EqCoefficients::new(eq_params(6.0), sr));
     let mut compressor = Compressor::new(
         sr,
@@ -711,7 +720,17 @@ fn effects_do_not_allocate_as_they_process_or_change() {
                 reverb.set(reverb_later);
                 delay.set(delay_later);
                 limiter.set(limiter_later);
+                rotary.set(rotary_fast);
             }
+            // Switched off, then on again from silence.
+            if block == 5 {
+                rotary.set(rotary_off);
+            }
+            if block == 7 {
+                rotary.set(rotary_on);
+            }
+            run(&mut |l, r| rotary.process(l, r));
+            rotary.skip(32);
             run(&mut |l, r| eq.process(l, r));
             run(&mut |l, r| compressor.process(l, r));
             run(&mut |l, r| reverb.process(l, r));
@@ -719,6 +738,7 @@ fn effects_do_not_allocate_as_they_process_or_change() {
             run(&mut |l, r| limiter.process(l, r));
         }
         reduction = compressor.gain_reduction_db() + limiter.gain_reduction_db();
+        rotary.reset();
         eq.reset();
         compressor.reset();
         reverb.reset();

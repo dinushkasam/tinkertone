@@ -1445,15 +1445,19 @@ pub mod tests {
         // As where LAME is beside the app; this test exports no MP3.
         h.state_mut().menu.mp3 = Ok(());
         add_note(&mut h, 0);
-        let (wav, mp3, flac, ogg) = (
+        let (wav, mp3, flac, ogg, opus) = (
             "WAV (32-bit float)",
             "MP3 (320 kbps)",
             "FLAC (24-bit)",
             "OGG Vorbis (quality 6)",
+            "Opus (160 kbps)",
         );
         assert_eq!(
             shown(&mut h),
-            ("Untitled.wav".to_owned(), kinds([wav, mp3, flac, ogg]))
+            (
+                "Untitled.wav".to_owned(),
+                kinds([wav, mp3, flac, ogg, opus])
+            )
         );
         answer_dialog(&mut h, Some(dir.join("song.FLAC")));
         wait_for_export(&mut h);
@@ -1463,7 +1467,10 @@ pub mod tests {
         // FLAC first next time; a name without an extension gets its.
         assert_eq!(
             shown(&mut h),
-            ("Untitled.flac".to_owned(), kinds([flac, wav, mp3, ogg]))
+            (
+                "Untitled.flac".to_owned(),
+                kinds([flac, wav, mp3, ogg, opus])
+            )
         );
         answer_dialog(&mut h, Some(dir.join("mix")));
         wait_for_export(&mut h);
@@ -1474,7 +1481,21 @@ pub mod tests {
         assert_eq!(&std::fs::read(dir.join("mix.ogg")).unwrap()[..4], b"OggS");
         assert_eq!(
             shown(&mut h),
-            ("Untitled.ogg".to_owned(), kinds([ogg, wav, mp3, flac]))
+            (
+                "Untitled.ogg".to_owned(),
+                kinds([ogg, wav, mp3, flac, opus])
+            )
+        );
+        answer_dialog(&mut h, Some(dir.join("mix.Opus")));
+        wait_for_export(&mut h);
+        let opus_file = std::fs::read(dir.join("mix.Opus")).unwrap();
+        assert_eq!(opus_file[28..36], *b"OpusHead");
+        assert_eq!(
+            shown(&mut h),
+            (
+                "Untitled.opus".to_owned(),
+                kinds([opus, wav, mp3, flac, ogg])
+            )
         );
         answer_dialog(&mut h, None);
         std::fs::remove_dir_all(dir).unwrap();
