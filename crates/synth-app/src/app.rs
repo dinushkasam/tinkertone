@@ -11986,7 +11986,7 @@ mod tests {
     }
 
     /// The controls with no tooltip of their own, by role and name, each with its reason.
-    const NO_TOOLTIP: [(&str, &str); 13] = [
+    const NO_TOOLTIP: [(&str, &str); 14] = [
         // egui lets you select a label's text, so a label takes clicks.
         ("Label \"\"", "text, not a control"),
         (
@@ -12033,6 +12033,7 @@ mod tests {
             "Help's submenu of lessons: as Layout",
         ),
         ("Button \"Mixing\"", "Help's submenu of lessons: as Layout"),
+        ("Button \"Further\"", "Help's submenu of lessons: as Layout"),
     ];
 
     /// Rests the pointer on each control of `scope`, as [`controls`] finds them, and
