@@ -1,19 +1,24 @@
 //! Tier 4, Further (v0.5 design §5): lessons that go on from Songwriting, on its song
 //! builders and checks. Seventh chords, the dominant seventh and ii–V–I place chords from
 //! the chord strip with its Sevenths switch on; Inversions and the bass moves a bass line
-//! under Smooth chords' I–V–vi–IV. Every check reads chords through the theory core.
+//! under Smooth chords' I–V–vi–IV. Every check reads chords through the theory core. Two
+//! melodies at once and Fifths and octaves write a second line under a tune, read through
+//! the theory core's counterpoint; Swing feel switches the song's swing on; A tune with all
+//! of it finishes a piece that uses the whole chapter.
 
 use std::borrow::Cow;
 
-use synth_core::song::{BAR, Note, Project};
-use synth_core::theory::{self, Chord};
+use synth_core::song::{BAR, Note, Project, Scale, ScaleKind};
+use synth_core::swing::{Swing, SwingUnit};
+use synth_core::theory::{self, Chord, Motion, Move};
 
 use super::first_music::{
-    BASS, C_MAJOR, PIANO, Said, W, notes_of, piano, play, play_step, redone, shown, tune,
+    BASS, BPM, C_MAJOR, E, H, HAT, KICK, KIT, PIANO, Q, REST, SNARE, Said, W, beat, drums, groove,
+    notes_of, piano, play, play_step, redone, shown, tune,
 };
 use super::songwriting::{
-    SMOOTH, band, built, chord_of, chord_on, chords, in_key, no_chord_under, progression, select,
-    sounding, tones,
+    FLUTE, SMOOTH, at, band, built, chord_of, chord_on, chords, in_key, no_chord_under,
+    progression, select, sounding, tones,
 };
 use super::{Answer, Example, Kind, Lesson, Step, View};
 use crate::actions::Action;
@@ -32,6 +37,7 @@ const D3: u8 = 50;
 const E3: u8 = 52;
 const F3: u8 = 53;
 const G3: u8 = 55;
+const A3: u8 = 57;
 const B3: u8 = 59;
 const C4: u8 = 60;
 const D4: u8 = 62;
@@ -43,6 +49,14 @@ const BB4: u8 = 70;
 const B4: u8 = 71;
 const C5: u8 = 72;
 const D5: u8 = 74;
+const E5: u8 = 76;
+const F5: u8 = 77;
+const G5: u8 = 79;
+
+const D_MAJOR: Scale = Scale {
+    root: 2,
+    kind: ScaleKind::Major,
+};
 
 /// The tier's lessons, in order.
 pub fn lessons() -> Vec<Lesson> {
@@ -51,6 +65,10 @@ pub fn lessons() -> Vec<Lesson> {
         the_dominant_seventh(),
         ii_v_i(),
         inversions_and_the_bass(),
+        two_melodies_at_once(),
+        fifths_and_octaves(),
+        swing_feel(),
+        a_tune_with_all_of_it(),
     ]
 }
 
@@ -833,6 +851,973 @@ fn inversions_and_the_bass() -> Lesson {
     }
 }
 
+// ---------------------------------------------------------------------------------------
+// Lessons 50 to 53: counterpoint, swing, and all of it
+
+/// Lessons 50 and 51's tune: G4, A4, B4 and C5, a bar each, climbing home.
+const CLIMB: [(u8, u32); 4] = [(G4, W), (A4, W), (B4, W), (C5, W)];
+
+/// Lesson 50's line against the climb: E4, D4 held as the tune moves on, then C4.
+const AGAINST: [(u8, u32); 4] = [(E4, W), (D4, W), (D4, W), (C4, W)];
+
+/// A third under each of the climb's notes: parallel thirds.
+const THIRDS: [(u8, u32); 4] = [(E4, W), (F4, W), (G4, W), (A4, W)];
+
+/// A fifth under each of the climb's notes: parallel fifths.
+const FIFTHS: [(u8, u32); 4] = [(C4, W), (D4, W), (E4, W), (F4, W)];
+
+/// An octave under each of the climb's notes: parallel octaves.
+const OCTAVES: [(u8, u32); 4] = [(G3, W), (A3, W), (B3, W), (C4, W)];
+
+/// Lesson 51's line as it starts: octaves under the climb's first two notes, then fifths
+/// under its last two.
+const MERGED: [(u8, u32); 4] = [(G3, W), (A3, W), (E4, W), (F4, W)];
+
+/// Lesson 53's tune in C major, bars 1 to 4: each bar a half note, two 8ths and a quarter.
+const TUNE_IN_C: [(u8, u32); 16] = [
+    (E5, H),
+    (D5, E),
+    (E5, E),
+    (G5, Q),
+    (F5, H),
+    (E5, E),
+    (F5, E),
+    (G5, Q),
+    (E5, H),
+    (G5, E),
+    (F5, E),
+    (E5, Q),
+    (F5, H),
+    (E5, E),
+    (D5, E),
+    (C5, Q),
+];
+
+/// Lesson 53's second line in C major, a note a bar under the tune.
+const LINE_IN_C: [(u8, u32); 4] = [(C5, W), (D5, W), (C5, W), (A4, W)];
+
+/// Lesson 53's sevenths in C major, Cmaj7, G7, Am7 and Fmaj7, moving little.
+const SEVENTHS_IN_C: [[u8; 4]; 4] = [
+    [C4, E4, G4, B4],
+    [B3, D4, F4, G4],
+    [A3, C4, E4, G4],
+    [A3, C4, E4, F4],
+];
+
+/// `line` moved up `by` semitones.
+fn up(line: &[(u8, u32)], by: u8) -> Vec<(u8, u32)> {
+    line.iter().map(|&(key, len)| (key + by, len)).collect()
+}
+
+/// `line` in C major, then again a whole step up, as lesson 53 lifts to D major.
+fn lifted(line: &[(u8, u32)]) -> Vec<(u8, u32)> {
+    let mut both = line.to_vec();
+    both.extend(up(line, 2));
+    both
+}
+
+/// The Grand piano playing two lines together from the start, each a key and a length in
+/// 16ths.
+fn duet(upper: &[(u8, u32)], lower: &[(u8, u32)]) -> Project {
+    let steps: u32 = upper.iter().map(|&(_, len)| len).sum();
+    let mut notes = tune(upper);
+    notes.extend(tune(lower));
+    piano(steps.div_ceil(W), notes)
+}
+
+/// Lessons 50 and 51's song: the climb on the Tune track, over the Second line playing
+/// `line`, selected.
+fn under_the_climb(line: &[(u8, u32)]) -> Project {
+    band(
+        4,
+        &[
+            ("Second line", &start::PIANO, &PIANO, tune(line)),
+            ("Tune", &start::FLUTE, &FLUTE, tune(&CLIMB)),
+        ],
+    )
+}
+
+/// `song`, swinging `unit` at `amount`.
+fn swung(mut song: Project, unit: SwingUnit, amount: f32) -> Project {
+    song.set_swing(Some(Swing { unit, amount }));
+    song
+}
+
+/// Two bars of kick, snare and 8th-note hi-hats.
+fn beat_in_8ths() -> Project {
+    drums(BPM, 2, groove(2))
+}
+
+/// Two bars of kick, snare and 16th-note hi-hats, at 90 BPM, accented on the beats.
+fn beat_in_16ths() -> Project {
+    drums(
+        90.0,
+        2,
+        beat(&[
+            (KICK, &"x.....x...x.....".repeat(2)),
+            (SNARE, &"....x.......x...".repeat(2)),
+            (HAT, &"XxxxXxxxXxxxXxxx".repeat(2)),
+        ]),
+    )
+}
+
+/// Lesson 52's question: two bars of the piano breaking C, then G, into 8ths.
+fn arpeggios() -> Project {
+    let bar = |keys: [u8; 4]| {
+        keys.iter()
+            .chain(&keys)
+            .map(|&k| (k, E))
+            .collect::<Vec<_>>()
+    };
+    piano(
+        2,
+        tune(&[bar([C4, E4, G4, E4]), bar([B3, D4, G4, D4])].concat()),
+    )
+}
+
+/// Lesson 52's song: four bars of drums, with a bass line in 8ths on C, A, F and G.
+fn swing_song() -> Project {
+    let bass: Vec<(u8, u32)> = [C3, A2, F2, G2]
+        .iter()
+        .flat_map(|&r| [r, r, r + 12, r, r + 7, r, r + 12, r + 7].map(|k| (k, E)))
+        .collect();
+    band(
+        4,
+        &[
+            ("Drums", &start::DRUMS, &KIT, groove(4)),
+            ("Bass", &start::BASS, &BASS, tune(&bass)),
+        ],
+    )
+}
+
+/// Lesson 53's sevenths as a bar each, in C major then D major.
+fn sevenths_lifted() -> Vec<[u8; 4]> {
+    let mut bars = SEVENTHS_IN_C.to_vec();
+    bars.extend(SEVENTHS_IN_C.map(|keys| keys.map(|k| k + 2)));
+    bars
+}
+
+/// Lesson 53's song: eight bars, a key change up to D major at bar 5, the Second line
+/// written only in bars 1 to 4 and selected.
+fn all_of_it() -> Project {
+    let sevenths = sevenths_lifted();
+    let bars: Vec<&[u8]> = sevenths.iter().map(|keys| keys.as_slice()).collect();
+    let mut song = band(
+        8,
+        &[
+            ("Second line", &start::PIANO, &PIANO, tune(&LINE_IN_C)),
+            ("Tune", &start::FLUTE, &FLUTE, tune(&lifted(&TUNE_IN_C))),
+            ("Chords", &start::PIANO, &PIANO, held(&bars)),
+            ("Bass", &start::BASS, &BASS, tune(&lifted(&WALKING))),
+            ("Drums", &start::DRUMS, &KIT, groove(8)),
+        ],
+    );
+    assert!(song.set_scale(4, Some(D_MAJOR)));
+    song
+}
+
+/// The key `notes` sound at `tick`: of notes overlapping there, the one started last, as
+/// the theory core's counterpoint reads a line.
+fn key_at(notes: &[Note], tick: u32) -> Option<u8> {
+    (notes.iter())
+        .filter(|n| n.start <= tick && tick < n.end())
+        .max_by_key(|n| (n.start, n.key))
+        .map(|n| n.key)
+}
+
+/// The tune's key and the Second line's sounding as each of the first `bars` bars starts,
+/// one held over included, the line's under the tune's; or what to try. The Second line
+/// is track 0 and the Tune track 1.
+fn under_the_tune(now: &Seen, bars: u32) -> Result<Vec<(u8, u8)>, Cow<'static, str>> {
+    let (line, tune) = (notes_of(now, 0), notes_of(now, 1));
+    if line.is_empty() && now.selected != 0 {
+        return Err(select("Second line", "first"));
+    }
+    let mut pairs = Vec::new();
+    for bar in 0..bars {
+        let (tick, n) = (bar * BAR, bar + 1);
+        let Some(top) = key_at(tune, tick) else {
+            return Err(format!(
+                "The Tune track plays nothing as bar {n} starts. Press {} to bring its notes \
+                 back.",
+                keys(Action::Undo)
+            )
+            .into());
+        };
+        let Some(key) = key_at(line, tick) else {
+            return Err(format!(
+                "Bar {n} needs a note in your line as it starts, under the tune's {}.",
+                note_name(top)
+            )
+            .into());
+        };
+        if key >= top {
+            return Err(format!(
+                "Bar {n}'s note, {}, isn't under the tune's {}. Move it lower.",
+                note_name(key),
+                note_name(top)
+            )
+            .into());
+        }
+        pairs.push((top, key));
+    }
+    Ok(pairs)
+}
+
+/// A move between the tune and the line, in words: "E4 under G4, then F4 under A4".
+fn moved(m: &Move) -> String {
+    format!(
+        "{} under {}, then {} under {}",
+        note_name(m.from.1),
+        note_name(m.from.0),
+        note_name(m.to.1),
+        note_name(m.to.0)
+    )
+}
+
+/// How the Tune track (1) and the Second line (0) move against each other.
+fn motions(now: &Seen) -> Vec<Move> {
+    theory::motions(notes_of(now, 1), notes_of(now, 0))
+}
+
+/// Lesson 50's line against the climb: a note under the tune as each bar starts, and the
+/// line never going the same way as the tune, but the other way (contrary) or holding
+/// (oblique), the other way once at least.
+fn against(now: &Seen) -> Said {
+    under_the_tune(now, 4)?;
+    let moves = motions(now);
+    for m in &moves {
+        let kind = match m.motion {
+            Motion::Similar => "similar",
+            Motion::Parallel => "parallel",
+            Motion::Contrary | Motion::Oblique => continue,
+        };
+        let way = if m.to.0 > m.from.0 { "up" } else { "down" };
+        let at = at(m.tick);
+        return Err(format!(
+            "At {at}, your line and the tune both go {way}: {}. That's {kind} motion. Move your \
+             note at {at} the other way, or keep it where it was.",
+            moved(m)
+        )
+        .into());
+    }
+    if !moves.iter().any(|m| m.motion == Motion::Contrary) {
+        return Err(
+            "Your line only holds its note while the tune moves: oblique motion. Move \
+                    it the other way at least once, down as the tune climbs."
+                .into(),
+        );
+    }
+    Ok(())
+}
+
+/// The key a third under `top` in C major, and the three notes counted down to it.
+fn third_under(top: u8) -> (u8, [u8; 3]) {
+    let mut counted = [top; 3];
+    let mut key = top;
+    for slot in &mut counted[1..] {
+        key = (0..key).rev().find(|&k| C_MAJOR.contains(k)).unwrap_or(0);
+        *slot = key;
+    }
+    (key, counted)
+}
+
+/// A key's name without its octave: "G" for G4.
+fn letter(key: u8) -> String {
+    let name = note_name(key);
+    name.trim_end_matches(|c: char| c.is_ascii_digit() || c == '-')
+        .to_owned()
+}
+
+/// Lesson 50's parallel thirds: the line a third under the tune, in C major, as each bar
+/// starts.
+fn in_thirds(now: &Seen) -> Said {
+    for (n, (top, key)) in (1..).zip(under_the_tune(now, 4)?) {
+        let (third, counted) = third_under(top);
+        if key != third {
+            let [a, b, c] = counted.map(letter);
+            return Err(format!(
+                "Bar {n}'s note, {}, isn't a third under the tune's {}. A third under {} is {}: \
+                 {a}, {b}, {c}, three notes of C major counting {a}.",
+                note_name(key),
+                note_name(top),
+                note_name(top),
+                note_name(third)
+            )
+            .into());
+        }
+    }
+    Ok(())
+}
+
+/// No parallel fifths or octaves between the tune and the line, or the first, and what to
+/// try.
+fn no_parallels(now: &Seen) -> Said {
+    let found = theory::parallel_fifths_and_octaves(notes_of(now, 1), notes_of(now, 0));
+    let Some(m) = found.first() else {
+        return Ok(());
+    };
+    let what = match m.apart() {
+        7 => "fifths",
+        _ => "octaves",
+    };
+    let at = at(m.tick);
+    Err(format!(
+        "At {at}, your line and the tune move in parallel {what}: {}. Move your note at {at} \
+         the other way, or to a third or a sixth under the tune.",
+        moved(m)
+    )
+    .into())
+}
+
+/// Lesson 51's goal: a note under the tune as each bar starts, and no parallel fifths or
+/// octaves.
+fn kept_apart(now: &Seen) -> Said {
+    under_the_tune(now, 4)?;
+    no_parallels(now)
+}
+
+/// Lesson 53's second line: a note under the tune as each of the 8 bars starts, every note
+/// in the key at its bar (C major, then D major from bar 5), and no parallel fifths or
+/// octaves.
+fn second_line(now: &Seen) -> Said {
+    under_the_tune(now, 8)?;
+    for note in notes_of(now, 0) {
+        let Some(scale) = now.project.scale_at(note.start) else {
+            continue;
+        };
+        if !scale.contains(note.key) {
+            return Err(format!(
+                "Bar {}'s note, {}, isn't in {scale}, the key there. Try {} or {}.",
+                note.start / BAR + 1,
+                note_name(note.key),
+                note_name(note.key + 1),
+                note_name(note.key.saturating_sub(1))
+            )
+            .into());
+        }
+    }
+    no_parallels(now)
+}
+
+/// Swing on, in 8ths.
+fn swing_in_8ths(now: &Seen) -> Said {
+    match now.project.swing().map(|s| s.unit) {
+        Some(SwingUnit::Eighths) => Ok(()),
+        Some(SwingUnit::Sixteenths) => Err("That swings 16ths, and this song's quick notes \
+                                            are 8ths. Click Swing and pick 8ths."
+            .into()),
+        None => {
+            Err("Click Swing, the button just right of the time signature, and pick 8ths.".into())
+        }
+    }
+}
+
+/// Lesson 52's goal: swing in 8ths at about 66 %, a triplet feel: 64 to 68 %.
+fn triplet_feel(now: &Seen) -> Said {
+    swing_in_8ths(now)?;
+    match now.project.swing().map(|s| s.amount) {
+        Some(amount) if (0.64..=0.68).contains(&amount) => Ok(()),
+        amount => Err(format!(
+            "Amount is {:.0} %. Set it to 66 %: click Swing, then click Amount and type 66.",
+            amount.unwrap_or_default() * 100.0
+        )
+        .into()),
+    }
+}
+
+fn two_melodies_at_once() -> Lesson {
+    Lesson {
+        chapter: CHAPTER,
+        name: "Two melodies at once",
+        about: "Write a second line against a tune, and hear how two lines move",
+        song: || under_the_climb(&[]),
+        slug: "two-melodies-at-once",
+        page: None,
+        view: COUNTERPOINT_VIEW,
+        steps: vec![
+            Step {
+                heading: "Two lines",
+                text: "Counterpoint is two melodies or more played at once, each a tune of \
+                       its own. A second line under a tune isn't a chord: it moves note by \
+                       note, and your ear can follow either line. Bach wrote whole pieces \
+                       this way, and a bass line or a harmony vocal is a second line too."
+                    .to_owned(),
+                kind: Kind::Explain {
+                    examples: vec![Example {
+                        mixed: false,
+                        label: "a tune alone, then with a second line",
+                        song: || {
+                            let tune = [CLIMB, CLIMB].concat();
+                            duet(&tune, &[[(REST, 4 * W)].as_slice(), &AGAINST].concat())
+                        },
+                    }],
+                },
+            },
+            Step {
+                heading: "Four ways to move",
+                text: "As two lines go from one note to the next, they move in one of four \
+                       ways. Contrary motion: one goes up as the other goes down. Oblique: \
+                       one holds its note while the other moves. Similar: both go the same \
+                       way, and the distance between them changes. Parallel: both go the \
+                       same way and keep the same distance."
+                    .to_owned(),
+                kind: Kind::Explain {
+                    examples: MOTIONS
+                        .iter()
+                        .map(|&(label, song)| Example {
+                            mixed: false,
+                            label,
+                            song,
+                        })
+                        .collect(),
+                },
+            },
+            Step {
+                heading: "Which moves the other way?",
+                text: "Both play a tune climbing from G4 to C5, with a second line under it. \
+                       In which does the second line move the other way, in contrary motion?"
+                    .to_owned(),
+                kind: Kind::Question {
+                    examples: vec![
+                        Example {
+                            mixed: false,
+                            label: "first",
+                            song: || duet(&CLIMB, &[(B3, W), (A3, W), (G3, W), (F3, W)]),
+                        },
+                        Example {
+                            mixed: false,
+                            label: "second",
+                            song: || duet(&CLIMB, &THIRDS),
+                        },
+                    ],
+                    answers: vec![
+                        Answer {
+                            text: "The first",
+                            right: true,
+                            why: "As the tune climbs, its second line falls, B3, A3, G3 and \
+                                  F3: contrary motion. The second's climbs with the tune, a \
+                                  third under it: parallel motion.",
+                        },
+                        Answer {
+                            text: "The second",
+                            right: false,
+                            why: "Listen again: the second's line climbs with the tune, the \
+                                  same distance under it: parallel motion. The first's falls \
+                                  as the tune climbs.",
+                        },
+                    ],
+                },
+            },
+            Step {
+                heading: "Move the other way",
+                text: "The Tune track plays G4, A4, B4 and C5, a bar each. The Second line \
+                       track is selected. Write a note at the start of each bar, under the \
+                       tune's, so that your line goes the other way from the tune or holds \
+                       its note, never the same way. Try E4, D4, D4 and C4."
+                    .to_owned(),
+                kind: Kind::Do {
+                    target: Some(Target::Spot(Spot::RollGrid)),
+                    tab: Some(Tab::PianoRoll),
+                    check: |now, _| against(now),
+                    done: Some(
+                        "Your line moves against the tune: contrary motion where it goes the \
+                         other way, oblique where it holds.",
+                    ),
+                    open: &[],
+                },
+            },
+            Step {
+                heading: "Move together",
+                text: "Now move with the tune instead, a third under it. A third under a \
+                       note is three notes of the scale down, counting the note itself: under \
+                       G4, that's G, F, E, so E4. Drag each of your notes to a third under \
+                       the tune's: E4, F4, G4 and A4."
+                    .to_owned(),
+                kind: Kind::Do {
+                    target: Some(Target::Spot(Spot::RollGrid)),
+                    tab: Some(Tab::PianoRoll),
+                    check: |now, _| in_thirds(now),
+                    done: Some(
+                        "Parallel thirds: both lines climb together, a third apart. It sounds \
+                         sweet, and the two lines move as one.",
+                    ),
+                    open: &[],
+                },
+            },
+            play_step(
+                "Play it",
+                format!(
+                    "Press {} to hear your line move with the tune.",
+                    keys(Action::PlayStop)
+                ),
+                |now, base| redone(in_thirds(now)).and(play(now, base)),
+            ),
+            Step {
+                heading: "What you learnt",
+                text: "Counterpoint is two melodies or more at once, each a tune of its own. \
+                       From note to note, two lines move in contrary motion (opposite ways), \
+                       oblique (one holds), similar (the same way, the distance changing) or \
+                       parallel (the same way, the same distance). Contrary and oblique \
+                       motion keep the lines apart, so the ear follows both."
+                    .to_owned(),
+                kind: Kind::Recap,
+            },
+        ],
+    }
+}
+
+/// Lesson 50's four motions, each the climb's first two notes over a line of two: its
+/// label and its song.
+const MOTIONS: [(&str, fn() -> Project); 4] = [
+    ("contrary motion", || duet(&CLIMB[..2], &[(E4, W), (C4, W)])),
+    ("oblique motion", || {
+        duet(&[(G4, 2 * W)], &[(E4, W), (C4, W)])
+    }),
+    ("similar motion", || duet(&CLIMB[..2], &[(C4, W), (F4, W)])),
+    ("parallel motion", || duet(&CLIMB[..2], &THIRDS[..2])),
+];
+
+/// The counterpoint lessons' view: C5 down to below G3 across four bars, new notes a bar
+/// long.
+const COUNTERPOINT_VIEW: View = View {
+    top: 72.5,
+    bars: 4,
+    note_len: BAR,
+    chord_helper: false,
+};
+
+fn fifths_and_octaves() -> Lesson {
+    Lesson {
+        chapter: CHAPTER,
+        name: "Fifths and octaves",
+        about: "Hear why parallel fifths and octaves sound thin, and fix them",
+        song: || under_the_climb(&MERGED),
+        slug: "fifths-and-octaves",
+        page: None,
+        // G4 down, so the line's G3 is in sight.
+        view: View {
+            top: 67.5,
+            ..COUNTERPOINT_VIEW
+        },
+        steps: vec![
+            Step {
+                heading: "Lines that merge",
+                text: "A fifth up from C is G: count C, D, E, F, G, five notes of the \
+                       scale, 7 semitones. An octave is 12 semitones, C4 up to C5. Both blend \
+                       so well that their two notes sound almost like one. So when two lines \
+                       move in parallel fifths or octaves, staying a fifth or an octave \
+                       apart from note to note, they merge: the ear hears one thick line, \
+                       not two. Parallel thirds blend less, and stay two lines."
+                    .to_owned(),
+                kind: Kind::Explain {
+                    examples: vec![
+                        Example {
+                            mixed: false,
+                            label: "parallel thirds",
+                            song: || duet(&CLIMB, &THIRDS),
+                        },
+                        Example {
+                            mixed: false,
+                            label: "parallel fifths",
+                            song: || duet(&CLIMB, &FIFTHS),
+                        },
+                        Example {
+                            mixed: false,
+                            label: "parallel octaves",
+                            song: || duet(&CLIMB, &OCTAVES),
+                        },
+                    ],
+                },
+            },
+            Step {
+                heading: "Fixing them",
+                text: "A fifth or an octave on its own is fine. The trouble is two in a row \
+                       with both lines going the same way. To fix it, move one line the \
+                       other way, so the motion is contrary, or move a note to a third or a \
+                       sixth under the tune. A sixth under a note is six notes of the scale \
+                       down, counting the note itself: under C5, that's A4."
+                    .to_owned(),
+                kind: Kind::Explain {
+                    examples: vec![Example {
+                        mixed: false,
+                        label: "fixed: the line moves the other way",
+                        song: || duet(&CLIMB, &AGAINST),
+                    }],
+                },
+            },
+            Step {
+                heading: "Which has parallel fifths?",
+                text: "Both play a tune climbing C5, D5 and E5 over a second line. In which \
+                       do the lines move in parallel fifths?"
+                    .to_owned(),
+                kind: Kind::Question {
+                    examples: vec![
+                        Example {
+                            mixed: false,
+                            label: "first",
+                            song: || duet(&UP_FROM_C5, &[(A4, W), (B4, W), (C5, W)]),
+                        },
+                        Example {
+                            mixed: false,
+                            label: "second",
+                            song: || duet(&UP_FROM_C5, &[(F4, W), (G4, W), (A4, W)]),
+                        },
+                    ],
+                    answers: vec![
+                        Answer {
+                            text: "The first",
+                            right: false,
+                            why: "Listen again: the first's lines move a third apart, and \
+                                  you can follow each. The second's stay a fifth apart, F \
+                                  under C, G under D and A under E, and blend into one.",
+                        },
+                        Answer {
+                            text: "The second",
+                            right: true,
+                            why: "Its lines stay a fifth apart, F under C, G under D and A \
+                                  under E, and blend into one thick line. The first's move \
+                                  in thirds, and stay two.",
+                        },
+                    ],
+                },
+            },
+            Step {
+                heading: "Fix them",
+                text: "The Tune track plays G4, A4, B4 and C5 again. The Second line starts \
+                       an octave under it, G3 and A3, then moves a fifth under it, E4 and F4. \
+                       Drag your line's notes until the card finds no parallel fifths or \
+                       octaves, keeping a note under the tune at the start of each bar. Try \
+                       E4 and F4 in bars 1 and 2, a third under the tune, and C4 in bar 4, \
+                       reached the other way."
+                    .to_owned(),
+                kind: Kind::Do {
+                    target: Some(Target::Spot(Spot::RollGrid)),
+                    tab: Some(Tab::PianoRoll),
+                    check: |now, _| kept_apart(now),
+                    done: Some(
+                        "No parallel fifths or octaves: your line and the tune stay two lines.",
+                    ),
+                    open: &[],
+                },
+            },
+            play_step(
+                "Play it",
+                format!(
+                    "Press {} to hear the two lines apart.",
+                    keys(Action::PlayStop)
+                ),
+                |now, base| redone(kept_apart(now)).and(play(now, base)),
+            ),
+            Step {
+                heading: "What you learnt",
+                text: "A fifth (7 semitones) and an octave (12) blend so well that two lines \
+                       moving in parallel fifths or octaves merge into one. Fix them by \
+                       moving one line the other way, or a note to a third or a sixth. A \
+                       fifth or an octave reached by contrary motion is fine."
+                    .to_owned(),
+                kind: Kind::Recap,
+            },
+        ],
+    }
+}
+
+/// Lesson 51's question's tune: C5, D5 and E5, a bar each.
+const UP_FROM_C5: [(u8, u32); 3] = [(C5, W), (D5, W), (E5, W)];
+
+fn swing_feel() -> Lesson {
+    Lesson {
+        chapter: CHAPTER,
+        name: "Swing feel",
+        about: "Play pairs of notes long, then short, and set how much",
+        song: swing_song,
+        slug: "swing",
+        page: None,
+        view: View {
+            top: 54.5,
+            bars: 4,
+            note_len: BAR,
+            chord_helper: false,
+        },
+        steps: vec![
+            Step {
+                heading: "Long, short",
+                text: "Count a beat as two 8ths: 1 and 2 and. Played straight, the two are \
+                       even. Swung, the first of each pair is longer and the second shorter: \
+                       long, short, long, short. Jazz, blues and shuffles swing their 8ths."
+                    .to_owned(),
+                kind: Kind::Explain {
+                    examples: vec![
+                        Example {
+                            mixed: false,
+                            label: "a straight beat",
+                            song: beat_in_8ths,
+                        },
+                        Example {
+                            mixed: false,
+                            label: "the beat swung",
+                            song: || swung(beat_in_8ths(), SwingUnit::Eighths, 0.66),
+                        },
+                    ],
+                },
+            },
+            Step {
+                heading: "16ths, and how much",
+                text: "Swing can work on 16ths instead, the four notes in each beat, for a \
+                       funk or hip-hop feel. How much it swings is its amount: the first \
+                       note's share of each pair. 50 % is straight. 66 % is a triplet feel, \
+                       the first note twice as long as the second. 75 % is hard, three times \
+                       as long."
+                    .to_owned(),
+                kind: Kind::Explain {
+                    examples: vec![
+                        Example {
+                            mixed: false,
+                            label: "16ths swung",
+                            song: || swung(beat_in_16ths(), SwingUnit::Sixteenths, 0.6),
+                        },
+                        Example {
+                            mixed: false,
+                            label: "a light swing, 58 %",
+                            song: || swung(beat_in_8ths(), SwingUnit::Eighths, 0.58),
+                        },
+                        Example {
+                            mixed: false,
+                            label: "a hard swing, 75 %",
+                            song: || swung(beat_in_8ths(), SwingUnit::Eighths, 0.75),
+                        },
+                    ],
+                },
+            },
+            Step {
+                heading: "Which swings?",
+                text: "Both play the same notes in 8ths. Which one swings?".to_owned(),
+                kind: Kind::Question {
+                    examples: vec![
+                        Example {
+                            mixed: false,
+                            label: "first",
+                            song: || swung(arpeggios(), SwingUnit::Eighths, 0.66),
+                        },
+                        Example {
+                            mixed: false,
+                            label: "second",
+                            song: arpeggios,
+                        },
+                    ],
+                    answers: vec![
+                        Answer {
+                            text: "The first",
+                            right: true,
+                            why: "Its 8ths go long, short, long, short: they swing. The \
+                                  second's are even, straight.",
+                        },
+                        Answer {
+                            text: "The second",
+                            right: false,
+                            why: "Listen again: the second's 8ths are even, straight. The \
+                                  first's go long, short, long, short: they swing.",
+                        },
+                    ],
+                },
+            },
+            Step {
+                heading: "Switch swing on",
+                text: "The hi-hats and the bass play straight 8ths. Click Swing, the button \
+                       just right of the time signature, and pick 8ths."
+                    .to_owned(),
+                kind: Kind::Do {
+                    target: Some(Target::Spot(Spot::Swing)),
+                    tab: None,
+                    check: |now, _| swing_in_8ths(now),
+                    done: Some("Swing is on: each pair of 8ths plays long, then short."),
+                    open: &[],
+                },
+            },
+            Step {
+                heading: "Set the amount",
+                text: "Swing starts at 60 %. Click Swing again, and set Amount to 66 %, a \
+                       triplet feel: click it and type 66, or drag it."
+                    .to_owned(),
+                kind: Kind::Do {
+                    target: Some(Target::Spot(Spot::Swing)),
+                    tab: None,
+                    check: |now, _| triplet_feel(now),
+                    done: None,
+                    open: &[],
+                },
+            },
+            play_step(
+                "Play it",
+                format!("Press {} to hear your beat swing.", keys(Action::PlayStop)),
+                |now, base| redone(triplet_feel(now)).and(play(now, base)),
+            ),
+            Step {
+                heading: "What you learnt",
+                text: "Swing plays each pair of 8ths, or of 16ths, long, then short. Its \
+                       amount is the first note's share of the pair: 50 % straight, 66 % a \
+                       triplet feel, 75 % hard. The Swing button, beside the time signature, \
+                       swings the whole song, and the notes stay where you wrote them."
+                    .to_owned(),
+                kind: Kind::Recap,
+            },
+        ],
+    }
+}
+
+fn a_tune_with_all_of_it() -> Lesson {
+    Lesson {
+        chapter: CHAPTER,
+        name: "A tune with all of it",
+        about: "Finish a piece with sevenths, a walking bass, two lines, swing and a key change",
+        song: all_of_it,
+        slug: "a-tune-with-all-of-it",
+        page: None,
+        view: View {
+            top: 79.5,
+            bars: 8,
+            note_len: BAR,
+            chord_helper: false,
+        },
+        steps: vec![
+            Step {
+                heading: "All of it",
+                text: "This song brings the chapter together. Its Chords track plays \
+                       sevenths, Cmaj7, G7, Am7 and Fmaj7, over a Bass that walks up C, D, E \
+                       and F. The Tune track plays on top, and the Second line moves under \
+                       it in counterpoint, a note a bar."
+                    .to_owned(),
+                kind: Kind::Explain {
+                    examples: vec![
+                        Example {
+                            mixed: false,
+                            label: "sevenths over a walking bass",
+                            song: || {
+                                let mut notes = tune(&WALKING);
+                                let bars: Vec<&[u8]> =
+                                    SEVENTHS_IN_C.iter().map(|keys| keys.as_slice()).collect();
+                                notes.extend(held(&bars));
+                                piano(4, notes)
+                            },
+                        },
+                        Example {
+                            mixed: false,
+                            label: "the tune with its second line",
+                            song: || duet(&TUNE_IN_C, &LINE_IN_C),
+                        },
+                    ],
+                },
+            },
+            Step {
+                heading: "The lift",
+                text: "At bar 5 the key changes, up a whole step from C major to D major, and \
+                       the four bars play again, every note 2 semitones higher. A key change \
+                       like this lifts a song. Arrange's Time lane shows it at bar 5."
+                    .to_owned(),
+                kind: Kind::Explain {
+                    examples: vec![Example {
+                        mixed: false,
+                        label: "the tune in C, then in D",
+                        song: || {
+                            let notes = tune(&lifted(&TUNE_IN_C));
+                            super::first_music::song(BPM, 8, &[(&start::FLUTE, &FLUTE, notes)])
+                        },
+                    }],
+                },
+            },
+            Step {
+                heading: "Which keeps two lines?",
+                text: "Both play the tune's first two bars with a second line under it. In \
+                       which does the second line stay a line of its own?"
+                    .to_owned(),
+                kind: Kind::Question {
+                    examples: vec![
+                        Example {
+                            mixed: false,
+                            label: "first",
+                            song: || duet(&TUNE_IN_C[..8], &LINE_IN_C[..2]),
+                        },
+                        Example {
+                            mixed: false,
+                            label: "second",
+                            song: || {
+                                let octave_down: Vec<(u8, u32)> =
+                                    TUNE_IN_C[..8].iter().map(|&(k, l)| (k - 12, l)).collect();
+                                duet(&TUNE_IN_C[..8], &octave_down)
+                            },
+                        },
+                    ],
+                    answers: vec![
+                        Answer {
+                            text: "The first",
+                            right: true,
+                            why: "Its line holds C5, then rises to D5 as the tune comes down \
+                                  to F5: you hear two lines. The second's copies the tune an \
+                                  octave down, in parallel octaves, and merges with it.",
+                        },
+                        Answer {
+                            text: "The second",
+                            right: false,
+                            why: "Listen again: the second's line copies the tune an octave \
+                                  down, in parallel octaves, and merges with it. The first's \
+                                  moves on its own.",
+                        },
+                    ],
+                },
+            },
+            Step {
+                heading: "Finish the second line",
+                text: "The Second line track is selected. It plays C5, D5, C5 and A4 in bars \
+                       1 to 4. Write its notes in bars 5 to 8, after the key change: a note \
+                       at the start of each bar, under the tune, in D major, with no parallel \
+                       fifths or octaves. Try bars 1 to 4's notes a whole step up: D5, E5, \
+                       D5 and B4."
+                    .to_owned(),
+                kind: Kind::Do {
+                    target: Some(Target::Spot(Spot::RollGrid)),
+                    tab: Some(Tab::PianoRoll),
+                    check: |now, _| second_line(now),
+                    done: Some(
+                        "Your second line carries on through the key change, in D major and a \
+                         line of its own.",
+                    ),
+                    open: &[],
+                },
+            },
+            Step {
+                heading: "Swing it",
+                text: "The tune's 8ths and the hi-hats play straight. Click Swing, just right \
+                       of the time signature, and pick 8ths, at any amount."
+                    .to_owned(),
+                kind: Kind::Do {
+                    target: Some(Target::Spot(Spot::Swing)),
+                    tab: None,
+                    check: |now, _| swing_in_8ths(now),
+                    done: None,
+                    open: &[],
+                },
+            },
+            play_step(
+                "Play it",
+                format!(
+                    "Press {} to hear all of it: sevenths, a walking bass, two lines, swing \
+                     and the lift to D major.",
+                    keys(Action::PlayStop)
+                ),
+                |now, base| redone(second_line(now).and(swing_in_8ths(now))).and(play(now, base)),
+            ),
+            Step {
+                heading: "What you learnt",
+                text: "One song, the whole chapter: seventh chords over a walking bass, a \
+                       second line in counterpoint that keeps clear of parallel fifths and \
+                       octaves, swung 8ths, and a key change up a whole step at bar 5."
+                    .to_owned(),
+                kind: Kind::Recap,
+            },
+        ],
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use crate::tours::Heard;
@@ -840,9 +1825,6 @@ mod tests {
     use super::*;
 
     const B2: u8 = 47;
-    const E5: u8 = 76;
-    const F5: u8 = 77;
-    const G5: u8 = 79;
 
     /// What a check sees of `song`, its first track selected, the strip on `sevenths`.
     fn seen(song: Project, sevenths: bool) -> Seen<'static> {
@@ -1101,6 +2083,290 @@ mod tests {
         assert_eq!(
             said(check(two_five_one, &[&dm7, &g7, &[A4, C5, E5, G5]])),
             "Bar 3 holds Am7 (vi7). It needs Imaj7, Cmaj7 (C, E, G and B)."
+        );
+    }
+
+    /// The motions between `upper` and `lower`, each a line of keys and lengths in 16ths.
+    fn moves(upper: &[(u8, u32)], lower: &[(u8, u32)]) -> Vec<Motion> {
+        (theory::motions(&tune(upper), &tune(lower)).iter())
+            .map(|m| m.motion)
+            .collect()
+    }
+
+    /// The parallel fifths and octaves between `upper` and `lower`: each one's tick and
+    /// [`Move::apart`].
+    fn parallels(upper: &[(u8, u32)], lower: &[(u8, u32)]) -> Vec<(u32, u8)> {
+        (theory::parallel_fifths_and_octaves(&tune(upper), &tune(lower)).iter())
+            .map(|m| (m.tick, m.apart()))
+            .collect()
+    }
+
+    /// What a check sees of lessons 50 and 51's song, its Second line playing `line`.
+    fn climb(line: &[(u8, u32)]) -> Seen<'static> {
+        seen(under_the_climb(line), false)
+    }
+
+    #[test]
+    fn the_counterpoint_examples_move_as_their_words_say() {
+        use Motion::*;
+        // Each motion example is one track: the climb's notes over the line's.
+        for ((label, song), want) in MOTIONS.iter().zip([Contrary, Oblique, Similar, Parallel]) {
+            let song = song();
+            let (upper, lower): (Vec<Note>, Vec<Note>) =
+                song.tracks()[0].notes().iter().partition(|n| n.key >= G4);
+            let found: Vec<Motion> = (theory::motions(&upper, &lower).iter())
+                .map(|m| m.motion)
+                .collect();
+            assert_eq!(found, [want], "{label}");
+        }
+        assert_eq!(moves(&CLIMB, &AGAINST), [Contrary, Oblique, Contrary]);
+        assert_eq!(
+            moves(&CLIMB, &[(B3, W), (A3, W), (G3, W), (F3, W)]),
+            [Contrary; 3]
+        );
+        assert_eq!(moves(&CLIMB, &THIRDS), [Parallel; 3]);
+        assert_eq!(parallels(&CLIMB, &THIRDS), []);
+        assert_eq!(
+            parallels(&CLIMB, &AGAINST),
+            [],
+            "a fifth by contrary motion"
+        );
+        assert_eq!(
+            parallels(&CLIMB, &FIFTHS),
+            [(BAR, 7), (2 * BAR, 7), (3 * BAR, 7)]
+        );
+        assert_eq!(
+            parallels(&CLIMB, &OCTAVES),
+            [(BAR, 0), (2 * BAR, 0), (3 * BAR, 0)]
+        );
+        assert_eq!(parallels(&CLIMB, &MERGED), [(BAR, 0), (3 * BAR, 7)]);
+        // Lesson 51's question: thirds, then fifths.
+        let thirds = [(A4, W), (B4, W), (C5, W)];
+        assert_eq!(parallels(&UP_FROM_C5, &thirds), []);
+        let fifths = [(F4, W), (G4, W), (A4, W)];
+        assert_eq!(parallels(&UP_FROM_C5, &fifths), [(BAR, 7), (2 * BAR, 7)]);
+        // Lesson 53's: its own second line, then the tune an octave down.
+        assert_eq!(parallels(&TUNE_IN_C[..8], &LINE_IN_C[..2]), []);
+        let octave_down: Vec<(u8, u32)> =
+            TUNE_IN_C[..8].iter().map(|&(k, l)| (k - 12, l)).collect();
+        assert!(
+            moves(&TUNE_IN_C[..8], &octave_down)
+                .iter()
+                .all(|&m| m == Parallel)
+        );
+    }
+
+    #[test]
+    fn a_line_against_the_climb_goes_the_other_way_or_holds_once_it_has_gone_the_other_way() {
+        assert_eq!(against(&climb(&AGAINST)), Ok(()));
+        assert_eq!(
+            against(&climb(&[(E4, W), (D4, 2 * W), (C4, W)])),
+            Ok(()),
+            "D4 held over"
+        );
+        assert_eq!(
+            said(against(&climb(&[]))),
+            "Bar 1 needs a note in your line as it starts, under the tune's G4."
+        );
+        assert_eq!(
+            said(against(&climb(&[(A4, W)]))),
+            "Bar 1's note, A4, isn't under the tune's G4. Move it lower."
+        );
+        assert_eq!(
+            said(against(&climb(&[(E4, W), (F4, W), (D4, W), (C4, W)]))),
+            "At bar 2, your line and the tune both go up: E4 under G4, then F4 under A4. \
+             That's parallel motion. Move your note at bar 2 the other way, or keep it where \
+             it was."
+        );
+        assert_eq!(
+            said(against(&climb(&[(E4, W), (D4, W), (G4, W), (C4, W)]))),
+            "At bar 3, your line and the tune both go up: D4 under A4, then G4 under B4. \
+             That's similar motion. Move your note at bar 3 the other way, or keep it where \
+             it was."
+        );
+        assert_eq!(
+            said(against(&climb(&[(E4, 4 * W)]))),
+            "Your line only holds its note while the tune moves: oblique motion. Move it the \
+             other way at least once, down as the tune climbs."
+        );
+        let mut elsewhere = climb(&[]);
+        elsewhere.selected = 1;
+        assert_eq!(
+            said(against(&elsewhere)),
+            "Select the Second line track: click its lane in Arrange, the first row."
+        );
+        let mut gone = climb(&AGAINST);
+        let track = gone.project.to_mut().track_mut(1).unwrap();
+        track.remove_notes(&[0, 1, 2, 3]);
+        assert_eq!(
+            said(against(&gone)),
+            format!(
+                "The Tune track plays nothing as bar 1 starts. Press {} to bring its notes \
+                 back.",
+                keys(Action::Undo)
+            )
+        );
+    }
+
+    #[test]
+    fn a_third_under_counts_three_notes_of_c_major_down() {
+        assert_eq!(third_under(G4), (E4, [G4, F4, E4]));
+        assert_eq!(third_under(C5), (A4, [C5, B4, A4]));
+        assert_eq!(in_thirds(&climb(&THIRDS)), Ok(()));
+        assert_eq!(
+            said(in_thirds(&climb(&AGAINST))),
+            "Bar 2's note, D4, isn't a third under the tune's A4. A third under A4 is F4: A, \
+             G, F, three notes of C major counting A."
+        );
+        // A tenth isn't a third.
+        assert!(in_thirds(&climb(&[(E3, W), (F4, W), (G4, W), (A4, W)])).is_err());
+    }
+
+    #[test]
+    fn parallel_fifths_and_octaves_are_found_and_named_where_they_land() {
+        assert_eq!(
+            said(kept_apart(&climb(&MERGED))),
+            "At bar 2, your line and the tune move in parallel octaves: G3 under G4, then A3 \
+             under A4. Move your note at bar 2 the other way, or to a third or a sixth under \
+             the tune."
+        );
+        assert_eq!(
+            said(kept_apart(&climb(&[(G3, W), (F4, W), (E4, W), (F4, W)]))),
+            "At bar 4, your line and the tune move in parallel fifths: E4 under B4, then F4 \
+             under C5. Move your note at bar 4 the other way, or to a third or a sixth under \
+             the tune."
+        );
+        assert_eq!(
+            kept_apart(&climb(&[(G3, W), (F4, W), (E4, W), (A4, W)])),
+            Ok(())
+        );
+        // An octave reached by contrary motion is fine, as the card suggests.
+        assert_eq!(
+            kept_apart(&climb(&[(E4, W), (F4, W), (E4, W), (C4, W)])),
+            Ok(())
+        );
+        assert_eq!(kept_apart(&climb(&THIRDS)), Ok(()));
+        assert_eq!(kept_apart(&climb(&AGAINST)), Ok(()));
+        // A line cut short has no parallels left, but still needs its notes.
+        assert_eq!(
+            said(kept_apart(&climb(&[(G3, W), (F4, W)]))),
+            "Bar 3 needs a note in your line as it starts, under the tune's B4."
+        );
+    }
+
+    /// Lesson 53's song with `line` added to its Second line from bar 5.
+    fn finished(line: &[(u8, u32)]) -> Seen<'static> {
+        let mut song = all_of_it();
+        let track = song.track_mut(0).unwrap();
+        for note in tune(line) {
+            let note = Note {
+                start: note.start + 4 * BAR,
+                ..note
+            };
+            track.add_note(note).unwrap();
+        }
+        seen(song, false)
+    }
+
+    #[test]
+    fn the_second_line_carries_on_in_d_major_without_parallels() {
+        assert_eq!(second_line(&finished(&up(&LINE_IN_C, 2))), Ok(()));
+        assert_eq!(
+            said(second_line(&finished(&[]))),
+            "Bar 5 needs a note in your line as it starts, under the tune's F#5."
+        );
+        let line = |first, second| [(first, W), (second, W), (D5, W), (B4, W)];
+        assert_eq!(
+            said(second_line(&finished(&line(C5, G4)))),
+            "Bar 5's note, C5, isn't in D major, the key there. Try C#5 or B4."
+        );
+        assert_eq!(
+            said(second_line(&finished(&line(A4, G4)))),
+            "At bar 6, your line and the tune move in parallel octaves: A4 under A5, then G4 \
+             under G5. Move your note at bar 6 the other way, or to a third or a sixth under \
+             the tune."
+        );
+        assert_eq!(second_line(&finished(&line(A4, E5))), Ok(()));
+    }
+
+    #[test]
+    fn the_capstone_plays_sevenths_over_its_walking_bass_and_lifts_to_d_major() {
+        let song = all_of_it();
+        assert_eq!(song.scale_at(3 * BAR), Some(C_MAJOR));
+        assert_eq!(song.scale_at(4 * BAR), Some(D_MAJOR));
+        let (chords, bass) = (song.tracks()[2].notes(), song.tracks()[3].notes());
+        let names: Vec<String> = (0..8)
+            .map(|bar| {
+                let tick = bar * BAR;
+                let mut keys = sounding(chords, tick);
+                keys.extend(sounding(bass, tick));
+                keys.sort_unstable();
+                chord_of(&keys).unwrap().name(song.scale_at(tick))
+            })
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "Cmaj7", "G7/D", "Am7/E", "Fmaj7", "Dmaj7", "A7/E", "Bm7/F#", "Gmaj7"
+            ]
+        );
+        // The tune stays over the second line, bars 1 to 4 as written.
+        assert_eq!(second_line(&finished(&up(&LINE_IN_C, 2))), Ok(()));
+        assert_eq!(parallels(&lifted(&TUNE_IN_C), &lifted(&LINE_IN_C)), []);
+    }
+
+    #[test]
+    fn swing_wants_8ths_at_about_two_thirds() {
+        let check = |swing: Option<(SwingUnit, f32)>| {
+            let mut song = swing_song();
+            song.set_swing(swing.map(|(unit, amount)| Swing { unit, amount }));
+            let now = seen(song, false);
+            (swing_in_8ths(&now), triplet_feel(&now))
+        };
+        let on = "Click Swing, the button just right of the time signature, and pick 8ths.";
+        assert_eq!(
+            check(None).0.map_err(|e| e.into_owned()),
+            Err(on.to_owned())
+        );
+        let sixteenths = check(Some((SwingUnit::Sixteenths, 0.66)));
+        assert_eq!(
+            said(sixteenths.1),
+            "That swings 16ths, and this song's quick notes are 8ths. Click Swing and pick 8ths."
+        );
+        let first = check(Some((SwingUnit::Eighths, 0.6)));
+        assert_eq!(first.0, Ok(()));
+        assert_eq!(
+            said(first.1),
+            "Amount is 60 %. Set it to 66 %: click Swing, then click Amount and type 66."
+        );
+        for amount in [0.64, 0.66, 0.68] {
+            assert_eq!(
+                check(Some((SwingUnit::Eighths, amount))).1,
+                Ok(()),
+                "{amount}"
+            );
+        }
+        assert!(check(Some((SwingUnit::Eighths, 0.7))).1.is_err());
+        // The swing examples swing as their words say.
+        let lessons = lessons();
+        let swing = lessons.iter().find(|l| l.name == "Swing feel").unwrap();
+        let swings: Vec<(&str, Option<Swing>)> = (swing.steps.iter())
+            .flat_map(|step| match &step.kind {
+                Kind::Explain { examples } => examples.as_slice(),
+                _ => &[],
+            })
+            .map(|e| (e.label, (e.song)().swing()))
+            .collect();
+        let at = |unit, amount| Some(Swing { unit, amount });
+        assert_eq!(
+            swings,
+            [
+                ("a straight beat", None),
+                ("the beat swung", at(SwingUnit::Eighths, 0.66)),
+                ("16ths swung", at(SwingUnit::Sixteenths, 0.6)),
+                ("a light swing, 58 %", at(SwingUnit::Eighths, 0.58)),
+                ("a hard swing, 75 %", at(SwingUnit::Eighths, 0.75)),
+            ]
         );
     }
 }

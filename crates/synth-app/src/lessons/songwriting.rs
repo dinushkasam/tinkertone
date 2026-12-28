@@ -157,7 +157,7 @@ pub(super) fn chord_of(keys: &[u8]) -> Option<Chord> {
 }
 
 /// Where `tick` falls, in words: "bar 2", or "bar 2, beat 3".
-fn at(tick: u32) -> String {
+pub(super) fn at(tick: u32) -> String {
     let (bar, beat) = (tick / BAR + 1, tick % BAR / PPQ + 1);
     match tick % BAR {
         0 => format!("bar {bar}"),
@@ -1288,7 +1288,8 @@ fn capital(text: &str) -> Cow<'_, str> {
 // ---------------------------------------------------------------------------------------
 // Lessons 17 to 22: bass, drums, form, roles and energy
 
-static FLUTE: LazyLock<Arc<Instrument>> = LazyLock::new(|| Arc::new(start::FLUTE.instrument()));
+pub(super) static FLUTE: LazyLock<Arc<Instrument>> =
+    LazyLock::new(|| Arc::new(start::FLUTE.instrument()));
 
 /// Drums that make a fill: the snares and toms of the recorded kit, by the General MIDI
 /// drums its rows are named for.
