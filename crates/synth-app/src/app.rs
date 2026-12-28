@@ -6982,6 +6982,56 @@ mod tests {
     }
 
     #[test]
+    fn every_master_and_return_effect_lane_takes_a_point_from_the_keyboard_and_new_closes_it() {
+        use synth_core::automation::BusParam;
+        let app = offline_app(None);
+        let mut engine = last_engine();
+        let mut h = window_with_tracks(app, &[&[Note::new(0, PPQ, 60)]]);
+        let sample = Tempo::new(120.0).map(48_000.0).sample(BAR + PPQ + 50);
+        let params: Vec<_> = (BusParam::ALL.into_iter())
+            .filter(|&p| p != BusParam::MasterGain && h.state().project.has_bus_param(p))
+            .collect();
+        assert_eq!(
+            params.len(),
+            13 + 3 + 2,
+            "the master's, a reverb's and a delay's"
+        );
+        for param in params {
+            // Opened from the Master row's menu, a lane takes Add automation point's point,
+            // on the snap at the playhead, at its setting.
+            let returns = *h.state().project.returns();
+            let name = widgets::automation::bus_param_name(param, &returns);
+            h.get_by_label("Master automation").click();
+            h.run();
+            let item = format!("{name} lane");
+            h.get_by_label(&item).scroll_to_me();
+            h.run();
+            h.get_by_label(&item).click();
+            h.run();
+            seek_to(&mut h, &mut engine, sample);
+            h.key_press_modifiers(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::A);
+            h.run();
+            let project = &h.state().project;
+            let line = project.bus_automation().line(param);
+            let held = project.bus_setting(param);
+            let at: Vec<_> = line.points().iter().map(|p| (p.tick, p.value)).collect();
+            assert_eq!(at, [(BAR + PPQ, held)], "{name}");
+            let step = h.state().history.undo_name().unwrap_or_default().to_owned();
+            let what = widgets::automation::in_sentence(&name);
+            assert!(step.starts_with("Add") && step.contains(&what), "{step}");
+        }
+        // A new song closes the last of them.
+        assert!(h.state().arrange.master_automation.is_some());
+        h.get_by_label("File").click();
+        h.run();
+        h.get_by_label("New").click();
+        h.run();
+        h.get_by_label("Don't save").click();
+        h.run();
+        assert_eq!(h.state().arrange.master_automation, None);
+    }
+
+    #[test]
     fn sounds_lfo_knobs_follow_their_lanes_locked_saying_why() {
         use egui_kittest::kittest::NodeT;
         use synth_core::lfo::{self, Lfo, LfoRate, LfoTarget};
