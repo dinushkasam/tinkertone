@@ -941,12 +941,13 @@ Planned in v0.5-design §3 (2026-12-27).
 - [ ] **T24.6 M23's and M24's code review** (needs T23.1–T23.4, T24.1–T24.4, T24.7) — [#119](https://github.com/dinushkasam/tinkertone/issues/119)
   - As T23.1 reviews 0.4's code: in slices side by side, with the changed lines' history and the PRs' earlier reviews, each finding checked against the code before it's listed; the version-3 conditions checked for each feature (v0.5-design §6).
   - Done when: you've decided each finding, and the ones you approved are fixed.
-- [ ] **T24.7 The cymbals made of their recordings' tones** (needs T23.4, T24.5) — [#142](https://github.com/dinushkasam/tinkertone/issues/142)
+- [x] **T24.7 The cymbals made of their recordings' tones** (needs T23.4, T24.5) — [#142](https://github.com/dinushkasam/tinkertone/issues/142)
   - From T24.5 (2026-12-27): the crash and the ride made of 500–660 tones picked from their recordings, each third-octave following the recording's level, with noise for what isn't tonal. The engine plays an unpitched zone of up to about 700 tones, as plain decaying sines; the analysis picks each cymbal's modes and fits each one's fall.
   - Each cymbal plays as one object: a new hit takes over its own ringing voice, so a ride in a pattern costs one or two voices. The hi-hats try the same model, blind.
   - The bench gets a case for a ride pattern, and the fewest tones you can't tell from all of them is found blind. If the ride is still too dear, it takes the metallic source (D8).
-  - An instrument with over 64 partials saves as version 3, and so does a song carrying it.
+  - An instrument with tones saves as version 3, and so does a song carrying it. (Planned as "over 64 partials"; the tones became a field of their own.)
   - Done when: the bench's cymbal case stays under 50 %, and you approve the new cymbals (and the hi-hats, if they change) by ear, blind against today's.
+  - Done on 2026-12-28. A zone can hold up to 1,024 tones in third-octave groups, played from 32 shared banks, following the pitch and Attack, fading out at half the sample rate. Blind, you heard the recording, all the tones, 256 and 128 as real in every crash, ride and bell set, and today's kit in none; the hi-hats with tones passed too. So each cymbal keeps its 128 most energetic tones, and the hi-hats keep all of theirs. Zones meeting every target fell from 24 to 17 of 30, mostly on the overtone measure. On a quiet laptop the bench's ride case takes 9.3 % of the worst buffer, and 11.7 % with its pitch sweeping.
 
 ## M25 — Exports and time
 
