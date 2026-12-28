@@ -9,7 +9,7 @@
 use std::f32::consts::{FRAC_PI_4, SQRT_2};
 
 use crate::bake::{BakedWave, level_in};
-use crate::engine::key_freq;
+use crate::engine::{BLOCK_LEN, key_freq};
 use crate::envelope::EnvelopeClock;
 use crate::instrument::{
     BakedInstrument, BakedToneFilter, BakedZone, CUTOFF_RANGE, MAX_NOISE_BANDS, MAX_UNISON,
@@ -18,6 +18,7 @@ use crate::instrument::{
 use crate::lfo::{LfoClock, LfoState};
 use crate::noise::{Svf, SvfCoefficients, Xorshift32};
 use crate::partials::{PartialOscillators, PartialsBlock};
+use crate::tones::{Owner, ToneBanks, ToneState};
 
 /// A voice whose amp curve ends above silence fades out over this long, in seconds.
 const END_FADE: f32 = 0.005;
@@ -164,6 +165,12 @@ struct Part {
     /// The tone filter, on this zone's tone: left, and right when unison copies spread it.
     tone_svf: [Svf; 2],
     partials: PartialOscillators,
+    /// The zone's tones, from a bank the voice borrows; and the seconds into the note they
+    /// start at (a legato note's zone fades in where a held note settles), and whether its
+    /// key has been let go since.
+    tones: ToneState,
+    tones_from: f32,
+    tones_released: bool,
 }
 
 impl Voice {
@@ -522,7 +529,7 @@ impl Voice {
     pub(crate) fn render(
         &mut self,
         inst: Option<&BakedInstrument>,
-        (sample_rate, clock): (f32, LfoClock),
+        (sample_rate, clock, banks): (f32, LfoClock, &mut ToneBanks),
         left: &mut [f32],
         right: &mut [f32],
     ) {
@@ -573,6 +580,7 @@ impl Voice {
             .fold(0.0, f32::max);
         let mut block_end = None;
         let (mut finished, mut silent) = (true, true);
+        let note = self.started;
         let parts = self.parts[..self.part_count].iter_mut();
         for ((part, block), step) in parts.zip(&mut partials).zip(steps) {
             let Some(zone) = inst.zones().get(part.zone) else {
@@ -581,13 +589,36 @@ impl Voice {
             if let Some(block) = block {
                 part.partials.settle(block, loudest);
             }
+            let mut tones = [0.0; BLOCK_LEN];
+            let tones = zone.tones.as_ref().map(|baked| {
+                let owner = Owner {
+                    note,
+                    zone: part.zone,
+                };
+                // The zone's seconds a second: above 1 while its onset plays quicker.
+                let pace = step / n as f64;
+                // At the pitch the LFOs move the note to at the block's start, as the
+                // partials take it.
+                let freq = part.freq(zone) * moved.pitch[0];
+                let start = (freq, pace, part.tones_from);
+                let out = &mut tones[..n];
+                banks.play(
+                    &mut part.tones,
+                    owner,
+                    baked,
+                    start,
+                    part.tones_released,
+                    out,
+                );
+                &*out
+            });
             // Every part steps the same fade, so each returns where it ends.
             block_end = Some(part.render(
                 zone,
                 gain,
                 (fade, ending),
                 (sample_rate, step),
-                block.as_ref(),
+                (block.as_ref(), tones),
                 filter,
                 &moved,
                 left,
@@ -667,6 +698,9 @@ impl Part {
         band_levels: [1.0; MAX_NOISE_BANDS],
         tone_svf: [Svf::RESET; 2],
         partials: PartialOscillators::START,
+        tones: ToneState::Waiting,
+        tones_from: 0.0,
+        tones_released: false,
     };
 
     fn release(&mut self, zone: &BakedZone, filter: Option<&BakedToneFilter>) {
@@ -676,6 +710,7 @@ impl Part {
         if let Some(partials) = &zone.partials {
             self.partials.release(partials);
         }
+        self.tones_released = true;
         if let Some(noise) = &zone.noise {
             self.noise.release(&noise.level, true);
             for (clock, level) in self.band_clocks.iter_mut().zip(&noise.band_levels) {
@@ -754,6 +789,7 @@ impl Part {
         if let Some(partials) = &zone.partials {
             part.partials.skip(partials, at, sample_rate);
         }
+        part.tones_from = at;
         part
     }
 
@@ -816,11 +852,12 @@ impl Part {
 
     /// Adds the zone's next block, times its weight and a gain ramping across `gain`, to
     /// `left` and `right`, the zone's clocks moving on `step` of its samples:
-    /// its tone and its partials as `partials` plans them, through the instrument's tone
-    /// `filter` with the note's cutoff shift at the block's start and end if it has one,
-    /// and its noise bands, placed in stereo, its pitch and placement moving as `moved`
-    /// says. While `ending`, the end fade steps down from `fade` each sample. Returns the
-    /// fade reached, and whether it reached silence, where the zone stops mid-block.
+    /// its tone, its partials as `partials` plans them and its tones' samples `tones`,
+    /// which play as the partials do, through the instrument's tone `filter` with the
+    /// note's cutoff shift at the block's start and end if it has one, and its noise bands,
+    /// placed in stereo, its pitch and placement moving as `moved` says. While `ending`, the
+    /// end fade steps down from `fade` each sample. Returns the fade reached, and whether it
+    /// reached silence, where the zone stops mid-block.
     ///
     /// A lone copy of the keyframes leaves the whole zone at one place, so it renders as
     /// one signal and is placed at the end. Several copies make the tone stereo: each copy
@@ -833,7 +870,7 @@ impl Part {
         gain: (f32, f32),
         (mut fade, ending): (f32, bool),
         (sample_rate, step): (f32, f64),
-        partials: Option<&PartialsBlock>,
+        (partials, tones): (Option<&PartialsBlock>, Option<&[f32]>),
         filter: Option<(&BakedToneFilter, [f32; 2])>,
         moved: &Moved,
         left: &mut [f32],
@@ -960,6 +997,10 @@ impl Part {
                 None => *start,
             });
             let partial = partials.map(|block| self.partials.next(block, w));
+            let partial = match tones {
+                Some(tones) => Some(partial.unwrap_or(0.0) + tones[i]),
+                None => partial,
+            };
             let noise =
                 noise
                     .as_ref()
@@ -1271,7 +1312,7 @@ mod tests {
         let mut left = vec![0.0; blocks * BLOCK];
         let mut right = left.clone();
         for (l, r) in left.chunks_mut(BLOCK).zip(right.chunks_mut(BLOCK)) {
-            voice.render(Some(inst), (SR, CLOCK), l, r);
+            voice.render(Some(inst), (SR, CLOCK, &mut ToneBanks::new(SR)), l, r);
         }
         left
     }
@@ -1281,7 +1322,12 @@ mod tests {
         let inst = BakedInstrument::from_wave(Baker::new().bake_curve(&Curve::saw()));
         let mut v = started(69, &inst);
         let (mut left, mut right) = ([0.0; BLOCK], [0.0; BLOCK]);
-        v.render(Some(&inst), (SR, CLOCK), &mut left, &mut right);
+        v.render(
+            Some(&inst),
+            (SR, CLOCK, &mut ToneBanks::new(SR)),
+            &mut left,
+            &mut right,
+        );
         assert!(left.iter().any(|&s| s != 0.0));
         assert_eq!(left, right);
     }
@@ -1322,7 +1368,12 @@ mod tests {
         while !v.is_off() && gains.len() < 1_000 {
             gains.push(v.fade());
             let (mut l, mut r) = ([0.0], [0.0]);
-            v.render(Some(&inst), (SR, CLOCK), &mut l, &mut r);
+            v.render(
+                Some(&inst),
+                (SR, CLOCK, &mut ToneBanks::new(SR)),
+                &mut l,
+                &mut r,
+            );
             out.push(l[0]);
         }
         // 5 ms is 240 samples, in which the gain falls by the same step every sample.
@@ -1342,7 +1393,12 @@ mod tests {
     fn a_voice_without_an_instrument_ends() {
         let inst = BakedInstrument::from_wave(Baker::new().bake_curve(&Curve::saw()));
         let mut v = started(69, &inst);
-        v.render(None, (SR, CLOCK), &mut [0.0; BLOCK], &mut [0.0; BLOCK]);
+        v.render(
+            None,
+            (SR, CLOCK, &mut ToneBanks::new(SR)),
+            &mut [0.0; BLOCK],
+            &mut [0.0; BLOCK],
+        );
         assert!(v.is_off());
         v = started(69, &inst);
         v.release(None);
@@ -1357,7 +1413,12 @@ mod tests {
         });
         let mut v = started(105, &inst);
         let (mut left, mut right) = (vec![0.0; 80], vec![0.0; 80]);
-        v.render(Some(&inst), (16_000.0, CLOCK), &mut left, &mut right);
+        v.render(
+            Some(&inst),
+            (16_000.0, CLOCK, &mut ToneBanks::new(16_000.0)),
+            &mut left,
+            &mut right,
+        );
         assert!(left.iter().chain(&right).all(|&s| s == 0.0));
         assert!(v.is_held());
     }
@@ -1414,7 +1475,12 @@ mod tests {
         let mut v = started(105, &inst);
         let (mut left, mut right) = (vec![0.0; 8_000], vec![0.0; 8_000]);
         for (l, r) in left.chunks_mut(BLOCK).zip(right.chunks_mut(BLOCK)) {
-            v.render(Some(&inst), (16_000.0, CLOCK), l, r);
+            v.render(
+                Some(&inst),
+                (16_000.0, CLOCK, &mut ToneBanks::new(16_000.0)),
+                l,
+                r,
+            );
         }
         assert!(left[..160].iter().any(|&s| s.abs() > 0.01));
         assert!(!left.iter().chain(&right).copied().any(subnormal));
