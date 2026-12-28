@@ -175,6 +175,9 @@ mod tests {
         NoiseFilter, NoiseLayer, Q_RANGE, Sound, ToneFilter, VELOCITY_CURVE_RANGE, VoiceSettings,
         Zone,
     };
+    use crate::lfo::{
+        LFO_FADE_RANGE, LFO_HZ_RANGE, LFO_NOTE_RANGE, Lfo, LfoRate, LfoShape, LfoSync, LfoTarget,
+    };
     use crate::meter::Meter;
     use crate::mix::{
         ATTACK_MS_RANGE, CEILING_DB_RANGE, CompressorSettings, DECAY_S_RANGE, DELAY_MS_RANGE,
@@ -357,6 +360,33 @@ mod tests {
             instrument_from_json(&instrument.to_string()).unwrap(),
             instrument_from_json(INSTRUMENT_V0_4).unwrap()
         );
+    }
+
+    #[test]
+    fn an_instrument_with_an_lfo_saves_as_version_3_alone_and_in_a_song() {
+        let mut instrument = instrument_from_json(INSTRUMENT_V0_4).unwrap();
+        instrument.voice.lfos[1] = Some(Lfo {
+            target: LfoTarget::Volume,
+            depth: 6.0,
+            ..Lfo::default()
+        });
+        let saved = instrument_to_json(&instrument);
+        let value: Value = serde_json::from_str(&saved).unwrap();
+        assert_eq!(value["version"], 3);
+        assert_eq!(instrument_from_json(&saved).unwrap(), instrument);
+
+        let mut song = project_from_json(SONG_V0_4).unwrap();
+        song.track_mut(0).unwrap().instrument = Arc::new(instrument.clone());
+        let saved = project_to_json(&song);
+        let value: Value = serde_json::from_str(&saved).unwrap();
+        assert_eq!(value["version"], 3);
+        assert_eq!(project_from_json(&saved).unwrap(), song);
+
+        // A depth past its target's range is refused, naming the LFO.
+        let mut value: Value = serde_json::from_str(&instrument_to_json(&instrument)).unwrap();
+        value["voice"]["lfos"][1]["depth"] = 25.0.into();
+        let error = instrument_from_json(&value.to_string()).unwrap_err();
+        assert!(error.contains("LFO 2 is out of range"), "{error}");
     }
 
     #[test]
@@ -816,6 +846,31 @@ mod tests {
     }
 
     prop_compose! {
+        fn lfo()(
+            shape in 0..5_usize,
+            hz in LFO_HZ_RANGE,
+            note in proptest::option::of(LFO_NOTE_RANGE),
+            fade_in in LFO_FADE_RANGE,
+            target in 0..4_usize,
+            depth in 0.0_f32..=1.0,
+            beat: bool,
+        ) -> Lfo {
+            use LfoShape::*;
+            let shape = [Sine, Triangle, Square, Saw, Random][shape];
+            let target =
+                [LfoTarget::Pitch, LfoTarget::Volume, LfoTarget::Filter, LfoTarget::Pan][target];
+            Lfo {
+                shape,
+                rate: note.map_or(LfoRate::Hz(hz), LfoRate::Note),
+                depth: depth * target.depth_range().end(),
+                fade_in,
+                target,
+                sync: if beat { LfoSync::Beat } else { LfoSync::Note },
+            }
+        }
+    }
+
+    prop_compose! {
         fn voice()(
             unison in 1..=MAX_UNISON,
             detune_cents in DETUNE_CENTS_RANGE,
@@ -826,10 +881,11 @@ mod tests {
             legato: bool,
             glide in GLIDE_RANGE,
             attack in ATTACK_RANGE,
+            lfos in [proptest::option::of(lfo()), proptest::option::of(lfo())],
         ) -> VoiceSettings {
             VoiceSettings {
                 unison, detune_cents, spread, key_pan, velocity_curve, variation, legato, glide,
-                attack,
+                attack, lfos,
             }
         }
     }

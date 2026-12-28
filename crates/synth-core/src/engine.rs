@@ -16,9 +16,10 @@ use crate::effects::{
     RotaryCoefficients, RotaryParams,
 };
 use crate::instrument::{BakedInstrument, ZoneChoice};
+use crate::lfo::LfoClock;
 use crate::loudness::{Meter, Metered};
 use crate::mix::{CompressorSettings, Returns};
-use crate::song::{CompiledSong, DEFAULT_BPM, Event, Note, moved_place};
+use crate::song::{CompiledSong, DEFAULT_BPM, Event, Note, PPQ, moved_place};
 use crate::tempo::TempoMap;
 use crate::voice::Voice;
 
@@ -58,6 +59,9 @@ pub const PLAYED_CAPACITY: usize = 1024;
 /// Capacity of the loudness queue: 100 ms steps for nearly 7 minutes, far more than the
 /// UI, emptying it every frame, lets build up.
 pub const LOUDNESS_CAPACITY: usize = 4096;
+/// Capacity of the spectrum queue: 0.34 s at 48 kHz, room for a few UI frames' samples
+/// beside the 4096 its analysis takes.
+pub const SPECTRUM_CAPACITY: usize = 16_384;
 /// The metronome's click: a sine dying away, higher on a bar's first beat.
 const CLICK_SECONDS: f32 = 0.03;
 const CLICK_DECAY_SECONDS: f32 = 0.006;
@@ -181,6 +185,11 @@ pub enum Command {
         phrase: Arc<[Event]>,
         mix: Arc<PreviewMix>,
     },
+    /// Sends the sound of the strip `tap` names to the spectrum queue
+    /// ([`Engine::spectrum_queue`]) from now on; `None` sends nothing. A tapped track's tap
+    /// follows it as tracks move or go ([`Tap::moved`], [`Tap::removed`]). Counted in
+    /// [`Shared::taps_taken`].
+    Tap(Option<Tap>),
     /// Another song: the loudness queue gets [`Metered::Reset`], after everything the
     /// engine sent of the old one.
     ResetLoudness,
@@ -196,6 +205,35 @@ pub enum Command {
 /// The revision the engine plays from a change to the song's sound until it is told the
 /// next ([`Command::Revision`]): no full play is of it.
 pub const UNSETTLED: u64 = 0;
+
+/// The strip whose sound goes to the spectrum queue ([`Command::Tap`]), as the mid of its
+/// sides: a track's after its EQ, or the master's output, after its clipper and before a
+/// mixed preview joins it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tap {
+    Track(usize),
+    Master,
+}
+
+impl Tap {
+    /// The tap once track `from` has moved to place `to`: it follows its track.
+    pub fn moved(self, from: usize, to: usize) -> Self {
+        match self {
+            Tap::Track(t) => Tap::Track(moved_place(from, to, t)),
+            Tap::Master => Tap::Master,
+        }
+    }
+
+    /// The tap once track `track` is removed: it follows its track, and a tap of the
+    /// track removed is off.
+    pub fn removed(self, track: usize) -> Option<Self> {
+        match self {
+            Tap::Track(t) if t == track => None,
+            Tap::Track(t) if t > track => Some(Tap::Track(t - 1)),
+            tap => Some(tap),
+        }
+    }
+}
 
 /// A track's mixer strip (MVP design §4.3): the coefficients of its rotary speaker, EQ and
 /// compressor, applied to the stereo bus its voices sum into, then the left and right gains of its
@@ -388,6 +426,8 @@ pub struct Shared {
     effects_ringing: AtomicBool,
     /// A preview has notes to start or sounding.
     previewing: AtomicBool,
+    /// How many [`Command::Tap`]s the engine has taken.
+    taps_taken: AtomicU64,
 }
 
 impl Shared {
@@ -480,6 +520,12 @@ impl Shared {
     pub fn is_previewing(&self) -> bool {
         self.previewing.load(Ordering::Relaxed)
     }
+
+    /// How many [`Command::Tap`]s the engine has taken. Everything it sent the spectrum
+    /// queue before it took the last of them is in the queue once this counts it.
+    pub fn taps_taken(&self) -> u64 {
+        self.taps_taken.load(Ordering::Acquire)
+    }
 }
 
 /// The f32 in `atomic`, or 0 if there is none.
@@ -490,6 +536,15 @@ fn load_f32(atomic: Option<&AtomicU32>) -> f32 {
 /// The left and right f32s in `atomics`, or 0s if there are none.
 fn load_pair(atomics: Option<&[AtomicU32; 2]>) -> [f32; 2] {
     atomics.map_or([0.0; 2], |[l, r]| [load_f32(Some(l)), load_f32(Some(r))])
+}
+
+/// Sends a tapped strip's samples to the spectrum queue; what doesn't fit is dropped, so
+/// a UI that falls behind never holds the audio thread up.
+fn send_tapped(queue: &mut Producer<f32>, sound: impl ExactSizeIterator<Item = f32>) {
+    let n = queue.slots().min(sound.len());
+    if let Ok(chunk) = queue.write_chunk_uninit(n) {
+        chunk.fill_from_iter(sound);
+    }
 }
 
 fn store_pair(atomics: &[AtomicU32; 2], values: [f32; 2]) {
@@ -569,6 +624,9 @@ pub struct Engine {
     loop_range: Option<(u64, u64)>,
     /// The tempo at the playhead, which a delay time set as a note value follows.
     bpm: f64,
+    /// The engine's own clock, which LFOs following the beat follow while the song is
+    /// stopped: the seconds and quarter notes rendered, at the tempo at the playhead.
+    free_clock: LfoClock,
     /// Returns' settings that came in this buffer, to be timed at the tempo at the playhead
     /// once every command is in.
     new_returns: [Option<ReturnParams>; RETURNS],
@@ -609,6 +667,9 @@ pub struct Engine {
     meter_lost: bool,
     /// A [`Metered::Reset`] is due, which didn't fit in the queue yet.
     reset_owed: bool,
+    /// The strip whose sound goes to `spectrum`, if any.
+    tap: Option<Tap>,
+    spectrum: Producer<f32>,
     /// The song's revision as the app last said, or [`UNSETTLED`] since a change to its
     /// sound ([`Command::Revision`]).
     revision: u64,
@@ -667,6 +728,11 @@ impl Engine {
             playhead: 0,
             loop_range: None,
             bpm: DEFAULT_BPM,
+            free_clock: LfoClock {
+                seconds: 0.0,
+                quarters: 0.0,
+                bpm: DEFAULT_BPM,
+            },
             new_returns: [None; RETURNS],
             notes_started: 0,
             // A queue nobody can push into, until a MIDI keyboard gets one.
@@ -689,6 +755,9 @@ impl Engine {
             step_limiter: 0.0,
             meter_lost: false,
             reset_owed: false,
+            tap: None,
+            // A queue nobody reads, until the UI asks for one.
+            spectrum: RingBuffer::new(1).0,
             revision: UNSETTLED,
             pass_revision: None,
             settling: 0,
@@ -758,6 +827,15 @@ impl Engine {
         rx
     }
 
+    /// A queue of the tapped strip's sound ([`Command::Tap`]), one sample a frame, for the
+    /// UI's spectrum. Call it before the engine renders: it replaces any queue given
+    /// before.
+    pub fn spectrum_queue(&mut self) -> Consumer<f32> {
+        let (tx, rx) = RingBuffer::new(SPECTRUM_CAPACITY);
+        self.spectrum = tx;
+        rx
+    }
+
     /// A queue of the output's loudness while the song plays ([`Metered`]), for the UI to
     /// gate. Call it before the engine renders: it replaces any queue given before.
     pub fn loudness_queue(&mut self) -> Consumer<Metered> {
@@ -823,6 +901,10 @@ impl Engine {
                     [l, r]
                 };
             }
+            if self.tap == Some(Tap::Master) {
+                let mid = frames[done..done + len].iter().map(|[l, r]| 0.5 * (l + r));
+                send_tapped(&mut self.spectrum, mid);
+            }
             if self.playing && self.metered.is_some() {
                 for &frame in &frames[done..done + len] {
                     if let Some(energy) = self.meter.push(frame) {
@@ -853,6 +935,11 @@ impl Engine {
                 c.into += len as u64;
             }
             self.advance_preview(len as u64);
+            self.free_clock = LfoClock {
+                bpm: self.bpm,
+                ..self.free_clock
+            }
+            .after(len as f64 / f64::from(self.sample_rate));
             done += len;
         }
         let mut mixed = (self.preview_mixer.voices.iter()).chain(self.preview_mixer.tails.iter());
@@ -911,6 +998,7 @@ impl Engine {
     /// centre; each track's notes, with their fading tails, through its channel, which
     /// also feeds the returns; then the returns.
     fn mix_block(&mut self, len: usize) {
+        let clock = (self.sample_rate, self.lfo_clock());
         let (left, right) = (&mut self.left[..len], &mut self.right[..len]);
         left.fill(0.0);
         right.fill(0.0);
@@ -929,7 +1017,7 @@ impl Engine {
                 sounding = true;
             }
             let inst = self.slots.get(voice.slot).and_then(Option::as_deref);
-            voice.render(inst, self.sample_rate, bus_l, bus_r);
+            voice.render(inst, clock, bus_l, bus_r);
         }
         if sounding {
             add_at(CENTRE, bus_l, bus_r, left, right);
@@ -957,7 +1045,7 @@ impl Engine {
                     bus_r.fill(0.0);
                     sounding = true;
                 }
-                voice.render(inst, self.sample_rate, bus_l, bus_r);
+                voice.render(inst, clock, bus_l, bus_r);
             }
             let channel = &mut self.channels[track];
             // Automation, in place of the fader: the line from the block's start toward
@@ -976,6 +1064,10 @@ impl Engine {
                     // Nothing to hear: its level and sends glide on, so its next note
                     // starts where they are.
                     channel.skip(line[1], len as u32);
+                    if self.tap == Some(Tap::Track(track)) {
+                        // Silence, so the spectrum falls rather than holding its last.
+                        send_tapped(&mut self.spectrum, std::iter::repeat_n(0.0, len));
+                    }
                     continue;
                 }
                 // Its EQ rings on, or its compressor's gain reduction releases.
@@ -984,6 +1076,10 @@ impl Engine {
             }
             channel.rotary.process(bus_l, bus_r);
             channel.eq.process(bus_l, bus_r);
+            if self.tap == Some(Tap::Track(track)) {
+                let mid = bus_l.iter().zip(bus_r.iter()).map(|(l, r)| 0.5 * (l + r));
+                send_tapped(&mut self.spectrum, mid);
+            }
             channel.compressor.process(bus_l, bus_r);
             let reduction = channel.compressor.gain_reduction_db();
             self.reductions[track] = self.reductions[track].max(reduction);
@@ -1006,6 +1102,7 @@ impl Engine {
     /// mix follows. Returns whether it did: once the mixer rests, with nothing coming into
     /// it, it is left out, its gains gliding on.
     fn preview_block(&mut self, len: usize) -> bool {
+        let clock = (self.sample_rate, self.lfo_clock());
         let mixer = &mut self.preview_mixer;
         let (bus_l, bus_r) = (&mut self.bus_l[..len], &mut self.bus_r[..len]);
         let mut sounding = false;
@@ -1017,7 +1114,7 @@ impl Engine {
                 bus_r.fill(0.0);
                 sounding = true;
             }
-            voice.render(inst, self.sample_rate, bus_l, bus_r);
+            voice.render(inst, clock, bus_l, bus_r);
         }
         // No automation: the level's lines stay at 1.
         let line = [[1.0; 2]; 2];
@@ -1282,6 +1379,11 @@ impl Engine {
                         self.revision = revision;
                         self.pass_revision = None;
                     }
+                }
+                Command::Tap(tap) => {
+                    self.tap = tap;
+                    // Release: what went to the queue before goes ahead of the count.
+                    self.shared.taps_taken.fetch_add(1, Ordering::Release);
                 }
             }
         }
@@ -1703,6 +1805,22 @@ impl Engine {
         self.bpm = bpm;
     }
 
+    /// Where LFOs that follow the beat are at the block about to render: the song's
+    /// position while it plays, otherwise the engine's own clock.
+    fn lfo_clock(&self) -> LfoClock {
+        match &self.song {
+            Some(song) if self.playing => LfoClock {
+                seconds: self.playhead as f64 / f64::from(self.sample_rate),
+                quarters: song.tempo().tick(self.playhead) / f64::from(PPQ),
+                bpm: self.bpm,
+            },
+            _ => LfoClock {
+                bpm: self.bpm,
+                ..self.free_clock
+            },
+        }
+    }
+
     /// Whether the playhead is at or past the song's end.
     fn past_song_end(&self) -> bool {
         self.song
@@ -1755,6 +1873,7 @@ impl Engine {
             voice.slot = moved(voice.slot);
         }
         self.midi_target = moved(self.midi_target);
+        self.tap = self.tap.and_then(|tap| tap.removed(track));
         let inst = self.slots[last].as_deref();
         for voice in &mut self.tracks[last] {
             voice.release(inst);
@@ -1786,6 +1905,7 @@ impl Engine {
             voice.slot = moved_place(from, to, voice.slot);
         }
         self.midi_target = moved_place(from, to, self.midi_target);
+        self.tap = self.tap.map(|tap| tap.moved(from, to));
     }
 
     /// Points each track's cursor at its first event at or after the playhead. The delay
