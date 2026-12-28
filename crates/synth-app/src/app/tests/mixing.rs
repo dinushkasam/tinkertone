@@ -478,8 +478,11 @@ fn finish_and_share_mixes_the_band_then_exports_it_at_about_minus_14_lufs() {
         "The Pad EQ's Low cut is off. Click its EQ and tick Low cut.",
     );
     for name in ["Pad", "Lead"] {
-        h.get_by_role_and_label(Role::Button, &format!("{name} EQ settings"))
-            .click();
+        // The Lead's fader, out of sight below, came into sight as it took the keyboard.
+        let eq = format!("{name} EQ settings");
+        h.get_by_role_and_label(Role::Button, &eq).scroll_to_me();
+        h.run();
+        h.get_by_role_and_label(Role::Button, &eq).click();
         h.run();
         h.get_by_role_and_label(Role::CheckBox, "Low cut").click();
         h.run();

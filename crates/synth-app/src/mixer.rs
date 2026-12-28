@@ -587,10 +587,13 @@ impl Mixer {
 }
 
 /// Scrolls the view `ui` is in to the control that has just taken the keyboard focus, if
-/// `ui` drew it. egui doesn't, and a control the view hides, under the master's strip or
-/// past an edge, would take keys out of sight. A control is `ui`'s if it is in `ui`'s layer
-/// and clipped as `ui` clips: egui clips each control's interactive part to its `Ui`'s
-/// clip, and the strips' view and the master's column don't overlap.
+/// `ui` drew it and hides all of it. egui doesn't, and a control the view hides, under the
+/// master's strip or past an edge, would take keys out of sight. One partly in sight stays
+/// put, its focus ring round the part shown: a tall fader would otherwise pull the view
+/// away from what the user was at, and a control clicked is always partly in sight.
+/// A control is `ui`'s if it is in `ui`'s layer and clipped as `ui` clips: egui clips each
+/// control's interactive part to its `Ui`'s clip, and the strips' view and the master's
+/// column don't overlap.
 fn scroll_to_focus(ui: &Ui) {
     let Some(control) = (ui.memory(|m| m.focused())).and_then(|id| ui.ctx().read_response(id))
     else {
@@ -598,7 +601,8 @@ fn scroll_to_focus(ui: &Ui) {
     };
     let drawn_here = control.layer_id == ui.layer_id()
         && control.interact_rect == control.rect.intersect(ui.clip_rect());
-    if control.gained_focus() && drawn_here {
+    let hidden = !control.interact_rect.is_positive();
+    if control.gained_focus() && drawn_here && hidden {
         ui.scroll_to_rect(control.rect, None);
     }
 }

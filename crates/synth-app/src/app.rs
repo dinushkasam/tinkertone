@@ -12928,14 +12928,43 @@ mod tests {
         };
         let (reverb, delay) = ("Continuo reverb send", "Continuo delay send");
         assert!(!in_sight(&h, delay), "under the master's strip at first");
-        // Focused as a screen reader does, then Tab on to the next.
+        // A control partly in sight, Continuo's strip's header, stays put. (The track list
+        // names it too, left of the strip.)
+        let organ = h.get_by_label("Organ EQ settings").rect();
+        fn header<'a>(h: &'a Harness<'_, App>) -> egui_kittest::Node<'a> {
+            (h.get_all_by_role_and_label(Role::Button, "Continuo"))
+                .max_by(|a, b| a.rect().left().total_cmp(&b.rect().left()))
+                .expect("a strip")
+        }
+        let right = h.state().mixer.strips_view().right();
+        assert!(
+            header(&h).rect().x_range().contains(right),
+            "partly in sight"
+        );
+        header(&h).focus();
+        h.run_steps(30);
+        assert!(header(&h).is_focused());
+        assert_eq!(h.get_by_label("Organ EQ settings").rect(), organ);
+        // Focused as a screen reader does, then Tab on: to the delay send, now partly in
+        // sight beside it, then to the pan below, hidden.
         h.get_by_label(reverb).focus();
         h.run_steps(30);
         assert!(in_sight(&h, reverb));
+        let at = h.get_by_label(reverb).rect();
         h.key_press(Key::Tab);
         h.run_steps(30);
         assert!(h.get_by_label(delay).is_focused());
-        assert!(in_sight(&h, delay));
+        assert_eq!(
+            h.get_by_label(reverb).rect(),
+            at,
+            "partly in sight, it stays"
+        );
+        let pan = "Continuo pan";
+        assert!(!in_sight(&h, pan));
+        h.key_press(Key::Tab);
+        h.run_steps(30);
+        assert!(h.get_by_label(pan).is_focused());
+        assert!(in_sight(&h, pan));
         // Back through the master's strip, the strips stay where they are.
         let organ = h.get_by_label("Organ EQ settings").rect();
         h.get_by_label("Master compressor settings").focus();
