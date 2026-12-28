@@ -66,6 +66,13 @@ The site's navigation comes from this list (design §12, Site):
 - [Loudness](learn/loudness/index.md)
 - [Finish and share](learn/finish-and-share/index.md)
 
+# Further
+
+- [Seventh chords](learn/seventh-chords/index.md)
+- [The dominant seventh](learn/the-dominant-seventh/index.md)
+- [ii–V–I](learn/ii-v-i/index.md)
+- [Inversions and the bass](learn/inversions-and-the-bass/index.md)
+
 # Words
 
 - [Glossary](learn/glossary.md)

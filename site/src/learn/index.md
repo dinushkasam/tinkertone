@@ -12,7 +12,9 @@ TinkerTone teaches music by doing. Its lessons run inside the app, on songs of t
 
 **Mixing** is a chapter of seven more, in the Mixer: faders, pan, EQ, compression, reverb and delay, and loudness. It ends with a finished song, exported as a file to share.
 
-To start a lesson, open the **Learn** tab in TinkerTone, beside the Library. It lists the lessons under **First music**, **Songwriting**, **Making sounds** and **Mixing**, each with how far you got. The start screen and the **Help** menu list them too.
+**Further** goes on from Songwriting, for when you know your way around: seventh chords, the dominant seventh, ii–V–I, and the bass under inversions.
+
+To start a lesson, open the **Learn** tab in TinkerTone, beside the Library. It lists the lessons under **First music**, **Songwriting**, **Making sounds**, **Mixing** and **Further**, each with how far you got. The start screen and the **Help** menu list them too.
 
 A lesson works like this:
 
@@ -79,6 +81,13 @@ Each page explains the ideas of one lesson, with TinkerTone's own recordings of 
 39. [Space](space/index.md): reverb, delay, sends and returns.
 40. [Loudness](loudness/index.md): LUFS, the Ceiling, and about −14 LUFS.
 41. [Finish and share](finish-and-share/index.md): a whole mix, exported as a file to share.
+
+### Further
+
+42. [Seventh chords](seventh-chords/index.md): major, minor and dominant sevenths.
+43. [The dominant seventh](the-dominant-seventh/index.md): V7, the tritone and resolving.
+44. [ii–V–I](ii-v-i/index.md): three chords that lead home, in any key.
+45. [Inversions and the bass](inversions-and-the-bass/index.md): slash chords, a walking bass and a pedal.
 
 ## Words
 
