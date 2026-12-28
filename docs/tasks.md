@@ -981,10 +981,11 @@ Planned in v0.5-design §4 (2026-12-27).
   - A song with swing saves as version 3.
   - Done when: tests show the warped times in playback, export and MIDI export, and you hear it in the app.
   - Done on 2026-12-28. A Swing button after the time signature opens a menu: Off, 8ths or 16ths, and an amount. Each pair is warped from its bar line, note starts and ends alike, and the tempo map, automation and metronome stay as written. Export, stems and MIDI export give what you hear; recording stores a note where it would be written.
-- [ ] **T25.5 Automation: the sends and the tone filter** (needs T23.4, T24.1) — [#124](https://github.com/dinushkasam/tinkertone/issues/124)
+- [x] **T25.5 Automation: the sends and the tone filter** (needs T23.4, T24.1) — [#124](https://github.com/dinushkasam/tinkertone/issues/124)
   - A lane's target grows from a track's volume and pan to any automatable setting, and the engine moves each by the lane's own path every block, as it moves those two. The effects' 20 ms setting fades, which hold later changes until they end, stay for edits, seeks, and a lane being added or removed. First each send's level, and the tone filter's brightness, an offset in octaves on the track's voices.
   - A song with any of these lanes saves as version 3.
   - Done when: tests show each target at its lane's values, at the lane's points and after a seek, in playback and export.
+  - Done on 2026-12-28. A track's automation menu offers a lane for each return's send and one for Brightness, ±4 octaves on its tone filter's cutoff. Each line moves its setting every block, in playback, export and stems, and glides where it jumps. You approved it by ear and by eye, with Clear items only for lanes that have points and Brightness greyed on an instrument with no tone filter.
 - [ ] **T25.6 Automation: the LFOs and the master's volume** (needs T24.2, T25.5) — [#125](https://github.com/dinushkasam/tinkertone/issues/125)
   - Each LFO's rate and depth on the track, and the master's volume on a lane of its own.
   - Done when: tests show each target at its lane's values, at the lane's points and after a seek, in playback and export.
