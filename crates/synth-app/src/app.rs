@@ -2388,7 +2388,11 @@ impl App {
         if let Some(step) = out.step {
             self.history.label(step);
         }
-        if out.mix {
+        if out.mix && out.returns {
+            // A return added or removed: the send lines move with the sends, so the song
+            // goes with the strips.
+            self.automation_changed();
+        } else if out.mix {
             self.send_mix();
         }
         if out.returns {
@@ -8004,6 +8008,32 @@ mod tests {
                 "the engine plays {step} undone"
             );
         }
+    }
+
+    #[test]
+    fn removing_a_return_moves_the_next_ones_send_line_up_in_the_engine() {
+        use synth_core::mix::ExtraReturn;
+        // Reverb 2 and Delay 2, Track 1 sending to Delay 2 by a line held at −12 dB. Once
+        // Reverb 2 goes, the engine plays the line on the slot Delay 2 moves into.
+        let (mut app, mut engine) = mixing_app();
+        let mut returns = *app.project.returns();
+        let mut delay = returns.delay;
+        delay.params.time = DelayTime::Ms(120.0);
+        assert!(returns.add(ExtraReturn::Reverb(returns.reverb)));
+        assert!(returns.add(ExtraReturn::Delay(delay)));
+        assert!(app.project.set_returns(returns));
+        assert!(app.project.set_point(0, Param::Send(3), 0, -12.0));
+        app.project_replaced();
+        finish_bakes(&mut app);
+        let mut h = mixer_window(app);
+        h.get_by_role_and_label(Role::Button, "Remove Reverb 2")
+            .click();
+        h.run();
+        let removed = h.state().project.clone();
+        let line = removed.tracks()[0].automation().line(Param::Send(2));
+        assert_eq!(line.value(0.0), Some(-12.0));
+        let heard = heard_settled(h.state_mut(), &mut engine);
+        assert!(same_sound(&heard, &heard_in_turn(&[&removed])));
     }
 
     #[test]

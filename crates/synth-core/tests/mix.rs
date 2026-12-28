@@ -960,3 +960,140 @@ fn a_brightness_lane_moves_the_cutoff_at_its_points_and_after_a_seek() {
         assert!(apart < 1e-4, "after the seek, beat {beat}: {apart}");
     }
 }
+
+#[test]
+fn a_brightness_line_moves_the_cutoff_through_each_block_as_a_filter_lfo_does() {
+    // A note from the start whose brightness climbs 4 octaves over its first 16th, and
+    // the same note under a saw LFO on the filter that climbs alike: 4 Hz, 4 octaves,
+    // rising from 0 to its top over the first half cycle. Each moves the cutoff from a
+    // block's start to its end, so the two play alike until the LFO wraps.
+    use synth_core::lfo::{Lfo, LfoRate, LfoShape, LfoTarget};
+    let plain = filtered();
+    let mut line = plain.clone();
+    for (tick, octaves) in [(0, 0.0), (PPQ / 4, 4.0)] {
+        assert!(line.set_point(0, Param::Brightness, tick, octaves));
+    }
+    let mut lfo = plain.clone();
+    let track = lfo.track_mut(0).unwrap();
+    let mut inst = (*track.instrument).clone();
+    inst.voice.lfos[0] = Some(Lfo {
+        shape: LfoShape::Saw,
+        rate: LfoRate::Hz(4.0),
+        depth: 4.0,
+        target: LfoTarget::Filter,
+        ..Lfo::default()
+    });
+    track.instrument = Arc::new(inst);
+    let latency = Offline::new(SR).latency();
+    let climb = SR as usize / 8;
+    // The LFO's last block ends where it wraps, so it is left out.
+    let render = |p: &Project| left(&mut playing(p), climb + latency)[latency..climb].to_vec();
+    let (line, lfo, plain) = (render(&line), render(&lfo), render(&plain));
+    let peak = lfo.iter().fold(0.0_f32, |m, s| m.max(s.abs()));
+    let apart = |a: &[f32]| {
+        a.iter()
+            .zip(&lfo)
+            .fold(0.0_f32, |m, (a, b)| m.max((a - b).abs()))
+            / peak
+    };
+    assert!(apart(&plain) > 0.1, "the climb sounds");
+    assert!(apart(&line) < 1e-4, "{}", apart(&line));
+}
+
+#[test]
+fn a_send_glides_where_its_line_jumps_at_the_loops_wrap() {
+    // A held triangle sent to the Delay, a quarter second, looping over a bar, its send
+    // line from off at the start to 0 dB at the loop's end. At each wrap the line jumps
+    // from full to off: the send glides, so the echo of the note's tail has no step.
+    // (After a seek the returns fade their input in, which would hide a step there.)
+    let mut p = Project::default();
+    // B♭3, so the wrap falls off its zero crossings.
+    p.track_mut(0)
+        .unwrap()
+        .add_note(Note::new(0, BAR, 58))
+        .unwrap();
+    assert!(p.set_loop_range(Some((0, BAR))));
+    let mut returns = *p.returns();
+    returns.delay.params.time = DelayTime::Ms(250.0);
+    returns.delay.params.feedback = 0.0;
+    assert!(p.set_returns(returns));
+    let mut steady = p.clone();
+    steady.track_mut(0).unwrap().sends_db[1] = 0.0;
+    for (tick, db) in [(0, -60.0), (BAR, 0.0)] {
+        assert!(p.set_point(0, Param::Send(1), tick, db));
+    }
+    let (delay, latency) = (SR as usize / 4, Offline::new(SR).latency());
+    let wrap = p.tempo().map(SR).sample(BAR) as usize;
+    let render = |p: &Project| {
+        let mut offline = playing(p);
+        offline.send(Command::SetLoop(p.loop_samples(SR)));
+        left(&mut offline, wrap + delay + latency + 2_000)
+    };
+    let (out, steady) = (render(&p), render(&steady));
+    let at = wrap + delay + latency;
+    let steady = largest_step(&steady[at - 6_000..at - 2_000]);
+    let echo = &out[at - 200..at + 2_000];
+    assert!(
+        echo[..200].iter().any(|s| s.abs() > 1e-2),
+        "the echo sounds"
+    );
+    let step = largest_step(echo);
+    assert!(step < 2.0 * steady, "{step} at the wrap, {steady} steady");
+}
+
+/// A saw held from the start for `len` ticks through a 1 kHz low-pass.
+fn filtered_held(len: u32) -> Project {
+    let mut p = filtered();
+    let track = p.track_mut(0).unwrap();
+    while track.remove_note(0).is_some() {}
+    track.add_note(Note::new(0, len, 45)).unwrap();
+    p
+}
+
+/// The largest step over the 500 samples of `out` from `at`, against the same stretch
+/// of `p` with no brightness line; the stretch must sound.
+fn brightness_step(out: &[f32], plain: &[f32], at: usize) -> (f32, f32) {
+    let window = |o: &[f32]| largest_step(&o[at..at + 500]);
+    assert!(
+        out[at..at + 500].iter().any(|s| s.abs() > 1e-2),
+        "it sounds"
+    );
+    (window(out), window(plain))
+}
+
+#[test]
+fn brightness_glides_where_its_line_jumps_at_the_loops_wrap_and_a_seek() {
+    // A held saw looping over a bar, its brightness falling from +4 octaves to −4 by the
+    // loop's end: at the wrap it jumps back up. Gliding, the note's tail opens over 20 ms
+    // and stays as smooth as through the plain 1 kHz filter; at once, the saw's edges
+    // would come through.
+    let latency = Offline::new(SR).latency();
+    let wrap = filtered_held(BAR).tempo().map(SR).sample(BAR) as usize;
+    let mut plain = filtered_held(BAR);
+    assert!(plain.set_loop_range(Some((0, BAR))));
+    let mut p = plain.clone();
+    for (tick, octaves) in [(0, 4.0), (BAR, -4.0)] {
+        assert!(p.set_point(0, Param::Brightness, tick, octaves));
+    }
+    let render = |p: &Project| {
+        let mut offline = playing(p);
+        offline.send(Command::SetLoop(p.loop_samples(SR)));
+        left(&mut offline, wrap + latency + 1_000)
+    };
+    let (step, steady) = brightness_step(&render(&p), &render(&plain), wrap + latency);
+    assert!(step < 2.0 * steady, "at the wrap: {step}, {steady} plain");
+    // Seeking from −4 octaves to +4: the released note's tail opens as gently.
+    let plain = filtered_held(4 * BAR);
+    let mut p = plain.clone();
+    for (tick, octaves) in [(0, -4.0), (4 * BAR, 4.0)] {
+        assert!(p.set_point(0, Param::Brightness, tick, octaves));
+    }
+    let seek = |p: &Project| {
+        let mut offline = playing(p);
+        left(&mut offline, 24_000);
+        offline.send(Command::Seek(p.tempo().map(SR).sample(4 * BAR - 1)));
+        left(&mut offline, latency + 1_000)
+    };
+    let (step, steady) = brightness_step(&seek(&p), &seek(&plain), latency);
+    assert!(step < 2.0 * steady, "at the seek: {step}, {steady} plain");
+}

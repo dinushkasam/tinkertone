@@ -1073,7 +1073,11 @@ impl Engine {
             let line = (self.song.as_ref().zip(ends)).map_or([Lines::NONE; 2], |(song, ends)| {
                 ends.map(|(sample, tick)| song.automation(track, sample, tick))
             });
-            let octaves = line.map(|l| l.octaves);
+            let octaves = (self.channels[track].brightness).block(
+                line.map(|l| l.octaves),
+                len as u32,
+                self.glide_len,
+            );
             let mut sounding = false;
             for voice in pool.iter_mut().chain(tails).filter(|v| !v.is_off()) {
                 if !sounding {
@@ -2142,6 +2146,7 @@ struct Channel {
     compressor: Compressor,
     level: Level<2>,
     sends: [Level<1>; RETURNS],
+    brightness: Brightness,
     /// Whether it has had no strip yet: the first one takes effect at once.
     fresh: bool,
 }
@@ -2156,6 +2161,7 @@ impl Channel {
             compressor: Compressor::new(sample_rate, strip.compressor),
             level: Level::new([strip.gain_l, strip.gain_r]),
             sends: [Level::new([0.0]); RETURNS],
+            brightness: Brightness::NEW,
             fresh: true,
         }
     }
@@ -2168,6 +2174,7 @@ impl Channel {
         for (send, &gain) in self.sends.iter_mut().zip(&strip.sends) {
             send.set_strip([gain], glide_len, self.fresh);
         }
+        self.brightness.thaw(glide_len);
         self.rotary.set(strip.rotary);
         self.eq.set(strip.eq);
         self.compressor.set(strip.compressor);
@@ -2211,6 +2218,7 @@ impl Channel {
     /// Holds its level and sends where they are, for a channel whose track is gone
     /// ([`Level::freeze`]).
     fn freeze(&mut self, glide_len: u32) {
+        self.brightness.freeze(glide_len);
         self.level.freeze(glide_len);
         for send in &mut self.sends {
             send.freeze(glide_len);
@@ -2741,6 +2749,71 @@ impl Level<2> {
             }
         }
         self.skip(line[1], len);
+    }
+}
+
+/// A track's brightness, in octaves on its voices' cutoffs: its line's, followed block by
+/// block, plus what a removed track left (`base`). Where the line jumps between blocks (a
+/// seek, the loop's wrap, a new song, a lane added or taken away), the offset glides from
+/// where it was over [`GLIDE_SECONDS`], as a level does, so the cutoff never steps. The
+/// first line takes effect at once.
+#[derive(Clone, Copy, Debug)]
+struct Brightness {
+    base: f32,
+    /// The line where the last block ended.
+    line: f32,
+    /// While a jump glides: how far from the line it started, and the samples left.
+    jump: f32,
+    left: u32,
+    fresh: bool,
+}
+
+impl Brightness {
+    const NEW: Self = Self {
+        base: 0.0,
+        line: 0.0,
+        jump: 0.0,
+        left: 0,
+        fresh: true,
+    };
+
+    /// The offset at `i` samples into the glide's remainder.
+    fn glide_at(&self, i: u32, glide_len: u32) -> f32 {
+        self.jump * self.left.saturating_sub(i) as f32 / glide_len.max(1) as f32
+    }
+
+    /// The offsets at the start and end of a block of `len` samples whose line runs from
+    /// `start` to `end`.
+    fn block(&mut self, [start, end]: [f32; 2], len: u32, glide_len: u32) -> [f32; 2] {
+        if self.fresh {
+            (self.line, self.fresh) = (start, false);
+        } else if start != self.line {
+            self.jump = self.line + self.glide_at(0, glide_len) - start;
+            self.left = glide_len;
+        }
+        let ends = [
+            self.base + start + self.glide_at(0, glide_len),
+            self.base + end + self.glide_at(len, glide_len),
+        ];
+        self.line = end;
+        self.left = self.left.saturating_sub(len);
+        ends
+    }
+
+    /// Holds the offset where it is, for a channel whose track is gone: later lines count
+    /// for nothing.
+    fn freeze(&mut self, glide_len: u32) {
+        self.base += self.line + self.glide_at(0, glide_len);
+        (self.line, self.left) = (0.0, 0);
+    }
+
+    /// A new track's strip: what a removed one left glides away.
+    fn thaw(&mut self, glide_len: u32) {
+        if self.base != 0.0 {
+            self.jump = self.glide_at(0, glide_len) + self.base;
+            self.left = glide_len;
+            self.base = 0.0;
+        }
     }
 }
 
