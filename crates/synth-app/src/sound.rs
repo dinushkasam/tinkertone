@@ -2665,12 +2665,12 @@ pub fn mode_name(mode: FilterMode) -> &'static str {
     }
 }
 
-fn cents(value: f32) -> String {
+pub(crate) fn cents(value: f32) -> String {
     format!("{value:.0} ct")
 }
 
 /// An LFO's rate: "0.50 Hz" below 1 Hz, "5.0 Hz" above.
-fn lfo_hz(hz: f32) -> String {
+pub(crate) fn lfo_hz(hz: f32) -> String {
     if hz < 1.0 {
         format!("{hz:.2} Hz")
     } else {
@@ -2679,7 +2679,7 @@ fn lfo_hz(hz: f32) -> String {
 }
 
 /// An LFO's dip in volume: "6.0 dB".
-fn lfo_db(db: f32) -> String {
+pub(crate) fn lfo_db(db: f32) -> String {
     format!("{db:.1} dB")
 }
 

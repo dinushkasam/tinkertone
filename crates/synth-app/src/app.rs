@@ -6827,6 +6827,71 @@ mod tests {
     }
 
     #[test]
+    fn lfo_lanes_are_greyed_while_the_lfo_is_off_and_read_in_its_unit_once_on() {
+        use egui_kittest::kittest::NodeT;
+        use synth_core::lfo::{Lfo, LfoRate, LfoTarget};
+        let app = offline_app(None);
+        let mut h = window_with_tracks(app, &[&[Note::new(0, PPQ, 60)]]);
+        let step = |h: &Harness<'_, App>| h.state().history.undo_name().map(str::to_owned);
+        let disabled = |h: &Harness<'_, App>, label: &str| {
+            h.get_by_label(label).accesskit_node().is_disabled()
+        };
+        // Init has no LFOs: each lane is greyed, saying why.
+        h.get_by_label("Track 1 automation").click();
+        h.run();
+        for lane in ["LFO 1 rate lane", "LFO 1 depth lane", "LFO 2 rate lane"] {
+            assert!(disabled(&h, lane), "{lane}");
+        }
+        actions::rest_on(&mut h, "LFO 2 depth lane");
+        h.get_by_label(crate::widgets::arrange::LFO_OFF[1]);
+        h.key_press(Key::Escape);
+        h.run();
+        // LFO 1 on, in Hz on the volume, 6 dB deep; LFO 2 still off.
+        let mut inst = (*h.state().project.tracks()[0].instrument).clone();
+        inst.voice.lfos[0] = Some(Lfo {
+            rate: LfoRate::Hz(5.0),
+            depth: 6.0,
+            target: LfoTarget::Volume,
+            ..Lfo::default()
+        });
+        h.state_mut().project.track_mut(0).unwrap().instrument = Arc::new(inst);
+        h.get_by_label("Track 1 automation").click();
+        h.run();
+        assert!(!disabled(&h, "LFO 1 rate lane") && disabled(&h, "LFO 2 rate lane"));
+        h.key_press(Key::Escape);
+        h.run();
+        // A point at the top of each lane: 30 Hz, and 24 dB, as its tooltip reads them.
+        for (lane, param, added, text) in [
+            (
+                "LFO 1 rate",
+                Param::LfoRate(0),
+                "Add LFO 1 rate point",
+                "30.0 Hz",
+            ),
+            (
+                "LFO 1 depth",
+                Param::LfoDepth(0),
+                "Add LFO 1 depth point",
+                "24.0 dB",
+            ),
+        ] {
+            open_lane(&mut h, &format!("{lane} lane"));
+            let canvas = format!("Track 1 {lane} lane");
+            let rect = h.get_by_role_and_label(Role::Canvas, &canvas).rect();
+            let inset = 6.0_f32.min(rect.height() / 4.0);
+            click_at(
+                &mut h,
+                pos2(rect.left() + (BAR + 30) as f32 * 0.02, rect.top() + inset),
+            );
+            assert_eq!(automation_points(&h, param), [(BAR, 1.0)], "{lane}");
+            assert_eq!(step(&h).as_deref(), Some(added));
+            let point = format!("Track 1 {lane} point at 2.1");
+            actions::rest_on(&mut h, &point);
+            h.get_by_label_contains(text);
+        }
+    }
+
+    #[test]
     fn the_master_row_opens_its_volume_lane_whose_points_are_named_and_undone() {
         use synth_core::automation::BusParam;
         let app = offline_app(None);

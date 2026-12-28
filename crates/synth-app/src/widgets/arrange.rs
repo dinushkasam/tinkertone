@@ -39,6 +39,7 @@ use eframe::egui::{
 };
 use synth_core::automation::{BusParam, Param};
 use synth_core::engine::MAX_TRACKS;
+use synth_core::lfo::MAX_LFOS;
 use synth_core::meter::{Meter, SignatureChange};
 use synth_core::song::{Note, Project, TimeSignature, Track};
 
@@ -1507,10 +1508,24 @@ fn lane_items(project: &Project, owner: Owner) -> Vec<LaneItem> {
                         Param::Brightness => "Moves the tone filter's cutoff on every note of \
                                               the track, up to 4 octaves either way."
                             .to_owned(),
+                        Param::LfoRate(n) => format!(
+                            "How fast LFO {} cycles, from 0.05 to 30 Hz, or a whole note to a \
+                             64th in Tempo.",
+                            n + 1
+                        ),
+                        Param::LfoDepth(n) => format!(
+                            "How far LFO {} moves its target, from none to its most.",
+                            n + 1
+                        ),
                     };
-                    // Brightness moves the tone filter, so it needs one.
+                    // Brightness moves the tone filter, and an LFO lane its LFO, so each
+                    // needs it on.
+                    let t = &project.tracks()[track];
                     let why = match param {
                         Param::Brightness if filterless => Err(NO_TONE_FILTER),
+                        Param::LfoRate(n) | Param::LfoDepth(n) if t.lfo(n).is_none() => {
+                            Err(LFO_OFF[usize::from(n)])
+                        }
                         _ => Ok(()),
                     };
                     let target = Target::Track(track, param);
@@ -1626,7 +1641,7 @@ fn automation_menu(
                     .iter()
                     .map(|p| p.tick)
                     .collect();
-                let name = target.name(project).to_lowercase();
+                let name = automation::in_sentence(&target.name(project));
                 let text = format!("Clear {name} automation");
                 let button = ui.add(Button::new(&text));
                 let help = match target {
@@ -1651,6 +1666,12 @@ fn automation_menu(
 /// Why a track's Brightness lane can't be opened: its instrument has no tone filter to move.
 pub const NO_TONE_FILTER: &str = "The instrument has no tone filter. Switch one on in Sound to \
                                   automate its brightness.";
+
+/// Why a track's LFO lanes can't be opened: the LFO is off.
+pub const LFO_OFF: [&str; MAX_LFOS] = [
+    "LFO 1 is off. Switch it on in Sound to automate its rate or depth.",
+    "LFO 2 is off. Switch it on in Sound to automate its rate or depth.",
+];
 
 /// The header column: beside each lane, a colour chip and the track's name, the selected
 /// track's raised. With `explanation`, a track with a role has its name above the middle,

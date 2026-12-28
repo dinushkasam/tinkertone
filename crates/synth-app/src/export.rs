@@ -1195,6 +1195,60 @@ mod tests {
     }
 
     #[test]
+    fn lfo_lanes_export_and_stem_as_the_knobs_they_hold() {
+        use synth_core::lfo::{self, Lfo, LfoRate, LfoSync, LfoTarget};
+        // The piano's LFOs: a vibrato in Hz and a tremolo in Tempo following the beat; the
+        // lanes hold other rates and depths from the start, played as the knobs set there.
+        let mut p = song();
+        let mut piano = (*p.tracks()[0].instrument).clone();
+        piano.voice.lfos = [
+            Some(Lfo::default()),
+            Some(Lfo {
+                rate: LfoRate::Note(0.25),
+                depth: 3.0,
+                target: LfoTarget::Volume,
+                sync: LfoSync::Beat,
+                ..Lfo::default()
+            }),
+        ];
+        p.track_mut(0).unwrap().instrument = Arc::new(piano.clone());
+        let set = [(LfoRate::Hz(7.5), 60.0), (LfoRate::Note(0.125), 9.0)];
+        let mut knobs = p.clone();
+        for (lfo, (rate, depth)) in piano.voice.lfos.iter_mut().zip(set) {
+            let lfo = lfo.as_mut().unwrap();
+            (lfo.rate, lfo.depth) = (rate, depth);
+        }
+        knobs.track_mut(0).unwrap().instrument = Arc::new(piano.clone());
+        let mut lanes = p.clone();
+        for (n, ((rate, depth), lfo)) in set.into_iter().zip(&piano.voice.lfos).enumerate() {
+            let target = lfo.unwrap().target;
+            let n = n as u8;
+            assert!(lanes.set_point(0, Param::LfoRate(n), 0, lfo::rate_place(rate)));
+            let place = lfo::depth_place(depth, target);
+            assert!(lanes.set_point(0, Param::LfoDepth(n), 0, place));
+        }
+        let decoded = |p: &Project| {
+            let mix = read(&export(p)).1;
+            let stems = export_stems(p)
+                .iter()
+                .map(|s| read(s).1)
+                .collect::<Vec<_>>();
+            (mix, stems)
+        };
+        let ((mix, stems), (want, want_stems)) = (decoded(&lanes), decoded(&knobs));
+        assert!(decoded(&p).0 != want, "the knobs' settings are heard");
+        let apart = |a: &[[f32; 2]], b: &[[f32; 2]]| {
+            assert_eq!(a.len(), b.len());
+            (a.iter().flatten().zip(b.iter().flatten()))
+                .fold(0.0_f32, |m, (a, b)| m.max((a - b).abs()))
+        };
+        assert!(apart(&mix, &want) < 1e-4, "the mix: {}", apart(&mix, &want));
+        for (i, (stem, want)) in stems.iter().zip(&want_stems).enumerate() {
+            assert!(apart(stem, want) < 1e-4, "stem {i}: {}", apart(stem, want));
+        }
+    }
+
+    #[test]
     fn a_master_volume_lane_exports_as_the_fader_it_holds_and_leaves_the_stems_alone() {
         use synth_core::automation::BusParam;
         // A line holding −9 dB from the start plays as the fader set there; the stems,

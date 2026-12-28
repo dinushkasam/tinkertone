@@ -20,7 +20,7 @@ use synth_core::tempo::Tempo;
 use synth_core::wave::Wave;
 
 use crate::mixer::return_name;
-use crate::widgets::automation::{bus_param_name, param_name};
+use crate::widgets::automation::{bus_param_name, in_sentence, param_name};
 
 /// Steps kept for undo.
 pub const MAX_STEPS: usize = 200;
@@ -340,7 +340,7 @@ fn track_step(old: &Track, new: &Track, returns: &Returns) -> Cow<'static, str> 
 fn automation_step(old: &Automation, new: &Automation, returns: &Returns) -> Cow<'static, str> {
     let changed = Param::ALL.into_iter().find(|&p| old.line(p) != new.line(p));
     let param = changed.unwrap_or(Param::Gain);
-    let what = param_name(param, returns).to_lowercase();
+    let what = in_sentence(&param_name(param, returns));
     line_step(&what, old.line(param).points(), new.line(param).points())
 }
 
@@ -350,7 +350,7 @@ fn bus_step(old: &BusAutomation, new: &BusAutomation) -> Cow<'static, str> {
         .into_iter()
         .find(|&p| old.line(p) != new.line(p));
     let param = changed.unwrap_or(BusParam::MasterGain);
-    let what = format!("master {}", bus_param_name(param).to_lowercase());
+    let what = format!("master {}", in_sentence(bus_param_name(param)));
     line_step(&what, old.line(param).points(), new.line(param).points())
 }
 

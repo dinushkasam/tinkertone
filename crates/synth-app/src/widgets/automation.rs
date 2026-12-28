@@ -16,6 +16,7 @@ use eframe::egui::{
     Stroke, Ui, WidgetInfo, pos2, vec2,
 };
 use synth_core::automation::{BusParam, Line, Param, Point};
+use synth_core::lfo::{self, Lfo, LfoRate, LfoTarget};
 use synth_core::mix::Returns;
 use synth_core::song::Project;
 
@@ -23,7 +24,8 @@ use super::ARROWS;
 use super::knob::Travel;
 use super::timeline::{self, TimeAxis};
 use crate::actions;
-use crate::mixer::{db_text, return_name, send_text, signed};
+use crate::mixer::{db_text, nearest_note, percent, return_name, send_text, signed};
+use crate::sound::{cents, lfo_db, lfo_hz, octaves};
 use crate::theme;
 use crate::tracks::{name_stand_in, pan_label};
 use crate::transport::{Snap, position_text};
@@ -36,6 +38,8 @@ const POINT_RADIUS: f32 = 4.0;
 const GAIN_STEP_DB: f32 = 1.0;
 const PAN_STEP: f32 = 0.05;
 const OCTAVE_STEP: f32 = 0.1;
+/// An LFO lane's step, along its travel.
+const LFO_STEP: f32 = 0.05;
 pub const HINT: &str = "Click to add a point · drag one to move it · click one to set its value \
                         or delete it";
 
@@ -130,9 +134,16 @@ impl Target {
         }
     }
 
-    /// A value as a point's tooltip and field show it.
-    fn value_text(self, value: f32) -> String {
+    /// A value as a point's tooltip and field show it: an LFO's in its rate's or depth's
+    /// unit, as the LFO in `project` is now set.
+    fn value_text(self, project: &Project, value: f32) -> String {
         match self {
+            Target::Track(track, param @ (Param::LfoRate(n) | Param::LfoDepth(n))) => {
+                match project.tracks()[track].lfo(n) {
+                    Some(lfo) => lfo_text(param, lfo, value),
+                    None => percent(value),
+                }
+            }
             Target::Track(_, param) => value_text(param, value),
             Target::Bus(BusParam::MasterGain) => db_text(value),
         }
@@ -144,6 +155,7 @@ impl Target {
             Target::Track(_, Param::Gain | Param::Send(_)) => GAIN_STEP_DB,
             Target::Track(_, Param::Pan) => PAN_STEP,
             Target::Track(_, Param::Brightness) => OCTAVE_STEP,
+            Target::Track(_, Param::LfoRate(_) | Param::LfoDepth(_)) => LFO_STEP,
             Target::Bus(BusParam::MasterGain) => GAIN_STEP_DB,
         }
     }
@@ -154,6 +166,7 @@ impl Target {
             Target::Track(_, Param::Gain | Param::Send(_)) => (0.1, 1, " dB"),
             Target::Track(_, Param::Pan) => (0.01, 2, ""),
             Target::Track(_, Param::Brightness) => (0.01, 2, " octaves"),
+            Target::Track(_, Param::LfoRate(_) | Param::LfoDepth(_)) => (0.002, 3, ""),
             Target::Bus(BusParam::MasterGain) => (0.1, 1, " dB"),
         }
     }
@@ -175,10 +188,94 @@ impl Target {
                 "How far the tone filter's cutoff moves here, −4 to +4 octaves: drag, or click \
                  to type."
             }
+            Target::Track(_, Param::LfoRate(_)) => {
+                "How fast the LFO cycles here, from its slowest at the bottom to its fastest at \
+                 the top: drag, or click to type it in Hz or as a note value."
+            }
+            Target::Track(_, Param::LfoDepth(_)) => {
+                "How far the LFO moves its target here, from none at the bottom to its most at \
+                 the top: drag, or click to type it in the target's unit."
+            }
             Target::Bus(BusParam::MasterGain) => {
                 "The master's volume here, −60 to +12 dB: drag, or click to type."
             }
         }
+    }
+
+    /// The LFO an LFO lane moves, if it is one and the LFO is on.
+    fn lfo(self, project: &Project) -> Option<(Param, Lfo)> {
+        match self {
+            Target::Track(track, param @ (Param::LfoRate(n) | Param::LfoDepth(n))) => {
+                project.tracks()[track].lfo(n).map(|lfo| (param, *lfo))
+            }
+            _ => None,
+        }
+    }
+}
+
+/// An LFO lane's `place` as its LFO, `lfo`, reads it: a rate in Hz, or the note value
+/// nearest it ("≈ 1/8" between them); a depth in its target's unit.
+fn lfo_text(param: Param, lfo: &Lfo, place: f32) -> String {
+    match param {
+        Param::LfoRate(_) => match lfo::rate_at(place, lfo.rate) {
+            LfoRate::Hz(hz) => lfo_hz(hz),
+            LfoRate::Note(value) => {
+                let (nearest, name, _) = nearest_note(value);
+                if (nearest / value - 1.0).abs() < 1e-3 {
+                    name.to_owned()
+                } else {
+                    format!("≈ {name}")
+                }
+            }
+        },
+        _ => {
+            let depth = lfo::depth_at(place, lfo.target);
+            match lfo.target {
+                LfoTarget::Pitch => cents(depth),
+                LfoTarget::Volume => lfo_db(depth),
+                LfoTarget::Filter => octaves(depth),
+                LfoTarget::Pan => percent(depth),
+            }
+        }
+    }
+}
+
+/// A typed LFO value, in `lfo`'s unit (Hz or a note value such as "1/8" for a rate, the
+/// target's unit for a depth), as a place along its lane.
+fn lfo_place(param: Param, lfo: &Lfo, text: &str) -> Option<f64> {
+    let number = |text: &str| {
+        let text = text
+            .trim()
+            .trim_end_matches(|c: char| c.is_alphabetic() || c == '%');
+        text.trim().replace('−', "-").parse::<f32>().ok()
+    };
+    let place = match (param, lfo.rate) {
+        (Param::LfoRate(_), LfoRate::Hz(_)) => lfo::rate_place(LfoRate::Hz(number(text)?)),
+        (Param::LfoRate(_), LfoRate::Note(_)) => {
+            let name = text.trim().trim_start_matches('≈').trim();
+            let value = crate::mixer::NOTE_VALUES.iter().find(|n| n.1 == name)?.0;
+            lfo::rate_place(LfoRate::Note(value))
+        }
+        _ => {
+            let depth = number(text)?;
+            let depth = if lfo.target == LfoTarget::Pan {
+                depth / 100.0
+            } else {
+                depth
+            };
+            lfo::depth_place(depth, lfo.target)
+        }
+    };
+    Some(f64::from(place))
+}
+
+/// A lane's name as it reads inside a sentence: "reverb 2 send", but "LFO 1 rate".
+pub fn in_sentence(name: &str) -> String {
+    let first = name.split(' ').next().unwrap_or_default();
+    if first.len() > 1 && first.chars().all(|c| c.is_ascii_uppercase()) {
+        name.to_owned()
+    } else {
+        name.to_lowercase()
     }
 }
 
@@ -197,6 +294,8 @@ pub fn param_name(param: Param, returns: &Returns) -> String {
         Param::Pan => "Pan".to_owned(),
         Param::Send(n) => format!("{} send", return_name(returns, usize::from(n))),
         Param::Brightness => "Brightness".to_owned(),
+        Param::LfoRate(n) => format!("LFO {} rate", n + 1),
+        Param::LfoDepth(n) => format!("LFO {} depth", n + 1),
     }
 }
 
@@ -207,6 +306,7 @@ fn value_text(param: Param, value: f32) -> String {
         Param::Pan => pan_label(value),
         Param::Send(_) => send_text(value),
         Param::Brightness => format!("{} oct", signed(value, 1, true)),
+        Param::LfoRate(_) | Param::LfoDepth(_) => percent(value),
     }
 }
 
@@ -234,7 +334,8 @@ impl Lane<'_> {
 
         let lane = ui.interact(rect, self.id, Sense::CLICK);
         let name = target.owner_name(project);
-        let what = target.name(project).to_lowercase();
+        let lfo = target.lfo(project);
+        let what = in_sentence(&target.name(project));
         let label = format!("{name} {what} lane");
         lane.widget_info(|| WidgetInfo::labeled(Role::Canvas, true, &label));
         actions::status_hint(&lane, HINT);
@@ -263,7 +364,7 @@ impl Lane<'_> {
                 (top, rect.top() + 2.0, Align2::LEFT_TOP),
                 (bottom, rect.bottom() - 2.0, Align2::LEFT_BOTTOM),
             ] {
-                let text = target.value_text(value);
+                let text = target.value_text(project, value);
                 painter.text(
                     pos2(rect.left() + 4.0, y),
                     align,
@@ -316,7 +417,7 @@ impl Lane<'_> {
             response.widget_info(|| WidgetInfo::labeled(Role::Button, true, &point_name));
             let help = format!(
                 "{}. Drag to move it; click to set its value or delete it.",
-                target.value_text(point.value)
+                target.value_text(project, point.value)
             );
             let response = actions::describe(response, &point_name, &help, Ok(()));
             // It stays between its neighbours, and in the song.
@@ -401,11 +502,17 @@ impl Lane<'_> {
                         .horizontal(|ui| {
                             let label = ui.label(&name);
                             let (speed, decimals, suffix) = target.field();
-                            let field = DragValue::new(&mut value)
+                            let mut field = DragValue::new(&mut value)
                                 .range(target.range())
                                 .speed(speed)
                                 .fixed_decimals(decimals)
                                 .suffix(suffix);
+                            // An LFO's field shows and takes its unit.
+                            if let Some((param, lfo)) = lfo {
+                                field = field
+                                    .custom_formatter(move |v, _| lfo_text(param, &lfo, v as f32))
+                                    .custom_parser(move |text| lfo_place(param, &lfo, text));
+                            }
                             ui.add(field).labelled_by(label.id)
                         })
                         .inner;

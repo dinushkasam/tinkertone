@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
 use rtrb::{Consumer, Producer, PushError, RingBuffer};
 
+use crate::automation;
 use crate::bake::level_for;
 use crate::effects::{
     Compressor, CompressorCoefficients, Delay, DelayCoefficients, DelayParams, Eq, EqCoefficients,
@@ -16,13 +17,13 @@ use crate::effects::{
     ReverbParams, Rotary, RotaryCoefficients, RotaryParams,
 };
 use crate::instrument::{BakedInstrument, ZoneChoice};
-use crate::lfo::LfoClock;
+use crate::lfo::{self, Lfo, LfoClock, LfoLines, LfoRate, LfoSync, MAX_LFOS};
 use crate::loudness::{Meter, Metered};
 use crate::mix::{CompressorSettings, ReturnId, Returns};
 use crate::song::{CompiledSong, DEFAULT_BPM, Event, Lines, Note, PPQ, moved_place};
 use crate::tempo::TempoMap;
 use crate::tones::ToneBanks;
-use crate::voice::Voice;
+use crate::voice::{TrackLines, Voice};
 
 /// Track slots; a track's slot is its index.
 pub const MAX_TRACKS: usize = 16;
@@ -1036,7 +1037,7 @@ impl Engine {
             let inst = self.slots.get(voice.slot).and_then(Option::as_deref);
             voice.render(
                 inst,
-                (clock.0, clock.1, &mut self.tone_banks, [0.0; 2]),
+                (clock.0, clock.1, &mut self.tone_banks, &TrackLines::NONE),
                 bus_l,
                 bus_r,
             );
@@ -1065,11 +1066,24 @@ impl Engine {
             let line = (self.song.as_ref().zip(ends)).map_or([Lines::NONE; 2], |(song, ends)| {
                 ends.map(|(sample, tick)| song.automation(track, sample, tick))
             });
-            let octaves = (self.channels[track].brightness).block(
-                line.map(|l| l.octaves),
-                len as u32,
-                self.glide_len,
-            );
+            let channel = &mut self.channels[track];
+            let glide_len = self.glide_len;
+            let octaves =
+                (channel.brightness).block(line.map(|l| l.octaves), len as u32, glide_len);
+            let lfos = inst.map_or(&[None; MAX_LFOS], |inst| &inst.voice.lfos);
+            let read = LfoRead {
+                song: self.song.as_deref().zip(ends),
+                track,
+                clock: clock.1,
+                playing: self.playing,
+                len,
+                sample_rate: self.sample_rate,
+                glide_len,
+            };
+            let moved = TrackLines {
+                octaves,
+                lfos: channel.lfo_lines(lfos, &line, &read),
+            };
             let mut sounding = false;
             for voice in pool.iter_mut().chain(tails).filter(|v| !v.is_off()) {
                 if !sounding {
@@ -1077,7 +1091,7 @@ impl Engine {
                     bus_r.fill(0.0);
                     sounding = true;
                 }
-                let block = (clock.0, clock.1, &mut self.tone_banks, octaves);
+                let block = (clock.0, clock.1, &mut self.tone_banks, &moved);
                 voice.render(inst, block, bus_l, bus_r);
             }
             let channel = &mut self.channels[track];
@@ -1144,7 +1158,7 @@ impl Engine {
             }
             voice.render(
                 inst,
-                (clock.0, clock.1, &mut self.tone_banks, [0.0; 2]),
+                (clock.0, clock.1, &mut self.tone_banks, &TrackLines::NONE),
                 bus_l,
                 bus_r,
             );
@@ -2159,7 +2173,12 @@ struct Channel {
     compressor: Compressor,
     level: Level<2>,
     sends: [Level<1>; RETURNS],
-    brightness: Brightness,
+    brightness: Offset,
+    /// What each LFO's depth line adds to its depth, gliding over jumps as the
+    /// brightness does.
+    depths: [Offset; MAX_LFOS],
+    /// Where each LFO following the beat is, while its rate follows a line.
+    beats: [BeatPhase; MAX_LFOS],
     /// Whether it has had no strip yet: the first one takes effect at once.
     fresh: bool,
 }
@@ -2174,7 +2193,9 @@ impl Channel {
             compressor: Compressor::new(sample_rate, strip.compressor),
             level: Level::new([strip.gain_l, strip.gain_r]),
             sends: [Level::new([0.0]); RETURNS],
-            brightness: Brightness::NEW,
+            brightness: Offset::NEW,
+            depths: [Offset::NEW; MAX_LFOS],
+            beats: [BeatPhase::NEW; MAX_LFOS],
             fresh: true,
         }
     }
@@ -2188,6 +2209,9 @@ impl Channel {
             send.set_strip([gain], glide_len, self.fresh);
         }
         self.brightness.thaw(glide_len);
+        for depth in &mut self.depths {
+            depth.thaw(glide_len);
+        }
         self.rotary.set(strip.rotary);
         self.eq.set(strip.eq);
         self.compressor.set(strip.compressor);
@@ -2228,10 +2252,49 @@ impl Channel {
         }
     }
 
+    /// What the track's lanes do to its instrument's `lfos` over the block `read` reads,
+    /// their lines running from `line[0]` toward `line[1]` (T25.6): a rate line's rate in
+    /// Hz; for an LFO following the beat, its position, the song's where the playhead has
+    /// jumped and its own run on by the line's rate where it hasn't, so a changing rate
+    /// never steps the phase; and what a depth line adds to the depth, gliding over jumps.
+    fn lfo_lines(
+        &mut self,
+        lfos: &[Option<Lfo>; MAX_LFOS],
+        line: &[Lines; 2],
+        read: &LfoRead<'_>,
+    ) -> LfoLines {
+        let mut out = LfoLines::NONE;
+        let len = read.len as u32;
+        for (n, lfo) in lfos.iter().enumerate() {
+            let Some(lfo) = lfo else {
+                self.beats[n].at = None;
+                continue;
+            };
+            let targets = line.map(|l| {
+                l.lfo_depths[n].map_or(0.0, |place| lfo::depth_at(place, lfo.target) - lfo.depth)
+            });
+            out.depth[n] = self.depths[n].block(targets, len, read.glide_len);
+            let (Some(from), Some(to)) = (line[0].lfo_rates[n], line[1].lfo_rates[n]) else {
+                self.beats[n].at = None;
+                continue;
+            };
+            let places = [from, to];
+            out.hz[n] = Some(places.map(|p| lfo::rate_at(p, lfo.rate).hz(read.clock.bpm)));
+            if lfo.sync == LfoSync::Beat {
+                let hz = matches!(lfo.rate, LfoRate::Hz(_));
+                out.cycles[n] = Some(self.beats[n].block(hz, places, read, n));
+            }
+        }
+        out
+    }
+
     /// Holds its level and sends where they are, for a channel whose track is gone
     /// ([`Level::freeze`]).
     fn freeze(&mut self, glide_len: u32) {
         self.brightness.freeze(glide_len);
+        for depth in &mut self.depths {
+            depth.freeze(glide_len);
+        }
         self.level.freeze(glide_len);
         for send in &mut self.sends {
             send.freeze(glide_len);
@@ -2765,13 +2828,74 @@ impl Level<2> {
     }
 }
 
-/// A track's brightness, in octaves on its voices' cutoffs: its line's, followed block by
-/// block, plus what a removed track left (`base`). Where the line jumps between blocks (a
-/// seek, the loop's wrap, a new song, a lane added or taken away), the offset glides from
-/// where it was over [`GLIDE_SECONDS`], as a level does, so the cutoff never steps. The
-/// first line takes effect at once.
+/// Where an LFO following the beat is, in cycles, while its rate follows a line (T25.6),
+/// and the sample its last block ended on while playing.
 #[derive(Clone, Copy, Debug)]
-struct Brightness {
+struct BeatPhase {
+    cycles: f64,
+    at: Option<u64>,
+}
+
+impl BeatPhase {
+    const NEW: Self = Self {
+        cycles: 0.0,
+        at: None,
+    };
+
+    /// Its position at the start and end of the block `read` reads, its rate line (of an
+    /// LFO in Hz, or in Tempo) at `places` there: the song's position where playback has
+    /// jumped (a seek, the loop's wrap, play starting), and on from where it was, by the
+    /// line's mean rate, where it hasn't, and while stopped.
+    fn block(&mut self, hz: bool, places: [f32; 2], read: &LfoRead<'_>, n: usize) -> [f64; 2] {
+        let seconds = read.len as f64 / f64::from(read.sample_rate);
+        let along = match read.song {
+            Some((song, [(start, tick), _])) if read.playing && self.at != Some(start) => {
+                song.lfo_cycles(read.track, n, hz, start, tick)
+            }
+            _ => None,
+        };
+        let from = along.unwrap_or(self.cycles);
+        let span = match read.song {
+            _ if hz => seconds,
+            Some((_, [(_, a), (_, b)])) if read.playing => (b - a) / f64::from(PPQ),
+            _ => seconds * read.clock.bpm / 60.0,
+        };
+        let rate = 0.5
+            * places
+                .map(|p| automation::rate_of(p, hz))
+                .iter()
+                .sum::<f64>();
+        let to = from + rate * span;
+        self.cycles = to;
+        self.at = match read.song {
+            Some((_, [_, (end, _)])) if read.playing => Some(end),
+            _ => None,
+        };
+        [from, to]
+    }
+}
+
+/// What [`Channel::lfo_lines`] reads a block by: the song and where its automation is read
+/// (the block's start and the next's, and their ticks), the track, the LFO clock, whether
+/// the song plays, and the block's length.
+struct LfoRead<'a> {
+    song: Option<(&'a CompiledSong, [(u64, f64); 2])>,
+    track: usize,
+    clock: LfoClock,
+    playing: bool,
+    len: usize,
+    sample_rate: f32,
+    glide_len: u32,
+}
+
+/// What a line adds to a track's setting, followed block by block, plus what a removed
+/// track left (`base`): its brightness, in octaves on its voices' cutoffs, or what a depth
+/// line adds to an LFO's depth. Where the line jumps between blocks (a seek, the loop's
+/// wrap, a new song, a lane added or taken away), the offset glides from where it was over
+/// [`GLIDE_SECONDS`], as a level does, so the setting never steps. The first line takes
+/// effect at once.
+#[derive(Clone, Copy, Debug)]
+struct Offset {
     base: f32,
     /// The line where the last block ended.
     line: f32,
@@ -2781,7 +2905,7 @@ struct Brightness {
     fresh: bool,
 }
 
-impl Brightness {
+impl Offset {
     const NEW: Self = Self {
         base: 0.0,
         line: 0.0,

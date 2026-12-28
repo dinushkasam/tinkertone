@@ -282,6 +282,11 @@ impl Segment {
 }
 
 impl TempoMap {
+    /// The rate it maps at.
+    pub(crate) fn sample_rate(&self) -> f32 {
+        self.sample_rate
+    }
+
     /// The sample where `tick` falls: [`TempoMap::exact_sample`], rounded. With one tempo,
     /// `round(tick · sr · 60 / (bpm · PPQ))`.
     pub fn sample(&self, tick: u32) -> u64 {
