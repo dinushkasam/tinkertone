@@ -861,7 +861,7 @@ impl Engine {
         self.apply_commands();
         // What follows from the commands, worked out once they are all in, so commands
         // that go together never act on each other's halves.
-        self.follow_tempo();
+        self.follow_tempo(0);
         self.apply_midi();
         let (frames, _) = out.as_chunks_mut::<2>();
         let mut done = 0;
@@ -880,11 +880,11 @@ impl Engine {
                 }
             }
             self.start_due_preview_notes();
-            self.follow_tempo();
             let mut len = self.block_len(frames.len() - done);
             if let Some(c) = self.count_in {
                 len = len.min((c.len - c.into) as usize);
             }
+            self.follow_tempo(len);
             self.settling = self.settling.saturating_sub(len as u32);
             self.mix_block(len);
             self.add_clicks(len);
@@ -998,7 +998,7 @@ impl Engine {
     /// centre; each track's notes, with their fading tails, through its channel, which
     /// also feeds the returns; then the returns.
     fn mix_block(&mut self, len: usize) {
-        let clock = (self.sample_rate, self.lfo_clock());
+        let clock = (self.sample_rate, self.lfo_clock(len));
         let (left, right) = (&mut self.left[..len], &mut self.right[..len]);
         left.fill(0.0);
         right.fill(0.0);
@@ -1102,7 +1102,7 @@ impl Engine {
     /// mix follows. Returns whether it did: once the mixer rests, with nothing coming into
     /// it, it is left out, its gains gliding on.
     fn preview_block(&mut self, len: usize) -> bool {
-        let clock = (self.sample_rate, self.lfo_clock());
+        let clock = (self.sample_rate, self.lfo_clock(len));
         let mixer = &mut self.preview_mixer;
         let (bus_l, bus_r) = (&mut self.bus_l[..len], &mut self.bus_r[..len]);
         let mut sounding = false;
@@ -1789,31 +1789,53 @@ impl Engine {
     }
 
     /// A delay time set as a note value follows the tempo at the playhead, and a return set
-    /// in this buffer is timed at it.
-    fn follow_tempo(&mut self) {
-        let bpm =
-            (self.song.as_ref()).map_or(self.bpm, |song| song.tempo().change_at(self.playhead).bpm);
+    /// in this buffer is timed at it. Under a ramp while playing, a delay glides through the
+    /// block of `len` frames to the tempo at its end.
+    fn follow_tempo(&mut self, len: usize) {
+        let (bpm, ramp) = (self.song.as_ref()).map_or((self.bpm, false), |song| {
+            let tempo = song.tempo();
+            let ramp = self.playing && tempo.ramps(self.playhead);
+            let at = if ramp {
+                self.playhead + len as u64
+            } else {
+                self.playhead
+            };
+            (tempo.bpm(at), ramp)
+        });
         for (ret, params) in self.returns.iter_mut().zip(&mut self.new_returns) {
             match params.take() {
                 Some(params) => {
                     ret.set(&params.at_tempo(bpm, self.sample_rate), self.glide_len);
                 }
-                None if bpm != self.bpm => ret.set_tempo(bpm, self.sample_rate),
+                None if bpm != self.bpm => ret.set_tempo(bpm, self.sample_rate, ramp),
                 None => {}
             }
         }
         self.bpm = bpm;
     }
 
-    /// Where LFOs that follow the beat are at the block about to render: the song's
-    /// position while it plays, otherwise the engine's own clock.
-    fn lfo_clock(&self) -> LfoClock {
+    /// Where LFOs that follow the beat are at the block of `len` frames about to render:
+    /// the song's position while it plays, otherwise the engine's own clock.
+    fn lfo_clock(&self, len: usize) -> LfoClock {
         match &self.song {
-            Some(song) if self.playing => LfoClock {
-                seconds: self.playhead as f64 / f64::from(self.sample_rate),
-                quarters: song.tempo().tick(self.playhead) / f64::from(PPQ),
-                bpm: self.bpm,
-            },
+            Some(song) if self.playing => {
+                let tempo = song.tempo();
+                let seconds = self.playhead as f64 / f64::from(self.sample_rate);
+                let quarters = |at| tempo.tick(at) / f64::from(PPQ);
+                let start = quarters(self.playhead);
+                // Under a ramp, the block's mean tempo, so it ends on the song's position.
+                let bpm = if tempo.ramps(self.playhead) && len > 0 {
+                    let block = len as f64 / f64::from(self.sample_rate);
+                    60.0 * (quarters(self.playhead + len as u64) - start) / block
+                } else {
+                    self.bpm
+                };
+                LfoClock {
+                    seconds,
+                    quarters: start,
+                    bpm,
+                }
+            }
             _ => LfoClock {
                 bpm: self.bpm,
                 ..self.free_clock
@@ -2265,9 +2287,13 @@ impl Return {
     }
 
     /// Times a delay set as a note value at `bpm`.
-    fn set_tempo(&mut self, bpm: f64, sample_rate: f32) {
+    fn set_tempo(&mut self, bpm: f64, sample_rate: f32, ramp: bool) {
         if let ReturnProcessor::Delay(delay) = &mut self.effect {
-            delay.set_tempo(bpm, sample_rate);
+            if ramp {
+                delay.glide_tempo(bpm, sample_rate);
+            } else {
+                delay.set_tempo(bpm, sample_rate);
+            }
         }
     }
 }
@@ -3459,6 +3485,45 @@ mod tests {
         send_returns(&mut r, &project);
         r.render(1, 1);
         assert_eq!(delay_time(&r.engine), 750);
+    }
+
+    /// 60 BPM gliding to 120 over bar 1, then 120.
+    fn speeding_up() -> Project {
+        let mut project = Project::default();
+        assert!(project.set_tempo(0, 60.0) && project.set_tempo(BAR, 120.0));
+        assert!(project.set_tempo_ramp(0, true));
+        project
+    }
+
+    #[test]
+    fn the_metronome_clicks_each_beat_where_a_ramp_puts_it() {
+        let project = speeding_up();
+        let map = project.tempo().map(48_000.0);
+        let mut r = Recorder::with(&project);
+        r.tx.push(Command::Metronome(true)).unwrap();
+        r.tx.push(Command::Play).unwrap();
+        let latency = r.engine.latency();
+        let out = r.render(1, map.sample(6 * PPQ) as usize + latency);
+        for beat in 1..6 {
+            // The click starts on the first sample after the beat's unrounded one.
+            let at = map.exact_sample(f64::from(beat * PPQ)).floor() as usize + latency;
+            assert_eq!(out[2 * at], 0.0, "nothing before beat {beat}");
+            assert_ne!(out[2 * (at + 1)], 0.0, "beat {beat}");
+        }
+    }
+
+    #[test]
+    fn under_a_ramp_the_delay_is_timed_each_block_at_the_tempo_where_it_ends() {
+        // The default delay, a dotted eighth, is 2 160 000 / BPM samples at 48 kHz.
+        let project = speeding_up();
+        let map = project.tempo().map(48_000.0);
+        let mut r = Recorder::with(&project);
+        r.tx.push(Command::Play).unwrap();
+        for frames in [1_000, 40_000, 100_003] {
+            r.render(1, frames - r.shared.playhead() as usize);
+            let want = (2_160_000.0 / map.bpm(frames as u64)).round() as u32;
+            assert_eq!(delay_time(&r.engine), want, "after {frames} samples");
+        }
     }
 
     #[test]

@@ -163,3 +163,56 @@ fn a_delay_falls_silent_with_its_last_echo_and_a_longer_time_then_replays_nothin
     delay.process(&mut l, &mut r);
     assert!(l.iter().chain(&r).all(|&s| s == 0.0));
 }
+
+#[test]
+fn under_a_tempo_ramp_each_echo_lands_where_the_tempo_puts_its_tap() {
+    // A quarter note while the tempo glides from 90 to 130 BPM over 2 s, given block by
+    // block as the engine gives it: each block's tap glides to the time at its end.
+    const BLOCK: usize = 32;
+    let ramp = 96_000.0;
+    let bpm = |at: f64| 90.0 + 40.0 * (at / ramp).min(1.0);
+    let time = |at: f64| 60.0 / bpm(at) * f64::from(SR);
+    let quarter = params(DelayTime::Note(0.25), 0.0, 20_000.0, false);
+    let mut delay = Delay::new(SR, DelayCoefficients::new(quarter, bpm(0.0), SR));
+    let n = 160_000;
+    let impulses: Vec<usize> = (0..130_000).step_by(3_001).collect();
+    let mut l = vec![0.0_f32; n];
+    for &i in &impulses {
+        l[i] = 1.0;
+    }
+    let mut r = l.clone();
+    for (block, (bl, br)) in l.chunks_mut(BLOCK).zip(r.chunks_mut(BLOCK)).enumerate() {
+        delay.glide_tempo(bpm(((block + 1) * BLOCK) as f64), SR);
+        delay.process(bl, br);
+    }
+    for &i in &impulses {
+        // Each block's tap reaches the time at its end on its last sample, so sample m
+        // reads time(m + 1) back: its echo of i is where m - time(m + 1) = i.
+        let (mut lo, mut hi) = (i as f64, i as f64 + 40_000.0);
+        for _ in 0..60 {
+            let mid = 0.5 * (lo + hi);
+            if mid - time(mid + 1.0) < i as f64 {
+                lo = mid
+            } else {
+                hi = mid
+            }
+        }
+        let around = (lo as usize - 4)..(lo as usize + 6);
+        let weight: f32 = l[around.clone()].iter().sum();
+        let centre: f64 = around
+            .clone()
+            .map(|m| m as f64 * f64::from(l[m]))
+            .sum::<f64>()
+            / f64::from(weight);
+        // The shortening tap squeezes each echo, as a tape's pitch rises: under the ramp
+        // it sums to a little under 1.
+        assert!((0.8..=1.0).contains(&weight), "impulse {i}: {weight}");
+        assert!(
+            (centre - lo).abs() < 0.1,
+            "impulse {i}: at {centre}, not {lo}"
+        );
+        l[around].fill(0.0);
+    }
+    // Nothing else sounds: no crossfade's second tap.
+    assert!(l.iter().all(|&s| s == 0.0));
+}
