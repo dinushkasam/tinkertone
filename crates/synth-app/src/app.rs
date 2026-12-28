@@ -75,7 +75,8 @@ struct BeforeLesson {
     zoom: f32,
     note_len: u32,
     snap: Snap,
-    tool: Tool,
+    /// With a lesson that starts with the Draw tool (`Lesson::draws`): the tool before it.
+    tool: Option<Tool>,
     /// With a lesson whose chapter arranges the dock (`Lesson::layout`): the dock before
     /// it, and how the lesson arranged it, to tell whether you rearranged it since.
     dock: Option<(DockState<Tab>, dock::Arrangement)>,
@@ -1276,23 +1277,24 @@ impl App {
         if let Some(lesson) = self.tours.song_replaced() {
             let view = lesson.view;
             self.lesson_layout = lesson.layout();
-            self.before_lesson.get_or_insert(BeforeLesson {
+            let before = self.before_lesson.get_or_insert(BeforeLesson {
                 left: self.roll.left,
                 top: self.roll.top,
                 zoom: self.roll.zoom,
                 note_len: self.roll.note_len,
                 snap: self.transport.snap,
-                tool: self.roll.tool,
+                tool: None,
                 dock: None,
             });
+            if lesson.draws() {
+                before.tool.get_or_insert(self.roll.tool);
+                self.roll.tool = Tool::Draw;
+            }
             self.roll.left = 0.0;
             self.roll.top = view.top;
             self.roll.zoom = view.zoom();
             self.roll.note_len = view.note_len;
             self.transport.snap = Snap::Sixteenth;
-            // A lesson's words about clicking in the grid mean the Draw tool, whatever the
-            // lesson before left in hand.
-            self.roll.tool = Tool::Draw;
         }
         self.selected = 0;
         // A recording under way is dropped, and the arm with it.
@@ -2620,7 +2622,9 @@ impl App {
             self.roll.zoom = before.zoom;
             self.roll.note_len = before.note_len;
             self.transport.snap = before.snap;
-            self.roll.tool = before.tool;
+            if let Some(tool) = before.tool {
+                self.roll.tool = tool;
+            }
             // `save` keeps the same dock while the lesson runs.
             if let Some((dock, arranged)) = before.dock
                 && dock::arrangement(&self.dock) == arranged

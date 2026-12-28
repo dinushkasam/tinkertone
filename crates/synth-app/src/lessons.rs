@@ -220,6 +220,12 @@ impl Lesson {
             _ => None,
         }
     }
+
+    /// Whether it starts with the Draw tool in hand: Further's lessons do, since The lift
+    /// hands you the Select tool and the next one's "click in the grid" means Draw.
+    pub fn draws(&self) -> bool {
+        self.chapter == further::CHAPTER
+    }
 }
 
 /// The chapters of `lessons`, in order, each with its lessons by their place.

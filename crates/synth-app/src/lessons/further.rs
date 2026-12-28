@@ -25,7 +25,7 @@ use crate::start;
 use crate::tours::{Seen, Spot, Target, keys};
 use crate::widgets::canvas::note_name;
 
-const CHAPTER: &str = "Further";
+pub(super) const CHAPTER: &str = "Further";
 
 const F2: u8 = 41;
 const B2: u8 = 47;

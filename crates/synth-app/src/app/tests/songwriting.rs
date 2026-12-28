@@ -481,7 +481,8 @@ fn a_lesson_puts_back_the_view_and_snap_it_found_however_it_ends() {
     app.roll.tool = Tool::Select;
     let mut h = sized(app, DEFAULT_WINDOW);
     let mine = view_of(&h);
-    let lesson = (0.0, 72.5, 0.14 / 4.0, BAR, Tool::Draw, Snap::Sixteenth);
+    // A tier 2 lesson leaves the tool alone.
+    let lesson = (0.0, 72.5, 0.14 / 4.0, BAR, Tool::Select, Snap::Sixteenth);
     // New, Open, the start screen and the tours are out of reach during a lesson, so it
     // ends by Exit or Finish.
     let ends: [(&str, End); 2] = [
@@ -502,6 +503,11 @@ fn a_lesson_puts_back_the_view_and_snap_it_found_however_it_ends() {
         assert!(h.state().tours.lesson().is_none(), "{way} ends it");
         assert_eq!(view_of(&h), mine, "{way} puts the view back");
     }
+    // A Further lesson takes up the Draw tool, and gives yours back.
+    begin(&mut h, "Seventh chords");
+    assert_eq!(h.state().roll.tool, Tool::Draw);
+    card_button(&mut h, "Exit");
+    assert_eq!(view_of(&h), mine, "Exit gives the Select tool back");
 }
 
 #[test]
