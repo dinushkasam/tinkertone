@@ -324,7 +324,7 @@ fn track_step(old: &Track, new: &Track, returns: &Returns) -> Cow<'static, str> 
         let name = return_name(returns, bus).to_lowercase();
         return Cow::Owned(format!("Change {name} send"));
     } else if old.automation() != new.automation() {
-        return automation_step(old.automation(), new.automation());
+        return automation_step(old.automation(), new.automation(), returns);
     } else if old.notes() != new.notes() {
         return note_step(old.notes(), new.notes());
     } else {
@@ -334,10 +334,10 @@ fn track_step(old: &Track, new: &Track, returns: &Returns) -> Cow<'static, str> 
 
 /// "Add volume point", "Move pan point", "Clear volume automation" and the like: what
 /// happened to the first line that changed.
-fn automation_step(old: &Automation, new: &Automation) -> Cow<'static, str> {
+fn automation_step(old: &Automation, new: &Automation, returns: &Returns) -> Cow<'static, str> {
     let changed = Param::ALL.into_iter().find(|&p| old.line(p) != new.line(p));
     let param = changed.unwrap_or(Param::Gain);
-    let what = param_name(param).to_lowercase();
+    let what = param_name(param, returns).to_lowercase();
     let (old, new) = (old.line(param).points(), new.line(param).points());
     let moved = old.iter().map(|p| p.tick).ne(new.iter().map(|p| p.tick));
     Cow::Owned(match new.len().cmp(&old.len()) {

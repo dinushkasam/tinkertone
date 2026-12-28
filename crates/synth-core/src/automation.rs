@@ -1,30 +1,64 @@
-//! Automation (beta design §3.3): a track's gain and pan as lines through points in
-//! ticks, and their compiled form in samples, which the engine follows.
+//! Automation (beta design §3.3, v0.5 design §4): a track's gain, pan, sends and
+//! brightness as lines through points in ticks, and their compiled form in samples, which
+//! the engine follows.
 
 use std::ops::RangeInclusive;
 
 use serde::{Deserialize, Serialize};
 
-use crate::mix;
+use crate::engine::RETURNS;
+use crate::mix::{self, SEND_DB_RANGE};
 use crate::song::{GAIN_DB_RANGE, PAN_RANGE, SongError};
 use crate::tempo::{Tempo, TempoMap};
 
-/// What a track's automation can move.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// The range of a track's brightness, in octaves: its tone filter's cutoff, moved on every
+/// voice of the track.
+pub const BRIGHTNESS_RANGE: RangeInclusive<f32> = -4.0..=4.0;
+
+/// What a track's automation can move. A setting with several of its kind (the sends)
+/// carries its index, so more kinds join as variants of their own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Param {
     /// The track's gain, in dB.
     Gain,
     Pan,
+    /// Its send to return `n` (from 0, below [`RETURNS`]), in dB.
+    Send(u8),
+    /// An offset in octaves on its tone filter's cutoff, on every voice.
+    Brightness,
 }
 
 impl Param {
-    pub const ALL: [Param; 2] = [Param::Gain, Param::Pan];
+    /// How many there are: the length of [`Param::ALL`].
+    pub const COUNT: usize = 3 + RETURNS;
 
-    /// Its values' range: the fader's.
+    pub const ALL: [Param; Param::COUNT] = [
+        Param::Gain,
+        Param::Pan,
+        Param::Send(0),
+        Param::Send(1),
+        Param::Send(2),
+        Param::Send(3),
+        Param::Brightness,
+    ];
+
+    /// Its place in [`Param::ALL`].
+    pub const fn index(self) -> usize {
+        match self {
+            Param::Gain => 0,
+            Param::Pan => 1,
+            Param::Send(n) => 2 + n as usize,
+            Param::Brightness => 2 + RETURNS,
+        }
+    }
+
+    /// Its values' range: the fader's, the send knob's, or [`BRIGHTNESS_RANGE`].
     pub fn range(self) -> RangeInclusive<f32> {
         match self {
             Param::Gain => GAIN_DB_RANGE,
             Param::Pan => PAN_RANGE,
+            Param::Send(_) => SEND_DB_RANGE,
+            Param::Brightness => BRIGHTNESS_RANGE,
         }
     }
 }
@@ -149,14 +183,19 @@ impl Line {
     }
 }
 
-/// A track's automation: a line for its gain and one for its pan. Files hold it as
-/// `automation` only when a line has points, and each line only when it has any.
+/// A track's automation: a line for its gain, its pan, each send and its brightness.
+/// Files hold it as `automation` only when a line has points, each line only when it has
+/// any, and the sends only when one has.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Automation {
     #[serde(default, skip_serializing_if = "mix::is_default")]
     gain_db: Line,
     #[serde(default, skip_serializing_if = "mix::is_default")]
     pan: Line,
+    #[serde(default, skip_serializing_if = "mix::is_default")]
+    sends_db: [Line; RETURNS],
+    #[serde(default, skip_serializing_if = "mix::is_default")]
+    brightness: Line,
 }
 
 impl Automation {
@@ -165,6 +204,8 @@ impl Automation {
         match param {
             Param::Gain => &self.gain_db,
             Param::Pan => &self.pan,
+            Param::Send(n) => &self.sends_db[usize::from(n)],
+            Param::Brightness => &self.brightness,
         }
     }
 
@@ -172,7 +213,21 @@ impl Automation {
         match param {
             Param::Gain => &mut self.gain_db,
             Param::Pan => &mut self.pan,
+            Param::Send(n) => &mut self.sends_db[usize::from(n)],
+            Param::Brightness => &mut self.brightness,
         }
+    }
+
+    /// Whether it has a line beyond the gain's and the pan's, which 0.4 would lose.
+    pub(crate) fn needs_version_3(&self) -> bool {
+        self.sends_db.iter().any(|l| !l.is_empty()) || !self.brightness.is_empty()
+    }
+
+    /// Return `bus`'s send line gone, the later ones moved up a return, as
+    /// [`crate::song::Project::remove_return`] moves the sends.
+    pub(crate) fn remove_send(&mut self, bus: usize) {
+        self.sends_db[bus..].rotate_left(1);
+        self.sends_db[RETURNS - 1] = Line::default();
     }
 
     /// Whether `param` follows a line rather than the fader.
@@ -211,8 +266,8 @@ impl Automation {
             .try_for_each(|&param| self.line(param).check(param, last))
     }
 
-    /// Both lines in samples, the gain's first.
-    pub(crate) fn compile(&self, tempo: &Tempo, map: &TempoMap) -> [Box<[Knot]>; 2] {
+    /// Every line in samples, in [`Param::ALL`]'s order.
+    pub(crate) fn compile(&self, tempo: &Tempo, map: &TempoMap) -> [Box<[Knot]>; Param::COUNT] {
         Param::ALL.map(|param| self.line(param).compile(tempo, map))
     }
 }

@@ -10,7 +10,6 @@ use std::time::{Duration, Instant};
 use eframe::egui::text::LayoutJob;
 use eframe::egui::{self, Color32, FontId, RichText, Role, Stroke, TextFormat, WidgetInfo};
 use egui_dock::{DockArea, DockState, TabViewer};
-use synth_core::automation::Param;
 use synth_core::engine::{MidiEvent, PREVIEW_SLOT, Played, PreviewMix};
 use synth_core::instrument::{BakedInstrument, DEFAULT_MAX_RATE, Instrument, InstrumentBaker};
 use synth_core::loudness::FullPlay;
@@ -597,8 +596,8 @@ impl App {
     /// Hands the engine the song with everything that must change in the same buffer
     /// (design §8): the loop, timed by its tempo; where `retime` (the tempo changed), the
     /// playhead keeping its tick, which the engine works out from the song it had; and
-    /// where `mix`, every track's strip, which counts an automated gain or pan as the
-    /// line's, so a line and its fader never meet halfway.
+    /// where `mix`, every track's strip, which counts an automated gain, pan or send as
+    /// the line's, so a line and its fader never meet halfway.
     fn send_song_with(&mut self, retime: bool, mix: bool) {
         if let Ok(audio) = &mut self.audio {
             let rate = audio.sample_rate as f32;
@@ -614,7 +613,7 @@ impl App {
     }
 
     /// A track's automation changed: the engine gets the song, which carries the lines, and
-    /// the strips, which count an automated gain or pan as the line's, together. Nothing
+    /// the strips, which count an automated gain, pan or send as the line's, together. Nothing
     /// seeks, so the notes sounding play on.
     fn automation_changed(&mut self) {
         self.send_song_with(false, true);
@@ -1033,12 +1032,8 @@ impl App {
                     (self.arrange.automation[track], self.playhead_on_snap())
                 {
                     let t = &self.project.tracks()[track];
-                    let held = match param {
-                        Param::Gain => t.gain_db,
-                        Param::Pan => t.pan,
-                    };
                     let line = t.automation().line(param);
-                    let value = line.value(f64::from(at)).unwrap_or(held);
+                    let value = line.value(f64::from(at)).unwrap_or(t.setting(param));
                     if self.project.set_point(track, param, at, value) {
                         self.automation_changed();
                     }
@@ -2393,7 +2388,11 @@ impl App {
         if let Some(step) = out.step {
             self.history.label(step);
         }
-        if out.mix {
+        if out.mix && out.returns {
+            // A return added or removed: the send lines move with the sends, so the song
+            // goes with the strips.
+            self.automation_changed();
+        } else if out.mix {
             self.send_mix();
         }
         if out.returns {
@@ -3027,6 +3026,7 @@ mod tests {
     use eframe::egui::{Key, Modifiers, Pos2, pos2, vec2};
     use egui_kittest::Harness;
     use egui_kittest::kittest::Queryable;
+    use synth_core::automation::Param;
     use synth_core::bake::Baker;
     use synth_core::curve::{Curve, Interp, Point};
     use synth_core::effects::{DelayTime, LowCut};
@@ -6763,6 +6763,129 @@ mod tests {
     }
 
     #[test]
+    fn the_automation_menu_clears_only_lines_with_points_and_greys_brightness_without_a_filter() {
+        use egui_kittest::kittest::NodeT;
+        let app = offline_app(None);
+        let mut h = window_with_tracks(app, &[&[Note::new(0, PPQ, 60)]]);
+        let menu = |h: &mut Harness<'_, App>| {
+            h.get_by_label("Track 1 automation").click();
+            h.run();
+        };
+        let close = |h: &mut Harness<'_, App>| {
+            h.key_press(Key::Escape);
+            h.run();
+        };
+        // No points: no Clear items. Init has no tone filter, so Brightness is greyed,
+        // saying why.
+        menu(&mut h);
+        h.get_by_label("No automation lane");
+        for clear in ["Clear volume automation", "Clear brightness automation"] {
+            assert!(h.query_by_label(clear).is_none(), "{clear}");
+        }
+        let brightness = |h: &Harness<'_, App>| {
+            h.get_by_label("Brightness lane")
+                .accesskit_node()
+                .is_disabled()
+        };
+        assert!(brightness(&h), "greyed without a filter");
+        actions::rest_on(&mut h, "Brightness lane");
+        h.get_by_label(crate::widgets::arrange::NO_TONE_FILTER);
+        close(&mut h);
+        // A volume point brings its Clear, which takes it away again.
+        assert!(h.state_mut().project.set_point(0, Param::Gain, BAR, -6.0));
+        menu(&mut h);
+        h.get_by_label("Clear volume automation").click();
+        h.run();
+        assert_eq!(automation_points(&h, Param::Gain), []);
+        menu(&mut h);
+        assert!(h.query_by_label("Clear volume automation").is_none());
+        close(&mut h);
+        // With a tone filter, Brightness opens.
+        let mut inst = (*h.state().project.tracks()[0].instrument).clone();
+        inst.filter = Some(synth_core::instrument::ToneFilter {
+            mode: synth_core::instrument::FilterMode::LowPass,
+            cutoff_hz: 2_000.0,
+            resonance: 0.0,
+            key_track: 0.0,
+            velocity_octaves: 0.0,
+            envelope: None,
+        });
+        h.state_mut().project.track_mut(0).unwrap().instrument = Arc::new(inst);
+        menu(&mut h);
+        assert!(!brightness(&h), "enabled with a filter");
+        h.get_by_label("Brightness lane").click();
+        h.run();
+        assert_eq!(h.state().arrange.automation[0], Some(Param::Brightness));
+    }
+
+    #[test]
+    fn send_and_brightness_lanes_open_from_the_menu_and_name_their_points() {
+        use synth_core::mix::ExtraReturn;
+        let app = offline_app(None);
+        let mut h = window_with_tracks(app, &[&[Note::new(0, PPQ, 60)]]);
+        let step = |h: &Harness<'_, App>| h.state().history.undo_name().map(str::to_owned);
+        h.get_by_label("Track 1 automation").click();
+        h.run();
+        assert!(
+            h.query_by_label("Reverb 2 send lane").is_none(),
+            "no third return"
+        );
+        h.key_press(Key::Escape);
+        h.run();
+        let mut returns = *h.state().project.returns();
+        assert!(returns.add(ExtraReturn::Reverb(returns.reverb)));
+        assert!(h.state_mut().project.set_returns(returns));
+        // Brightness needs a tone filter.
+        let mut inst = (*h.state().project.tracks()[0].instrument).clone();
+        inst.filter = Some(synth_core::instrument::ToneFilter {
+            mode: synth_core::instrument::FilterMode::LowPass,
+            cutoff_hz: 2_000.0,
+            resonance: 0.0,
+            key_track: 0.0,
+            velocity_octaves: 0.0,
+            envelope: None,
+        });
+        h.state_mut().project.track_mut(0).unwrap().instrument = Arc::new(inst);
+        for (lane, param, value, added) in [
+            (
+                "Reverb send",
+                Param::Send(0),
+                -24.0,
+                "Add reverb send point",
+            ),
+            (
+                "Reverb 2 send",
+                Param::Send(2),
+                6.0,
+                "Add reverb 2 send point",
+            ),
+            ("Brightness", Param::Brightness, 2.0, "Add brightness point"),
+        ] {
+            open_lane(&mut h, &format!("{lane} lane"));
+            let canvas = format!("Track 1 {} lane", lane.to_lowercase());
+            let rect = h.get_by_role_and_label(Role::Canvas, &canvas).rect();
+            let inner = rect.shrink2(vec2(0.0, 6.0));
+            let range = param.range();
+            let share = (value - range.start()) / (range.end() - range.start());
+            let y = inner.bottom() - share * inner.height();
+            click_at(&mut h, pos2(inner.left() + (BAR + 30) as f32 * 0.02, y));
+            assert_eq!(automation_points(&h, param), [(BAR, value)], "{lane}");
+            assert_eq!(step(&h).as_deref(), Some(added));
+        }
+        // Removing the return takes its line, and its open lane closes.
+        assert!(
+            h.state_mut()
+                .project
+                .remove_point(0, Param::Brightness, BAR)
+        );
+        open_lane(&mut h, "Reverb 2 send lane");
+        assert!(h.state_mut().project.remove_return(2));
+        h.run();
+        assert_eq!(automation_points(&h, Param::Send(2)), []);
+        assert_eq!(h.state().arrange.automation[0], None);
+    }
+
+    #[test]
     fn a_low_automation_lane_still_runs_from_its_bottom_to_its_top() {
         // Sixteen tracks, each with its volume lane open: rows only a few points high.
         let app = offline_app(None);
@@ -6847,6 +6970,8 @@ mod tests {
         assert!(app.project.set_point(0, Param::Gain, 0, -60.0));
         assert!(app.project.set_point(0, Param::Gain, 2 * BAR, 0.0));
         assert!(app.project.set_point(0, Param::Pan, 0, -1.0));
+        assert!(app.project.set_point(0, Param::Send(0), 0, -60.0));
+        assert!(app.project.set_point(0, Param::Send(0), 2 * BAR, 0.0));
         let song = app.project.clone();
         let mut h = mixer_window(app);
         let value = |h: &Harness<'_, App>, name: &str| {
@@ -6858,11 +6983,12 @@ mod tests {
         h.run();
         assert_eq!(value(&h, "Track 1 gain"), Some(-30.0));
         assert_eq!(value(&h, "Track 1 pan"), Some(-1.0));
+        assert_eq!(value(&h, "Track 1 reverb send"), Some(-30.0));
         render(&mut engine, 48_000);
         h.run();
         assert_eq!(value(&h, "Track 1 gain"), Some(-15.0));
-        // Locked: a drag moves neither, and the tooltips say why.
-        for name in ["Track 1 gain", "Track 1 pan"] {
+        // Locked: a drag moves none, and the tooltips say why.
+        for name in ["Track 1 gain", "Track 1 pan", "Track 1 reverb send"] {
             assert!(
                 h.get_by_label(name).accesskit_node().is_disabled(),
                 "{name}"
@@ -6875,6 +7001,8 @@ mod tests {
         h.get_by_label(crate::mixer::GAIN_AUTOMATED);
         actions::rest_on(&mut h, "Track 1 pan");
         h.get_by_label(crate::mixer::PAN_AUTOMATED);
+        actions::rest_on(&mut h, "Track 1 reverb send");
+        h.get_by_label(crate::mixer::SEND_AUTOMATED);
     }
 
     #[test]
@@ -7952,6 +8080,32 @@ mod tests {
                 "the engine plays {step} undone"
             );
         }
+    }
+
+    #[test]
+    fn removing_a_return_moves_the_next_ones_send_line_up_in_the_engine() {
+        use synth_core::mix::ExtraReturn;
+        // Reverb 2 and Delay 2, Track 1 sending to Delay 2 by a line held at −12 dB. Once
+        // Reverb 2 goes, the engine plays the line on the slot Delay 2 moves into.
+        let (mut app, mut engine) = mixing_app();
+        let mut returns = *app.project.returns();
+        let mut delay = returns.delay;
+        delay.params.time = DelayTime::Ms(120.0);
+        assert!(returns.add(ExtraReturn::Reverb(returns.reverb)));
+        assert!(returns.add(ExtraReturn::Delay(delay)));
+        assert!(app.project.set_returns(returns));
+        assert!(app.project.set_point(0, Param::Send(3), 0, -12.0));
+        app.project_replaced();
+        finish_bakes(&mut app);
+        let mut h = mixer_window(app);
+        h.get_by_role_and_label(Role::Button, "Remove Reverb 2")
+            .click();
+        h.run();
+        let removed = h.state().project.clone();
+        let line = removed.tracks()[0].automation().line(Param::Send(2));
+        assert_eq!(line.value(0.0), Some(-12.0));
+        let heard = heard_settled(h.state_mut(), &mut engine);
+        assert!(same_sound(&heard, &heard_in_turn(&[&removed])));
     }
 
     #[test]
