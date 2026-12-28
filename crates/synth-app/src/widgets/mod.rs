@@ -19,6 +19,7 @@ pub mod meter;
 pub mod noise_bands;
 pub mod partials_editor;
 pub mod piano_roll;
+pub mod spectrum;
 pub mod timeline;
 pub mod zone_map;
 

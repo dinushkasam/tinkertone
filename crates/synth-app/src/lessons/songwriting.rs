@@ -79,7 +79,7 @@ const MAJOR_TUNE: [(u8, u32); 8] = [
 const LEAPING: [[u8; 3]; 4] = [[C4, E4, G4], [G4, B4, D5], [A4, C5, E5], [F4, A4, C5]];
 
 /// C major's I, V, vi and IV, moving as little as they can, from C4 down.
-const SMOOTH: [[u8; 3]; 4] = [[C4, E4, G4], [B3, D4, G4], [C4, E4, A4], [C4, F4, A4]];
+pub(super) const SMOOTH: [[u8; 3]; 4] = [[C4, E4, G4], [B3, D4, G4], [C4, E4, A4], [C4, F4, A4]];
 
 /// The chords to build in lesson 12, as they fit C4 to B4.
 const BUILT: [[u8; 3]; 4] = [[C4, E4, G4], [C4, F4, A4], [D4, G4, B4], [C4, E4, A4]];
@@ -88,7 +88,7 @@ const BUILT: [[u8; 3]; 4] = [[C4, E4, G4], [C4, F4, A4], [D4, G4, B4], [C4, E4, 
 const POP: [&str; 4] = ["I", "V", "vi", "IV"];
 
 /// Chords a bar long each, from bar 1.
-fn chords(bars: &[[u8; 3]]) -> Vec<Note> {
+pub(super) fn chords(bars: &[[u8; 3]]) -> Vec<Note> {
     let mut notes = Vec::new();
     for (bar, keys) in (0..).zip(bars) {
         for &key in keys {
@@ -115,7 +115,7 @@ fn chord_song(keys: &[[u8; 3]]) -> Project {
 }
 
 /// `song`, in `scale`.
-fn in_key(mut song: Project, scale: Scale) -> Project {
+pub(super) fn in_key(mut song: Project, scale: Scale) -> Project {
     assert!(song.set_scale(0, Some(scale)));
     song
 }
@@ -142,7 +142,7 @@ pub fn lessons() -> Vec<Lesson> {
 // What the checks share
 
 /// The keys of `notes` sounding at `tick`, lowest first.
-fn sounding(notes: &[Note], tick: u32) -> Vec<u8> {
+pub(super) fn sounding(notes: &[Note], tick: u32) -> Vec<u8> {
     let mut keys: Vec<u8> = (notes.iter())
         .filter(|n| n.start <= tick && tick < n.end())
         .map(|n| n.key)
@@ -152,7 +152,7 @@ fn sounding(notes: &[Note], tick: u32) -> Vec<u8> {
 }
 
 /// The chord `keys` make, by the theory core's first name for it.
-fn chord_of(keys: &[u8]) -> Option<Chord> {
+pub(super) fn chord_of(keys: &[u8]) -> Option<Chord> {
     theory::name_chord(keys).first().copied()
 }
 
@@ -180,16 +180,18 @@ fn key_list(keys: &[u8]) -> String {
 }
 
 /// A chord's tones, spelt in `key`: "G, B and D".
-fn tones(chord: Chord, key: Scale) -> String {
+pub(super) fn tones(chord: Chord, key: Scale) -> String {
     let tones: Vec<String> = (chord.tones())
         .map(|pc| theory::spell(pc, Some(key)).to_owned())
         .collect();
     list(&tones)
 }
 
-/// The chord on numeral `numeral` of `key` (one of its seven).
-fn chord_on(numeral: &str, key: Scale) -> Chord {
+/// The chord on numeral `numeral` of `key`: one of its seven triads ("V") or seven
+/// seventh chords ("V7").
+pub(super) fn chord_on(numeral: &str, key: Scale) -> Chord {
     (theory::key_chords(key, false).into_iter())
+        .chain(theory::key_chords(key, true))
         .find(|c| c.numeral(key) == numeral)
         .expect("a numeral of the key")
 }
@@ -228,8 +230,9 @@ fn bar_chord(notes: &[Note], bar: u32) -> Option<(Vec<u8>, Option<Chord>)> {
     })
 }
 
-/// Whether bars 1 to 4 of `notes` play the chords `numerals` of `key`; or what to try.
-fn progression(notes: &[Note], key: Scale, numerals: &[&str]) -> Said {
+/// Whether bars 1, 2 and on of `notes` play the chords `numerals` of `key`, a bar each;
+/// or what to try.
+pub(super) fn progression(notes: &[Note], key: Scale, numerals: &[&str]) -> Said {
     for (bar, &numeral) in (0..).zip(numerals) {
         let want = chord_on(numeral, key);
         let need = format!("{numeral}, {}", spelt(want, key));
@@ -259,7 +262,7 @@ fn progression(notes: &[Note], key: Scale, numerals: &[&str]) -> Said {
 
 /// Whether the chords `want` are all among the groups of `notes`, in `key`; or what to
 /// try: a group that makes no chord yet or another chord, then the chords still to make.
-fn built(notes: &[Note], want: &[Chord], key: Scale, verb: &str) -> Said {
+pub(super) fn built(notes: &[Note], want: &[Chord], key: Scale, verb: &str) -> Said {
     let groups = groups(notes);
     let made: Vec<Chord> = groups.iter().filter_map(|g| g.2).collect();
     let has = |c: &Chord| {
@@ -1352,7 +1355,7 @@ pub const EXPLAINED: &[(&str, &str)] = &[
 
 /// A song of `bars` bars at [`BPM`] in C major, a track for each of `tracks` (its name,
 /// its part and instrument, its notes).
-fn band(bars: u32, tracks: &[(&str, &Part, &Arc<Instrument>, Vec<Note>)]) -> Project {
+pub(super) fn band(bars: u32, tracks: &[(&str, &Part, &Arc<Instrument>, Vec<Note>)]) -> Project {
     let parts: Vec<(&Part, &Arc<Instrument>, Vec<Note>)> = (tracks.iter())
         .map(|(_, part, inst, notes)| (*part, *inst, notes.clone()))
         .collect();
@@ -1374,7 +1377,7 @@ fn beats(keys: &[u8]) -> Vec<Note> {
 }
 
 /// What to click to select the track named `name`, the `row`th in Arrange.
-fn select(name: &str, row: &str) -> Cow<'static, str> {
+pub(super) fn select(name: &str, row: &str) -> Cow<'static, str> {
     format!("Select the {name} track: click its lane in Arrange, the {row} row.").into()
 }
 
@@ -1441,7 +1444,7 @@ fn moving_bass(now: &Seen) -> Said {
 
 /// What to try where the Chords track's `under`, sounding at `place` ("bar 2", "bar 1,
 /// beat 3"), make no chord: none sound, or they make none the theory core names.
-fn no_chord_under(under: &[u8], place: &str) -> Cow<'static, str> {
+pub(super) fn no_chord_under(under: &[u8], place: &str) -> Cow<'static, str> {
     let undo = keys(Action::Undo);
     match under {
         [] => format!(

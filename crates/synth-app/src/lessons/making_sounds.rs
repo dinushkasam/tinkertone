@@ -2153,6 +2153,7 @@ mod tests {
             keyboards: 0,
             saves: saved.len() as u64,
             saved: saved.last().cloned().map(Arc::new),
+            sevenths: false,
         }
     }
 

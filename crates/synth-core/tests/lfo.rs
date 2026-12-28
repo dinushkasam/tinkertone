@@ -1,0 +1,299 @@
+//! LFOs (T24.2), measured on renders of a held sine: each target moving as set, the rate
+//! in Hz and in note values, the fade-in, and each note's own phase against the beat's.
+//!
+//! Most cases use a square LFO, which holds each half of its cycle, so the sound is
+//! measured in windows clear of its flips.
+
+mod common;
+
+use std::sync::Arc;
+
+use synth_core::curve::{Curve, Interp, Point};
+use synth_core::engine::Command;
+use synth_core::envelope::{Envelope, Sustain};
+use synth_core::instrument::{FilterMode, Instrument, InstrumentBaker, Sound, ToneFilter};
+use synth_core::lfo::{Lfo, LfoRate, LfoShape, LfoSync, LfoTarget};
+use synth_core::offline::Offline;
+use synth_core::song::{Note, PPQ, Project};
+
+const SR: f32 = 48_000.0;
+/// Key 69 plays 440 Hz.
+const A4: f64 = 440.0;
+
+/// A sine held at full level from the start, quiet enough that the master's clipper never
+/// bends it, with `lfo` as its first LFO.
+fn instrument(lfo: Lfo) -> Instrument {
+    let curve = Curve::new(
+        vec![Point::new(0.0, 1.0), Point::new(0.1, 1.0)],
+        vec![Interp::Linear],
+    )
+    .unwrap();
+    let mut sound = Sound::init();
+    *sound.wave_mut(0).unwrap() = Curve::sine().into();
+    sound.amp = Envelope::new(curve, Some(Sustain::Point(1))).unwrap();
+    let mut inst = Instrument::new("Sine", sound);
+    inst.gain = 0.05;
+    inst.voice.lfos[0] = Some(lfo);
+    inst
+}
+
+/// A square LFO on `target` at 1 Hz, `depth` deep: the first half second at +depth, the
+/// next at -depth.
+fn square(target: LfoTarget, depth: f32) -> Lfo {
+    Lfo {
+        shape: LfoShape::Square,
+        rate: LfoRate::Hz(1.0),
+        depth,
+        target,
+        ..Lfo::default()
+    }
+}
+
+fn engine(inst: &Instrument) -> Offline {
+    let mut offline = Offline::new(SR);
+    offline.send(Command::SetInstrument {
+        slot: 0,
+        inst: Arc::new(InstrumentBaker::new().bake(inst)),
+    });
+    offline
+}
+
+/// The left and right channels of key 69 on `inst`, struck after `wait` seconds of the
+/// engine running, from note-on for `seconds`.
+fn play_after(inst: &Instrument, wait: f32, seconds: f32) -> (Vec<f32>, Vec<f32>) {
+    let mut offline = engine(inst);
+    offline.render((wait * SR) as usize);
+    offline.send(Command::NoteOn {
+        slot: 0,
+        key: 69,
+        vel: 1.0,
+    });
+    render(&mut offline, seconds)
+}
+
+/// The engine's next `seconds`, left and right, as it renders them: the limiter's
+/// look-ahead is left out.
+fn render(offline: &mut Offline, seconds: f32) -> (Vec<f32>, Vec<f32>) {
+    let latency = offline.latency();
+    let out = offline.render(latency + (seconds * SR) as usize);
+    out.as_chunks::<2>().0[latency..]
+        .iter()
+        .map(|&[l, r]| (l, r))
+        .unzip()
+}
+
+fn play(inst: &Instrument, seconds: f32) -> (Vec<f32>, Vec<f32>) {
+    play_after(inst, 0.0, seconds)
+}
+
+/// `signal` from `from` to `to` seconds.
+fn window(signal: &[f32], from: f64, to: f64) -> &[f32] {
+    let at = |t: f64| (t * f64::from(SR)) as usize;
+    &signal[at(from)..at(to)]
+}
+
+/// The pitch from `from` to `to` seconds, in cents from A4.
+fn cents(signal: &[f32], from: f64, to: f64) -> f64 {
+    let freq = common::zero_crossing_frequency(window(signal, from, to), SR);
+    1200.0 * (freq / A4).log2()
+}
+
+/// The level from `from` to `to` seconds, in dB against `reference`'s there.
+fn db(signal: &[f32], reference: &[f32], from: f64, to: f64) -> f64 {
+    let rms = |s| common::rms(window(s, from, to));
+    20.0 * (rms(signal) / rms(reference)).log10()
+}
+
+fn assert_near(got: f64, want: f64, tolerance: f64, what: &str) {
+    assert!(
+        (got - want).abs() < tolerance,
+        "{what}: {got:.4}, not {want:.4}"
+    );
+}
+
+/// The halves of the square's first cycle, clear of its flips.
+const HIGH: (f64, f64) = (0.05, 0.45);
+const LOW: (f64, f64) = (0.55, 0.95);
+
+#[test]
+fn a_pitch_lfo_moves_the_pitch_by_its_depth_in_cents() {
+    let (out, _) = play(&instrument(square(LfoTarget::Pitch, 100.0)), 1.0);
+    // Measured: within 0.00002 cents.
+    assert_near(cents(&out, HIGH.0, HIGH.1), 100.0, 0.05, "high half");
+    assert_near(cents(&out, LOW.0, LOW.1), -100.0, 0.05, "low half");
+}
+
+#[test]
+fn a_volume_lfo_dips_the_level_by_its_depth_in_db() {
+    let still = play(&instrument(square(LfoTarget::Volume, 0.0)), 1.0).0;
+    let (out, _) = play(&instrument(square(LfoTarget::Volume, 6.0)), 1.0);
+    // It dips, never boosts: the high half is the note's own level. Measured: within
+    // 0.000001 dB.
+    assert_near(db(&out, &still, HIGH.0, HIGH.1), 0.0, 0.01, "high half");
+    assert_near(db(&out, &still, LOW.0, LOW.1), -6.0, 0.01, "low half");
+}
+
+#[test]
+fn a_filter_lfo_moves_the_cutoff_by_its_depth_in_octaves() {
+    // A Butterworth low-pass at the note's own frequency, moved an octave either way:
+    // 1/√(1 + (f/fc)⁴) at f/fc of 1/2 and 2.
+    let filtered = |depth| {
+        let mut inst = instrument(square(LfoTarget::Filter, depth));
+        inst.filter = Some(ToneFilter {
+            mode: FilterMode::LowPass,
+            cutoff_hz: A4 as f32,
+            resonance: 0.0,
+            key_track: 0.0,
+            velocity_octaves: 0.0,
+            envelope: None,
+        });
+        play(&inst, 1.0).0
+    };
+    let open = {
+        let mut inst = instrument(square(LfoTarget::Filter, 0.0));
+        inst.voice.lfos[0] = None;
+        play(&inst, 1.0).0
+    };
+    let out = filtered(1.0);
+    let butterworth = |ratio: f64| -10.0 * (1.0 + ratio.powi(4)).log10();
+    // Measured: within 0.0034 dB, the bilinear transform's warping.
+    assert_near(
+        db(&out, &open, HIGH.0, HIGH.1),
+        butterworth(0.5),
+        0.02,
+        "up an octave",
+    );
+    assert_near(
+        db(&out, &open, LOW.0, LOW.1),
+        butterworth(2.0),
+        0.02,
+        "down an octave",
+    );
+    // Without depth it stays at the cutoff: 3 dB down.
+    let still = filtered(0.0);
+    assert_near(
+        db(&still, &open, LOW.0, LOW.1),
+        -3.01,
+        0.02,
+        "at the cutoff",
+    );
+}
+
+#[test]
+fn a_pan_lfo_moves_the_voice_by_its_depth_by_the_placement_law() {
+    let (centre_l, centre_r) = play(&instrument(square(LfoTarget::Pan, 0.0)), 1.0);
+    let (left, right) = play(&instrument(square(LfoTarget::Pan, 0.5)), 1.0);
+    for ((from, to), place) in [(HIGH, 0.5_f64), (LOW, -0.5)] {
+        let theta = (place + 1.0) * std::f64::consts::FRAC_PI_4;
+        let law = |gain: f64| 20.0 * (std::f64::consts::SQRT_2 * gain).log10();
+        // Measured: within 0.000001 dB.
+        let what = format!("left at {place}");
+        assert_near(
+            db(&left, &centre_l, from, to),
+            law(theta.cos()),
+            0.01,
+            &what,
+        );
+        let what = format!("right at {place}");
+        assert_near(
+            db(&right, &centre_r, from, to),
+            law(theta.sin()),
+            0.01,
+            &what,
+        );
+    }
+}
+
+#[test]
+fn a_rate_in_note_values_follows_the_songs_tempo() {
+    // A quarter note at 90 bpm is 2/3 s: the square flips every 1/3 s. At the default
+    // 120 bpm it would flip every 1/4 s, inside these windows.
+    let mut project = Project::default();
+    assert!(project.set_tempo(0, 90.0));
+    let lfo = Lfo {
+        rate: LfoRate::Note(0.25),
+        ..square(LfoTarget::Pitch, 100.0)
+    };
+    let mut offline = engine(&instrument(lfo));
+    offline.send(Command::SetSong(Arc::new(project.compile(SR))));
+    offline.send(Command::NoteOn {
+        slot: 0,
+        key: 69,
+        vel: 1.0,
+    });
+    let (out, _) = render(&mut offline, 1.0);
+    for (from, to, want) in [(0.03, 0.3, 100.0), (0.37, 0.63, -100.0), (0.7, 0.97, 100.0)] {
+        assert_near(cents(&out, from, to), want, 0.05, &format!("from {from} s"));
+    }
+}
+
+#[test]
+fn the_fade_in_brings_the_depth_in_over_its_time() {
+    // A square at 0.05 Hz holds +depth for the first 10 s; the fade takes it there in
+    // a straight line over 1 s, and the pitch's cents follow.
+    let lfo = Lfo {
+        rate: LfoRate::Hz(0.05),
+        fade_in: 1.0,
+        ..square(LfoTarget::Pitch, 1200.0)
+    };
+    let (out, _) = play(&instrument(lfo), 1.5);
+    // Over 10 ms windows the pitch moves 12 cents, about their middles. Measured: within
+    // 0.24 cents.
+    for (at, want) in [(0.25, 300.0), (0.5, 600.0), (1.3, 1200.0)] {
+        let got = cents(&out, at - 0.005, at + 0.005);
+        assert_near(got, want, 1.0, &format!("at {at} s"));
+    }
+}
+
+#[test]
+fn each_note_starts_its_own_lfo_or_all_follow_the_beat() {
+    // Struck 0.3 s after the engine starts: its own LFO starts high and flips half a
+    // second later; one following the engine's clock, as the song is stopped, flips when
+    // the clock reaches 0.5 s, 0.2 s into the note.
+    let own = instrument(square(LfoTarget::Pitch, 100.0));
+    let beat = instrument(Lfo {
+        sync: LfoSync::Beat,
+        ..square(LfoTarget::Pitch, 100.0)
+    });
+    let (own_out, _) = play_after(&own, 0.3, 1.0);
+    assert_near(cents(&own_out, 0.05, 0.45), 100.0, 0.05, "own, first half");
+    assert_near(
+        cents(&own_out, 0.55, 0.95),
+        -100.0,
+        0.05,
+        "own, second half",
+    );
+    // Its own LFO plays the same however long the engine has run.
+    assert!(own_out == play(&own, 1.0).0);
+    let (beat_out, _) = play_after(&beat, 0.3, 1.0);
+    assert_near(
+        cents(&beat_out, 0.02, 0.18),
+        100.0,
+        0.05,
+        "beat, before 0.5 s",
+    );
+    assert_near(cents(&beat_out, 0.22, 0.68), -100.0, 0.05, "beat, to 1 s");
+    assert_near(cents(&beat_out, 0.72, 0.98), 100.0, 0.05, "beat, after 1 s");
+}
+
+#[test]
+fn an_lfo_following_the_beat_takes_its_phase_from_the_songs_position() {
+    // A whole note at 120 bpm is 2 s. Played from the second beat, half a whole note in,
+    // a note starting there finds the square in its low half until the bar's end.
+    let lfo = Lfo {
+        rate: LfoRate::Note(1.0),
+        sync: LfoSync::Beat,
+        ..square(LfoTarget::Pitch, 100.0)
+    };
+    let mut project = Project::default();
+    let track = project.track_mut(0).unwrap();
+    track.instrument = Arc::new(instrument(lfo));
+    track.add_note(Note::new(2 * PPQ, 4 * PPQ, 69)).unwrap();
+    let mut offline = engine(&project.tracks()[0].instrument);
+    offline.send(Command::SetSong(Arc::new(project.compile(SR))));
+    offline.send(Command::Seek(SR as u64));
+    offline.send(Command::Play);
+    let (out, _) = render(&mut offline, 2.0);
+    assert_near(cents(&out, 0.05, 0.95), -100.0, 0.05, "to the bar's end");
+    assert_near(cents(&out, 1.05, 1.95), 100.0, 0.05, "the next bar");
+}
