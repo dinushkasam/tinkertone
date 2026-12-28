@@ -878,12 +878,12 @@ mod tests {
 
     /// A cymbal of one tone, `ratio` times its root's frequency, falling 60 dB in
     /// `decay` seconds, that plays only its tones, under `amp` and `pitch`, in choke group
-    /// 1, with the voice's `attack`.
+    /// 1, with the voice's `attack` and first `lfo`.
     fn cymbal_with(
         ratio: f32,
         decay: f32,
         (amp, pitch): (Envelope, Envelope),
-        attack: f32,
+        (attack, lfo): (f32, Option<crate::lfo::Lfo>),
     ) -> std::sync::Arc<crate::instrument::BakedInstrument> {
         use crate::instrument::{Instrument, InstrumentBaker, Sound, Zone};
         let mut sound = Sound::init();
@@ -902,13 +902,14 @@ mod tests {
         };
         let mut inst = Instrument::from_zones("Cymbal", vec![zone]).unwrap();
         inst.voice.attack = attack;
+        inst.voice.lfos[0] = lfo;
         std::sync::Arc::new(InstrumentBaker::new().bake(&inst))
     }
 
     /// A cymbal of one steady tone, held flat for 2 s.
     fn cymbal(ratio: f32) -> std::sync::Arc<crate::instrument::BakedInstrument> {
         let amp = through(&[(0.0, 1.0), (2.0, 1.0), (2.01, 0.0)]);
-        cymbal_with(ratio, 1_000.0, (amp, flat(0.0)), 0.0)
+        cymbal_with(ratio, 1_000.0, (amp, flat(0.0)), (0.0, None))
     }
 
     /// `inst` struck at full velocity on middle C, its left channel for `seconds`.
@@ -941,11 +942,43 @@ mod tests {
         // An octave up from 0.4 s to 0.5 s, held there.
         let pitch = through(&[(0.0, 0.0), (0.4, 0.0), (0.5, 12.0), (3.0, 12.0)]);
         let amp = through(&[(0.0, 1.0), (2.0, 1.0), (2.01, 0.0)]);
-        let left = struck(cymbal_with(2.0, 1_000.0, (amp, pitch), 0.0), 1.5);
+        let left = struck(cymbal_with(2.0, 1_000.0, (amp, pitch), (0.0, None)), 1.5);
         let base = 2.0 * crate::engine::key_freq(60) as f32;
         let (before, after) = (&left[0..14_400], &left[48_000..72_000]);
         assert!(amplitude_at(before, base) > 10.0 * amplitude_at(before, 2.0 * base));
         assert!(amplitude_at(after, 2.0 * base) > 10.0 * amplitude_at(after, base));
+    }
+
+    #[test]
+    fn a_pitch_lfo_moves_the_tones() {
+        use crate::lfo::{Lfo, LfoRate, LfoShape, LfoTarget};
+        // A square wave an octave either way, once a second: the tone, at twice middle C,
+        // spends half of each second an octave up and half an octave down, never at its
+        // own pitch.
+        let lfo = Lfo {
+            shape: LfoShape::Square,
+            rate: LfoRate::Hz(1.0),
+            depth: 1200.0,
+            target: LfoTarget::Pitch,
+            ..Lfo::default()
+        };
+        let amp = through(&[(0.0, 1.0), (2.0, 1.0), (2.01, 0.0)]);
+        let left = struck(
+            cymbal_with(2.0, 1_000.0, (amp, flat(0.0)), (0.0, Some(lfo))),
+            1.0,
+        );
+        let own = 2.0 * crate::engine::key_freq(60) as f32;
+        let (first, second) = (&left[4_800..19_200], &left[28_800..43_200]);
+        for half in [first, second] {
+            let moved = amplitude_at(half, 2.0 * own).max(amplitude_at(half, 0.5 * own));
+            assert!(moved > 10.0 * amplitude_at(half, own), "{moved}");
+        }
+        let up = |half: &[f32]| amplitude_at(half, 2.0 * own) > amplitude_at(half, 0.5 * own);
+        assert_ne!(
+            up(first),
+            up(second),
+            "an octave up in one half, down in the other"
+        );
     }
 
     #[test]
@@ -956,7 +989,10 @@ mod tests {
         let decay = 2.0;
         let freq = 2.0 * crate::engine::key_freq(60) as f32;
         let level = |attack: f32| {
-            let left = struck(cymbal_with(2.0, decay, (amp(), flat(0.0)), attack), 1.1);
+            let left = struck(
+                cymbal_with(2.0, decay, (amp(), flat(0.0)), (attack, None)),
+                1.1,
+            );
             amplitude_at(&left[48_000..52_800], freq)
         };
         let (quick, as_recorded) = (level(0.01), level(0.0));
