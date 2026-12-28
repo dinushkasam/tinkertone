@@ -19,6 +19,7 @@ use synth_core::instrument::{
     BakedInstrument, FilterMode, Instrument, InstrumentBaker, NoiseBand, NoiseFilter, NoiseLayer,
     Sound, ToneFilter, VoiceSettings, Zone,
 };
+use synth_core::lfo::{Lfo, LfoRate, LfoShape, LfoSync, LfoTarget};
 use synth_core::loudness::Metered;
 use synth_core::mix::{CompressorSettings, MasterBus, Returns};
 use synth_core::partials::{Beat, MAX_PARTIALS, Partial, Partials};
@@ -30,7 +31,9 @@ static ALLOCATOR: AllocDisabler = AllocDisabler;
 /// Two keyframes morphing back and forth, a looping pitch envelope (vibrato), four
 /// filtered noise bands that release with the note, one with a level of its own and a
 /// gain over 1, a tone filter that follows the key, the velocity and an envelope, and
-/// three unison copies spread around a place set by the key, varying from note to note.
+/// three unison copies spread around a place set by the key, varying from note to note,
+/// with two LFOs: a random one on the pitch fading in on each note, and a saw on the
+/// cutoff following the beat at a note value.
 fn moving_instrument() -> Instrument {
     let linear = |points: &[(f32, f32)]| {
         let pts = points.iter().map(|&(x, y)| Point::new(x, y)).collect();
@@ -100,6 +103,24 @@ fn moving_instrument() -> Instrument {
         key_pan: 0.7,
         velocity_curve: 2.0,
         variation: 0.5,
+        lfos: [
+            Some(Lfo {
+                shape: LfoShape::Random,
+                rate: LfoRate::Hz(20.0),
+                depth: 50.0,
+                fade_in: 0.01,
+                target: LfoTarget::Pitch,
+                sync: LfoSync::Note,
+            }),
+            Some(Lfo {
+                shape: LfoShape::Saw,
+                rate: LfoRate::Note(1.0 / 16.0),
+                depth: 2.0,
+                fade_in: 0.0,
+                target: LfoTarget::Filter,
+                sync: LfoSync::Beat,
+            }),
+        ],
         ..VoiceSettings::default()
     };
     inst
@@ -147,7 +168,7 @@ fn partials(count: usize) -> Partials {
 /// Two velocity layers over every key, crossfading between 0.4 and 0.6, in two choke
 /// groups: the moving sound with every partial it can have softly, a saw with a few
 /// partials, its own keyframe level, a boost and fine tables loudly. Each note chokes the
-/// notes before it.
+/// notes before it. Its LFOs move the volume and the pan, following the beat in Hz.
 fn crossfading_instrument() -> Instrument {
     let mut soft = moving_instrument().zones()[0].clone();
     soft.sound.partials = Some(partials(MAX_PARTIALS));
@@ -169,7 +190,20 @@ fn crossfading_instrument() -> Instrument {
             ..Zone::everywhere(loud)
         },
     ];
-    Instrument::from_zones("Crossfading", zones).unwrap()
+    let mut inst = Instrument::from_zones("Crossfading", zones).unwrap();
+    let lfo = |shape, target, depth| Lfo {
+        shape,
+        rate: LfoRate::Hz(7.0),
+        depth,
+        fade_in: 0.0,
+        target,
+        sync: LfoSync::Beat,
+    };
+    inst.voice.lfos = [
+        Some(lfo(LfoShape::Triangle, LfoTarget::Volume, 12.0)),
+        Some(lfo(LfoShape::Square, LfoTarget::Pan, 1.0)),
+    ];
+    inst
 }
 
 /// A track's strip, and the returns' and master's settings, with every effect on: the

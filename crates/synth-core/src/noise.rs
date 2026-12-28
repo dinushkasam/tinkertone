@@ -43,7 +43,7 @@ impl Xorshift32 {
 
     /// A generator seeded by `x` through murmur3's 32-bit finaliser, which spreads
     /// neighbouring seeds far apart.
-    fn mixed(mut x: u32) -> Self {
+    pub(crate) fn mixed(mut x: u32) -> Self {
         x ^= x >> 16;
         x = x.wrapping_mul(0x85EB_CA6B);
         x ^= x >> 13;
@@ -84,6 +84,8 @@ pub(crate) struct SvfCoefficients {
     a2: f32,
     a3: f32,
     k: f32,
+    /// The prewarped cutoff, tan(π · cutoff / sample rate).
+    g: f32,
     mode: FilterMode,
 }
 
@@ -100,7 +102,24 @@ impl SvfCoefficients {
             a2,
             a3: g * a2,
             k,
+            g,
             mode: filter.mode,
+        }
+    }
+
+    /// The coefficients `w` of the way to `to`, which has the same Q and mode: the
+    /// prewarped cutoff moves in a straight line, so each step is a filter setting of its
+    /// own, as stable as any.
+    pub(crate) fn between(&self, to: &Self, w: f32) -> Self {
+        let g = self.g + w * (to.g - self.g);
+        let a1 = 1.0 / (1.0 + g * (g + self.k));
+        let a2 = g * a1;
+        Self {
+            a1,
+            a2,
+            a3: g * a2,
+            g,
+            ..*self
         }
     }
 }

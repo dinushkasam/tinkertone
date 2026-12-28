@@ -921,10 +921,11 @@ Planned in v0.5-design §3 (2026-12-27).
   - The Reverb and the Delay stay returns 1 and 2, as today. Up to two more, each a reverb or a delay, are added and removed in the Mixer, each with its strip and a send on every track. The engine takes four returns (`RETURNS`); in the file, a track's `sends_db` keeps its two numbers, and the sends to the extra returns go in a field of their own, left out when there are none.
   - A song with a third or fourth return saves as version 3.
   - Done when: tests show four returns playing, saving, and exporting whole and as stems; a two-return song that 0.4 saved opens and saves again byte for byte, as version 2; and the bench's case for four reverbs stays under 50 %.
-- [ ] **T24.2 The LFO** (needs T23.4) — [#116](https://github.com/dinushkasam/tinkertone/issues/116)
+- [x] **T24.2 The LFO** (needs T23.4) — [#116](https://github.com/dinushkasam/tinkertone/issues/116)
   - Up to two per instrument, in its voice settings: a shape (sine, triangle, square, saw, random), a rate in Hz or in note lengths at the song's tempo, a depth, a fade-in, and a target (the pitch, the volume, the tone filter or the pan). Each note starts its own, or all follow the beat. Applied per voice each 32-frame block, as the envelopes are; set in the Sound tab.
   - An instrument with an LFO saves as version 3, and so does a song carrying one.
   - Done when: tests show each target moving as set, and an instrument with an LFO, alone and in a song, saving as version 3 and opening again; the bench's case for 32 voices with two LFOs each stays under 50 %; and you approve the LFO by ear.
+  - Done on 2026-12-28. The Sound tab has an LFO section under Voice, with LFO 1 and 2, each targeting the pitch, the volume, the tone filter or the pan. You approved it by ear. On a quiet laptop the bench's case takes 47.1 % of the worst buffer, against 40.2 % with no LFO; the LFOs cost under 1 point of mean while off.
 - [x] **T24.3 The rotary speaker** (needs T23.4) — [#117](https://github.com/dinushkasam/tinkertone/issues/117)
   - An effect first in a track's strip, off by default (D35, D40): a horn and a drum split at a crossover, each turning at its own rate, slow or fast, speeding up and slowing down between them, heard as movement in level, pitch and stereo.
   - A track with it on saves as version 3.
