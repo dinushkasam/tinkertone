@@ -157,9 +157,9 @@ impl StripMeters {
     }
 }
 
-/// The Mixer's own state: its meters, the spectrum of the strip it shows one for, and
-/// how far down a control of the pinned master strip asked to be scrolled into view, for
-/// the strips to scroll to in the next frame.
+/// The Mixer's own state: its meters, the spectrum of the strip it shows one for, how far
+/// down a control of the pinned master strip asked to be scrolled into view, for the
+/// strips to scroll to in the next frame, and where the strips last showed.
 #[derive(Default)]
 pub struct Mixer {
     tracks: [StripMeters; MAX_TRACKS],
@@ -167,6 +167,11 @@ pub struct Mixer {
     master: StripMeters,
     limiter: Reduction,
     master_scroll: Option<f32>,
+    /// The strips' view, as last drawn: what of the strips is in sight. The layout tests
+    /// read it, as a strip's controls past it, under the master's strip or past the pane,
+    /// are hidden.
+    #[cfg(test)]
+    strips_view: Option<Rect>,
     spectrum: Spectrum,
     /// The strip the spectrum shows, since it was first drawn: the one whose EQ settings
     /// are open, else the selected track.
@@ -296,6 +301,12 @@ impl Mixer {
     /// with no tap, so the next frame sends it the strip shown.
     pub fn output_changed(&mut self) {
         self.spectrum.clear();
+    }
+
+    /// The strips' view, as last drawn.
+    #[cfg(test)]
+    pub fn strips_view(&self) -> Rect {
+        self.strips_view.expect("the Mixer drawn")
     }
 
     /// Whether the spectrum shows anything.
@@ -518,8 +529,13 @@ impl Mixer {
                 let left = strips.left() + geometry.strips + GROUP_GAP;
                 master.show(ui, strip_at(left, geometry.master()));
             }
+            scroll_to_focus(ui);
             content
         });
+        #[cfg(test)]
+        {
+            self.strips_view = Some(scrolled.inner_rect);
+        }
         if returns != *project.returns() && project.set_returns(returns) {
             out.returns = true;
         }
@@ -552,6 +568,7 @@ impl Mixer {
                     let size = vec2(geometry.master(), content.height());
                     let (content, _) = ui.allocate_exact_size(size, Sense::hover());
                     master.show(ui, content.shrink2(vec2(0.0, PAD)));
+                    scroll_to_focus(ui);
                 });
             let asked = followed.state.clamped_offset().y;
             if (asked - drawn.clamp(0.0, most)).abs() >= 0.5 {
@@ -566,6 +583,23 @@ impl Mixer {
             out.master = true;
         }
         out
+    }
+}
+
+/// Scrolls the view `ui` is in to the control that has just taken the keyboard focus, if
+/// `ui` drew it. egui doesn't, and a control the view hides, under the master's strip or
+/// past an edge, would take keys out of sight. A control is `ui`'s if it is in `ui`'s layer
+/// and clipped as `ui` clips: egui clips each control's interactive part to its `Ui`'s
+/// clip, and the strips' view and the master's column don't overlap.
+fn scroll_to_focus(ui: &Ui) {
+    let Some(control) = (ui.memory(|m| m.focused())).and_then(|id| ui.ctx().read_response(id))
+    else {
+        return;
+    };
+    let drawn_here = control.layer_id == ui.layer_id()
+        && control.interact_rect == control.rect.intersect(ui.clip_rect());
+    if control.gained_focus() && drawn_here {
+        ui.scroll_to_rect(control.rect, None);
     }
 }
 

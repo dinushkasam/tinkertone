@@ -12879,13 +12879,29 @@ mod tests {
                 .find(|(_, leaf)| leaf.tabs.contains(&tab))
                 .map(|(_, leaf)| leaf.viewport)
                 .expect("the tab is open");
-            // The Mixer scrolls sideways: its strips past its edge are out of sight.
-            let shown = if tab == Tab::Mixer { pane } else { window };
             let all = window_controls(&h);
-            let inside: Vec<_> = (all.iter())
-                .filter(|(_, rect)| shown.contains_rect(*rect))
-                .cloned()
-                .collect();
+            let inside: Vec<_> = if tab == Tab::Mixer {
+                // The strips scroll in a view beside the master's strip, which hides what
+                // of them is past it, under the master's strip too. The master's strip is
+                // as tall as the view, and counts wherever it is in the pane, so it may
+                // not cover a strip's control in sight.
+                let view = h.state().mixer.strips_view();
+                let column = egui::Rect::from_x_y_ranges(pane.x_range(), view.y_range());
+                let master = |name: &str| name.starts_with("Master ") || name == "Limiter ceiling";
+                let shown: Vec<_> = (all.iter())
+                    .filter(|(name, rect)| {
+                        if master(name) { column } else { view }.contains_rect(*rect)
+                    })
+                    .cloned()
+                    .collect();
+                assert!(shown.iter().any(|(name, _)| master(name)), "{shown:?}");
+                shown
+            } else {
+                (all.iter())
+                    .filter(|(_, rect)| window.contains_rect(*rect))
+                    .cloned()
+                    .collect()
+            };
             assert_eq!(overlapping(&inside), [], "with {tab:?} in front");
             // Panes scroll down, not across (but the Mixer): a control past a side is cut.
             if tab != Tab::Mixer {
@@ -12898,6 +12914,36 @@ mod tests {
                 assert!(cut.is_empty(), "cut off at the side of {tab:?}: {cut:?}");
             }
         }
+    }
+
+    #[test]
+    fn a_strip_control_the_keyboard_reaches_under_the_master_strip_scrolls_into_sight() {
+        let mut h = canon_at_default_size(offline_app(None));
+        h.state_mut().dock = dock::DEFAULT.dock();
+        dock::open(&mut h.state_mut().dock, Tab::Mixer);
+        h.run();
+        let in_sight = |h: &Harness<'_, App>, name: &str| {
+            let view = h.state().mixer.strips_view();
+            view.contains_rect(h.get_by_label(name).rect())
+        };
+        let (reverb, delay) = ("Continuo reverb send", "Continuo delay send");
+        assert!(!in_sight(&h, delay), "under the master's strip at first");
+        // Focused as a screen reader does, then Tab on to the next.
+        h.get_by_label(reverb).focus();
+        h.run_steps(30);
+        assert!(in_sight(&h, reverb));
+        h.key_press(Key::Tab);
+        h.run_steps(30);
+        assert!(h.get_by_label(delay).is_focused());
+        assert!(in_sight(&h, delay));
+        // Back through the master's strip, the strips stay where they are.
+        let organ = h.get_by_label("Organ EQ settings").rect();
+        h.get_by_label("Master compressor settings").focus();
+        h.run_steps(30);
+        h.key_press_modifiers(Modifiers::SHIFT, Key::Tab);
+        h.run_steps(30);
+        assert!(h.get_by_label("Master compressor").is_focused());
+        assert_eq!(h.get_by_label("Organ EQ settings").rect(), organ);
     }
 
     #[test]
