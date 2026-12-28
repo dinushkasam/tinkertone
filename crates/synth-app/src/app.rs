@@ -2390,6 +2390,9 @@ impl App {
         if out.selected {
             self.selection_changed();
         }
+        if let Some(step) = out.step {
+            self.history.label(step);
+        }
         if out.mix {
             self.send_mix();
         }
@@ -2798,15 +2801,17 @@ impl TabViewer for Views<'_> {
         false
     }
 
-    /// Arrange, the piano roll, the Drum grid, Sound and the Library scroll themselves
-    /// (Sound keeps its audition strip in place below what scrolls); the Mixer scrolls
-    /// either way when its strips don't fit, and Learn up and down.
+    /// Arrange, the piano roll, the Drum grid, Sound, the Library and the Mixer scroll
+    /// themselves (Sound keeps its audition strip in place below what scrolls, and the
+    /// Mixer its master strip beside what scrolls); Learn scrolls up and down.
     fn scroll_bars(&self, tab: &Tab) -> [bool; 2] {
         match tab {
-            Tab::Arrange | Tab::PianoRoll | Tab::DrumGrid | Tab::Sound | Tab::Library => {
-                [false, false]
-            }
-            Tab::Mixer => [true, true],
+            Tab::Arrange
+            | Tab::PianoRoll
+            | Tab::DrumGrid
+            | Tab::Sound
+            | Tab::Library
+            | Tab::Mixer => [false, false],
             Tab::Learn => [false, true],
         }
     }
@@ -7894,9 +7899,198 @@ mod tests {
             (None, Role::ComboBox, "Delay time", Choose("1/4"), delay),
             (None, Role::Slider, "Delay feedback", up, delay),
             (None, Role::Slider, "Delay high cut", up, delay),
-            (None, Role::Switch, "Ping-pong", Click, delay),
+            (None, Role::Switch, "Delay ping-pong", Click, delay),
             (None, Role::Slider, "Delay level", down, delay),
         ]);
+    }
+
+    #[test]
+    fn a_return_added_sent_to_and_removed_is_heard_and_undone() {
+        use synth_core::mix::{ExtraReturn, SEND_OFF_DB};
+        let (app, mut engine) = mixing_app();
+        let mut h = mixer_window(app);
+        let before = h.state().project.clone();
+        let base = heard_settled(h.state_mut(), &mut engine);
+        h.get_by_role_and_label(Role::Button, "Add return").click();
+        h.run();
+        h.get_by_role_and_label(Role::Button, "Reverb").click();
+        h.run();
+        let added = h.state().project.clone();
+        assert_eq!(added.returns().extra(), [ExtraReturn::default()]);
+        let send = (h.get_by_role_and_label(Role::Slider, "Track 1 reverb 2 send")).rect();
+        drag(&mut h, send.center(), send.center() + vec2(0.0, -30.0));
+        let sent = h.state().project.clone();
+        assert!(sent.tracks()[0].extra_sends_db[0] > SEND_OFF_DB);
+        let heard = heard_settled(h.state_mut(), &mut engine);
+        assert!(!same_sound(&heard, &base), "the new return is heard");
+        assert!(same_sound(&heard, &heard_in_turn(&[&sent])));
+        // Removed, its send goes with it.
+        h.get_by_role_and_label(Role::Button, "Remove Reverb 2")
+            .click();
+        h.run();
+        assert_eq!(h.state().project, before);
+        let heard = heard_settled(h.state_mut(), &mut engine);
+        assert!(same_sound(&heard, &base), "the engine plays it removed");
+        for (step, undone) in [
+            ("Remove Reverb 2", &sent),
+            ("Change reverb 2 send", &added),
+            ("Add Reverb 2", &before),
+        ] {
+            h.get_by_label("Edit").click();
+            h.run();
+            h.get_by_label(&format!("Undo {step}")).click();
+            h.run();
+            assert_eq!(h.state().project, *undone, "{step} undone");
+            let heard = heard_settled(h.state_mut(), &mut engine);
+            let expected = if step.starts_with("Remove") {
+                heard_in_turn(&[&sent])
+            } else {
+                base.clone()
+            };
+            assert!(
+                same_sound(&heard, &expected),
+                "the engine plays {step} undone"
+            );
+        }
+    }
+
+    #[test]
+    fn the_master_strip_stays_in_sight_beside_strips_that_scroll() {
+        let (app, _engine) = mixing_app();
+        let h = mixer_window(app);
+        let meter =
+            |h: &Harness<'_, App>, name: &str| h.get_by_role_and_label(Role::Meter, name).rect();
+        // The master's meter ends higher than a track's, over its limiter's reduction.
+        let fitting = meter(&h, "Track 1 level");
+        let raised = fitting.bottom() - meter(&h, "Master level").bottom();
+        drop(h);
+        let (mut app, _engine) = mixing_app();
+        while app.project.tracks().len() < MAX_TRACKS {
+            let name = format!("Track {}", app.project.tracks().len() + 1);
+            app.project
+                .add_track(Track::new(name, Instrument::init()))
+                .unwrap();
+        }
+        let mut h = mixer_window(app);
+        let window = h.ctx.content_rect();
+        let master = h.get_by_role_and_label(Role::Slider, "Master gain").rect();
+        assert!(window.contains_rect(master), "{master:?} in {window:?}");
+        let first = h.get_by_role_and_label(Role::Slider, "Track 1 gain").rect();
+        assert!(
+            window.contains_rect(first),
+            "the first track's in sight too"
+        );
+        // The last track's strip is past the view, and scrolls to beside the master.
+        let last = format!("Track {MAX_TRACKS} gain");
+        let hidden = h.get_by_role_and_label(Role::Slider, &last).rect();
+        assert!(hidden.left() > master.left(), "{hidden:?}");
+        h.get_by_role_and_label(Role::Slider, &last).scroll_to_me();
+        h.run();
+        let shown = h.get_by_role_and_label(Role::Slider, &last).rect();
+        assert!(shown.right() < master.left(), "{shown:?} beside {master:?}");
+        // The strips' scroll bar shows under them, taking room of its own: the meters,
+        // the master's with them, end that much higher than while every strip fits.
+        let bar = eframe::egui::style::ScrollStyle::solid().allocated_width();
+        let (track, master) = (meter(&h, "Track 1 level"), meter(&h, "Master level"));
+        assert_eq!(track.bottom(), fitting.bottom() - bar, "room for the bar");
+        assert_eq!(
+            track.bottom() - master.bottom(),
+            raised,
+            "the faders line up"
+        );
+
+        // Too short for the strips: the wheel over the master strip scrolls them all
+        // down, the master level with the others in every frame on the way.
+        h.set_size(vec2(1440.0, 560.0));
+        h.run();
+        let level = |h: &Harness<'_, App>| {
+            let (track, master) = (meter(h, "Track 1 level"), meter(h, "Master level"));
+            assert_eq!(
+                track.bottom() - master.bottom(),
+                raised,
+                "level with the others"
+            );
+            track.bottom()
+        };
+        let top = level(&h);
+        h.hover_at(h.get_by_label("Master EQ settings").rect().center());
+        h.run();
+        h.event(egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: vec2(0.0, -400.0),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Unknown,
+            modifiers: Modifiers::NONE,
+        });
+        for _ in 0..12 {
+            h.step();
+            level(&h);
+        }
+        h.run();
+        assert!(level(&h) < top, "scrolled down");
+        // A master control scrolled into view from the bottom, as a tour's step or the
+        // keyboard's focus asks: all of them go back up.
+        h.event(egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: vec2(0.0, -400.0),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Unknown,
+            modifiers: Modifiers::NONE,
+        });
+        // The wheel's smooth scroll takes more frames than the window's settling allows.
+        for _ in 0..12 {
+            h.step();
+        }
+        let bottom = level(&h);
+        h.hover_at(pos2(1.0, 1.0));
+        h.get_by_label("Master EQ settings").scroll_to_me();
+        for _ in 0..4 {
+            h.step();
+            level(&h);
+        }
+        assert!(level(&h) > bottom, "scrolled back up");
+        let eq = h.get_by_label("Master EQ settings").rect();
+        assert!(h.ctx.content_rect().contains_rect(eq), "{eq:?} in sight");
+    }
+
+    #[test]
+    fn the_add_return_menu_opens_under_its_button_clear_of_the_master_strip() {
+        let (app, _engine) = mixing_app();
+        let mut h = mixer_window(app);
+        let button = h.get_by_role_and_label(Role::Button, "Add return").rect();
+        h.get_by_role_and_label(Role::Button, "Add return").click();
+        h.run();
+        // The EQ's curve sits 8 points inside the master strip's edge.
+        let master = h.get_by_label("Master EQ settings").rect().left() - 8.0;
+        for item in ["Reverb", "Delay"] {
+            let rect = h.get_by_role_and_label(Role::Button, item).rect();
+            assert!(rect.top() >= button.bottom(), "{item} under the button");
+            assert!(rect.right() < master, "{item} clear of the master strip");
+        }
+    }
+
+    #[test]
+    fn removing_either_of_two_alike_returns_names_the_one_clicked() {
+        let (app, _engine) = mixing_app();
+        let mut h = mixer_window(app);
+        for _ in 0..2 {
+            h.get_by_role_and_label(Role::Button, "Add return").click();
+            h.run();
+            h.get_by_role_and_label(Role::Button, "Reverb").click();
+            h.run();
+        }
+        let two = h.state().project.clone();
+        assert_eq!(two.returns().count(), 4);
+        for name in ["Reverb 2", "Reverb 3"] {
+            h.get_by_role_and_label(Role::Button, &format!("Remove {name}"))
+                .click();
+            h.run();
+            h.get_by_label("Edit").click();
+            h.run();
+            h.get_by_label(&format!("Undo Remove {name}")).click();
+            h.run();
+            assert_eq!(h.state().project, two, "{name} back");
+        }
     }
 
     #[test]
@@ -8359,8 +8553,9 @@ mod tests {
             (Role::ComboBox, "Delay time", "Time"),
             (Role::Slider, "Delay feedback", "Feedback"),
             (Role::Slider, "Delay high cut", "High cut"),
-            (Role::Switch, "Ping-pong", "Ping-pong"),
+            (Role::Switch, "Delay ping-pong", "Ping-pong"),
             (Role::Slider, "Delay level", "Level"),
+            (Role::Button, "Add return", "Add return"),
             (Role::Button, "Master EQ", "EQ"),
             (Role::Button, "Master compressor", "Compressor"),
             (Role::Slider, "Limiter ceiling", "Ceiling"),
@@ -11684,7 +11879,7 @@ mod tests {
             12,
             "The Delay's Time is a dotted 1/8. Pick 1/4 from its menu.",
         );
-        h.get_by_role_and_label(Role::Switch, "Ping-pong")
+        h.get_by_role_and_label(Role::Switch, "Delay ping-pong")
             .click_accesskit();
         h.run();
         assert!(h.state().project.returns().delay.params.ping_pong);
@@ -11752,6 +11947,68 @@ mod tests {
         set(&mut h, Role::Slider, "Bass pan", 0.5);
         h.get_by_label(tours::DONE);
         std::fs::remove_dir_all(data).unwrap();
+    }
+
+    #[test]
+    fn a_tours_animated_scroll_to_the_master_strip_moves_every_strip_with_it() {
+        let mut app = no_audio();
+        let mut lesson = lessons::tests::sounds_and_mixes();
+        let limiter = lesson.steps.iter().position(|s| s.heading == "Limiter");
+        lesson.steps.drain(..limiter.expect("a limiter step"));
+        app.tours.lessons = vec![lesson];
+        app.start.close();
+        // Frames a 60th of a second apart, so the tour's scroll animates over several.
+        let mut h = Harness::builder()
+            .with_size(vec2(1440.0, 900.0))
+            .with_step_dt(1.0 / 60.0)
+            .with_max_steps(12)
+            .build_ui_state(
+                theme::themed(|ui, app: &mut App| {
+                    app.read_keyboard(&ui.ctx().clone());
+                    app.draw(ui);
+                }),
+                app,
+            );
+        h.run();
+        h.get_by_role_and_label(Role::Button, "Learn").click();
+        h.run();
+        h.get_by_role_and_label(Role::Button, "Sounds and mixes")
+            .click();
+        h.run();
+        h.state_mut().dock = DockState::new(vec![Tab::Mixer]);
+        h.run();
+        assert_eq!(lesson_at(&h), Some((0, 0)));
+        // The master's meter ends higher than a track's, over its limiter's reduction.
+        let meter = |h: &Harness<'_, App>, name: &str| {
+            h.get_by_role_and_label(Role::Meter, name).rect().bottom()
+        };
+        let raised = meter(&h, "Lead level") - meter(&h, "Master level");
+        // Too short for the Limiter: the step scrolls to it, as tours do, animated; the
+        // master strip stays level with the others in every frame on the way.
+        // The Lead's EQ, at the strips' top, moves only as they scroll.
+        let eq = |h: &Harness<'_, App>| h.get_by_label("Lead EQ settings").rect().top();
+        let start = eq(&h);
+        h.set_size(vec2(1440.0, 330.0));
+        let (mut moving, mut last) = (0, start);
+        for _ in 0..60 {
+            h.step();
+            let lead = meter(&h, "Lead level");
+            assert_eq!(lead - meter(&h, "Master level"), raised, "level");
+            moving += usize::from(eq(&h) != last);
+            last = eq(&h);
+        }
+        assert!(last < start, "the strips scrolled");
+        assert!(
+            moving > 1,
+            "over more than one frame, as tours scroll: {moving}"
+        );
+        let ceiling = h
+            .get_by_role_and_label(Role::Slider, "Limiter ceiling")
+            .rect();
+        assert!(
+            h.ctx.content_rect().contains_rect(ceiling),
+            "{ceiling:?} in sight"
+        );
     }
 
     #[test]
@@ -12656,13 +12913,29 @@ mod tests {
                 .find(|(_, leaf)| leaf.tabs.contains(&tab))
                 .map(|(_, leaf)| leaf.viewport)
                 .expect("the tab is open");
-            // The Mixer scrolls sideways: its strips past its edge are out of sight.
-            let shown = if tab == Tab::Mixer { pane } else { window };
             let all = window_controls(&h);
-            let inside: Vec<_> = (all.iter())
-                .filter(|(_, rect)| shown.contains_rect(*rect))
-                .cloned()
-                .collect();
+            let inside: Vec<_> = if tab == Tab::Mixer {
+                // The strips scroll in a view beside the master's strip, which hides what
+                // of them is past it, under the master's strip too. The master's strip is
+                // as tall as the view, and counts wherever it is in the pane, so it may
+                // not cover a strip's control in sight.
+                let view = h.state().mixer.strips_view();
+                let column = egui::Rect::from_x_y_ranges(pane.x_range(), view.y_range());
+                let master = |name: &str| name.starts_with("Master ") || name == "Limiter ceiling";
+                let shown: Vec<_> = (all.iter())
+                    .filter(|(name, rect)| {
+                        if master(name) { column } else { view }.contains_rect(*rect)
+                    })
+                    .cloned()
+                    .collect();
+                assert!(shown.iter().any(|(name, _)| master(name)), "{shown:?}");
+                shown
+            } else {
+                (all.iter())
+                    .filter(|(_, rect)| window.contains_rect(*rect))
+                    .cloned()
+                    .collect()
+            };
             assert_eq!(overlapping(&inside), [], "with {tab:?} in front");
             // Panes scroll down, not across (but the Mixer): a control past a side is cut.
             if tab != Tab::Mixer {
@@ -12675,6 +12948,65 @@ mod tests {
                 assert!(cut.is_empty(), "cut off at the side of {tab:?}: {cut:?}");
             }
         }
+    }
+
+    #[test]
+    fn a_strip_control_the_keyboard_reaches_under_the_master_strip_scrolls_into_sight() {
+        let mut h = canon_at_default_size(offline_app(None));
+        h.state_mut().dock = dock::DEFAULT.dock();
+        dock::open(&mut h.state_mut().dock, Tab::Mixer);
+        h.run();
+        let in_sight = |h: &Harness<'_, App>, name: &str| {
+            let view = h.state().mixer.strips_view();
+            view.contains_rect(h.get_by_label(name).rect())
+        };
+        let (reverb, delay) = ("Continuo reverb send", "Continuo delay send");
+        assert!(!in_sight(&h, delay), "under the master's strip at first");
+        // A control partly in sight, Continuo's strip's header, stays put. (The track list
+        // names it too, left of the strip.)
+        let organ = h.get_by_label("Organ EQ settings").rect();
+        fn header<'a>(h: &'a Harness<'_, App>) -> egui_kittest::Node<'a> {
+            (h.get_all_by_role_and_label(Role::Button, "Continuo"))
+                .max_by(|a, b| a.rect().left().total_cmp(&b.rect().left()))
+                .expect("a strip")
+        }
+        let right = h.state().mixer.strips_view().right();
+        assert!(
+            header(&h).rect().x_range().contains(right),
+            "partly in sight"
+        );
+        header(&h).focus();
+        h.run_steps(30);
+        assert!(header(&h).is_focused());
+        assert_eq!(h.get_by_label("Organ EQ settings").rect(), organ);
+        // Focused as a screen reader does, then Tab on: to the delay send, now partly in
+        // sight beside it, then to the pan below, hidden.
+        h.get_by_label(reverb).focus();
+        h.run_steps(30);
+        assert!(in_sight(&h, reverb));
+        let at = h.get_by_label(reverb).rect();
+        h.key_press(Key::Tab);
+        h.run_steps(30);
+        assert!(h.get_by_label(delay).is_focused());
+        assert_eq!(
+            h.get_by_label(reverb).rect(),
+            at,
+            "partly in sight, it stays"
+        );
+        let pan = "Continuo pan";
+        assert!(!in_sight(&h, pan));
+        h.key_press(Key::Tab);
+        h.run_steps(30);
+        assert!(h.get_by_label(pan).is_focused());
+        assert!(in_sight(&h, pan));
+        // Back through the master's strip, the strips stay where they are.
+        let organ = h.get_by_label("Organ EQ settings").rect();
+        h.get_by_label("Master compressor settings").focus();
+        h.run_steps(30);
+        h.key_press_modifiers(Modifiers::SHIFT, Key::Tab);
+        h.run_steps(30);
+        assert!(h.get_by_label("Master compressor").is_focused());
+        assert_eq!(h.get_by_label("Organ EQ settings").rect(), organ);
     }
 
     #[test]

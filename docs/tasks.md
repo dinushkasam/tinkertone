@@ -917,10 +917,11 @@ Exit: a song takes up to four returns (T24.1); an instrument takes up to two LFO
 
 Planned in v0.5-design §3 (2026-12-27).
 
-- [ ] **T24.1 Up to four returns** (needs T23.4) — [#115](https://github.com/dinushkasam/tinkertone/issues/115)
+- [x] **T24.1 Up to four returns** (needs T23.4) — [#115](https://github.com/dinushkasam/tinkertone/issues/115)
   - The Reverb and the Delay stay returns 1 and 2, as today. Up to two more, each a reverb or a delay, are added and removed in the Mixer, each with its strip and a send on every track. The engine takes four returns (`RETURNS`); in the file, a track's `sends_db` keeps its two numbers, and the sends to the extra returns go in a field of their own, left out when there are none.
   - A song with a third or fourth return saves as version 3.
   - Done when: tests show four returns playing, saving, and exporting whole and as stems; a two-return song that 0.4 saved opens and saves again byte for byte, as version 2; and the bench's case for four reverbs stays under 50 %.
+  - Done on 2026-12-28. The Mixer's Add return button adds a reverb or a delay, up to four returns, and each extra one has a bin to remove it; a removed return fades out as itself. The Master strip stays pinned at the right while the other strips scroll. The bench's four reverbs take 23.8 % of the worst buffer, measured with other builds running. You approved the Mixer from renders.
 - [x] **T24.2 The LFO** (needs T23.4) — [#116](https://github.com/dinushkasam/tinkertone/issues/116)
   - Up to two per instrument, in its voice settings: a shape (sine, triangle, square, saw, random), a rate in Hz or in note lengths at the song's tempo, a depth, a fade-in, and a target (the pitch, the volume, the tone filter or the pan). Each note starts its own, or all follow the beat. Applied per voice each 32-frame block, as the envelopes are; set in the Sound tab.
   - An instrument with an LFO saves as version 3, and so does a song carrying one.

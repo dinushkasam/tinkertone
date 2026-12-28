@@ -1,15 +1,16 @@
-//! The Mixer (MVP design §2.10): a strip per track, the Reverb and Delay returns, and the
-//! master, as in the approved mockup. Every control edits the project, so each change is
-//! one undo step and the app sends it to the engine; the meters show what the engine
-//! measured in its last buffer.
+//! The Mixer (MVP design §2.10): a strip per track, the Reverb and Delay returns and up to
+//! two more (v0.5 design §3), and the master, as in the approved mockup. Every control
+//! edits the project, so each change is one undo step and the app sends it to the engine;
+//! the meters show what the engine measured in its last buffer.
 
 use eframe::egui::Popup;
 use eframe::egui::{
     self, Align2, Color32, ComboBox, CornerRadius, DragValue, FontId, Grid, Id, Mesh, Painter,
-    PopupCloseBehavior, Pos2, Rect, Response, RichText, Role, Sense, Shape, Slider, Stroke,
-    StrokeKind, Ui, UiBuilder, WidgetInfo, pos2, text::LayoutJob, vec2,
+    PopupCloseBehavior, Pos2, Rect, RectAlign, Response, RichText, Role, ScrollArea, Sense, Shape,
+    Slider, Stroke, StrokeKind, Ui, UiBuilder, WidgetInfo, pos2, text::LayoutJob, vec2,
 };
-use egui_material_icons::icons::ICON_POWER_SETTINGS_NEW;
+use egui_material_icons::MaterialIcon;
+use egui_material_icons::icons::{ICON_ADD, ICON_DELETE, ICON_POWER_SETTINGS_NEW};
 use rtrb::Consumer;
 use synth_core::automation::Param;
 use synth_core::effects::{
@@ -19,9 +20,10 @@ use synth_core::engine::{MAX_TRACKS, RETURNS, Shared, Tap};
 use synth_core::loudness::{FullPlay, Tracker};
 use synth_core::mix::{
     ATTACK_MS_RANGE, CEILING_DB_RANGE, CompressorSettings, DECAY_S_RANGE, DELAY_MS_RANGE,
-    DELAY_NOTE_RANGE, EQ_GAIN_DB_RANGE, FEEDBACK_RANGE, FREQ_HZ_RANGE, KNEE_DB_RANGE,
+    DELAY_NOTE_RANGE, EQ_GAIN_DB_RANGE, ExtraReturn, FEEDBACK_RANGE, FREQ_HZ_RANGE, KNEE_DB_RANGE,
     LOW_CUT_HZ_RANGE, MAKEUP_DB_RANGE, PEAK_Q_RANGE, PRE_DELAY_MS_RANGE, RATIO_RANGE,
-    RELEASE_MS_RANGE, RETURN_DB_RANGE, SEND_DB_RANGE, SEND_OFF_DB, THRESHOLD_DB_RANGE,
+    RELEASE_MS_RANGE, RETURN_DB_RANGE, ReturnBus, Returns, SEND_DB_RANGE, SEND_OFF_DB,
+    THRESHOLD_DB_RANGE,
 };
 use synth_core::song::{GAIN_DB_RANGE, PAN_RANGE, Project, Track};
 
@@ -40,7 +42,8 @@ pub const GAIN_AUTOMATED: &str =
 pub const PAN_AUTOMATED: &str =
     "It follows the track's pan automation in Arrange. Clear it there to set it here.";
 
-/// Heights of a strip's sections, top to bottom, px. The fader takes the rest.
+/// Heights of a strip's sections, top to bottom, px. The fader takes the rest. The sends
+/// take a row for each two returns.
 const HEADER: f32 = 52.0;
 const ROTARY: f32 = 56.0;
 const EQ: f32 = 80.0;
@@ -56,6 +59,9 @@ const STRIP_GAP: f32 = 8.0;
 const GROUP_GAP: f32 = 20.0;
 /// How much wider the master strip is than the others, px.
 const MASTER_EXTRA: f32 = 24.0;
+/// The width of the column after the returns holding Add return, px: room for its label,
+/// and for its menu under it, clear of the master strip.
+const ADD_WIDTH: f32 = 112.0;
 /// The narrowest and the widest a strip gets; with more tracks than fit, the pane
 /// scrolls. The narrowest keeps a strip's two knobs' labels and readouts apart.
 const MIN_WIDTH: f32 = 124.0;
@@ -151,13 +157,21 @@ impl StripMeters {
     }
 }
 
-/// The Mixer's own state: its meters, and the spectrum of the strip it shows one for.
+/// The Mixer's own state: its meters, the spectrum of the strip it shows one for, how far
+/// down a control of the pinned master strip asked to be scrolled into view, for the
+/// strips to scroll to in the next frame, and where the strips last showed.
 #[derive(Default)]
 pub struct Mixer {
     tracks: [StripMeters; MAX_TRACKS],
     returns: [StripMeters; RETURNS],
     master: StripMeters,
     limiter: Reduction,
+    master_scroll: Option<f32>,
+    /// The strips' view, as last drawn: what of the strips is in sight. The layout tests
+    /// read it, as a strip's controls past it, under the master's strip or past the pane,
+    /// are hidden.
+    #[cfg(test)]
+    strips_view: Option<Rect>,
     spectrum: Spectrum,
     /// The strip the spectrum shows, since it was first drawn: the one whose EQ settings
     /// are open, else the selected track.
@@ -174,36 +188,83 @@ pub struct Mixer {
 pub struct MixerOutput {
     /// A track's gain, pan, mute, solo, sends, rotary speaker, EQ or compressor.
     pub mix: bool,
-    /// The reverb's or the delay's settings or level.
+    /// A return's settings or level, or a return added or removed (which changes `mix` too:
+    /// its sends go with it).
     pub returns: bool,
+    /// The undo step a return added or removed makes, named for the one clicked: two
+    /// returns alike leave the same song whichever goes, so the change can't tell.
+    pub step: Option<String>,
     /// The master's EQ, compressor, gain or limiter.
     pub master: bool,
     /// Another track was selected.
     pub selected: bool,
 }
 
-/// Where the strips go: their width, and the size of everything they cover.
+/// Where the strips go: their width, the size of everything they cover, and how wide the
+/// tracks' and returns' strips are together, which scroll beside the master's.
 struct Geometry {
     width: f32,
     size: egui::Vec2,
+    strips: f32,
+    /// Whether the master's strip stays at the pane's right edge, the others scrolling
+    /// beside it; else it scrolls with them, after the returns.
+    pinned: bool,
+    /// The least height that takes every section, padding included.
+    least: f32,
 }
 
 impl Geometry {
-    /// Strips for `tracks` tracks in a pane `available` big: as wide as fit, within
-    /// [`MIN_WIDTH`] and [`MAX_WIDTH`], and as tall as the pane, but at least tall enough
-    /// for every section.
-    fn new(available: egui::Vec2, tracks: usize) -> Self {
-        let strips = tracks + 2;
-        let gaps = tracks as f32 * STRIP_GAP + 2.0 * GROUP_GAP;
-        let room = available.x - 2.0 * PAD - gaps - MASTER_EXTRA;
+    /// Strips for `tracks` tracks and `returns` returns in a pane `available` big: as wide
+    /// as fit, within [`MIN_WIDTH`] and [`MAX_WIDTH`], and as tall as the pane, but at
+    /// least tall enough for every section. The master's stays at the pane's right edge
+    /// if two strips fit beside it: with fewer, a tour's step, which wants a whole strip
+    /// in sight, would pull the strips back as they scroll past.
+    fn new(available: egui::Vec2, tracks: usize, returns: usize) -> Self {
+        let strips = tracks + returns;
+        let add = if returns < RETURNS {
+            ADD_WIDTH + STRIP_GAP
+        } else {
+            0.0
+        };
+        let gaps = (strips - 2) as f32 * STRIP_GAP + GROUP_GAP + add;
+        let room = available.x - 2.0 * PAD - gaps - GROUP_GAP - MASTER_EXTRA;
         let width = (room / (strips + 1) as f32)
             .clamp(MIN_WIDTH, MAX_WIDTH)
             .floor();
-        let needed = (strips + 1) as f32 * width + gaps + MASTER_EXTRA + 2.0 * PAD;
-        let height = HEADER + ROTARY + EQ + COMP + SENDS + PAN + FADER_MIN + 2.0 * PAD;
+        let height =
+            HEADER + ROTARY + EQ + COMP + sends_height(returns) + PAN + FADER_MIN + 2.0 * PAD;
+        let beside = available.x - 2.0 * PAD - GROUP_GAP - (width + MASTER_EXTRA);
         Self {
             width,
-            size: vec2(available.x.max(needed), available.y.max(height)),
+            size: vec2(available.x, available.y.max(height)),
+            strips: strips as f32 * width + gaps,
+            pinned: beside >= 2.0 * width + STRIP_GAP,
+            least: height,
+        }
+    }
+
+    /// The master strip's width.
+    fn master(&self) -> f32 {
+        self.width + MASTER_EXTRA
+    }
+
+    /// How wide the view the strips scroll in is, inside the pane's padding: beside the
+    /// master's while it is pinned, else the pane's.
+    fn view(&self) -> f32 {
+        if self.pinned {
+            self.size.x - 2.0 * PAD - GROUP_GAP - self.master()
+        } else {
+            self.size.x - 2.0 * PAD
+        }
+    }
+
+    /// How wide what scrolls is, inside the pane's padding: the tracks' and returns'
+    /// strips, and the master's after them unless it is pinned.
+    fn scrolled(&self) -> f32 {
+        if self.pinned {
+            self.strips
+        } else {
+            self.strips + GROUP_GAP + self.master()
         }
     }
 }
@@ -240,6 +301,12 @@ impl Mixer {
     /// with no tap, so the next frame sends it the strip shown.
     pub fn output_changed(&mut self) {
         self.spectrum.clear();
+    }
+
+    /// The strips' view, as last drawn.
+    #[cfg(test)]
+    pub fn strips_view(&self) -> Rect {
+        self.strips_view.expect("the Mixer drawn")
     }
 
     /// Whether the spectrum shows anything.
@@ -301,12 +368,13 @@ impl Mixer {
         (self.master).update(levels.master, levels.master_reduction, dt);
         self.limiter.update(levels.limiter_reduction, dt);
 
-        let geometry = Geometry::new(ui.available_size(), count);
-        let (content, _) = ui.allocate_exact_size(geometry.size, Sense::hover());
-        let body = content.shrink(PAD);
+        let names: Vec<String> = (0..project.returns().count())
+            .map(|bus| return_name(project.returns(), bus))
+            .collect();
+        let sends = sends_height(names.len());
+        let geometry = Geometry::new(ui.available_size(), count, names.len());
+        let (pane, _) = ui.allocate_exact_size(ui.available_size(), Sense::hover());
         let width = geometry.width;
-        let strip_at =
-            |x: f32, w: f32| Rect::from_min_max(pos2(x, body.top()), pos2(x + w, body.bottom()));
         let base = ui.make_persistent_id("mixer");
         let mut out = MixerOutput::default();
 
@@ -329,69 +397,12 @@ impl Mixer {
         }
         self.spectrum.update(dt);
 
-        let mut x = body.left();
-        let mut spots = Vec::with_capacity(count);
-        for (i, meters) in self.tracks.iter_mut().enumerate().take(count) {
-            let rect = strip_at(x, width);
-            let is_selected = *selected == i;
-            let track = project.track_mut(i).expect("an existing track");
-            let strip = TrackStrip {
-                id: base.with(("track", i)),
-                track,
-                place: i,
-                meters,
-                spectrum: (tap == Tap::Track(i)).then_some(&self.spectrum),
-                selected: is_selected,
-                locked,
-                playhead,
-            };
-            let (changed, clicked, places) = strip.show(ui, rect);
-            spots.push(places);
-            // The strip takes an instrument dragged from the Library.
-            library::drop_target(ui, rect, i);
-            out.mix |= changed;
-            if clicked && !is_selected {
-                *selected = i;
-                out.selected = true;
-            }
-            x += width + STRIP_GAP;
-        }
-        // Every strip's controls work in the tours' steps, the first strip's spotlit; it
-        // is scrolled to only while no strip's is in sight, so a later one stays.
-        for (k, spot) in STRIP_SPOTS.into_iter().enumerate() {
-            tours::spots(ui, spot, spots.iter().map(|places| places[k]));
-        }
-        x += GROUP_GAP - STRIP_GAP;
         let mut returns = *project.returns();
-        let [reverb_meters, delay_meters] = &mut self.returns;
-        let reverb_id = base.with("reverb");
-        reverb_strip(
-            ui,
-            strip_at(x, width),
-            reverb_id,
-            &mut returns.reverb,
-            reverb_meters,
-        );
-        x += width + STRIP_GAP;
-        let delay_id = base.with("delay");
-        let delay_rect = strip_at(x, width);
-        delay_strip(
-            ui,
-            delay_rect,
-            delay_id,
-            &mut returns.delay,
-            bpm,
-            delay_meters,
-        );
-        if returns != *project.returns() && project.set_returns(returns) {
-            out.returns = true;
-        }
+        let mut removed = None;
 
-        let master_width = width + MASTER_EXTRA;
-        let rect = strip_at(body.right() - master_width, master_width);
         let mut bus = *project.master_bus();
         let mut gain = project.master_gain_db();
-        let master = MasterStrip {
+        let mut master = Some(MasterStrip {
             id: base.with("master"),
             bus: &mut bus,
             gain: &mut gain,
@@ -399,8 +410,171 @@ impl Mixer {
             spectrum: (tap == Tap::Master).then_some(&self.spectrum),
             limiter: self.limiter.db,
             loudness: levels.loudness,
-        };
-        master.show(ui, rect);
+            sends,
+        });
+
+        // The strips scroll either way in a view of their own, which alone keeps how far
+        // they are scrolled. While pinned, the master's strip, beside it at the pane's
+        // right edge, is drawn as far down as the strips are drawn in the same frame, so
+        // the two never fall out of step. The wheel over it scrolls the strips' view, as
+        // if over them; and a scroll its controls ask for (a tour's spot, a control given
+        // the focus), which its own column catches, is the strips' in the next frame. One
+        // scroll area holding both wouldn't do: a scroll area takes every scroll asked
+        // inside it, on both axes, so the strips' view, scrolling sideways in it, would
+        // swallow their controls' scrolls up and down.
+        // The view's scroll bars are solid, shown while the strips overflow and taking
+        // room of their own, so a user sees there are more strips, and the bar never
+        // covers the faders' scales or the meters; the strips fill the height left.
+        let view = Rect::from_min_size(pane.min, vec2(PAD + geometry.view(), pane.height()));
+        let master_x = view.right() + GROUP_GAP;
+        let column = Rect::from_min_max(pos2(master_x, pane.top()), pane.max - vec2(PAD, 0.0));
+        if geometry.pinned && ui.rect_contains_pointer(column) {
+            let wheel = ui.input(|i| i.smooth_scroll_delta().y);
+            if wheel != 0.0 {
+                ui.scroll_with_delta(vec2(0.0, wheel));
+            }
+        }
+        let mut view_ui = ui.new_child(UiBuilder::new().max_rect(view));
+        view_ui.spacing_mut().scroll = egui::style::ScrollStyle::solid();
+        let mut area = ScrollArea::both()
+            .id_salt(base.with("strips"))
+            .auto_shrink(false);
+        if let Some(y) = self.master_scroll.take() {
+            area = area.vertical_scroll_offset(y);
+        }
+        let scrolled = area.show(&mut view_ui, |ui| {
+            let height = ui.available_height().max(geometry.least);
+            let size = vec2(PAD + geometry.scrolled() + PAD, height);
+            let (content, _) = ui.allocate_exact_size(size, Sense::hover());
+            let strips =
+                Rect::from_min_max(content.min + vec2(PAD, PAD), content.max - vec2(0.0, PAD));
+            let strip_at = |x: f32, w: f32| {
+                Rect::from_min_max(pos2(x, strips.top()), pos2(x + w, strips.bottom()))
+            };
+            let mut x = strips.left();
+            let mut spots = Vec::with_capacity(count);
+            for (i, meters) in self.tracks.iter_mut().enumerate().take(count) {
+                let rect = strip_at(x, width);
+                let is_selected = *selected == i;
+                let track = project.track_mut(i).expect("an existing track");
+                let strip = TrackStrip {
+                    id: base.with(("track", i)),
+                    track,
+                    place: i,
+                    meters,
+                    spectrum: (tap == Tap::Track(i)).then_some(&self.spectrum),
+                    selected: is_selected,
+                    locked,
+                    playhead,
+                    returns: &names,
+                    sends,
+                };
+                let (changed, clicked, places) = strip.show(ui, rect);
+                spots.push(places);
+                // The strip takes an instrument dragged from the Library.
+                library::drop_target(ui, rect, i);
+                out.mix |= changed;
+                if clicked && !is_selected {
+                    *selected = i;
+                    out.selected = true;
+                }
+                x += width + STRIP_GAP;
+            }
+            // Every strip's controls work in the tours' steps, the first strip's spotlit; it
+            // is scrolled to only while no strip's is in sight, so a later one stays.
+            for (k, spot) in STRIP_SPOTS.into_iter().enumerate() {
+                tours::spots(ui, spot, spots.iter().map(|places| places[k]));
+            }
+            x += GROUP_GAP - STRIP_GAP;
+            for (bus, meters) in self.returns.iter_mut().enumerate().take(names.len()) {
+                let rect = strip_at(x, width);
+                let strip = ReturnStrip {
+                    id: base.with(("return", bus)),
+                    name: &names[bus],
+                    meters,
+                    sends,
+                };
+                match bus {
+                    0 => strip.reverb(ui, rect, Some(Spot::Reverb), &mut returns.reverb),
+                    1 => strip.delay(ui, rect, Some(Spot::Delay), &mut returns.delay, bpm),
+                    _ => {
+                        match &mut returns.extra_mut()[bus - 2] {
+                            ExtraReturn::Reverb(params) => strip.reverb(ui, rect, None, params),
+                            ExtraReturn::Delay(params) => strip.delay(ui, rect, None, params, bpm),
+                        }
+                        let at = pos2(rect.right() - INSET - 10.0, rect.top() + 22.0);
+                        let help = "Removes the return, and every track's send to it.";
+                        let name = format!("Remove {}", names[bus]);
+                        let id = base.with(("remove return", bus));
+                        if icon_button(ui, at, id, &name, "Remove return", help, ICON_DELETE)
+                            .clicked()
+                        {
+                            removed = Some(bus);
+                        }
+                    }
+                }
+                x += width + STRIP_GAP;
+            }
+            if names.len() < RETURNS {
+                let rect = Rect::from_min_size(pos2(x, strips.top()), vec2(ADD_WIDTH, 40.0));
+                if let Some(bus) = add_return(ui, rect, base.with("add return"))
+                    && returns.add(bus)
+                {
+                    out.step = Some(format!("Add {}", return_name(&returns, names.len())));
+                }
+            }
+            if !geometry.pinned
+                && let Some(master) = master.take()
+            {
+                let left = strips.left() + geometry.strips + GROUP_GAP;
+                master.show(ui, strip_at(left, geometry.master()));
+            }
+            scroll_to_focus(ui);
+            content
+        });
+        #[cfg(test)]
+        {
+            self.strips_view = Some(scrolled.inner_rect);
+        }
+        if returns != *project.returns() && project.set_returns(returns) {
+            out.returns = true;
+        }
+        if let Some(bus) = removed
+            && project.remove_return(bus)
+        {
+            out.returns = true;
+            out.mix = true;
+            out.step = Some(format!("Remove {}", names[bus]));
+        }
+
+        if let Some(master) = master {
+            // As tall as the strips' view and their content, drawn as far down as they
+            // were; its own column takes no input, only the scrolls its controls ask for.
+            let content = scrolled.inner;
+            let drawn = scrolled.inner_rect.top() - content.top();
+            let most = (content.height() - scrolled.inner_rect.height()).max(0.0);
+            let column = Rect::from_min_max(
+                column.min,
+                pos2(column.right(), scrolled.inner_rect.bottom()),
+            );
+            let mut column_ui = ui.new_child(UiBuilder::new().max_rect(column));
+            let followed = ScrollArea::vertical()
+                .id_salt(base.with("master column"))
+                .auto_shrink(false)
+                .scroll_source(egui::scroll_area::ScrollSource::NONE)
+                .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+                .vertical_scroll_offset(drawn)
+                .show(&mut column_ui, |ui| {
+                    let size = vec2(geometry.master(), content.height());
+                    let (content, _) = ui.allocate_exact_size(size, Sense::hover());
+                    master.show(ui, content.shrink2(vec2(0.0, PAD)));
+                    scroll_to_focus(ui);
+                });
+            let asked = followed.state.clamped_offset().y;
+            if (asked - drawn.clamp(0.0, most)).abs() >= 0.5 {
+                self.master_scroll = Some(asked);
+            }
+        }
         if gain != project.master_gain_db() {
             project.set_master_gain_db(gain);
             out.master = true;
@@ -409,6 +583,27 @@ impl Mixer {
             out.master = true;
         }
         out
+    }
+}
+
+/// Scrolls the view `ui` is in to the control that has just taken the keyboard focus, if
+/// `ui` drew it and hides all of it. egui doesn't, and a control the view hides, under the
+/// master's strip or past an edge, would take keys out of sight. One partly in sight stays
+/// put, its focus ring round the part shown: a tall fader would otherwise pull the view
+/// away from what the user was at, and a control clicked is always partly in sight.
+/// A control is `ui`'s if it is in `ui`'s layer and clipped as `ui` clips: egui clips each
+/// control's interactive part to its `Ui`'s clip, and the strips' view and the master's
+/// column don't overlap.
+fn scroll_to_focus(ui: &Ui) {
+    let Some(control) = (ui.memory(|m| m.focused())).and_then(|id| ui.ctx().read_response(id))
+    else {
+        return;
+    };
+    let drawn_here = control.layer_id == ui.layer_id()
+        && control.interact_rect == control.rect.intersect(ui.clip_rect());
+    let hidden = !control.interact_rect.is_positive();
+    if control.gained_focus() && drawn_here && hidden {
+        ui.scroll_to_rect(control.rect, None);
     }
 }
 
@@ -440,6 +635,10 @@ struct TrackStrip<'a> {
     locked: bool,
     /// The playhead's tick, where an automated gain or pan shows its line's value.
     playhead: f64,
+    /// The returns' names, a send to each.
+    returns: &'a [String],
+    /// The sends section's height.
+    sends: f32,
 }
 
 impl TrackStrip<'_> {
@@ -456,6 +655,8 @@ impl TrackStrip<'_> {
             selected,
             locked,
             playhead,
+            returns,
+            sends,
         } = self;
         let colour = theme::track_colour(track.colour);
         card(ui.painter(), &p, rect, colour, selected);
@@ -503,34 +704,25 @@ impl TrackStrip<'_> {
             meters.reduction.db,
         );
 
-        let sends = s.next(SENDS);
+        let sends = s.next(sends);
         separator(ui.painter(), &p, sends);
         let (left, right) = knob_columns(sends);
-        let y = sends.top() + 10.0 + knob::RADIUS;
-        for (i, (label, x, what, help)) in [
-            (
-                "Reverb",
-                left,
-                "reverb send",
-                "How much of the track goes to the reverb, after its fader; none at the \
-                 bottom.",
-            ),
-            (
-                "Delay",
-                right,
-                "delay send",
-                "How much of the track goes to the delay, after its fader; none at the \
-                 bottom.",
-            ),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let send = &mut track.sends_db[i];
+        for (bus, label) in returns.iter().enumerate() {
+            let x = if bus % 2 == 0 { left } else { right };
+            let y = sends.top() + 10.0 + knob::RADIUS + SENDS * (bus / 2) as f32;
+            // The first two read "the reverb" and "the delay", as they always have.
+            let to = match bus {
+                0 | 1 => format!("the {}", label.to_lowercase()),
+                _ => label.clone(),
+            };
+            let help =
+                format!("How much of the track goes to {to}, after its fader; none at the bottom.");
+            let what = format!("{} send", label.to_lowercase());
             let travel = Travel::linear(SEND_DB_RANGE, SEND_OFF_DB);
             let name = format!("{name} {what}");
-            let knob = Knob::new(send, travel, label, send_text, help).name(&name);
-            changed |= knob.show(ui, pos2(x, y), id.with(what)).changed();
+            let send = track.send_db_mut(bus);
+            let knob = Knob::new(send, travel, label, send_text, &help).name(&name);
+            changed |= knob.show(ui, pos2(x, y), id.with(&what)).changed();
         }
 
         let pan = s.next(PAN);
@@ -611,165 +803,284 @@ impl TrackStrip<'_> {
     }
 }
 
-/// The Reverb return (MVP design §2.10): size, decay, damping, pre-delay and width, and
-/// its level.
-fn reverb_strip(
-    ui: &mut Ui,
-    rect: Rect,
+/// A return's strip (MVP design §2.10), named `name`: its effect's settings and its
+/// level.
+struct ReturnStrip<'a> {
     id: Id,
-    bus: &mut synth_core::mix::ReturnBus<ReverbParams>,
-    meters: &mut StripMeters,
-) {
-    let p = theme::palette(ui.visuals());
-    tours::spot(ui, Spot::Reverb, rect);
-    card(ui.painter(), &p, rect, p.muted, false);
-    let mut s = Sections::new(rect);
-    paint_header(ui, &p, s.next(HEADER), "Reverb", "Return", false);
-    let rows = return_rows(&mut s);
-    separator(ui.painter(), &p, rows[0]);
-    let (left, right) = knob_columns(rows[0]);
-    let y = |row: Rect| row.top() + 14.0 + knob::RADIUS;
-    let defaults = ReverbParams::default();
-    let r = &mut bus.params;
-    let knobs: [(&mut f32, Travel, &str, Readout, &str, Pos2); 5] = [
-        (
-            &mut r.size,
-            Travel::linear(UNIT, defaults.size),
-            "Size",
-            percent,
-            "How big the room sounds.",
-            pos2(left, y(rows[0])),
-        ),
-        (
-            &mut r.decay_s,
-            Travel::log(DECAY_S_RANGE, defaults.decay_s),
-            "Decay",
-            seconds,
-            "How long the tail takes to die away by 60 dB.",
-            pos2(right, y(rows[0])),
-        ),
-        (
-            &mut r.damping,
-            Travel::linear(UNIT, defaults.damping),
-            "Damping",
-            percent,
-            "How much sooner the highs die away than the lows.",
-            pos2(left, y(rows[1])),
-        ),
-        (
-            &mut r.pre_delay_ms,
-            Travel::linear(PRE_DELAY_MS_RANGE, defaults.pre_delay_ms),
-            "Pre-delay",
-            ms_text,
-            "How long before the reverb starts.",
-            pos2(right, y(rows[1])),
-        ),
-        (
-            &mut r.width,
-            Travel::linear(UNIT, defaults.width),
-            "Width",
-            percent,
-            "How wide the reverb spreads, from mono to full stereo.",
-            pos2(rows[2].center().x, y(rows[2])),
-        ),
-    ];
-    for (value, travel, label, readout, help, centre) in knobs {
-        let name = format!("Reverb {}", label.to_lowercase());
-        let knob = Knob::new(value, travel, label, readout, help).name(&name);
-        knob.show(ui, centre, id.with(label));
-    }
-    let fader = Fader {
-        id: id.with("fader"),
-        name: "Reverb",
-        what: "level",
-        help: "How loud the reverb comes back into the mix, −60 to +12 dB.",
-        db: &mut bus.level_db,
-        range: RETURN_DB_RANGE,
-        meters,
-        limiter: None,
-        locked: None,
-    };
-    fader.show(ui, s.rest());
+    name: &'a str,
+    meters: &'a mut StripMeters,
+    /// The sends section's height, which its rows of knobs share with the EQ's,
+    /// compressor's and pan's.
+    sends: f32,
 }
 
-/// The Delay return (MVP design §2.10): its time in note values or ms, feedback, high cut
-/// and ping-pong, and its level. `bpm` turns note values into ms and back.
-fn delay_strip(
-    ui: &mut Ui,
-    rect: Rect,
-    id: Id,
-    bus: &mut synth_core::mix::ReturnBus<DelayParams>,
-    bpm: f64,
-    meters: &mut StripMeters,
-) {
-    let p = theme::palette(ui.visuals());
-    tours::spot(ui, Spot::Delay, rect);
-    card(ui.painter(), &p, rect, p.muted, false);
-    let mut s = Sections::new(rect);
-    paint_header(ui, &p, s.next(HEADER), "Delay", "Return", false);
-    let rows = return_rows(&mut s);
-    separator(ui.painter(), &p, rows[0]);
-    let d = &mut bus.params;
-    delay_time(ui, rows[0], id, &mut d.time, bpm);
-
-    let (left, right) = knob_columns(rows[1]);
-    let y = rows[1].top() + 14.0 + knob::RADIUS;
-    let defaults = DelayParams::default();
-    let help = "How loud each repeat is against the one before.";
-    let travel = Travel::linear(FEEDBACK_RANGE, defaults.feedback);
-    Knob::new(&mut d.feedback, travel, "Feedback", percent, help)
-        .name("Delay feedback")
-        .show(ui, pos2(left, y), id.with("feedback"));
-    let help = "Each repeat loses the highs above this.";
-    let travel = Travel::log(FREQ_HZ_RANGE, defaults.high_cut_hz);
-    Knob::new(&mut d.high_cut_hz, travel, "High cut", hz_text, help)
-        .name("Delay high cut")
-        .show(ui, pos2(right, y), id.with("high cut"));
-
-    let row = rows[2].shrink2(vec2(INSET, 0.0));
-    let switch = Rect::from_min_size(pos2(row.left(), row.top() + 22.0), vec2(30.0, 16.0));
-    let text_width = 72.0;
-    let hit = Rect::from_min_max(
-        switch.min,
-        pos2(switch.right() + 8.0 + text_width, switch.bottom()),
-    );
-    let response = ui.interact(hit.expand(4.0), id.with("ping-pong"), Sense::click());
-    let on = d.ping_pong;
-    response.widget_info(|| WidgetInfo::selected(Role::Switch, true, on, "Ping-pong"));
-    let help = "The repeats bounce between left and right.";
-    if actions::describe(response, "Ping-pong", help, Ok(())).clicked() {
-        d.ping_pong = !d.ping_pong;
+impl ReturnStrip<'_> {
+    /// Its card, at `spot` for the tours, and header; the sections under it.
+    fn frame(&self, ui: &mut Ui, rect: Rect, spot: Option<Spot>) -> Sections {
+        let p = theme::palette(ui.visuals());
+        if let Some(spot) = spot {
+            tours::spot(ui, spot, rect);
+        }
+        card(ui.painter(), &p, rect, p.muted, false);
+        let mut s = Sections::new(rect);
+        paint_header(ui, &p, s.next(HEADER), self.name, "Return", false);
+        s
     }
-    let painter = ui.painter();
-    let on = d.ping_pong;
-    painter.rect_filled(switch, 8.0, if on { p.accent } else { p.border });
-    let x = if on {
-        switch.right() - 8.0
-    } else {
-        switch.left() + 8.0
+
+    /// Its fader in `rect`, for `level_db`; `what` says what comes back.
+    fn fader(self, ui: &mut Ui, rect: Rect, what: &str, level_db: &mut f32) {
+        let help = format!("How loud {what} comes back into the mix, −60 to +12 dB.");
+        let fader = Fader {
+            id: self.id.with("fader"),
+            name: self.name,
+            what: "level",
+            help: &help,
+            db: level_db,
+            range: RETURN_DB_RANGE,
+            meters: self.meters,
+            limiter: None,
+            locked: None,
+        };
+        fader.show(ui, rect);
+    }
+
+    /// A reverb: size, decay, damping, pre-delay and width, and its level.
+    fn reverb(
+        self,
+        ui: &mut Ui,
+        rect: Rect,
+        spot: Option<Spot>,
+        bus: &mut ReturnBus<ReverbParams>,
+    ) {
+        let p = theme::palette(ui.visuals());
+        let (id, name) = (self.id, self.name);
+        let mut s = self.frame(ui, rect, spot);
+        let rows = return_rows(&mut s, self.sends);
+        separator(ui.painter(), &p, rows[0]);
+        let (left, right) = knob_columns(rows[0]);
+        let y = |row: Rect| row.top() + 14.0 + knob::RADIUS;
+        let defaults = ReverbParams::default();
+        let r = &mut bus.params;
+        let knobs: [(&mut f32, Travel, &str, Readout, &str, Pos2); 5] = [
+            (
+                &mut r.size,
+                Travel::linear(UNIT, defaults.size),
+                "Size",
+                percent,
+                "How big the room sounds.",
+                pos2(left, y(rows[0])),
+            ),
+            (
+                &mut r.decay_s,
+                Travel::log(DECAY_S_RANGE, defaults.decay_s),
+                "Decay",
+                seconds,
+                "How long the tail takes to die away by 60 dB.",
+                pos2(right, y(rows[0])),
+            ),
+            (
+                &mut r.damping,
+                Travel::linear(UNIT, defaults.damping),
+                "Damping",
+                percent,
+                "How much sooner the highs die away than the lows.",
+                pos2(left, y(rows[1])),
+            ),
+            (
+                &mut r.pre_delay_ms,
+                Travel::linear(PRE_DELAY_MS_RANGE, defaults.pre_delay_ms),
+                "Pre-delay",
+                ms_text,
+                "How long before the reverb starts.",
+                pos2(right, y(rows[1])),
+            ),
+            (
+                &mut r.width,
+                Travel::linear(UNIT, defaults.width),
+                "Width",
+                percent,
+                "How wide the reverb spreads, from mono to full stereo.",
+                pos2(rows[2].center().x, y(rows[2])),
+            ),
+        ];
+        for (value, travel, label, readout, help, centre) in knobs {
+            let name = format!("{name} {}", label.to_lowercase());
+            let knob = Knob::new(value, travel, label, readout, help).name(&name);
+            knob.show(ui, centre, id.with(label));
+        }
+        self.fader(ui, s.rest(), "the reverb", &mut bus.level_db);
+    }
+
+    /// A delay: its time in note values or ms, feedback, high cut and ping-pong, and its
+    /// level. `bpm` turns note values into ms and back.
+    fn delay(
+        self,
+        ui: &mut Ui,
+        rect: Rect,
+        spot: Option<Spot>,
+        bus: &mut ReturnBus<DelayParams>,
+        bpm: f64,
+    ) {
+        let p = theme::palette(ui.visuals());
+        let (id, name) = (self.id, self.name);
+        let mut s = self.frame(ui, rect, spot);
+        let rows = return_rows(&mut s, self.sends);
+        separator(ui.painter(), &p, rows[0]);
+        let d = &mut bus.params;
+        delay_time(ui, rows[0], id, name, &mut d.time, bpm);
+
+        let (left, right) = knob_columns(rows[1]);
+        let y = rows[1].top() + 14.0 + knob::RADIUS;
+        let defaults = DelayParams::default();
+        let help = "How loud each repeat is against the one before.";
+        let travel = Travel::linear(FEEDBACK_RANGE, defaults.feedback);
+        Knob::new(&mut d.feedback, travel, "Feedback", percent, help)
+            .name(&format!("{name} feedback"))
+            .show(ui, pos2(left, y), id.with("feedback"));
+        let help = "Each repeat loses the highs above this.";
+        let travel = Travel::log(FREQ_HZ_RANGE, defaults.high_cut_hz);
+        Knob::new(&mut d.high_cut_hz, travel, "High cut", hz_text, help)
+            .name(&format!("{name} high cut"))
+            .show(ui, pos2(right, y), id.with("high cut"));
+
+        let row = rows[2].shrink2(vec2(INSET, 0.0));
+        let switch = Rect::from_min_size(pos2(row.left(), row.top() + 22.0), vec2(30.0, 16.0));
+        let text_width = 72.0;
+        let hit = Rect::from_min_max(
+            switch.min,
+            pos2(switch.right() + 8.0 + text_width, switch.bottom()),
+        );
+        let response = ui.interact(hit.expand(4.0), id.with("ping-pong"), Sense::click());
+        let on = d.ping_pong;
+        let switch_name = format!("{name} ping-pong");
+        response.widget_info(|| WidgetInfo::selected(Role::Switch, true, on, &switch_name));
+        let help = "The repeats bounce between left and right.";
+        if actions::describe(response, "Ping-pong", help, Ok(())).clicked() {
+            d.ping_pong = !d.ping_pong;
+        }
+        let painter = ui.painter();
+        let on = d.ping_pong;
+        painter.rect_filled(switch, 8.0, if on { p.accent } else { p.border });
+        let x = if on {
+            switch.right() - 8.0
+        } else {
+            switch.left() + 8.0
+        };
+        let dot = if on { Color32::WHITE } else { p.panel };
+        painter.circle_filled(pos2(x, switch.center().y), 5.5, dot);
+        painter.text(
+            pos2(switch.right() + 8.0, switch.center().y),
+            Align2::LEFT_CENTER,
+            "Ping-pong",
+            FontId::proportional(theme::TEXT_SIZE),
+            p.text,
+        );
+        self.fader(ui, s.rest(), "the delay", &mut bus.level_db);
+    }
+}
+
+/// Return `bus`'s name: the Reverb and the Delay, then each after them numbered among
+/// those of its kind, as "Reverb 2" or "Delay 2".
+pub fn return_name(returns: &Returns, bus: usize) -> String {
+    let is_delay = |b: usize| match b {
+        0 => false,
+        1 => true,
+        _ => matches!(returns.extra()[b - 2], ExtraReturn::Delay(_)),
     };
-    let dot = if on { Color32::WHITE } else { p.panel };
-    painter.circle_filled(pos2(x, switch.center().y), 5.5, dot);
+    let kind = is_delay(bus);
+    let word = if kind { "Delay" } else { "Reverb" };
+    match (0..=bus).filter(|&b| is_delay(b) == kind).count() {
+        1 => word.to_owned(),
+        n => format!("{word} {n}"),
+    }
+}
+
+/// The sends section's height for `returns` returns: a row of two knobs for each two.
+fn sends_height(returns: usize) -> f32 {
+    SENDS * returns.div_ceil(2) as f32
+}
+
+/// Add return, a button in `rect` carded as a strip is, with a menu of the two effects
+/// under it, as wide as it, so the menu stays clear of the master strip; the return
+/// chosen, if one was.
+fn add_return(ui: &mut Ui, rect: Rect, id: Id) -> Option<ExtraReturn> {
+    let p = theme::palette(ui.visuals());
+    let help = "Adds a return, a reverb or a delay of its own, with a send on every track. \
+                A song has up to four.";
+    let response = ui.interact(rect, id, Sense::click());
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, true, "Add return"));
+    let response = actions::describe(response, "Add return", help, Ok(()));
+    let painter = ui.painter();
+    let fill = if response.hovered() {
+        p.raised
+    } else {
+        p.panel
+    };
+    let stroke = Stroke::new(1.0, p.border);
+    painter.rect(rect, theme::PANEL_RADIUS, fill, stroke, StrokeKind::Inside);
+    let icon = pos2(rect.left() + INSET + 8.0, rect.center().y);
     painter.text(
-        pos2(switch.right() + 8.0, switch.center().y),
+        icon,
+        Align2::CENTER_CENTER,
+        ICON_ADD.codepoint,
+        FontId::new(16.0, ICON_ADD.font_family()),
+        p.text,
+    );
+    painter.text(
+        pos2(icon.x + 14.0, rect.center().y),
         Align2::LEFT_CENTER,
-        "Ping-pong",
+        "Add return",
         FontId::proportional(theme::TEXT_SIZE),
         p.text,
     );
+    let mut added = None;
+    Popup::from_toggle_button_response(&response)
+        .align(RectAlign::BOTTOM_START)
+        .align_alternatives(&[])
+        .width(rect.width())
+        .close_behavior(PopupCloseBehavior::CloseOnClick)
+        .show(|ui| {
+            if ui.button("Reverb").clicked() {
+                added = Some(ExtraReturn::Reverb(ReturnBus::default()));
+            }
+            if ui.button("Delay").clicked() {
+                added = Some(ExtraReturn::Delay(ReturnBus::default()));
+            }
+        });
+    added
+}
 
-    let fader = Fader {
-        id: id.with("fader"),
-        name: "Delay",
-        what: "level",
-        help: "How loud the delay comes back into the mix, −60 to +12 dB.",
-        db: &mut bus.level_db,
-        range: RETURN_DB_RANGE,
-        meters,
-        limiter: None,
-        locked: None,
+/// A small button at `centre` showing `icon`, named `name` for screen readers and
+/// explained by `label` and `help`.
+fn icon_button(
+    ui: &mut Ui,
+    centre: Pos2,
+    id: Id,
+    name: &str,
+    label: &str,
+    help: &str,
+    icon: MaterialIcon,
+) -> Response {
+    let p = theme::palette(ui.visuals());
+    let rect = Rect::from_center_size(centre, vec2(20.0, 20.0));
+    let response = ui.interact(rect, id, Sense::click());
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, true, name));
+    let response = actions::describe(response, label, help, Ok(()));
+    let fill = if response.hovered() {
+        p.raised
+    } else {
+        p.background
     };
-    fader.show(ui, s.rest());
+    let painter = ui.painter();
+    painter.rect_filled(rect, theme::CHIP_RADIUS, fill);
+    painter.text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        icon.codepoint,
+        FontId::new(14.0, icon.font_family()),
+        p.muted,
+    );
+    response
 }
 
 /// The note values the delay offers, as fractions of a whole note, with their names:
@@ -831,8 +1142,9 @@ fn switched(time: DelayTime, bpm: f64) -> DelayTime {
     }
 }
 
-/// The delay's time: Note or ms, then a note value to pick or a number of ms.
-fn delay_time(ui: &mut Ui, row: Rect, id: Id, time: &mut DelayTime, bpm: f64) {
+/// The delay's time: Note or ms, then a note value to pick or a number of ms. `strip`
+/// names its controls.
+fn delay_time(ui: &mut Ui, row: Rect, id: Id, strip: &str, time: &mut DelayTime, bpm: f64) {
     let p = theme::palette(ui.visuals());
     let inner = row.shrink2(vec2(INSET, 0.0));
     let label_y = inner.top() + 22.0;
@@ -851,22 +1163,23 @@ fn delay_time(ui: &mut Ui, row: Rect, id: Id, time: &mut DelayTime, bpm: f64) {
         (
             note_rect,
             "Note",
-            "Delay time as a note value",
+            format!("{strip} time as a note value"),
             "The time follows the tempo, as a note value.",
             true,
         ),
         (
             ms_rect,
             "ms",
-            "Delay time in ms",
+            format!("{strip} time in ms"),
             "The time is a number of milliseconds, whatever the tempo.",
             false,
         ),
     ];
-    for (rect, text, name, help, notes) in segments {
+    let time_name = format!("{strip} time");
+    for (rect, text, segment_name, help, notes) in segments {
         let on = in_notes == notes;
-        let response = ui.interact(rect, id.with(name), Sense::click());
-        response.widget_info(|| WidgetInfo::selected(Role::RadioButton, true, on, name));
+        let response = ui.interact(rect, id.with(text), Sense::click());
+        response.widget_info(|| WidgetInfo::selected(Role::RadioButton, true, on, &segment_name));
         if actions::describe(response, text, help, Ok(())).clicked() && !on {
             *time = switched(*time, bpm);
         }
@@ -916,7 +1229,7 @@ fn delay_time(ui: &mut Ui, row: Rect, id: Id, time: &mut DelayTime, bpm: f64) {
                     })
             });
             let response = menu.inner.response;
-            response.widget_info(|| WidgetInfo::labeled(Role::ComboBox, true, "Delay time"));
+            response.widget_info(|| WidgetInfo::labeled(Role::ComboBox, true, &time_name));
             actions::describe(response, "Time", help, Ok(()));
             if chosen != *value {
                 *time = DelayTime::Note(chosen);
@@ -930,7 +1243,7 @@ fn delay_time(ui: &mut Ui, row: Rect, id: Id, time: &mut DelayTime, bpm: f64) {
                 .suffix(" ms");
             let response = ui.put(field, drag);
             response.widget_info(|| WidgetInfo {
-                label: Some("Delay time".to_owned()),
+                label: Some(time_name.clone()),
                 ..WidgetInfo::drag_value(true, f64::from(*ms))
             });
             actions::describe(response, "Time", help, Ok(()));
@@ -950,6 +1263,8 @@ struct MasterStrip<'a> {
     /// The limiter's gain reduction, dB.
     limiter: f32,
     loudness: Option<FullPlay>,
+    /// The track strips' sends section's height, which the limiter's section grows by.
+    sends: f32,
 }
 
 impl MasterStrip<'_> {
@@ -963,6 +1278,7 @@ impl MasterStrip<'_> {
             spectrum,
             limiter,
             loudness,
+            sends,
         } = self;
         tours::spot(ui, Spot::Master, rect);
         card(ui.painter(), &p, rect, p.muted, false);
@@ -990,7 +1306,7 @@ impl MasterStrip<'_> {
             meters.reduction.db,
         );
 
-        let section = s.next(SENDS + PAN);
+        let section = s.next(sends + PAN);
         tours::spot(ui, Spot::Limiter, section);
         separator(ui.painter(), &p, section);
         section_label(ui.painter(), &p, section, "Limiter", true);
@@ -1095,11 +1411,15 @@ impl Sections {
 }
 
 /// The three rows of knobs a return strip shows where a track strip has its rotary
-/// speaker, EQ, compressor, sends and pan.
-fn return_rows(s: &mut Sections) -> [Rect; 3] {
+/// speaker, EQ, compressor, sends and pan, packed at the top as for two returns; the
+/// height a `sends` high sends section adds is left empty under them, so the fader lines
+/// up.
+fn return_rows(s: &mut Sections, sends: f32) -> [Rect; 3] {
     let total = ROTARY + EQ + COMP + SENDS + PAN;
     let row = (total / 3.0).floor();
-    [s.next(row), s.next(row), s.next(total - 2.0 * row)]
+    let rows = [s.next(row), s.next(row), s.next(total - 2.0 * row)];
+    s.next(sends - SENDS);
+    rows
 }
 
 /// The x of the left and right knob columns in `rect`.
@@ -1984,14 +2304,19 @@ mod tests {
 
     #[test]
     fn with_more_strips_than_fit_the_mixer_scrolls_rather_than_squeeze_them() {
-        let pane = vec2(900.0, 400.0);
-        let few = Geometry::new(pane, 2);
+        let pane = vec2(1_000.0, 400.0);
+        let few = Geometry::new(pane, 2, 2);
         assert_eq!(few.width, MAX_WIDTH);
-        assert_eq!(few.size.x, pane.x, "two tracks fit");
-        let many = Geometry::new(pane, MAX_TRACKS);
+        assert!(few.pinned && few.strips <= few.view(), "two tracks fit");
+        let many = Geometry::new(pane, MAX_TRACKS, RETURNS);
         assert_eq!(many.width, MIN_WIDTH);
-        assert!(many.size.x > pane.x);
+        assert!(many.pinned, "the master stays in the pane");
+        assert!(many.strips > many.view(), "the others scroll beside it");
         assert!(many.size.y > pane.y, "too short for a fader");
+        // Too narrow for two strips beside the master: it scrolls with them.
+        let narrow = Geometry::new(vec2(400.0, 400.0), 2, 2);
+        assert!(!narrow.pinned);
+        assert!(narrow.scrolled() > narrow.view(), "the master too scrolls");
     }
 
     #[test]

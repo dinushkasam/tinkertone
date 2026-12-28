@@ -12,13 +12,14 @@ use synth_core::automation::{Automation, Param};
 use synth_core::instrument::{Instrument, NoiseLayer, Sound, ToneFilter, VoiceSettings, Zone};
 use synth_core::lfo::{Lfo, LfoSync};
 use synth_core::meter::Meter;
-use synth_core::mix::MasterBus;
+use synth_core::mix::{MasterBus, Returns};
 use synth_core::partials::Partials;
 use synth_core::scales::Scales;
 use synth_core::song::{Note, Project, Track, moved_place};
 use synth_core::tempo::Tempo;
 use synth_core::wave::Wave;
 
+use crate::mixer::return_name;
 use crate::widgets::automation::param_name;
 
 /// Steps kept for undo.
@@ -178,6 +179,9 @@ fn step_name(before: &Project, after: &Project) -> Cow<'static, str> {
         }
         Ordering::Equal if before.returns().reverb != after.returns().reverb => "Change the reverb",
         Ordering::Equal if before.returns().delay != after.returns().delay => "Change the delay",
+        Ordering::Equal if before.returns() != after.returns() => {
+            return Cow::Owned(returns_step(before.returns(), after.returns()));
+        }
         Ordering::Equal if moved_track(old, new).is_some() => "Move track",
         Ordering::Equal => {
             return old
@@ -186,7 +190,7 @@ fn step_name(before: &Project, after: &Project) -> Cow<'static, str> {
                 .find(|(a, b)| a != b)
                 // A note placed past the end grows the length in the same step: named for
                 // the note.
-                .map(|(a, b)| track_step(a, b))
+                .map(|(a, b)| track_step(a, b, after.returns()))
                 .unwrap_or(Cow::Borrowed(if before.length() != after.length() {
                     "Change the song length"
                 } else {
@@ -240,6 +244,22 @@ fn meter_step(old: &Meter, new: &Meter) -> &'static str {
     }
 }
 
+/// What an edit did to the returns after the reverb and the delay: "Change Reverb 2", as
+/// the Mixer names it. A return added or removed is named by the Mixer, which knows which
+/// was clicked (`MixerOutput::step`); two alike leave the same song whichever goes.
+fn returns_step(old: &Returns, new: &Returns) -> String {
+    match new.count().cmp(&old.count()) {
+        Ordering::Greater => "Add return".to_owned(),
+        Ordering::Less => "Remove return".to_owned(),
+        Ordering::Equal => {
+            let bus = (0..new.extra().len())
+                .find(|&i| old.extra()[i] != new.extra()[i])
+                .unwrap_or(0);
+            format!("Change {}", return_name(new, bus + 2))
+        }
+    }
+}
+
 /// What an edit did to the scales: a change added, deleted or moved, or a scale changed.
 fn scales_step(old: &Scales, new: &Scales) -> &'static str {
     let bars = |scales: &Scales| scales.changes().map(|c| c.bar).collect::<Vec<_>>();
@@ -252,7 +272,8 @@ fn scales_step(old: &Scales, new: &Scales) -> &'static str {
     }
 }
 
-fn track_step(old: &Track, new: &Track) -> Cow<'static, str> {
+/// What an edit did to a track; `returns` name its sends past the first two.
+fn track_step(old: &Track, new: &Track, returns: &Returns) -> Cow<'static, str> {
     Cow::Borrowed(if old.name != new.name {
         "Rename track"
     } else if old.mute != new.mute {
@@ -295,6 +316,13 @@ fn track_step(old: &Track, new: &Track) -> Cow<'static, str> {
         "Change reverb send"
     } else if old.sends_db[1] != new.sends_db[1] {
         "Change delay send"
+    } else if old.extra_sends_db != new.extra_sends_db {
+        let (old_sends, new_sends) = (old.all_sends_db(), new.all_sends_db());
+        let bus = (2..old_sends.len())
+            .find(|&bus| old_sends[bus] != new_sends[bus])
+            .unwrap_or(2);
+        let name = return_name(returns, bus).to_lowercase();
+        return Cow::Owned(format!("Change {name} send"));
     } else if old.automation() != new.automation() {
         return automation_step(old.automation(), new.automation());
     } else if old.notes() != new.notes() {
@@ -717,7 +745,7 @@ pub fn changes(old: &Project, new: &Project) -> Changes {
                 x.rotary,
                 x.eq,
                 x.compressor,
-                x.sends_db,
+                x.all_sends_db(),
             ) != (
                 y.gain_db,
                 y.pan,
@@ -726,7 +754,7 @@ pub fn changes(old: &Project, new: &Project) -> Changes {
                 y.rotary,
                 y.eq,
                 y.compressor,
-                y.sends_db,
+                y.all_sends_db(),
             ) || x.automation() != y.automation()
         }),
         returns: old.returns() != new.returns(),

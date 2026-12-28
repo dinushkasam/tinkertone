@@ -21,7 +21,7 @@ use synth_core::instrument::{
 };
 use synth_core::lfo::{Lfo, LfoRate, LfoShape, LfoSync, LfoTarget};
 use synth_core::loudness::Metered;
-use synth_core::mix::{CompressorSettings, MasterBus, Returns};
+use synth_core::mix::{CompressorSettings, ExtraReturn, MasterBus, Returns};
 use synth_core::partials::{Beat, MAX_PARTIALS, Partial, Partials};
 use synth_core::song::{BAR, Event, Note, Project, TimeSignature, Track};
 use synth_core::tones::{MAX_TONE_GROUPS, MAX_TONES, Tone, ToneGroup, Tones};
@@ -208,9 +208,10 @@ fn crossfading_instrument() -> Instrument {
 }
 
 /// A track's strip, and the returns' and master's settings, with every effect on: the
-/// rotary speaker, a resonant EQ, compressors working hard, both sends up and the
-/// limiter's ceiling low. `shift` moves each setting, for a second set to change to.
-fn effects_on(project: &mut Project, shift: f32) -> (Strip, [Command; 3]) {
+/// rotary speaker, a resonant EQ, compressors working hard, four returns with every send
+/// up and the limiter's ceiling low. `shift` moves each setting, and swaps returns 3 and
+/// 4 between a delay and a reverb, for a second set to change to.
+fn effects_on(project: &mut Project, shift: f32) -> (Strip, [Command; 5]) {
     let rate = 48_000.0;
     let mut eq = EqParams {
         low_cut: LowCut {
@@ -240,11 +241,22 @@ fn effects_on(project: &mut Project, shift: f32) -> (Strip, [Command; 3]) {
         fast: shift > 0.5,
     };
     track.sends_db = [-3.0 * shift, -6.0 + 3.0 * shift];
+    track.extra_sends_db = [-6.0, -9.0];
     let mut returns = Returns::default();
     returns.reverb.params.size = 0.3 + 0.5 * shift;
     returns.delay.params.time = DelayTime::Note(0.125 + 0.0625 * shift);
     returns.delay.params.ping_pong = shift > 0.5;
     returns.delay.level_db = -3.0 * shift;
+    let (reverb, delay) = (
+        ExtraReturn::Reverb(returns.reverb),
+        ExtraReturn::Delay(returns.delay),
+    );
+    let extra = if shift > 0.5 {
+        [reverb, delay]
+    } else {
+        [delay, reverb]
+    };
+    assert!(extra.into_iter().all(|bus| returns.add(bus)));
     assert!(project.set_returns(returns));
     let master = MasterBus {
         eq,
@@ -255,16 +267,12 @@ fn effects_on(project: &mut Project, shift: f32) -> (Strip, [Command; 3]) {
     };
     assert!(project.set_master_bus(master));
     assert!(project.set_tempo(0, 100.0 + 20.0 * f64::from(shift)));
-    let [reverb, delay] = project.return_params(rate);
+    let [a, b, c, d] = project.return_params(rate);
     let commands = [
-        Command::SetReturn {
-            bus: 0,
-            params: reverb,
-        },
-        Command::SetReturn {
-            bus: 1,
-            params: delay,
-        },
+        Command::SetReturn { bus: 0, params: a },
+        Command::SetReturn { bus: 1, params: b },
+        Command::SetReturn { bus: 2, params: c },
+        Command::SetReturn { bus: 3, params: d },
         Command::SetMaster {
             params: project.master_params(rate),
         },
