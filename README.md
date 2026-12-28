@@ -10,7 +10,7 @@ Draw waveforms and time curves from vertices (linear, bezier or hold per segment
 ## Prerequisites (Ubuntu)
 
 - Rust 1.98 or newer, Flathub's: `rustup update stable` (`rust-toolchain.toml` pins the exact version; `rust-version` in `Cargo.toml` is the floor, which `cargo +1.98.0 check --workspace --all-targets --locked` checks)
-- ALSA, D-Bus and PipeWire development headers (D-Bus asks for real-time audio priority; the app plays through PipeWire where it runs, else ALSA), and clang, which builds PipeWire's bindings: `sudo apt install libasound2-dev libdbus-1-dev libpipewire-0.3-dev clang pkg-config`
+- ALSA, D-Bus and PipeWire development headers (D-Bus asks for real-time audio priority; the app plays through PipeWire where it runs, else ALSA), clang, which builds PipeWire's bindings, and CMake, which builds libopus for Opus export into the app: `sudo apt install libasound2-dev libdbus-1-dev libpipewire-0.3-dev clang pkg-config cmake`
 
 ## Run
 

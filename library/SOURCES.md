@@ -1,6 +1,6 @@
 # Recording sources
 
-The instruments in this library are measured from these recordings (MVP design §5). The recordings themselves are never committed: `tools/fetch-recordings.sh` downloads the files listed in `tools/recordings.lock` into `recordings/`, which git ignores.
+The instruments in this library are measured from these recordings (MVP design §5), or designed by hand where the notes below say so. The recordings themselves are never committed: `tools/fetch-recordings.sh` downloads the files listed in `tools/recordings.lock` into `recordings/`, which git ignores.
 
 ## University of Iowa Musical Instrument Samples
 

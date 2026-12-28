@@ -172,6 +172,24 @@ fn a_reverb_send_leaves_a_tail_after_the_note_that_the_return_level_scales() {
 }
 
 #[test]
+fn a_rotary_speakers_tail_rings_until_it_has_played_out() {
+    let mut p = project(&[57], PPQ / 4);
+    p.track_mut(0).unwrap().rotary.on = true;
+    let mut offline = playing(&p);
+    offline.leave_out_master();
+    // A block at a time, until neither a voice nor an effect sounds: export stops there.
+    let mut blocks = 0;
+    while offline.active_voices() > 0 || offline.effects_ringing() || blocks == 0 {
+        offline.render(32);
+        blocks += 1;
+        assert!(blocks < 3_000, "it stopped ringing within 2 s");
+    }
+    // Its delay lines and crossover held the note's last moment: all of it came out.
+    let after = left(&mut offline, SR as usize / 10);
+    assert!(after.iter().all(|&s| s == 0.0), "nothing came after");
+}
+
+#[test]
 fn a_reverbs_tail_rings_until_it_dies_away() {
     let mut p = project(&[57], PPQ / 4);
     p.track_mut(0).unwrap().sends_db[0] = 0.0;
