@@ -11,11 +11,12 @@ use eframe::egui::{
 };
 use egui_material_icons::MaterialIcon;
 use egui_material_icons::icons::{ICON_ADD, ICON_DELETE, ICON_POWER_SETTINGS_NEW};
+use rtrb::Consumer;
 use synth_core::automation::Param;
 use synth_core::effects::{
     CompressorParams, DelayParams, DelayTime, EqCoefficients, EqParams, ReverbParams, RotaryParams,
 };
-use synth_core::engine::{MAX_TRACKS, RETURNS, Shared};
+use synth_core::engine::{MAX_TRACKS, RETURNS, Shared, Tap};
 use synth_core::loudness::{FullPlay, Tracker};
 use synth_core::mix::{
     ATTACK_MS_RANGE, CEILING_DB_RANGE, CompressorSettings, DECAY_S_RANGE, DELAY_MS_RANGE,
@@ -33,6 +34,7 @@ use crate::tours::{self, Spot};
 use crate::tracks::{name_stand_in, pan_label};
 use crate::widgets::knob::{self, Knob, Readout, Travel};
 use crate::widgets::meter::{FLOOR_DB, Meter};
+use crate::widgets::spectrum::{Spectrum, axis_hz};
 
 /// Why an automated track's fader or pan can't be moved, in its tooltip.
 pub const GAIN_AUTOMATED: &str =
@@ -155,8 +157,9 @@ impl StripMeters {
     }
 }
 
-/// The Mixer's own state: its meters, and how far down a control of the pinned master
-/// strip asked to be scrolled into view, for the strips to scroll to in the next frame.
+/// The Mixer's own state: its meters, the spectrum of the strip it shows one for, and
+/// how far down a control of the pinned master strip asked to be scrolled into view, for
+/// the strips to scroll to in the next frame.
 #[derive(Default)]
 pub struct Mixer {
     tracks: [StripMeters; MAX_TRACKS],
@@ -164,6 +167,15 @@ pub struct Mixer {
     master: StripMeters,
     limiter: Reduction,
     master_scroll: Option<f32>,
+    spectrum: Spectrum,
+    /// The strip the spectrum shows, since it was first drawn: the one whose EQ settings
+    /// are open, else the selected track.
+    tap: Option<Tap>,
+    /// Whether a track's EQ settings, if open, are still the track's at their place. A
+    /// popup is named by its place, so once tracks move or go (or for a new Mixer, which
+    /// the app makes when tracks change otherwise) the next frame closes it, and the
+    /// spectrum falls back to the selected track.
+    eq_in_place: bool,
 }
 
 /// What the Mixer changed this frame, for the app to send to the engine.
@@ -261,21 +273,56 @@ impl Mixer {
             .chain([&self.master])
             .any(StripMeters::is_moving)
             || self.limiter.db > 0.0
+            || self.spectrum.is_moving()
     }
 
-    /// Track `from` went to place `to`: its meters go with it.
+    /// The strip the spectrum shows, whose sound the engine is to send while the Mixer
+    /// is in sight.
+    pub fn tap(&self) -> Option<Tap> {
+        self.tap
+    }
+
+    /// Takes the sound the engine sent of the strip shown, at `sample_rate`; none while
+    /// the engine hasn't yet taken the strip shown ([`crate::audio::Audio::spectrum`]),
+    /// so what it heard before is forgotten.
+    pub fn hear(&mut self, queue: Option<&mut Consumer<f32>>, sample_rate: f32) {
+        match queue {
+            Some(queue) => self.spectrum.hear(queue, sample_rate),
+            None => self.spectrum.clear(),
+        }
+    }
+
+    /// A new output: the spectrum forgets the old one's sound. The new output starts
+    /// with no tap, so the next frame sends it the strip shown.
+    pub fn output_changed(&mut self) {
+        self.spectrum.clear();
+    }
+
+    /// Whether the spectrum shows anything.
+    #[cfg(test)]
+    pub fn spectrum_shown(&self) -> bool {
+        self.spectrum.is_moving()
+    }
+
+    /// Track `from` went to place `to`: its meters and the spectrum's tap go with it.
     pub fn track_moved(&mut self, from: usize, to: usize) {
         if from < to {
             self.tracks[from..=to].rotate_left(1);
         } else {
             self.tracks[to..=from].rotate_right(1);
         }
+        self.tap = self.tap.map(|tap| tap.moved(from, to));
+        self.eq_in_place = false;
     }
 
-    /// Track `track` is gone: the meters after it move up.
+    /// Track `track` is gone: the meters after it move up, and the spectrum's tap with
+    /// them. A tap of the track removed is none, so the next frame's tap is another and
+    /// the spectrum starts afresh: the track now in its place never shows its sound.
     pub fn track_removed(&mut self, track: usize) {
         self.tracks[track..].rotate_left(1);
         self.tracks[MAX_TRACKS - 1] = StripMeters::default();
+        self.tap = self.tap.and_then(|tap| tap.removed(track));
+        self.eq_in_place = false;
     }
 
     /// Shows the strips of `project`, `selected` the selected track's raised, with the
@@ -319,6 +366,26 @@ impl Mixer {
         let width = geometry.width;
         let base = ui.make_persistent_id("mixer");
         let mut out = MixerOutput::default();
+
+        let track_eq = |i: usize| eq_popup(base.with(("track", i)).with("eq"));
+        if !std::mem::replace(&mut self.eq_in_place, true) {
+            for i in 0..MAX_TRACKS {
+                Popup::close_id(ui.ctx(), track_eq(i));
+            }
+        }
+        let master_eq = eq_popup(base.with("master").with("eq"));
+        let tap = if Popup::is_id_open(ui.ctx(), master_eq) {
+            Tap::Master
+        } else {
+            let open_track = (0..count).find(|&i| Popup::is_id_open(ui.ctx(), track_eq(i)));
+            Tap::Track(open_track.unwrap_or(*selected))
+        };
+        if self.tap != Some(tap) {
+            self.spectrum.clear();
+            self.tap = Some(tap);
+        }
+        self.spectrum.update(dt);
+
         let mut returns = *project.returns();
         let mut removed = None;
 
@@ -329,6 +396,7 @@ impl Mixer {
             bus: &mut bus,
             gain: &mut gain,
             meters: &mut self.master,
+            spectrum: (tap == Tap::Master).then_some(&self.spectrum),
             limiter: self.limiter.db,
             loudness: levels.loudness,
             sends,
@@ -383,6 +451,7 @@ impl Mixer {
                     track,
                     place: i,
                     meters,
+                    spectrum: (tap == Tap::Track(i)).then_some(&self.spectrum),
                     selected: is_selected,
                     locked,
                     playhead,
@@ -521,6 +590,8 @@ struct TrackStrip<'a> {
     /// Its track's place, which names it while the track's name is blank.
     place: usize,
     meters: &'a mut StripMeters,
+    /// The spectrum to draw behind its EQ curve, if it is the strip shown.
+    spectrum: Option<&'a Spectrum>,
     selected: bool,
     /// Selecting it waits for an instrument file dialog.
     locked: bool,
@@ -542,6 +613,7 @@ impl TrackStrip<'_> {
             track,
             place,
             meters,
+            spectrum,
             selected,
             locked,
             playhead,
@@ -576,7 +648,15 @@ impl TrackStrip<'_> {
         let rotary = s.next(ROTARY);
         let mut changed = rotary_section(ui, rotary, id.with("rotary"), &name, &mut track.rotary);
         let (eq, compressor) = (s.next(EQ), s.next(COMP));
-        changed |= eq_section(ui, eq, id.with("eq"), &name, &mut track.eq, colour);
+        changed |= eq_section(
+            ui,
+            eq,
+            id.with("eq"),
+            &name,
+            &mut track.eq,
+            colour,
+            spectrum,
+        );
         changed |= compressor_section(
             ui,
             compressor,
@@ -968,7 +1048,7 @@ fn icon_button(
 /// The note values the delay offers, as fractions of a whole note, with their names:
 /// from a whole note to a 64th, each straight, dotted and as a triplet, within
 /// [`DELAY_NOTE_RANGE`].
-const NOTE_VALUES: [(f32, &str, &str); 19] = [
+pub(crate) const NOTE_VALUES: [(f32, &str, &str); 19] = [
     (1.0, "1/1", ""),
     (2.0 / 3.0, "1/1T", "triplet"),
     (3.0 / 4.0, "1/2.", "dotted"),
@@ -1140,6 +1220,8 @@ struct MasterStrip<'a> {
     bus: &'a mut synth_core::mix::MasterBus,
     gain: &'a mut f32,
     meters: &'a mut StripMeters,
+    /// The spectrum to draw behind its EQ curve, if it is the strip shown.
+    spectrum: Option<&'a Spectrum>,
     /// The limiter's gain reduction, dB.
     limiter: f32,
     loudness: Option<FullPlay>,
@@ -1155,6 +1237,7 @@ impl MasterStrip<'_> {
             bus,
             gain,
             meters,
+            spectrum,
             limiter,
             loudness,
             sends,
@@ -1166,7 +1249,16 @@ impl MasterStrip<'_> {
         // The master has no rotary speaker: a blank band in its place lines its rows up
         // with the tracks'.
         s.next(ROTARY);
-        eq_section(ui, s.next(EQ), id.with("eq"), "Master", &mut bus.eq, p.text);
+        let eq = s.next(EQ);
+        eq_section(
+            ui,
+            eq,
+            id.with("eq"),
+            "Master",
+            &mut bus.eq,
+            p.text,
+            spectrum,
+        );
         compressor_section(
             ui,
             s.next(COMP),
@@ -1299,6 +1391,11 @@ fn knob_columns(rect: Rect) -> (f32, f32) {
     (inner.left() + quarter, inner.right() - quarter)
 }
 
+/// The popup of the EQ settings whose section is `eq`.
+fn eq_popup(eq: Id) -> Id {
+    eq.with("settings")
+}
+
 /// The rotary speaker (v0.5 design §3): its label and on/off switch, and its speed, Slow
 /// or Fast. `strip` names the strip. True if it changed.
 fn rotary_section(ui: &mut Ui, rect: Rect, id: Id, strip: &str, rotary: &mut RotaryParams) -> bool {
@@ -1357,7 +1454,8 @@ fn rotary_section(ui: &mut Ui, rect: Rect, id: Id, strip: &str, rotary: &mut Rot
 }
 
 /// The EQ (MVP design §2.10): its label and on/off switch, and its response curve in
-/// `colour`, which opens its settings. `strip` names the strip. True if it changed.
+/// `colour`, over `spectrum` if given, which opens its settings. `strip` names the strip.
+/// True if it changed.
 fn eq_section(
     ui: &mut Ui,
     rect: Rect,
@@ -1365,6 +1463,7 @@ fn eq_section(
     strip: &str,
     eq: &mut EqParams,
     colour: Color32,
+    spectrum: Option<&Spectrum>,
 ) -> bool {
     let p = theme::palette(ui.visuals());
     let before = *eq;
@@ -1389,24 +1488,34 @@ fn eq_section(
     let response = ui.interact(plot, id.with("curve"), Sense::click());
     let name = format!("{strip} EQ settings");
     response.widget_info(|| WidgetInfo::labeled(Role::Button, true, &name));
-    paint_curve(ui.painter(), &p, plot, eq, colour, response.hovered());
+    paint_curve(
+        ui.painter(),
+        &p,
+        plot,
+        eq,
+        colour,
+        spectrum,
+        response.hovered(),
+    );
     let help = "Low cut, low shelf, peak and high shelf, drawn as the response. Click to \
                 set them.";
     let response = actions::describe(response, "EQ settings", help, Ok(()));
     Popup::from_toggle_button_response(&response)
+        .id(eq_popup(id))
         .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
         .show(|ui| eq_settings(ui, strip, eq));
     *eq != before
 }
 
 /// The EQ's response, from 20 Hz to 20 kHz on a log scale and ±15 dB, in `plot`: filled
-/// in `colour` while on, dashed and muted while off.
+/// in `colour` while on, dashed and muted while off; over `spectrum`, if given.
 fn paint_curve(
     painter: &Painter,
     p: &Palette,
     plot: Rect,
     eq: &EqParams,
     colour: Color32,
+    spectrum: Option<&Spectrum>,
     hovered: bool,
 ) {
     let fill = if hovered {
@@ -1422,12 +1531,15 @@ fn paint_curve(
     }
     let zero = plot.center().y;
     painter.hline(plot.x_range(), zero, Stroke::new(1.0, p.border));
+    if let Some(spectrum) = spectrum {
+        spectrum.paint(painter, plot, colour);
+    }
     let coefficients = EqCoefficients::new(EqParams { on: true, ..*eq }, CURVE_RATE);
     let half = plot.height() / 2.0 - 3.0;
     let points: Vec<Pos2> = (0..=64)
         .map(|i| {
             let t = i as f32 / 64.0;
-            let hz = 20.0 * 1_000.0_f32.powf(t);
+            let hz = axis_hz(t);
             let db = coefficients
                 .gain_db(hz, CURVE_RATE)
                 .clamp(-CURVE_DB, CURVE_DB);
@@ -1439,7 +1551,9 @@ fn paint_curve(
         .collect();
     if eq.on {
         let mut mesh = Mesh::default();
-        let fill = theme::mix(p.background, colour, 0.22);
+        // See-through, so the spectrum shows under it; on the bare background it looks
+        // as the opaque mix did.
+        let fill = colour.gamma_multiply(0.22);
         for (i, point) in points.iter().enumerate() {
             mesh.colored_vertex(*point, fill);
             mesh.colored_vertex(pos2(point.x, zero), fill);

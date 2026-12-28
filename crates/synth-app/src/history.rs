@@ -10,6 +10,7 @@ use std::sync::Arc;
 
 use synth_core::automation::{Automation, Param};
 use synth_core::instrument::{Instrument, NoiseLayer, Sound, ToneFilter, VoiceSettings, Zone};
+use synth_core::lfo::{Lfo, LfoSync};
 use synth_core::meter::Meter;
 use synth_core::mix::{MasterBus, Returns};
 use synth_core::partials::Partials;
@@ -504,8 +505,38 @@ fn voice_step(old: &VoiceSettings, new: &VoiceSettings) -> &'static str {
         "Change glide"
     } else if old.attack != new.attack {
         "Change attack"
+    } else if old.lfos != new.lfos {
+        let (a, b) = (old.lfos.iter().zip(&new.lfos))
+            .find(|(a, b)| a != b)
+            .expect("an LFO changed");
+        lfo_step(*a, *b)
     } else {
         "Change variation"
+    }
+}
+
+fn lfo_step(old: Option<Lfo>, new: Option<Lfo>) -> &'static str {
+    let (Some(a), Some(b)) = (old, new) else {
+        return if new.is_some() {
+            "Switch an LFO on"
+        } else {
+            "Switch an LFO off"
+        };
+    };
+    if a.target != b.target {
+        "Change an LFO's target"
+    } else if a.shape != b.shape {
+        "Change an LFO's shape"
+    } else if a.rate != b.rate {
+        "Change an LFO's rate"
+    } else if a.depth != b.depth {
+        "Change an LFO's depth"
+    } else if a.fade_in != b.fade_in {
+        "Change an LFO's fade-in"
+    } else if b.sync == LfoSync::Beat {
+        "Make an LFO follow the beat"
+    } else {
+        "Make an LFO start with each note"
     }
 }
 

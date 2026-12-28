@@ -4299,6 +4299,7 @@ dependencies = [
  "opusic-c",
  "parking_lot",
  "proptest",
+ "realfft",
  "rfd",
  "rtrb",
  "rustls",

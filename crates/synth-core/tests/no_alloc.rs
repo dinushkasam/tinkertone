@@ -11,12 +11,15 @@ use synth_core::effects::{
     DelayTime, Eq, EqCoefficients, EqParams, Limiter, LimiterCoefficients, LimiterParams, LowCut,
     Peak, Reverb, ReverbCoefficients, ReverbParams, Rotary, RotaryCoefficients, RotaryParams,
 };
-use synth_core::engine::{Command, Engine, MidiEvent, PREVIEW_SLOT, PreviewMix, Retired, Strip};
+use synth_core::engine::{
+    Command, Engine, MidiEvent, PREVIEW_SLOT, PreviewMix, Retired, SPECTRUM_CAPACITY, Strip, Tap,
+};
 use synth_core::envelope::{Envelope, Sustain};
 use synth_core::instrument::{
     BakedInstrument, FilterMode, Instrument, InstrumentBaker, NoiseBand, NoiseFilter, NoiseLayer,
     Sound, ToneFilter, VoiceSettings, Zone,
 };
+use synth_core::lfo::{Lfo, LfoRate, LfoShape, LfoSync, LfoTarget};
 use synth_core::loudness::Metered;
 use synth_core::mix::{CompressorSettings, ExtraReturn, MasterBus, Returns};
 use synth_core::partials::{Beat, MAX_PARTIALS, Partial, Partials};
@@ -28,7 +31,9 @@ static ALLOCATOR: AllocDisabler = AllocDisabler;
 /// Two keyframes morphing back and forth, a looping pitch envelope (vibrato), four
 /// filtered noise bands that release with the note, one with a level of its own and a
 /// gain over 1, a tone filter that follows the key, the velocity and an envelope, and
-/// three unison copies spread around a place set by the key, varying from note to note.
+/// three unison copies spread around a place set by the key, varying from note to note,
+/// with two LFOs: a random one on the pitch fading in on each note, and a saw on the
+/// cutoff following the beat at a note value.
 fn moving_instrument() -> Instrument {
     let linear = |points: &[(f32, f32)]| {
         let pts = points.iter().map(|&(x, y)| Point::new(x, y)).collect();
@@ -98,6 +103,24 @@ fn moving_instrument() -> Instrument {
         key_pan: 0.7,
         velocity_curve: 2.0,
         variation: 0.5,
+        lfos: [
+            Some(Lfo {
+                shape: LfoShape::Random,
+                rate: LfoRate::Hz(20.0),
+                depth: 50.0,
+                fade_in: 0.01,
+                target: LfoTarget::Pitch,
+                sync: LfoSync::Note,
+            }),
+            Some(Lfo {
+                shape: LfoShape::Saw,
+                rate: LfoRate::Note(1.0 / 16.0),
+                depth: 2.0,
+                fade_in: 0.0,
+                target: LfoTarget::Filter,
+                sync: LfoSync::Beat,
+            }),
+        ],
         ..VoiceSettings::default()
     };
     inst
@@ -145,7 +168,7 @@ fn partials(count: usize) -> Partials {
 /// Two velocity layers over every key, crossfading between 0.4 and 0.6, in two choke
 /// groups: the moving sound with every partial it can have softly, a saw with a few
 /// partials, its own keyframe level, a boost and fine tables loudly. Each note chokes the
-/// notes before it.
+/// notes before it. Its LFOs move the volume and the pan, following the beat in Hz.
 fn crossfading_instrument() -> Instrument {
     let mut soft = moving_instrument().zones()[0].clone();
     soft.sound.partials = Some(partials(MAX_PARTIALS));
@@ -167,7 +190,20 @@ fn crossfading_instrument() -> Instrument {
             ..Zone::everywhere(loud)
         },
     ];
-    Instrument::from_zones("Crossfading", zones).unwrap()
+    let mut inst = Instrument::from_zones("Crossfading", zones).unwrap();
+    let lfo = |shape, target, depth| Lfo {
+        shape,
+        rate: LfoRate::Hz(7.0),
+        depth,
+        fade_in: 0.0,
+        target,
+        sync: LfoSync::Beat,
+    };
+    inst.voice.lfos = [
+        Some(lfo(LfoShape::Triangle, LfoTarget::Volume, 12.0)),
+        Some(lfo(LfoShape::Square, LfoTarget::Pan, 1.0)),
+    ];
+    inst
 }
 
 /// A track's strip, and the returns' and master's settings, with every effect on: the
@@ -564,6 +600,92 @@ fn a_full_loudness_queue_does_not_allocate() {
     assert_eq!(kinds(&drained[1]), ["step", "broken", "start"]);
     assert_eq!(kinds(&drained[2]), ["step"; 4]);
     assert_eq!(kinds(&drained[3]), ["reset", "step"]);
+}
+
+#[test]
+fn the_spectrum_tap_sends_the_strip_shown_drops_what_doesnt_fit_and_does_not_allocate() {
+    let rate = 48_000.0;
+    let (mut engine, mut tx, _rx) = Engine::with_queues(rate, Arc::default());
+    let saw = Arc::new(BakedInstrument::from_wave(
+        Baker::new().bake_curve(&Curve::saw()),
+    ));
+    tx.push(Command::SetInstrument { slot: 0, inst: saw })
+        .unwrap();
+    // Track 0 plays a note for a bar; track 1 is silent.
+    let mut project = Project::default();
+    for name in ["Track 2", "Track 3"] {
+        project
+            .add_track(Track::new(name, Instrument::init()))
+            .unwrap();
+    }
+    let track = project.track_mut(0).unwrap();
+    track.add_note(Note::new(0, BAR, 60)).unwrap();
+    assert!(project.set_length(BAR));
+    tx.push(Command::SetSong(Arc::new(project.compile(rate))))
+        .unwrap();
+    // Track 0 moved last, then the first removed, then the one sounding.
+    let mut moved = project.clone();
+    assert!(moved.move_track(0, 2));
+    let mut removed = moved.clone();
+    removed.remove_track(0).unwrap();
+    let mut gone = removed.clone();
+    gone.remove_track(1).unwrap();
+    let [moved, removed, gone] = [moved, removed, gone].map(|p| Arc::new(p.compile(rate)));
+    let mut spectrum = engine.spectrum_queue();
+    let mut out = vec![0.0_f32; 2 * 20_000];
+    // Per tap: how many samples came, and their largest level.
+    let mut heard = [(0_usize, 0.0_f32); 8];
+
+    assert_no_alloc(|| {
+        let mut hear = |engine: &mut Engine, frames: usize| {
+            engine.process(&mut out[..2 * frames]);
+            let mut got = (0, 0.0_f32);
+            while let Ok(s) = spectrum.pop() {
+                got = (got.0 + 1, got.1.max(s.abs()));
+            }
+            got
+        };
+        // Off, nothing comes.
+        tx.push(Command::Play).unwrap();
+        heard[0] = hear(&mut engine, 1_000);
+        tx.push(Command::Tap(Some(Tap::Track(0)))).unwrap();
+        heard[1] = hear(&mut engine, 1_000);
+        // More than fits: the rest is dropped, and the engine plays on.
+        heard[2] = hear(&mut engine, 20_000);
+        tx.push(Command::Tap(Some(Tap::Master))).unwrap();
+        heard[3] = hear(&mut engine, 1_000);
+        // A silent track still sends its silence.
+        tx.push(Command::Tap(Some(Tap::Track(1)))).unwrap();
+        heard[4] = hear(&mut engine, 1_000);
+        // The tap follows its track as it moves, and as a track before it goes.
+        tx.push(Command::Tap(Some(Tap::Track(0)))).unwrap();
+        let song = moved;
+        tx.push(Command::MoveTrack {
+            from: 0,
+            to: 2,
+            song,
+        })
+        .unwrap();
+        heard[5] = hear(&mut engine, 1_000);
+        let song = removed;
+        tx.push(Command::RemoveTrack { track: 0, song }).unwrap();
+        heard[6] = hear(&mut engine, 1_000);
+        // Its track gone, it is off.
+        let song = gone;
+        tx.push(Command::RemoveTrack { track: 1, song }).unwrap();
+        heard[7] = hear(&mut engine, 1_000);
+    });
+
+    assert_eq!(heard[0], (0, 0.0), "off");
+    assert_eq!(heard[1].0, 1_000);
+    assert!(heard[1].1 > 0.01, "track 0: {}", heard[1].1);
+    assert_eq!(heard[2].0, SPECTRUM_CAPACITY, "a full queue");
+    assert_eq!(heard[3].0, 1_000);
+    assert!(heard[3].1 > 0.01, "the master: {}", heard[3].1);
+    assert_eq!(heard[4], (1_000, 0.0), "track 1");
+    assert!(heard[5].1 > 0.01, "moved to 2: {:?}", heard[5]);
+    assert!(heard[6].1 > 0.01, "now 1: {:?}", heard[6]);
+    assert_eq!(heard[7], (0, 0.0), "removed");
 }
 
 #[test]

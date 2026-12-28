@@ -15,7 +15,7 @@ use rtrb::{Consumer, Producer, PushError};
 use serde::{Deserialize, Serialize};
 use synth_core::engine::{
     Command, Engine, MAX_TRACKS, MasterParams, MidiEvent, Played, PreviewMix, RETURNS, Retired,
-    ReturnParams, SLOTS, Shared, Strip,
+    ReturnParams, SLOTS, Shared, Strip, Tap,
 };
 use synth_core::instrument::BakedInstrument;
 use synth_core::loudness::{Metered, Tracker};
@@ -231,6 +231,13 @@ pub struct Audio {
     /// The output's loudness while the song plays, as the engine sends it, and gathered.
     metered: Consumer<Metered>,
     pub loudness: Tracker,
+    /// The tapped strip's sound, for the Mixer's spectrum ([`Audio::spectrum`]), the tap
+    /// as the engine last heard, how many taps were sent, and whether what the queue
+    /// holds may be of a tap before the last.
+    spectrum: Consumer<f32>,
+    tap: Option<Tap>,
+    taps_sent: u64,
+    stale: bool,
     /// The engine is to reset the loudness queue, with the next song.
     pending_reset: bool,
     /// The song's revision to tell the engine, once every snapshot waiting has gone
@@ -320,6 +327,10 @@ impl Audio {
             metronome: None,
             metered: connection.metered,
             loudness: Tracker::default(),
+            spectrum: connection.spectrum,
+            tap: None,
+            taps_sent: 0,
+            stale: false,
             pending_reset: false,
             pending_revision: None,
             told: None,
@@ -362,6 +373,7 @@ impl Audio {
         let midi_queue = Some(engine.midi_queue());
         let played = engine.played_queue();
         let metered = engine.loudness_queue();
+        let spectrum = engine.spectrum_queue();
         let audio = Self {
             _stream: None,
             commands,
@@ -372,6 +384,10 @@ impl Audio {
             metronome: None,
             metered,
             loudness: Tracker::default(),
+            spectrum,
+            tap: None,
+            taps_sent: 0,
+            stale: false,
             pending_reset: false,
             pending_revision: None,
             told: None,
@@ -489,6 +505,8 @@ impl Audio {
         // The engine's MIDI target went with its track, the removed one to the last slot:
         // the next frame names the track it should be, even if its place is the same.
         self.midi_target = None;
+        // Its tap went with its track too, as this one does.
+        self.tap = self.tap.and_then(|tap| tap.removed(track));
         true
     }
 
@@ -514,6 +532,8 @@ impl Audio {
         // The song in the command is newer.
         self.pending_song = None;
         self.pending_retime = false;
+        // The engine's tap went with its track, as this one does.
+        self.tap = self.tap.map(|tap| tap.moved(from, to));
         true
     }
 
@@ -578,6 +598,36 @@ impl Audio {
         if self.metronome != Some(on) && self.push(Command::Metronome(on)) {
             self.metronome = Some(on);
         }
+    }
+
+    /// Sends the sound of the strip `tap` names to [`Audio::spectrum`], or nothing. Sent
+    /// when it changes; if the queue is full, a later call sends it.
+    pub fn set_tap(&mut self, tap: Option<Tap>) {
+        if self.tap != tap && self.push(Command::Tap(tap)) {
+            self.tap = tap;
+            self.taps_sent += 1;
+            self.stale = true;
+        }
+    }
+
+    /// The tapped strip's sound since the engine took the last tap sent. None while what
+    /// came may be of a tap before it: a buffer the engine began with the old tap can
+    /// send it after the new one is sent, so it is thrown away until the engine has
+    /// taken the new one ([`Shared::taps_taken`]), and once more then.
+    pub fn spectrum(&mut self) -> Option<&mut Consumer<f32>> {
+        if self.stale {
+            // Read first: what came before the engine took the tap is in the queue then.
+            self.stale = self.shared.taps_taken() < self.taps_sent;
+            while self.spectrum.pop().is_ok() {}
+            return None;
+        }
+        Some(&mut self.spectrum)
+    }
+
+    /// The tap the engine last heard.
+    #[cfg(test)]
+    pub fn tap(&self) -> Option<Tap> {
+        self.tap
     }
 
     /// The notes the engine has returned since the last call, from a recording.
@@ -761,6 +811,7 @@ struct Connection {
     midi: Producer<MidiEvent>,
     played: Consumer<Played>,
     metered: Consumer<Metered>,
+    spectrum: Consumer<f32>,
     shared: Arc<Shared>,
     health: Arc<StreamHealth>,
 }
@@ -778,6 +829,7 @@ fn connect(
     let midi = engine.midi_queue();
     let played = engine.played_queue();
     let metered = engine.loudness_queue();
+    let spectrum = engine.spectrum_queue();
     let parts = (engine, Arc::clone(&shared), Arc::clone(&health));
     let stream = match format {
         SampleFormat::F32 => build::<f32>(device, config, parts),
@@ -804,6 +856,7 @@ fn connect(
         midi,
         played,
         metered,
+        spectrum,
         shared,
         health,
     })

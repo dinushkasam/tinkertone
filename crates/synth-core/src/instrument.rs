@@ -12,6 +12,7 @@ use crate::bake::{BakedWave, Baker, WaveCache, level_in, levels};
 use crate::curve::{Curve, Domain, Interp, Point};
 use crate::engine::key_freq;
 use crate::envelope::{BakedEnvelope, Envelope, Sustain};
+use crate::lfo::{Lfo, MAX_LFOS};
 use crate::partials::{BakedPartials, Partials};
 use crate::wave::Wave;
 
@@ -319,8 +320,8 @@ impl ToneFilter {
 ///
 /// Invariants: unison 1 to [`MAX_UNISON`], the detune in [`DETUNE_CENTS_RANGE`], the
 /// spread and variation in 0..=1, key-to-pan in -1..=1, the velocity curve in
-/// [`VELOCITY_CURVE_RANGE`], the glide in [`GLIDE_RANGE`] and the attack in
-/// [`ATTACK_RANGE`].
+/// [`VELOCITY_CURVE_RANGE`], the glide in [`GLIDE_RANGE`], the attack in [`ATTACK_RANGE`]
+/// and each LFO in its ranges.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct VoiceSettings {
@@ -354,6 +355,9 @@ pub struct VoiceSettings {
     /// the softest; 0 plays it as recorded, and it never plays slower than recorded.
     #[serde(skip_serializing_if = "is_zero")]
     pub attack: f32,
+    /// Up to two LFOs, each `None` while off. Saved only when one is on, as 0.4 has none.
+    #[serde(skip_serializing_if = "no_lfos")]
+    pub lfos: [Option<Lfo>; MAX_LFOS],
 }
 
 impl Default for VoiceSettings {
@@ -368,6 +372,7 @@ impl Default for VoiceSettings {
             legato: false,
             glide: DEFAULT_GLIDE,
             attack: 0.0,
+            lfos: [None; MAX_LFOS],
         }
     }
 }
@@ -386,12 +391,22 @@ impl VoiceSettings {
             && (0.0..=1.0).contains(&self.variation)
             && GLIDE_RANGE.contains(&self.glide)
             && ATTACK_RANGE.contains(&self.attack);
-        if in_range {
-            Ok(())
-        } else {
-            Err(InstrumentError::VoiceOutOfRange)
+        if !in_range {
+            return Err(InstrumentError::VoiceOutOfRange);
+        }
+        match self
+            .lfos
+            .iter()
+            .position(|l| l.is_some_and(|l| !l.in_range()))
+        {
+            Some(i) => Err(InstrumentError::LfoOutOfRange(i)),
+            None => Ok(()),
         }
     }
+}
+
+fn no_lfos(lfos: &[Option<Lfo>; MAX_LFOS]) -> bool {
+    lfos.iter().all(Option::is_none)
 }
 
 fn is_default_glide(glide: &f32) -> bool {
@@ -680,6 +695,7 @@ pub enum InstrumentError {
     NoiseBandOutOfRange(usize),
     ToneFilterOutOfRange,
     VoiceOutOfRange,
+    LfoOutOfRange(usize),
 }
 
 impl fmt::Display for InstrumentError {
@@ -738,6 +754,16 @@ impl fmt::Display for InstrumentError {
                 DETUNE_CENTS_RANGE.end(),
                 VELOCITY_CURVE_RANGE.start(),
                 VELOCITY_CURVE_RANGE.end()
+            ),
+            Self::LfoOutOfRange(i) => write!(
+                f,
+                "LFO {} is out of range: its rate takes {} to {} Hz or a 64th to a whole \
+                 note, its fade-in 0 to {} s, and its depth 0 to 1200 cents, 24 dB, 4 octaves \
+                 or 1 for the pan",
+                i + 1,
+                crate::lfo::LFO_HZ_RANGE.start(),
+                crate::lfo::LFO_HZ_RANGE.end(),
+                crate::lfo::LFO_FADE_RANGE.end(),
             ),
         }
     }
@@ -868,10 +894,9 @@ impl Sound {
 
 impl Instrument {
     /// Whether the instrument uses one of 0.5's features, which 0.4 would open and lose,
-    /// so it must be saved as version 3 (v0.5 design §6). None exists yet: each adds its
-    /// condition here as it lands.
+    /// so it must be saved as version 3 (v0.5 design §6): an LFO.
     pub fn needs_version_3(&self) -> bool {
-        false
+        !no_lfos(&self.voice.lfos)
     }
 
     /// "Init": Init's sound everywhere, at the default gain (design §10).
