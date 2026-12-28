@@ -4,7 +4,7 @@
 
 ## Shared chords
 
-Keys next to each other share chords. C major and G major differ in one note: F in C major, F# in G major. So every chord without an F in it is in both:
+Keys next to each other share chords. C major and G major differ in one note: F in C major, F# in G major. Of C major's triads, the four without F are also in G major:
 
 | Chord | C | Em | G | Am |
 |---|---|---|---|---|

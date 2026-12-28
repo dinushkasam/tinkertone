@@ -479,7 +479,7 @@ fn the_lift_changes_the_scale_at_bar_3_then_lifts_the_melody_a_tone() {
     undo(&mut h);
     let bar_3 = scale_row(&h, 2);
     double_click_at(&mut h, bar_3);
-    let pick = "Click its marker and pick D: the Chords track plays D major there.";
+    let pick = "Click its marker and pick D major: the Chords track plays D major there.";
     says(&h, 2, &format!("The scale from bar 3 is C major. {pick}"));
     set_change(&mut h, 2, "Eb");
     says(&h, 2, &format!("The scale from bar 3 is Eb major. {pick}"));

@@ -421,11 +421,11 @@ fn picked(now: &Seen, scale: Scale) -> Said {
 }
 
 /// Whether the song is still in `scale`, set in the step before, and the selected track's
-/// `count` notes are all in it; or what to try: Redo for the scale (only Undo could have
-/// changed it here), Undo for a note gone, or the first note outside it, to move a row
-/// `way`, into the scale (as each of these lessons' notes moves). A note is named as
-/// `from`, the scale the tune came from, spells it.
-fn moved_into(now: &Seen, scale: Scale, from: Scale, count: usize, way: i16) -> Said {
+/// notes are `want`, the tune the step's text asks for, made from `source` (in `from`) by
+/// moving the notes it names; or what to try: Redo for the scale (only Undo could have
+/// changed it here), Undo for a note gone or added, or the first note that isn't as
+/// wanted, with the rows to move it.
+fn moved_into(now: &Seen, scale: Scale, from: Scale, source: &[Note], want: &[Note]) -> Said {
     if now.project.scale_at(0) != Some(scale) {
         let redo = keys(Action::Redo);
         return Err(format!(
@@ -435,37 +435,59 @@ fn moved_into(now: &Seen, scale: Scale, from: Scale, count: usize, way: i16) -> 
         .into());
     }
     let notes = shown(now);
-    if notes.len() < count {
-        let undo = keys(Action::Undo);
-        return Err(format!("A note of the tune is gone: press {undo} to bring it back.").into());
+    let undo = keys(Action::Undo);
+    for (was, want) in source.iter().zip(want) {
+        let Some(found) = (notes.iter()).find(|n| n.start == want.start && n.len == want.len)
+        else {
+            return Err(
+                format!("A note of the tune is gone: press {undo} to bring it back.").into(),
+            );
+        };
+        if found.key == want.key {
+            continue;
+        }
+        let name = match found.key == was.key {
+            true => named_in(found.key, from),
+            false => named_in(found.key, scale),
+        };
+        let rows = rows(i16::from(want.key) - i16::from(found.key));
+        let to = named_in(want.key, scale);
+        let said = match (scale.contains(found.key), was.key == want.key) {
+            (false, _) => format!("{name} isn't in {scale}. Move it {rows}, to {to}."),
+            (true, true) => format!("{name} should stay {to}: move it {rows}."),
+            (true, false) => format!(
+                "{name} is in {scale}, but this step moves {} to {to}: move it {rows}.",
+                named_in(was.key, from)
+            ),
+        };
+        return Err(said.into());
     }
-    let Some(note) = notes.iter().find(|n| !scale.contains(n.key)) else {
-        return Ok(());
-    };
-    let to = note.key.saturating_add_signed(way as i8);
-    Err(format!(
-        "{} isn't in {scale}. Move it {}, to {}.",
-        named_in(note.key, from),
-        rows(way),
-        named_in(to, scale)
-    )
-    .into())
+    if notes.len() > want.len() {
+        return Err(format!("The tune has a note it didn't: press {undo} to take it out.").into());
+    }
+    Ok(())
 }
 
-/// Lesson 46's goal: D Dorian, the tune's Bbs raised.
+/// Lesson 46's goal: D Dorian, the tune's Bbs raised to B.
 fn dorian(now: &Seen) -> Said {
-    moved_into(now, D_DORIAN, D_MINOR, MINOR_TUNE.len(), 1)
+    let source = tune_in(&MINOR_TUNE, D_MINOR, 0);
+    let want = tune_in(&MINOR_TUNE, D_DORIAN, 1);
+    moved_into(now, D_DORIAN, D_MINOR, &source, &want)
 }
 
-/// Lesson 47's first goal: C Mixolydian, the tune's B lowered.
+/// Lesson 47's first goal: C Mixolydian, the tune's B lowered to Bb.
 fn mixolydian(now: &Seen) -> Said {
-    moved_into(now, C_MIXOLYDIAN, C_MAJOR, MAJOR_TUNE.len(), -1)
+    let source = tune_in(&MAJOR_TUNE, C_MAJOR, 0);
+    let want = tune_in(&MAJOR_TUNE, C_MIXOLYDIAN, -1);
+    moved_into(now, C_MIXOLYDIAN, C_MAJOR, &source, &want)
 }
 
-/// Lesson 47's goal: C Lydian picked, then the tune's Bb and F raised.
+/// Lesson 47's goal: C Lydian picked, then the tune's Bb raised back to B and its F to F#.
 fn lydian(now: &Seen) -> Said {
     picked(now, C_LYDIAN)?;
-    moved_into(now, C_LYDIAN, C_MIXOLYDIAN, MAJOR_TUNE.len(), 1)
+    let source = tune_in(&MAJOR_TUNE, C_MIXOLYDIAN, -1);
+    let want = tune_in(&MAJOR_TUNE, C_LYDIAN, 1);
+    moved_into(now, C_LYDIAN, C_MIXOLYDIAN, &source, &want)
 }
 
 /// Whether the song starts in C major and changes to `to` at bar `bar` (from 0) and
@@ -502,9 +524,8 @@ fn key_changed(now: &Seen, bar: u32, to: Scale, why: &str) -> Said {
         .into());
     };
     if change.scale != Some(to) {
-        let key = theory::spell(to.root, Some(to));
         return Err(format!(
-            "The scale from bar {n} is {}. Click its marker and pick {key}: {why}.",
+            "The scale from bar {n} is {}. Click its marker and pick {to}: {why}.",
             scale_name(change.scale)
         )
         .into());
@@ -656,9 +677,9 @@ fn seventh_chords() -> Lesson {
             Step {
                 heading: "One more note",
                 text: "A triad is a chord of three notes: a root, a third above the root \
-                       and a fifth above the root. Stack one more third on top and you have a seventh \
-                       chord, four notes. Its top note is a seventh above the root, 10 or 11 \
-                       semitones: on C, that's Bb or B."
+                       and a fifth above the root. Stack one more third on top and you have a \
+                       seventh chord, four notes. Its top note is a seventh above the root, 10 \
+                       or 11 semitones: on C, that's Bb or B."
                     .to_owned(),
                 kind: Kind::Explain {
                     examples: vec![Example {
@@ -1599,9 +1620,9 @@ fn pivot_chords() -> Lesson {
             Step {
                 heading: "Shared chords",
                 text: "Keys next to each other share chords. C major and G major differ in \
-                       one note: F in C major, F# in G major. So every chord without an F in \
-                       it is in both: C, Em, G and Am. Each has a numeral in each key: Am is \
-                       vi in C major and ii in G major."
+                       one note: F in C major, F# in G major. Of C major's triads, the four \
+                       without F are also in G major: C, Em, G and Am. Each has a numeral in \
+                       each key: Am is vi in C major and ii in G major."
                     .to_owned(),
                 kind: Kind::Explain {
                     examples: vec![Example {
@@ -2039,6 +2060,33 @@ mod tests {
             renote(song, 0, &tune_in(&MINOR_TUNE, D_DORIAN, 1));
         });
         assert_eq!(dorian(&raised), Ok(()));
+        // Each note goes where the step says, not just somewhere in the mode.
+        let dorian_tune = |keys: [u8; 8]| {
+            lesson_song("Dorian", move |song| {
+                dorian_set(song);
+                renote(song, 0, &tune_in(&keys, D_DORIAN, 0));
+            })
+        };
+        assert_eq!(
+            said(dorian(&dorian_tune([D4, F4, A4, A4, C5, A4, A4, D4]))),
+            "A4 is in D Dorian, but this step moves Bb4 to B4: move it two rows up."
+        );
+        assert_eq!(
+            said(dorian(&dorian_tune([E4, F4, A4, B4, C5, B4, A4, D4]))),
+            "E4 should stay D4: move it two rows down."
+        );
+        let added = lesson_song("Dorian", |song| {
+            dorian_set(song);
+            renote(song, 0, &tune_in(&MINOR_TUNE, D_DORIAN, 1));
+            song.track_mut(0)
+                .unwrap()
+                .add_note(Note::new(0, PPQ, G4))
+                .unwrap();
+        });
+        assert_eq!(
+            said(dorian(&added)),
+            "The tune has a note it didn't: press Ctrl+Z to take it out."
+        );
 
         // Mixolydian lowers the B; Lydian, picked after it, raises the Bb and the F.
         let with = |scale: Scale, tune: Vec<Note>| {
@@ -2075,6 +2123,36 @@ mod tests {
         );
         let lydian_tune = tune_in(&MAJOR_TUNE, C_LYDIAN, 1);
         assert_eq!(lydian(&with(C_LYDIAN, lydian_tune)), Ok(()));
+        // The wrong way, or too far, into a note of the mode isn't the move asked for.
+        let keyed = |keys: [u8; 8]| tune_in(&keys, C_MAJOR, 0);
+        assert_eq!(
+            said(mixolydian(&with(
+                C_MIXOLYDIAN,
+                keyed([C4, E4, G4, A4, A4, F4, E4, C4])
+            ))),
+            "A4 is in C Mixolydian, but this step moves B4 to Bb4: move it one row up."
+        );
+        assert_eq!(
+            said(mixolydian(&with(
+                C_MIXOLYDIAN,
+                keyed([C4, E4, G4, C5, A4, F4, E4, C4])
+            ))),
+            "C5 is in C Mixolydian, but this step moves B4 to Bb4: move it two rows down."
+        );
+        assert_eq!(
+            said(lydian(&with(
+                C_LYDIAN,
+                keyed([C4, E4, G4, A4, A4, F4, E4, C4])
+            ))),
+            "A4 is in C Lydian, but this step moves Bb4 to B4: move it two rows up."
+        );
+        assert_eq!(
+            said(lydian(&with(
+                C_LYDIAN,
+                keyed([C4, E4, G4, B4, A4, E4, E4, C4])
+            ))),
+            "E4 is in C Lydian, but this step moves F4 to F#4: move it two rows up."
+        );
     }
 
     #[test]
@@ -2091,12 +2169,12 @@ mod tests {
         );
         assert_eq!(
             said(lift(|song| assert!(song.add_scale_change(2)))),
-            "The scale from bar 3 is C major. Click its marker and pick D: the Chords track \
+            "The scale from bar 3 is C major. Click its marker and pick D major: the Chords track \
              plays D major there."
         );
         assert_eq!(
             said(lift(|song| assert!(song.set_scale(2, None)))),
-            "The scale from bar 3 is no scale. Click its marker and pick D: the Chords track \
+            "The scale from bar 3 is no scale. Click its marker and pick D major: the Chords track \
              plays D major there."
         );
         assert_eq!(
@@ -2116,11 +2194,28 @@ mod tests {
             lift(|song| assert!(song.set_scale(2, Some(D_MAJOR)))),
             Ok(())
         );
+        assert_eq!(
+            said(lift(|song| assert!(song.set_scale(2, Some(D_DORIAN))))),
+            "The scale from bar 3 is D Dorian. Click its marker and pick D major: the Chords \
+             track plays D major there."
+        );
         let pivot_song = |edit: fn(&mut Project)| into_g(&lesson_song("Pivot chords", edit));
         assert_eq!(
             said(pivot_song(|song| assert!(song.add_scale_change(1)))),
-            "The scale from bar 2 is C major. Click its marker and pick G: from the pivot on, \
-             the song is in G major."
+            "The scale from bar 2 is C major. Click its marker and pick G major: from the pivot \
+             on, the song is in G major."
+        );
+        // The right key in another mode is no change of key.
+        assert_eq!(
+            said(pivot_song(|song| {
+                let g_mixolydian = Scale {
+                    root: 7,
+                    kind: ScaleKind::Mixolydian,
+                };
+                assert!(song.set_scale(1, Some(g_mixolydian)));
+            })),
+            "The scale from bar 2 is G Mixolydian. Click its marker and pick G major: from the \
+             pivot on, the song is in G major."
         );
         assert_eq!(
             pivot_song(|song| assert!(song.set_scale(1, Some(G_MAJOR)))),
