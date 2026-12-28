@@ -10,7 +10,7 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 use crate::automation::{
-    Automation, BusAutomation, BusParam, EffectParam, Knot, LineScale, Param, Point,
+    Automation, BusAutomation, BusParam, EffectParam, Knot, LineScale, Param, Point, RateCycles,
     value_at_sample,
 };
 use crate::effects::{
@@ -20,6 +20,7 @@ use crate::engine::{
     EffectSettings, MAX_TRACKS, MasterParams, Played, RETURNS, ReturnParams, Strip,
 };
 use crate::instrument::{Instrument, InstrumentError, InstrumentV1};
+use crate::lfo::{self, MAX_LFOS};
 use crate::meter::{Meter, SignatureChange};
 use crate::mix::{
     self, CompressorSettings, ExtraReturn, MasterBus, MixError, NO_SENDS, Returns, balance,
@@ -416,14 +417,19 @@ impl Track {
     }
 
     /// `param`'s setting where no line moves it, as its line holds it: the fader, the pan,
-    /// the send, no change of brightness, or the effect's setting (log₂ of it for one on a
-    /// log scale, [`crate::automation::LineScale`]).
+    /// the send, no change of brightness, an LFO's knobs, as places along their travel (0
+    /// for an LFO that's off), or the effect's setting (log₂ of it for one on a log scale,
+    /// [`crate::automation::LineScale`]).
     pub fn setting(&self, param: Param) -> f32 {
         match param {
             Param::Gain => self.gain_db,
             Param::Pan => self.pan,
             Param::Send(n) => self.all_sends_db()[usize::from(n)],
             Param::Brightness => 0.0,
+            Param::LfoRate(n) => self.lfo(n).map_or(0.0, |lfo| lfo::rate_place(lfo.rate)),
+            Param::LfoDepth(n) => {
+                (self.lfo(n)).map_or(0.0, |lfo| lfo::depth_place(lfo.depth, lfo.target))
+            }
             Param::Effect(e) => {
                 let value = (e.eq_value(&self.eq))
                     .or_else(|| e.compressor_value(&self.compressor))
@@ -431,6 +437,11 @@ impl Track {
                 e.to_line(value)
             }
         }
+    }
+
+    /// Its instrument's LFO `n` (from 0), if it is on.
+    pub fn lfo(&self, n: u8) -> Option<&crate::lfo::Lfo> {
+        self.instrument.voice.lfos.get(usize::from(n))?.as_ref()
     }
 
     /// Adds `note` after any that start at the same tick; returns its index, or `None` if
@@ -1717,6 +1728,13 @@ impl Project {
             .map(|track| track.automation.compile(&self.tempo, &tempo))
             .collect();
         let bus = self.bus_automation.compile(&self.tempo, &tempo);
+        let lfo_cycles = (automation.iter())
+            .map(|lines| {
+                std::array::from_fn(|n| {
+                    RateCycles::new(&lines[Param::LfoRate(n as u8).index()], &tempo)
+                })
+            })
+            .collect();
         let mut knots: Vec<u64> = (automation.iter().flatten().chain(&bus).flatten())
             .map(|knot| knot.at)
             .collect();
@@ -1725,6 +1743,7 @@ impl Project {
         CompiledSong {
             tracks,
             automation,
+            lfo_cycles,
             bus,
             knots: knots.into_boxed_slice(),
             end: at(self.length),
@@ -1769,6 +1788,8 @@ pub struct CompiledSong {
     /// Per track, its lines in samples in [`Param::ALL`]'s order: empty where not
     /// automated.
     automation: Vec<[Box<[Knot]>; Param::COUNT]>,
+    /// Per track, each LFO's rate line's cycles at its knots, for an LFO following the beat.
+    lfo_cycles: Vec<[RateCycles; MAX_LFOS]>,
     /// The buses' lines in samples, in [`BusParam::ALL`]'s order.
     bus: [Box<[Knot]>; BusParam::COUNT],
     /// Every line's knots' samples, in order: blocks are cut there.
@@ -1804,8 +1825,26 @@ impl CompiledSong {
             gains: [level * left, level * right],
             sends: std::array::from_fn(|bus| at(Param::Send(bus as u8)).map_or(1.0, send_gain)),
             octaves: at(Param::Brightness).unwrap_or(0.0),
+            lfo_rates: std::array::from_fn(|n| at(Param::LfoRate(n as u8))),
+            lfo_depths: std::array::from_fn(|n| at(Param::LfoDepth(n as u8))),
             effects: std::array::from_fn(|e| at(Param::Effect(EffectParam::ALL[e]))),
         }
+    }
+
+    /// Where track `track`'s LFO `n`, following the beat, is at `sample`, on `tick`, in
+    /// cycles, while its rate follows a line: the line's rate integrated from the song's
+    /// start, over its seconds for an LFO in Hz (`hz`) or its quarter notes for one in Tempo.
+    /// `None` without a rate line.
+    pub(crate) fn lfo_cycles(
+        &self,
+        track: usize,
+        n: usize,
+        hz: bool,
+        sample: u64,
+        tick: f64,
+    ) -> Option<f64> {
+        let knots = &self.automation.get(track)?[Param::LfoRate(n as u8).index()];
+        self.lfo_cycles[track][n].at(knots, &self.tempo, hz, sample, tick)
     }
 
     /// The master's gain line's factor at `sample`, which falls on `tick`: 1 without points.
@@ -1910,6 +1949,9 @@ pub(crate) struct Lines {
     pub gains: [f32; 2],
     pub sends: [f32; RETURNS],
     pub octaves: f32,
+    /// Each LFO's rate and depth lines' places, where they have points.
+    pub lfo_rates: [Option<f32>; MAX_LFOS],
+    pub lfo_depths: [Option<f32>; MAX_LFOS],
     /// Each of the track's effect settings' lines' values, in
     /// [`EffectParam::ALL`]'s order, as the lines hold them; `None` where none moves it.
     pub effects: [Option<f32>; EffectParam::TRACK],
@@ -1921,6 +1963,8 @@ impl Lines {
         gains: [1.0; 2],
         sends: [1.0; RETURNS],
         octaves: 0.0,
+        lfo_rates: [None; MAX_LFOS],
+        lfo_depths: [None; MAX_LFOS],
         effects: [None; EffectParam::TRACK],
     };
 }
@@ -2071,6 +2115,8 @@ impl fmt::Display for SongError {
                     Param::Pan => (String::from("pan"), ""),
                     Param::Send(n) => (format!("send {}", n + 1), " dB"),
                     Param::Brightness => (String::from("brightness"), " octaves"),
+                    Param::LfoRate(n) => (format!("LFO {} rate", n + 1), ""),
+                    Param::LfoDepth(n) => (format!("LFO {} depth", n + 1), ""),
                     Param::Effect(e) => (
                         format!("effect {}", e.key()),
                         match e.scale() {

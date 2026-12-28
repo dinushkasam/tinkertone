@@ -128,9 +128,24 @@ impl Lfo {
 
     /// Cycles a second at `bpm` quarter notes a minute.
     fn hz(&self, bpm: f64) -> f64 {
-        match self.rate {
+        self.rate.hz(bpm)
+    }
+}
+
+impl LfoRate {
+    /// Cycles a second at `bpm` quarter notes a minute.
+    pub(crate) fn hz(self, bpm: f64) -> f64 {
+        match self {
             LfoRate::Hz(hz) => f64::from(hz),
             LfoRate::Note(value) => bpm / (60.0 * 4.0 * f64::from(value)),
+        }
+    }
+
+    /// Cycles a quarter note, for a note value: the song's position's own unit.
+    pub(crate) fn per_quarter(self) -> Option<f64> {
+        match self {
+            LfoRate::Hz(_) => None,
+            LfoRate::Note(value) => Some(1.0 / (4.0 * f64::from(value))),
         }
     }
 }
@@ -154,6 +169,63 @@ impl LfoClock {
             bpm: self.bpm,
         }
     }
+}
+
+/// The rate at `place` along an LFO's rate travel, from 0 (slowest) to 1, in the unit
+/// `unit` is in (T25.6): log from 0.05 to 30 Hz, as the Rate knob turns; or log from a
+/// whole note to a 64th, through the note values between, as the Tempo menu lists them
+/// from slow to fast.
+pub fn rate_at(place: f32, unit: LfoRate) -> LfoRate {
+    let place = place.clamp(0.0, 1.0);
+    match unit {
+        LfoRate::Hz(_) => {
+            let (low, high) = (*LFO_HZ_RANGE.start(), *LFO_HZ_RANGE.end());
+            LfoRate::Hz(low * (high / low).powf(place))
+        }
+        LfoRate::Note(_) => {
+            let (short, long) = (*LFO_NOTE_RANGE.start(), *LFO_NOTE_RANGE.end());
+            LfoRate::Note(long * (short / long).powf(place))
+        }
+    }
+}
+
+/// Where `rate` lies along its travel, from 0 to 1: [`rate_at`]'s inverse.
+pub fn rate_place(rate: LfoRate) -> f32 {
+    let (low, high, at) = match rate {
+        LfoRate::Hz(hz) => (*LFO_HZ_RANGE.start(), *LFO_HZ_RANGE.end(), hz),
+        LfoRate::Note(value) => (*LFO_NOTE_RANGE.end(), *LFO_NOTE_RANGE.start(), value),
+    };
+    ((at / low).ln() / (high / low).ln()).clamp(0.0, 1.0)
+}
+
+/// The depth at `place`, a share from 0 to 1 of `target`'s most, in its unit.
+pub fn depth_at(place: f32, target: LfoTarget) -> f32 {
+    place.clamp(0.0, 1.0) * target.depth_range().end()
+}
+
+/// The share of `target`'s most that `depth` is: [`depth_at`]'s inverse.
+pub fn depth_place(depth: f32, target: LfoTarget) -> f32 {
+    (depth / target.depth_range().end()).clamp(0.0, 1.0)
+}
+
+/// What a track's lanes do to its instrument's LFOs over one block (T25.6), at its start
+/// and end: each LFO's rate in Hz where a line sets it, a beat-synced LFO's position in
+/// cycles where its rate follows a line (the song's, which every voice shares), and its
+/// depth in its target's unit where a line sets it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct LfoLines {
+    pub(crate) hz: [Option<[f64; 2]>; MAX_LFOS],
+    pub(crate) cycles: [Option<[f64; 2]>; MAX_LFOS],
+    pub(crate) depth: [Option<[f32; 2]>; MAX_LFOS],
+}
+
+impl LfoLines {
+    /// No line: every LFO as its knobs set it.
+    pub(crate) const NONE: LfoLines = LfoLines {
+        hz: [None; MAX_LFOS],
+        cycles: [None; MAX_LFOS],
+        depth: [None; MAX_LFOS],
+    };
 }
 
 /// What a voice's LFOs add over one block, at its start and its end, summed by target.
@@ -189,32 +261,38 @@ impl LfoState {
         }
     }
 
-    /// What `lfos` add over a block of `seconds` from `clock`, and on to its end.
+    /// What `lfos` add over a block of `seconds` from `clock`, and on to its end, with
+    /// what the track's `lines` do to them.
     pub(crate) fn block(
         &mut self,
         lfos: &[Option<Lfo>; MAX_LFOS],
         clock: LfoClock,
         seconds: f64,
+        lines: &LfoLines,
     ) -> LfoMoves {
         let mut moves = LfoMoves::default();
         for (i, (lfo, cycles)) in lfos.iter().zip(&mut self.cycles).enumerate() {
             let Some(lfo) = lfo else {
                 continue;
             };
-            let (from, seed) = match lfo.sync {
-                LfoSync::Note => (*cycles, self.seed ^ i as u32),
+            // A rate line's mean through the block, so the phase runs on without a step.
+            let hz = lines.hz[i].map_or_else(|| lfo.hz(clock.bpm), |[a, b]| 0.5 * (a + b));
+            let (from, to, seed) = match (lfo.sync, lines.cycles[i]) {
+                (LfoSync::Note, _) => (*cycles, *cycles + hz * seconds, self.seed ^ i as u32),
                 // Every voice reads the same position and the same random values.
-                LfoSync::Beat => {
+                (LfoSync::Beat, Some([from, to])) => (from, to, i as u32),
+                (LfoSync::Beat, None) => {
                     let at = match lfo.rate {
                         LfoRate::Hz(hz) => clock.seconds * f64::from(hz),
                         LfoRate::Note(value) => clock.quarters / (4.0 * f64::from(value)),
                     };
-                    (at, i as u32)
+                    // The tempo of a note value is read each block, so it follows any
+                    // change.
+                    (at, at + hz * seconds, i as u32)
                 }
             };
-            // The tempo of a note value is read each block, so it follows any change.
-            let to = from + lfo.hz(clock.bpm) * seconds;
             *cycles = to;
+            let depth = lines.depth[i].unwrap_or([lfo.depth; 2]);
             let fade = |age: f64| {
                 if lfo.fade_in > 0.0 {
                     (age / f64::from(lfo.fade_in)).min(1.0) as f32
@@ -222,14 +300,14 @@ impl LfoState {
                     1.0
                 }
             };
-            let at = |cycles: f64, age: f64| {
+            let at = |cycles: f64, age: f64, depth: f32| {
                 let v = value(lfo.shape, cycles, seed);
                 let v = if lfo.target == LfoTarget::Volume {
                     0.5 * (v - 1.0)
                 } else {
                     v
                 };
-                lfo.depth * fade(age) * v
+                depth * fade(age) * v
             };
             let sum = match lfo.target {
                 LfoTarget::Pitch => &mut moves.cents,
@@ -237,8 +315,8 @@ impl LfoState {
                 LfoTarget::Filter => &mut moves.octaves,
                 LfoTarget::Pan => &mut moves.pan,
             };
-            sum[0] += at(from, self.age);
-            sum[1] += at(to, self.age + seconds);
+            sum[0] += at(from, self.age, depth[0]);
+            sum[1] += at(to, self.age + seconds, depth[1]);
         }
         self.age += seconds;
         moves
@@ -319,14 +397,14 @@ mod tests {
         let mut state = LfoState::START;
         let lfos = [Some(lfo), None];
         // A quarter note at 120 bpm is 0.5 s: a quarter of it reaches the sine's peak.
-        state.block(&lfos, STOPPED, 0.125);
+        state.block(&lfos, STOPPED, 0.125, &LfoLines::NONE);
         assert!((state.cycles[0] - 0.25).abs() < 1e-12);
         // At 60 bpm the next 0.125 s goes half as far.
         let slower = LfoClock {
             bpm: 60.0,
             ..STOPPED
         };
-        state.block(&lfos, slower, 0.125);
+        state.block(&lfos, slower, 0.125, &LfoLines::NONE);
         assert!((state.cycles[0] - 0.375).abs() < 1e-12);
     }
 }

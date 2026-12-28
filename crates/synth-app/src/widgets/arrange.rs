@@ -40,6 +40,7 @@ use eframe::egui::{
 };
 use synth_core::automation::{BusParam, EffectParam, Param};
 use synth_core::engine::MAX_TRACKS;
+use synth_core::lfo::MAX_LFOS;
 use synth_core::meter::{Meter, SignatureChange};
 use synth_core::song::{Note, Project, TimeSignature, Track};
 
@@ -111,6 +112,9 @@ pub struct ArrangeView {
     pub automation: [Option<Param>; MAX_TRACKS],
     /// The Master row's open automation lane.
     pub master_automation: Option<BusParam>,
+    /// Whether the Master row's lane is the one Add automation point adds to: it was opened,
+    /// or a point on it focused or edited, since a track was last selected.
+    pub master_active: bool,
     /// The automation point with the keyboard's focus, as last shown.
     pub focused_point: Option<FocusedPoint>,
     /// The section whose card shows, in a song with an explanation (beta design §6.7).
@@ -133,6 +137,7 @@ impl Default for ArrangeView {
             dragged_bpm: None,
             automation: [None; MAX_TRACKS],
             master_automation: None,
+            master_active: false,
             focused_point: None,
             section: 0,
             playhead_section: None,
@@ -498,6 +503,7 @@ impl<'a> Arrange<'a> {
             && let Some(track) = lanes.at(pos.y)
         {
             out.select_track = Some(track);
+            view.master_active = false;
         }
         // A track's whole row, header and lane, takes an instrument dragged from the Library.
         for track in 0..lanes.count {
@@ -570,10 +576,12 @@ impl<'a> Arrange<'a> {
         let mut open = view.master_automation.map(Target::Bus);
         out.automation_changed |=
             automation_menu(ui, id, header, project, Owner::Master, &mut open);
-        view.master_automation = match open {
+        let opened = match open {
             Some(Target::Bus(param)) => Some(param),
             _ => None,
         };
+        view.master_active |= opened.is_some() && opened != view.master_automation;
+        view.master_automation = opened;
         if let Some((param, rect)) = lanes.master_automation() {
             let target = Target::Bus(param);
             let lane = automation::Lane {
@@ -584,7 +592,10 @@ impl<'a> Arrange<'a> {
                 playhead,
                 id: id.with(("automation lane", target)),
             };
-            out.automation_changed |= lane.show(ui, project, &mut view.focused_point);
+            let changed = lane.show(ui, project, &mut view.focused_point);
+            let focused = view.focused_point.is_some_and(|p| p.target == target);
+            view.master_active |= changed || focused;
+            out.automation_changed |= changed;
         }
         let palette = theme::palette(ui.visuals());
         let font = FontId::proportional(theme::TEXT_SIZE);
@@ -1511,10 +1522,24 @@ fn lane_items(project: &Project, owner: Owner) -> Vec<LaneItem> {
                                               the track, up to 4 octaves either way."
                             .to_owned(),
                         Param::Effect(e) => effect_help(e).to_owned(),
+                        Param::LfoRate(n) => format!(
+                            "How fast LFO {} cycles, from 0.05 to 30 Hz, or a whole note to a \
+                             64th in Tempo.",
+                            n + 1
+                        ),
+                        Param::LfoDepth(n) => format!(
+                            "How far LFO {} moves its target, from none to its most.",
+                            n + 1
+                        ),
                     };
-                    // Brightness moves the tone filter, so it needs one.
+                    // Brightness moves the tone filter, and an LFO lane its LFO, so each
+                    // needs it on.
+                    let t = &project.tracks()[track];
                     let why = match param {
                         Param::Brightness if filterless => Err(NO_TONE_FILTER),
+                        Param::LfoRate(n) | Param::LfoDepth(n) if t.lfo(n).is_none() => {
+                            Err(LFO_OFF[usize::from(n)])
+                        }
                         _ => Ok(()),
                     };
                     let target = Target::Track(track, param);
@@ -1678,6 +1703,12 @@ fn automation_menu(
 /// Why a track's Brightness lane can't be opened: its instrument has no tone filter to move.
 pub const NO_TONE_FILTER: &str = "The instrument has no tone filter. Switch one on in Sound to \
                                   automate its brightness.";
+
+/// Why a track's LFO lanes can't be opened: the LFO is off.
+pub const LFO_OFF: [&str; MAX_LFOS] = [
+    "LFO 1 is off. Switch it on in Sound to automate its rate or depth.",
+    "LFO 2 is off. Switch it on in Sound to automate its rate or depth.",
+];
 
 /// The header column: beside each lane, a colour chip and the track's name, the selected
 /// track's raised. With `explanation`, a track with a role has its name above the middle,

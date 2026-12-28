@@ -741,7 +741,8 @@ impl Action {
             Action::AddAutomationPoint => Info::new(
                 "Add automation point",
                 "Adds a point at the playhead, on the snap, to the selected track's automation \
-                 lane, at the value already playing there; drag it, or use its arrows, to set it.",
+                 lane, or to the Master row's once it is opened or used, at the value already \
+                 playing there; drag it, or use its arrows, to set it.",
             )
             .keys(Group::Edit, const { &[ctrl_shift(Key::A)] }),
             Action::ZoomTimeIn => {
