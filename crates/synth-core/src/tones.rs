@@ -653,12 +653,21 @@ impl ToneBanks {
                 if !bank.matches(tones) {
                     bank.played = self.block;
                     if bank.sounding.iter().any(|&s| s > 0) {
+                        // One gain carries the whole change: an edit while the tones before
+                        // it still rise falls from where they have risen to.
                         if bank.fading_out == 0 {
-                            bank.fading_out = BLOCK_LEN as u8;
+                            bank.fading_out = BLOCK_LEN as u8 - bank.fading_in;
+                            bank.fading_in = 0;
                         }
-                        bank.fade_out(out);
-                        bank.elapsed += (out.len() as f64 * pace) as f32 / sample_rate;
-                        return;
+                        if bank.fading_out > 0 {
+                            bank.fade_out(out);
+                            bank.elapsed += (out.len() as f64 * pace) as f32 / sample_rate;
+                            return;
+                        }
+                        // Not risen at all yet: nothing to fall from.
+                        bank.re = [[0.0; LANES]; BANK_LANES];
+                        bank.im = [[0.0; LANES]; BANK_LANES];
+                        bank.sounding = [0; MAX_TONE_GROUPS];
                     }
                     let (elapsed, released_at) = (bank.elapsed, bank.released_at);
                     bank.start_released(tones, (freq, pace, elapsed), released_at, sample_rate);
@@ -1130,6 +1139,40 @@ mod tests {
                 .fold(0.0_f32, |m, s| m.max(s.abs()))
         };
         assert!(peak(28) < 0.2 * peak(0) && peak(60) > 0.8 * peak(0));
+    }
+
+    #[test]
+    fn an_edit_during_a_fade_in_fades_out_from_where_it_was() {
+        let tones = || tones(vec![(flat(1.0), vec![tone(1.0, 0.5, 1_000.0)])]);
+        let (first, second, third) = (tones(), tones(), tones());
+        let mut banks = ToneBanks::new(48_000.0);
+        let mut state = ToneState::Waiting;
+        let mut out = vec![0.0; 40 * BLOCK_LEN];
+        let (before, after) = out.split_at_mut(20 * BLOCK_LEN);
+        for block in before.chunks_mut(BLOCK_LEN) {
+            play_into(&mut banks, &mut state, &first, false, block);
+        }
+        // The first edit fades the old tone out over a block, and the second tone rises for
+        // one sample before the second edit.
+        let mut at = 0;
+        let edits = [(&second, BLOCK_LEN), (&second, 1)].into_iter();
+        let then = [5, 26]
+            .into_iter()
+            .chain([BLOCK_LEN; 8])
+            .map(|len| (&third, len));
+        for (tones, len) in edits.chain(then) {
+            play_into(
+                &mut banks,
+                &mut state,
+                tones,
+                false,
+                &mut after[at..at + len],
+            );
+            at += len;
+        }
+        let steady = most_step(&before[10 * BLOCK_LEN..]);
+        let around = most_step(&out[19 * BLOCK_LEN..26 * BLOCK_LEN]);
+        assert!(around < 2.5 * steady, "{around} against {steady}");
     }
 
     #[test]
