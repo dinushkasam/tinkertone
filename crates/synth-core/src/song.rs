@@ -1263,10 +1263,16 @@ impl Project {
 
     /// Sets track `track`'s `param` point at `tick` to `value`, clamped to
     /// [`Param::range`]: the point there, or a new one. `false` (and no change) for a NaN,
-    /// a track the project lacks, or a tick past the song's end.
+    /// a track the project lacks, a tick past the song's end, a send to a return the song
+    /// lacks, or an effect setting a track doesn't have (a return's).
     pub fn set_point(&mut self, track: usize, param: Param, tick: u32, value: f32) -> bool {
         let range = param.range();
-        let missing = matches!(param, Param::Send(n) if usize::from(n) >= self.returns.count());
+        // A send to a return the song has, and only a track's own effects.
+        let missing = match param {
+            Param::Send(n) => usize::from(n) >= self.returns.count(),
+            Param::Effect(e) => e.index() >= EffectParam::TRACK,
+            _ => false,
+        };
         match self.tracks.get_mut(track) {
             Some(track) if !value.is_nan() && tick <= self.length && !missing => {
                 let value = value.clamp(*range.start(), *range.end());
@@ -3479,6 +3485,11 @@ mod tests {
         use crate::automation::BusParam;
         use crate::mix::ExtraReturn;
         let mut p = Project::default();
+        // A track has no reverb or delay of its own: their lanes are the returns'.
+        for e in &EffectParam::ALL[EffectParam::TRACK..] {
+            assert!(!p.set_point(0, Param::Effect(*e), 0, 0.5), "{e:?}");
+        }
+        assert!(p.set_point(0, Param::Effect(EffectParam::RotarySpeed), 0, 0.5));
         let decay = |n| BusParam::Return(n, EffectParam::DecayS);
         let feedback = |n| BusParam::Return(n, EffectParam::Feedback);
         assert!(!p.set_bus_point(decay(1), 0, 1.0), "the delay has no decay");

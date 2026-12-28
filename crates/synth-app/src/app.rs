@@ -6799,9 +6799,12 @@ mod tests {
         actions::rest_on(&mut h, "Brightness lane");
         h.get_by_label(crate::widgets::arrange::NO_TONE_FILTER);
         close(&mut h);
-        // A volume point brings its Clear, which takes it away again.
+        // A volume point brings its Clear, after the lanes it scrolls with, which takes it
+        // away again.
         assert!(h.state_mut().project.set_point(0, Param::Gain, BAR, -6.0));
         menu(&mut h);
+        h.get_by_label("Clear volume automation").scroll_to_me();
+        h.run();
         h.get_by_label("Clear volume automation").click();
         h.run();
         assert_eq!(automation_points(&h, Param::Gain), []);
@@ -6821,6 +6824,9 @@ mod tests {
         h.state_mut().project.track_mut(0).unwrap().instrument = Arc::new(inst);
         menu(&mut h);
         assert!(!brightness(&h), "enabled with a filter");
+        // The menu keeps where it was scrolled to, at the Clears.
+        h.get_by_label("Brightness lane").scroll_to_me();
+        h.run();
         h.get_by_label("Brightness lane").click();
         h.run();
         assert_eq!(h.state().arrange.automation[0], Some(Param::Brightness));
@@ -6967,6 +6973,50 @@ mod tests {
         click_at(&mut h, pos2(x(2 * BAR), lane.bottom() - 0.1));
         let points = [(BAR, 12.0), (2 * BAR, -60.0)];
         assert_eq!(automation_points(&h, Param::Gain), points);
+    }
+
+    #[test]
+    fn a_long_lane_name_wraps_onto_two_lines_and_is_cut_only_where_they_dont_fit() {
+        use synth_core::automation::{BusParam, EffectParam};
+        let name = "EQ high shelf frequency";
+        let lane = Param::Effect(EffectParam::HighShelfHz);
+        let master = BusParam::Master(EffectParam::HighShelfHz);
+        let label = |h: &Harness<'_, App>, i: usize| {
+            let mut names = h.query_all_by_role_and_label(Role::Label, name);
+            names.nth(i).map(|n| n.rect()).expect("the lane's name")
+        };
+        let header = |h: &Harness<'_, App>| {
+            h.get_by_role_and_label(Role::Canvas, "Track headers")
+                .rect()
+        };
+        // Room enough: two whole lines, within the header column, in a track's lane
+        // header and the Master row's alike.
+        let app = offline_app(None);
+        let mut h = window_with_tracks(app, &[&[Note::new(0, PPQ, 60)]]);
+        h.state_mut().dock = DockState::new(vec![Tab::Arrange]);
+        h.state_mut().arrange.automation[0] = Some(lane);
+        h.state_mut().arrange.master_automation = Some(master);
+        h.run();
+        for i in 0..2 {
+            let rect = label(&h, i);
+            let line = theme::SMALL_SIZE;
+            assert!(
+                rect.height() > 1.5 * line && rect.height() < 3.0 * line,
+                "{rect:?}"
+            );
+            assert!(rect.right() <= header(&h).right(), "{rect:?}");
+            assert!(!explains(&mut h, rect, name), "whole, with no tooltip");
+        }
+        // Sixteen tracks with their lanes open leave rows a line high: a name cut short
+        // says the whole of it on hover.
+        let app = offline_app(None);
+        let empty: &[Note] = &[];
+        let mut h = window_with_tracks(app, &[empty; 16]);
+        h.state_mut().arrange.automation = [Some(lane); MAX_TRACKS];
+        h.run();
+        let rect = label(&h, 0);
+        assert!(rect.height() < 1.5 * theme::SMALL_SIZE, "{rect:?}");
+        assert!(explains(&mut h, rect, name), "its tooltip");
     }
 
     #[test]
@@ -7146,32 +7196,35 @@ mod tests {
             app.project
                 .set_point(0, lane(EffectParam::ThresholdDb), 0, -40.0)
         );
-        assert!(
-            app.project
-                .set_point(0, lane(EffectParam::RotarySpeed), 0, 1.0)
-        );
+        // The rotary's speed from slow to a fifth of the way to fast over two bars.
+        let speed = lane(EffectParam::RotarySpeed);
+        assert!(app.project.set_point(0, speed, 0, 0.0));
+        assert!(app.project.set_point(0, speed, 2 * BAR, 0.2));
         let song = app.project.clone();
         let mut h = mixer_window(app);
         h.state_mut().audio.as_mut().unwrap().play();
         render(&mut engine, 96_000);
         h.run();
-        // The rotary's speed shows Fast, locked.
-        for name in ["Track 1 rotary speaker slow", "Track 1 rotary speaker fast"] {
-            assert!(
-                h.get_by_label(name).accesskit_node().is_disabled(),
-                "{name}"
-            );
-        }
-        let fast = h.get_by_label("Track 1 rotary speaker fast");
-        let toggled = fast.accesskit_node().toggled();
-        assert_eq!(toggled, Some(eframe::egui::accesskit::Toggled::True));
-        actions::rest_on(&mut h, "Track 1 rotary speaker fast");
+        // The rotary's speed shows the lane's, a tenth of the way, locked, in place of
+        // its switches; and half a bar on, further along.
+        let speed = |h: &Harness<'_, App>| {
+            let node = h.get_by_label("Track 1 rotary speed");
+            let node = node.accesskit_node();
+            assert!(node.is_disabled());
+            node.numeric_value().unwrap()
+        };
+        assert!((speed(&h) - 0.1).abs() < 1e-6, "{}", speed(&h));
+        assert!(h.query_by_label("Track 1 rotary speaker fast").is_none());
+        actions::rest_on(&mut h, "Track 1 rotary speed");
         h.get_by_label(crate::mixer::EFFECT_AUTOMATED);
-        // Halfway along the peak gain's line, a bar in; the other EQ settings free.
+        render(&mut engine, 48_000);
+        h.run();
+        assert!((speed(&h) - 0.15).abs() < 1e-6, "{}", speed(&h));
+        // Along the peak gain's line, 1.5 bars in; the other EQ settings free.
         h.get_by_label("Track 1 EQ settings").click();
         h.run();
         let peak = h.get_by_role_and_label(Role::Slider, "Peak gain");
-        assert_eq!(peak.accesskit_node().numeric_value(), Some(12.0));
+        assert_eq!(peak.accesskit_node().numeric_value(), Some(18.0));
         assert!(peak.accesskit_node().is_disabled());
         assert!(
             !h.get_by_role_and_label(Role::Slider, "Peak frequency")
@@ -7240,6 +7293,38 @@ mod tests {
             assert_eq!(points, [(BAR, value)], "{item}");
             assert_eq!(step(&h).as_deref(), Some(added));
         }
+    }
+
+    #[test]
+    fn every_clear_in_a_full_master_menu_can_be_reached_and_clears() {
+        use synth_core::automation::BusParam;
+        let mut app = offline_app(None);
+        // A point on every lane the Master row has: its menu's Clears run far past a
+        // 700-point window unless they scroll with its lanes.
+        let params: Vec<_> = (BusParam::ALL.into_iter())
+            .filter(|&p| app.project.has_bus_param(p))
+            .collect();
+        for &param in &params {
+            let range = param.range();
+            assert!(app.project.set_bus_point(param, BAR, *range.start()));
+        }
+        let mut h = window_with_tracks(app, &[&[Note::new(0, PPQ, 60)]]);
+        let last = *params.last().unwrap();
+        h.get_by_label("Master automation").click();
+        h.run();
+        let name = *h.state().project.returns();
+        let what = widgets::automation::bus_param_name(last, &name);
+        let clear = format!(
+            "Clear {} automation",
+            widgets::automation::in_sentence(&what)
+        );
+        h.get_by_label(&clear).scroll_to_me();
+        h.run();
+        h.get_by_label(&clear).click();
+        h.run();
+        let bus = h.state().project.bus_automation().clone();
+        assert!(!bus.is_automated(last), "{clear}");
+        assert!(bus.is_automated(params[0]), "only that one");
     }
 
     #[test]

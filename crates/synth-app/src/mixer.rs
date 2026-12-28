@@ -1594,8 +1594,8 @@ fn eq_popup(eq: Id) -> Id {
 
 /// The rotary speaker (v0.5 design §3): its label and on/off switch, and its speed, Slow
 /// or Fast. `strip` names the strip. True if it changed.
-/// While `lane` (its speed's lane's value at the playhead) moves it, its speed is locked,
-/// Fast lit from halfway up.
+/// While `lane` (its speed's lane's value at the playhead, 0 slow to 1 fast) moves it, its
+/// speed shows the lane's value, locked.
 fn rotary_section(
     ui: &mut Ui,
     rect: Rect,
@@ -1644,18 +1644,54 @@ fn rotary_section(
             true,
         ),
     ];
-    let fast = lane.map_or(rotary.fast, |speed| speed >= 0.5);
-    let mut speed_ui = ui.new_child(UiBuilder::new().max_rect(rect));
-    if lane.is_some() {
+    // While a lane holds the speed, the two switches give way to its value, locked: a bar
+    // from slow to fast, filled as far as the lane is, so any speed between shows.
+    if let Some(speed) = lane {
+        let bar = slow.union(fast);
+        let mut speed_ui = ui.new_child(UiBuilder::new().max_rect(rect));
         speed_ui.disable();
+        let name = format!("{strip} rotary speed");
+        let response = speed_ui.interact(bar, id.with("speed"), Sense::hover());
+        response.widget_info(|| WidgetInfo {
+            label: Some(name.clone()),
+            ..WidgetInfo::slider(false, f64::from(speed), "")
+        });
+        let help = "How fast the rotors turn, from slow to fast: its automation lane sets it.";
+        actions::describe(response, "Speed", help, Err(EFFECT_AUTOMATED));
+        let painter = ui.painter();
+        let fill = if rotary.on { p.accent } else { p.muted };
+        painter.rect(
+            bar,
+            theme::CHIP_RADIUS,
+            p.background,
+            Stroke::new(1.0, p.border),
+            StrokeKind::Inside,
+        );
+        let filled = Rect::from_min_size(
+            bar.min,
+            vec2(bar.width() * speed.clamp(0.0, 1.0), bar.height()),
+        );
+        painter.rect_filled(filled, theme::CHIP_RADIUS, theme::mix(p.panel, fill, 0.28));
+        let text = match speed {
+            0.0 => "Slow".to_owned(),
+            1.0 => "Fast".to_owned(),
+            _ => percent(speed),
+        };
+        painter.text(
+            bar.center(),
+            Align2::CENTER_CENTER,
+            text,
+            FontId::proportional(theme::SMALL_SIZE),
+            p.muted,
+        );
+        return *rotary != before;
     }
-    let why = lane.map_or(Ok(()), |_| Err(EFFECT_AUTOMATED));
     for (rect, text, what, help, speed) in segments {
-        let on = fast == speed;
+        let on = rotary.fast == speed;
         let name = format!("{strip} rotary speaker {what}");
-        let response = speed_ui.interact(rect, id.with(what), Sense::click());
+        let response = ui.interact(rect, id.with(what), Sense::click());
         response.widget_info(|| WidgetInfo::selected(Role::RadioButton, true, on, &name));
-        if actions::describe(response, text, help, why).clicked() && lane.is_none() {
+        if actions::describe(response, text, help, Ok(())).clicked() {
             rotary.fast = speed;
         }
         // The speed chosen greys while it is off, as the label does.

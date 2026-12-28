@@ -1609,11 +1609,19 @@ fn automation_menu(
                 "Hides the lane; its points stay.".to_owned(),
                 Ok(()),
             );
-            let lanes = items.iter().map(|item| {
-                let text = format!("{} lane", item.target.name(project));
-                (Some(item.target), text, item.help.clone(), item.why)
-            });
-            // The effects' many lanes scroll, so the menu fits a short window.
+            let lanes: Vec<_> = (items.iter())
+                .map(|item| {
+                    let text = format!("{} lane", item.target.name(project));
+                    (Some(item.target), text, item.help.clone(), item.why)
+                })
+                .collect();
+            // A Clear for each line with points.
+            let cleared: Vec<_> = (items.iter())
+                .map(|item| item.target)
+                .filter(|target| !target.line(project).is_empty())
+                .collect();
+            // The effects' many lanes scroll, so the menu fits a short window, and their
+            // Clears with them, so every one stays within reach.
             ScrollArea::vertical()
                 .max_height(MENU_HEIGHT)
                 .show(ui, |ui| {
@@ -1633,40 +1641,36 @@ fn automation_menu(
                             ui.close();
                         }
                     }
+                    if !cleared.is_empty() {
+                        ui.separator();
+                    }
+                    for target in cleared {
+                        let ticks: Vec<u32> = target
+                            .line(project)
+                            .points()
+                            .iter()
+                            .map(|p| p.tick)
+                            .collect();
+                        let name = in_sentence(&target.name(project));
+                        let text = format!("Clear {name} automation");
+                        let button = ui.add(Button::new(&text));
+                        let help = match target {
+                            Target::Track(..) => {
+                                "Deletes every point of the line, so the Mixer sets it again."
+                            }
+                            Target::Bus(_) => {
+                                "Deletes every point of the line, so the Master strip sets it \
+                                 again."
+                            }
+                        };
+                        if actions::describe(button, &text, help, Ok(())).clicked() {
+                            for tick in ticks {
+                                changed |= target.remove(project, tick);
+                            }
+                            ui.close();
+                        }
+                    }
                 });
-            // A Clear for each line with points.
-            let cleared: Vec<_> = (items.iter())
-                .map(|item| item.target)
-                .filter(|target| !target.line(project).is_empty())
-                .collect();
-            if !cleared.is_empty() {
-                ui.separator();
-            }
-            for target in cleared {
-                let ticks: Vec<u32> = target
-                    .line(project)
-                    .points()
-                    .iter()
-                    .map(|p| p.tick)
-                    .collect();
-                let name = in_sentence(&target.name(project));
-                let text = format!("Clear {name} automation");
-                let button = ui.add(Button::new(&text));
-                let help = match target {
-                    Target::Track(..) => {
-                        "Deletes every point of the line, so the Mixer sets it again."
-                    }
-                    Target::Bus(_) => {
-                        "Deletes every point of the line, so the Master strip sets it again."
-                    }
-                };
-                if actions::describe(button, &text, help, Ok(())).clicked() {
-                    for tick in ticks {
-                        changed |= target.remove(project, tick);
-                    }
-                    ui.close();
-                }
-            }
         });
     changed
 }
@@ -1734,14 +1738,10 @@ fn paint_headers(
         painter.galley(pos2(x, top), galley, name_colour);
         let mut bottom = r.bottom();
         if let Some((param, lane)) = lanes.automation(i) {
-            let at = pos2(x, lane.center().y);
-            painter.text(
-                at,
-                Align2::LEFT_CENTER,
-                param_name(param, project.returns()),
-                font,
-                palette.muted,
-            );
+            let name = param_name(param, project.returns());
+            let row = Rect::from_x_y_ranges(column.x_range(), lane.y_range());
+            let id = ui.scope_id().with(("lane name", i));
+            lane_name(ui, &painter, row, &name, palette.muted, id);
             bottom = lane.bottom();
         }
         painter.hline(column.x_range(), bottom, Stroke::new(1.0, palette.border));
@@ -1759,9 +1759,16 @@ fn paint_headers(
     );
     let mut bottom = row.bottom();
     if let Some((param, lane)) = lanes.master_automation() {
-        let at = pos2(x, lane.center().y);
         let name = automation::bus_param_name(param, project.returns());
-        painter.text(at, Align2::LEFT_CENTER, name, font, palette.muted);
+        let row = Rect::from_x_y_ranges(column.x_range(), lane.y_range());
+        lane_name(
+            ui,
+            &painter,
+            row,
+            &name,
+            palette.muted,
+            ui.scope_id().with("master lane name"),
+        );
         bottom = lane.bottom();
     }
     painter.hline(
@@ -1775,6 +1782,40 @@ fn paint_headers(
         column.y_range(),
         Stroke::new(1.0, palette.border),
     );
+}
+
+/// A lane's `name` in its header `row`, in `colour`, under its owner's name: wrapped onto
+/// two lines at whole words, in the small type the lane's own labels use, and only where
+/// two lines still don't fit (or the row is too low for two) cut off with "…". The
+/// automation button sits in the owner's row above, so the name has the column's width.
+/// The full name is its tooltip where it is cut, and its name for screen readers.
+fn lane_name(ui: &Ui, painter: &Painter, row: Rect, name: &str, colour: Color32, id: Id) {
+    let x = row.left() + NAME_INSET;
+    let room = (row.right() - 6.0 - x).max(0.0);
+    let layout = |rows: usize| {
+        let font = FontId::proportional(theme::SMALL_SIZE);
+        let mut job = LayoutJob::simple(name.to_owned(), font, colour, room);
+        job.wrap = TextWrapping {
+            max_width: room,
+            max_rows: rows,
+            break_anywhere: false,
+            overflow_character: Some('…'),
+        };
+        painter.layout_job(job)
+    };
+    let mut galley = layout(2);
+    if galley.size().y > row.height() {
+        galley = layout(1);
+    }
+    let top = row.center().y - galley.size().y / 2.0;
+    let rect = Rect::from_min_size(pos2(x, top), galley.size());
+    let elided = galley.elided;
+    painter.galley(rect.min, galley, colour);
+    let response = ui.interact(rect, id, Sense::hover());
+    response.widget_info(|| WidgetInfo::labeled(Role::Label, true, name));
+    if elided {
+        response.on_hover_text(name);
+    }
 }
 
 /// Where track `name`'s roles go in its `header`, if it has any, and whether on a line of
