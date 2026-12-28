@@ -6763,6 +6763,62 @@ mod tests {
     }
 
     #[test]
+    fn the_automation_menu_clears_only_lines_with_points_and_greys_brightness_without_a_filter() {
+        use egui_kittest::kittest::NodeT;
+        let app = offline_app(None);
+        let mut h = window_with_tracks(app, &[&[Note::new(0, PPQ, 60)]]);
+        let menu = |h: &mut Harness<'_, App>| {
+            h.get_by_label("Track 1 automation").click();
+            h.run();
+        };
+        let close = |h: &mut Harness<'_, App>| {
+            h.key_press(Key::Escape);
+            h.run();
+        };
+        // No points: no Clear items. Init has no tone filter, so Brightness is greyed,
+        // saying why.
+        menu(&mut h);
+        h.get_by_label("No automation lane");
+        for clear in ["Clear volume automation", "Clear brightness automation"] {
+            assert!(h.query_by_label(clear).is_none(), "{clear}");
+        }
+        let brightness = |h: &Harness<'_, App>| {
+            h.get_by_label("Brightness lane")
+                .accesskit_node()
+                .is_disabled()
+        };
+        assert!(brightness(&h), "greyed without a filter");
+        actions::rest_on(&mut h, "Brightness lane");
+        h.get_by_label(crate::widgets::arrange::NO_TONE_FILTER);
+        close(&mut h);
+        // A volume point brings its Clear, which takes it away again.
+        assert!(h.state_mut().project.set_point(0, Param::Gain, BAR, -6.0));
+        menu(&mut h);
+        h.get_by_label("Clear volume automation").click();
+        h.run();
+        assert_eq!(automation_points(&h, Param::Gain), []);
+        menu(&mut h);
+        assert!(h.query_by_label("Clear volume automation").is_none());
+        close(&mut h);
+        // With a tone filter, Brightness opens.
+        let mut inst = (*h.state().project.tracks()[0].instrument).clone();
+        inst.filter = Some(synth_core::instrument::ToneFilter {
+            mode: synth_core::instrument::FilterMode::LowPass,
+            cutoff_hz: 2_000.0,
+            resonance: 0.0,
+            key_track: 0.0,
+            velocity_octaves: 0.0,
+            envelope: None,
+        });
+        h.state_mut().project.track_mut(0).unwrap().instrument = Arc::new(inst);
+        menu(&mut h);
+        assert!(!brightness(&h), "enabled with a filter");
+        h.get_by_label("Brightness lane").click();
+        h.run();
+        assert_eq!(h.state().arrange.automation[0], Some(Param::Brightness));
+    }
+
+    #[test]
     fn send_and_brightness_lanes_open_from_the_menu_and_name_their_points() {
         use synth_core::mix::ExtraReturn;
         let app = offline_app(None);
@@ -6779,6 +6835,17 @@ mod tests {
         let mut returns = *h.state().project.returns();
         assert!(returns.add(ExtraReturn::Reverb(returns.reverb)));
         assert!(h.state_mut().project.set_returns(returns));
+        // Brightness needs a tone filter.
+        let mut inst = (*h.state().project.tracks()[0].instrument).clone();
+        inst.filter = Some(synth_core::instrument::ToneFilter {
+            mode: synth_core::instrument::FilterMode::LowPass,
+            cutoff_hz: 2_000.0,
+            resonance: 0.0,
+            key_track: 0.0,
+            velocity_octaves: 0.0,
+            envelope: None,
+        });
+        h.state_mut().project.track_mut(0).unwrap().instrument = Arc::new(inst);
         for (lane, param, value, added) in [
             (
                 "Reverb send",
@@ -6806,6 +6873,11 @@ mod tests {
             assert_eq!(step(&h).as_deref(), Some(added));
         }
         // Removing the return takes its line, and its open lane closes.
+        assert!(
+            h.state_mut()
+                .project
+                .remove_point(0, Param::Brightness, BAR)
+        );
         open_lane(&mut h, "Reverb 2 send lane");
         assert!(h.state_mut().project.remove_return(2));
         h.run();

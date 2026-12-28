@@ -1480,14 +1480,28 @@ fn automation_menu(
                 "No automation lane".to_owned(),
                 "Hides the lane; its points stay.".to_owned(),
             );
+            let filterless = project.tracks()[track].instrument.filter.is_none();
             for (choice, text, help) in std::iter::once(none).chain(lanes) {
-                let item = ui.selectable_value(open, choice, &text);
-                if actions::describe(item, &text, &help, Ok(())).clicked() {
+                // Brightness moves the tone filter, so it needs one.
+                let why = match choice {
+                    Some(Param::Brightness) if filterless => Err(NO_TONE_FILTER),
+                    _ => Ok(()),
+                };
+                let item = (ui
+                    .add_enabled_ui(why.is_ok(), |ui| ui.selectable_value(open, choice, &text)))
+                .inner;
+                if actions::describe(item, &text, &help, why).clicked() {
                     ui.close();
                 }
             }
-            ui.separator();
-            for param in params.collect::<Vec<_>>() {
+            // A Clear for each line with points.
+            let cleared: Vec<_> = params
+                .filter(|&p| project.tracks()[track].automation().is_automated(p))
+                .collect();
+            if !cleared.is_empty() {
+                ui.separator();
+            }
+            for param in cleared {
                 let ticks: Vec<u32> = (project.tracks()[track].automation().line(param))
                     .points()
                     .iter()
@@ -1495,14 +1509,9 @@ fn automation_menu(
                     .collect();
                 let name = param_name(param, project.returns()).to_lowercase();
                 let text = format!("Clear {name} automation");
-                let button = ui.add_enabled(!ticks.is_empty(), Button::new(&text));
+                let button = ui.add(Button::new(&text));
                 let help = "Deletes every point of the line, so the Mixer sets it again.";
-                let why = if ticks.is_empty() {
-                    Err("It has no points")
-                } else {
-                    Ok(())
-                };
-                if actions::describe(button, &text, help, why).clicked() {
+                if actions::describe(button, &text, help, Ok(())).clicked() {
                     for tick in ticks {
                         changed |= project.remove_point(track, param, tick);
                     }
@@ -1512,6 +1521,10 @@ fn automation_menu(
         });
     changed
 }
+
+/// Why a track's Brightness lane can't be opened: its instrument has no tone filter to move.
+pub const NO_TONE_FILTER: &str = "The instrument has no tone filter. Switch one on in Sound to \
+                                  automate its brightness.";
 
 /// The header column: beside each lane, a colour chip and the track's name, the selected
 /// track's raised. With `explanation`, a track with a role has its name above the middle,
