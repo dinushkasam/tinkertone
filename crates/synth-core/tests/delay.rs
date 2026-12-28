@@ -216,3 +216,48 @@ fn under_a_tempo_ramp_each_echo_lands_where_the_tempo_puts_its_tap() {
     // Nothing else sounds: no crossfade's second tap.
     assert!(l.iter().all(|&s| s == 0.0));
 }
+
+#[test]
+fn a_new_time_or_setting_mid_ramp_crossfades_from_the_tap_between_samples() {
+    // A 3 kHz sine through a quarter note's echo, the tap glided to 24 000.5 samples
+    // and held there; then a tempo step, or a new feedback, crossfades it away. A jump
+    // to a whole sample would put a kink in the sine, a peak in its second difference.
+    const BLOCK: usize = 32;
+    let half = 2_880_000.0 / 24_000.5;
+    let quarter = params(DelayTime::Note(0.25), 0.0, 20_000.0, false);
+    let w = 2.0 * std::f64::consts::PI * 3_000.0 / f64::from(SR);
+    let n = 30_000;
+    let interrupted = 28_000;
+    for interrupt in [
+        (|delay: &mut Delay| delay.set_tempo(120.0, SR)) as fn(&mut Delay),
+        |delay| {
+            let fed = params(DelayTime::Note(0.25), 0.3, 20_000.0, false);
+            delay.set(DelayCoefficients::new(fed, 2_880_000.0 / 24_000.5, SR));
+        },
+    ] {
+        let mut delay = Delay::new(SR, DelayCoefficients::new(quarter, 120.0, SR));
+        let mut l: Vec<f32> = (0..n).map(|i| (w * i as f64).sin() as f32).collect();
+        let mut r = l.clone();
+        let blocks = l.chunks_mut(BLOCK).zip(r.chunks_mut(BLOCK)).enumerate();
+        for (block, (bl, br)) in blocks {
+            let at = block * BLOCK;
+            if at == interrupted {
+                interrupt(&mut delay);
+            } else if at < interrupted {
+                // Over 16 blocks from sample 25 600, the tap glides by half a sample.
+                let along = (at.saturating_sub(25_600) as f64 / (16 * BLOCK) as f64).min(1.0);
+                delay.glide_tempo(120.0 + (half - 120.0) * along, SR);
+            }
+            delay.process(bl, br);
+        }
+        let kink = |from: usize, to: usize| {
+            (from..to)
+                .map(|i| (l[i + 1] - 2.0 * l[i] + l[i - 1]).abs())
+                .fold(0.0, f32::max)
+        };
+        let held = kink(26_500, interrupted);
+        assert!(held > 0.1, "the echo sounds: {held}");
+        let after = kink(interrupted - 10, interrupted + 1_200);
+        assert!(after < 1.05 * held, "{after} after, {held} before");
+    }
+}

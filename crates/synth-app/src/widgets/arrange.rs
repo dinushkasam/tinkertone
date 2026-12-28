@@ -712,8 +712,11 @@ impl TempoLane<'_> {
                 .filter(|&(dragged, _)| dragged == i)
                 .map_or(change.tick, |(_, to)| to);
             let x = self.axis.x(f64::from(tick));
+            let font = FontId::proportional(theme::SMALL_SIZE);
+            let text = painter.layout_no_wrap(bpm_text(change.bpm), font, palette.text);
             if let Some(next) = changes.get(i + 1).filter(|_| change.ramp) {
-                // The slope to the next change, rising or falling with the tempo.
+                // The slope to the next change, rising or falling with the tempo, from
+                // past the marker's tempo.
                 let next_x = self.axis.x(f64::from(next.tick));
                 let (low, high) = (self.rect.bottom() - 3.0, self.rect.top() + 3.0);
                 let (from, to) = match next.bpm.total_cmp(&change.bpm) {
@@ -721,11 +724,13 @@ impl TempoLane<'_> {
                     std::cmp::Ordering::Less => (high, low),
                     std::cmp::Ordering::Equal => (self.rect.center().y, self.rect.center().y),
                 };
-                let stroke = Stroke::new(1.5, visuals.weak_text_color());
-                painter.line_segment([pos2(x, from), pos2(next_x, to)], stroke);
+                let start = x + text.size().x + 6.0;
+                if start < next_x {
+                    let y = from + (to - from) * (start - x) / (next_x - x);
+                    let stroke = Stroke::new(1.5, visuals.weak_text_color());
+                    painter.line_segment([pos2(start, y), pos2(next_x, to)], stroke);
+                }
             }
-            let font = FontId::proportional(theme::SMALL_SIZE);
-            let text = painter.layout_no_wrap(bpm_text(change.bpm), font, palette.text);
             let marker = Rect::from_min_size(
                 pos2(x, self.rect.top()),
                 vec2(text.size().x + 8.0, self.rect.height()),

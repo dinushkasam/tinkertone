@@ -57,7 +57,7 @@ impl Line {
 
     /// The line's value at `tick`; `None` without points.
     pub fn value(&self, tick: f64) -> Option<f32> {
-        value_at(&self.points, |p| f64::from(p.tick), |p| p.value, tick)
+        value_at(&self.points, tick)
     }
 
     /// The point at `tick` set to `value`: the one there, or a new one.
@@ -128,7 +128,8 @@ impl Line {
     }
 
     /// The line in samples through `map`, the map of `tempo`: a knot at each point, and
-    /// one at each tempo change between two, so it runs straight in ticks.
+    /// one at each tempo change between two, so it runs straight in ticks: between two
+    /// knots in samples under a step, and in ticks under a ramp.
     fn compile(&self, tempo: &Tempo, map: &TempoMap) -> Box<[Knot]> {
         let (Some(first), Some(last)) = (self.points.first(), self.points.last()) else {
             return Box::default();
@@ -140,6 +141,8 @@ impl Line {
         ticks.dedup();
         let knot = |tick| Knot {
             at: map.sample(tick),
+            tick: f64::from(tick),
+            ramp: tempo.at(tick).ramp,
             value: self.value(f64::from(tick)).expect("a point"),
         };
         ticks.into_iter().map(knot).collect()
@@ -218,30 +221,41 @@ impl Automation {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Knot {
     pub at: u64,
+    pub tick: f64,
+    /// Whether the tempo glides from here to the next knot.
+    pub ramp: bool,
     pub value: f32,
 }
 
-/// The value at sample `at` of a line through `knots`; `None` without knots.
-pub(crate) fn value_at_sample(knots: &[Knot], at: u64) -> Option<f32> {
-    value_at(knots, |k| k.at as f64, |k| k.value, at as f64)
+/// The value at sample `at`, which falls on `tick`, of a line through `knots`: each
+/// knot's own on its sample, and between two straight in samples, or under a ramp in
+/// ticks; `None` without knots.
+pub(crate) fn value_at_sample(knots: &[Knot], at: u64, tick: f64) -> Option<f32> {
+    let i = knots.partition_point(|k| k.at <= at);
+    match (i.checked_sub(1).map(|i| knots[i]), knots.get(i)) {
+        (Some(a), Some(b)) => {
+            let along = if a.ramp && at > a.at {
+                ((tick - a.tick) / (b.tick - a.tick)).clamp(0.0, 1.0)
+            } else {
+                (at - a.at) as f64 / (b.at - a.at) as f64
+            };
+            Some(a.value + (b.value - a.value) * along as f32)
+        }
+        (Some(k), None) | (None, Some(&k)) => Some(k.value),
+        (None, None) => None,
+    }
 }
 
-/// The value at `at` of a line through `points`, sorted by `place`: straight between two,
-/// exactly a point's own at its place, held before the first and after the last; `None`
-/// without points.
-fn value_at<P: Copy>(
-    points: &[P],
-    place: impl Fn(P) -> f64,
-    value: impl Fn(P) -> f32,
-    at: f64,
-) -> Option<f32> {
-    let i = points.partition_point(|&p| place(p) <= at);
-    match (i.checked_sub(1).map(|i| points[i]), points.get(i).copied()) {
+/// The value at `at` of a line through `points`: straight between two, exactly a point's
+/// own at its tick, held before the first and after the last; `None` without points.
+fn value_at(points: &[Point], at: f64) -> Option<f32> {
+    let i = points.partition_point(|p| f64::from(p.tick) <= at);
+    match (i.checked_sub(1).map(|i| points[i]), points.get(i)) {
         (Some(a), Some(b)) => {
-            let along = (at - place(a)) / (place(b) - place(a));
-            Some(value(a) + (value(b) - value(a)) * along as f32)
+            let along = (at - f64::from(a.tick)) / f64::from(b.tick - a.tick);
+            Some(a.value + (b.value - a.value) * along as f32)
         }
-        (Some(p), None) | (None, Some(p)) => Some(value(p)),
+        (Some(p), None) | (None, Some(&p)) => Some(p.value),
         (None, None) => None,
     }
 }

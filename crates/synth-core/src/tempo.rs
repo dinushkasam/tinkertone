@@ -201,18 +201,30 @@ impl Tempo {
     }
 
     /// `len` ticks inserted at `at`: the changes at or after it move on. The start's stays,
-    /// so bars inserted at the start play at its tempo.
+    /// so bars inserted at the start play at its tempo. A ramp gliding into `at` holds
+    /// its tempo there over the new ticks, then glides on from their end, so the music
+    /// either side keeps its tempo.
     pub(crate) fn insert(&mut self, at: u32, len: u32) {
+        let held = self.at(at.saturating_sub(1)).ramp.then(|| self.bpm_at(at));
         for change in self.tempo_changes.iter_mut().filter(|c| c.tick >= at) {
             change.tick += len;
+        }
+        if let Some(bpm) = held {
+            let resumes = self.at(at + len).tick != at + len;
+            self.set(at, bpm);
+            self.set_ramp(at, false);
+            if resumes {
+                self.set(at + len, bpm);
+                self.set_ramp(at + len, true);
+            }
         }
     }
 
     /// Ticks `start..end` deleted from a song `length` long: the changes after them move
     /// back by their length. The changes from `start` to `end`, both included, become one
     /// at `start` with the tempo in effect at `end`, so the music after the cut keeps its
-    /// tempo; none is made where nothing follows the cut.
-    /// A ramp in effect at `end` goes on gliding from `start`, from its tempo at `end`.
+    /// tempo; none is made where nothing follows the cut. A ramp across the cut makes one
+    /// too, gliding on from its tempo at `end`; the ramp before the cut then glides to it.
     pub(crate) fn delete(&mut self, start: u32, end: u32, length: u32) {
         let (bpm, ramp) = (self.bpm_at(end), self.at(end).ramp);
         let inside = |tick: u32| (start..=end).contains(&tick);
@@ -224,7 +236,7 @@ impl Tempo {
         if start == 0 {
             self.bpm = bpm;
             self.tempo_ramp = ramp;
-        } else if any && end < length {
+        } else if (any || ramp) && end < length {
             self.set(start, bpm);
             self.set_ramp(start, ramp);
         }
@@ -445,6 +457,108 @@ mod tests {
         assert!((map.bpm(halfway) - 90.0).abs() < 0.01);
         assert!(map.ramps(halfway) && !map.ramps(map.sample(4 * PPQ)));
         assert_eq!(map.bpm(map.sample(4 * PPQ)), 120.0);
+    }
+
+    #[test]
+    fn a_ramp_down_times_its_ticks_as_one_up_does() {
+        // 120 gliding down to 60 over 4 beats also takes 4 · ln 2 seconds.
+        let mut down = Tempo::new(120.0);
+        down.set(4 * PPQ, 60.0);
+        assert!(down.set_ramp(0, true));
+        let map = down.map(48_000.0);
+        let bar = 48_000.0 * 4.0 * 2_f64.ln();
+        assert!((map.exact_sample(f64::from(4 * PPQ)) - bar).abs() < 1e-6);
+        // Its first beat, from 120 to 105, takes 4 · ln(120 / 105) seconds.
+        let beat = 48_000.0 * 4.0 * (120.0_f64 / 105.0).ln();
+        assert!((map.exact_sample(f64::from(PPQ)) - beat).abs() < 1e-6);
+        let halfway = map.sample(2 * PPQ);
+        assert!((map.bpm(halfway) - 90.0).abs() < 0.01);
+        for tick in [PPQ / 3, PPQ, 3 * PPQ + 5] {
+            let sample = map.sample(tick);
+            assert!(
+                (map.tick(sample) - f64::from(tick)).abs() < 0.03,
+                "tick {tick}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_ramp_between_equal_tempos_is_a_step() {
+        // The same samples to the bit.
+        let mut level = Tempo::new(100.0);
+        level.set(4 * PPQ, 100.0);
+        assert!(level.set_ramp(0, true));
+        let (level, plain) = (level.map(48_000.0), Tempo::new(100.0).map(48_000.0));
+        for tick in [1, PPQ, 4 * PPQ, 9 * PPQ + 7] {
+            let tick = f64::from(tick);
+            assert_eq!(level.exact_sample(tick), plain.exact_sample(tick));
+        }
+        assert!(!level.ramps(1_000) && level.bpm(1_000) == 100.0);
+    }
+
+    #[test]
+    fn a_ramp_late_in_a_long_song_keeps_its_ticks_both_ways() {
+        // 20 BPM gliding to 300 over the last billion ticks a song can hold, then 300: a
+        // tick's sample is near 10^11, and a sample there is under 0.1 of a tick.
+        let mut tempo = Tempo::new(120.0);
+        tempo.set(3_000_000_000, 20.0);
+        tempo.set(4_000_000_000, 300.0);
+        assert!(tempo.set_ramp(3_000_000_000, true));
+        let map = tempo.map(48_000.0);
+        let ticks = [3_000_000_000, 3_000_000_001, 3_000_123_457, 3_600_000_000];
+        for tick in ticks
+            .into_iter()
+            .chain([3_999_999_999, 4_000_000_000, 4_294_000_000])
+        {
+            let sample = map.sample(tick);
+            let back = map.tick(sample);
+            assert!((back - f64::from(tick)).abs() < 0.06, "{tick}: {back}");
+            assert!(
+                (map.bpm(sample) - tempo.bpm_at(tick)).abs() < 1e-4,
+                "{tick}"
+            );
+        }
+    }
+
+    #[test]
+    fn bars_inserted_or_deleted_inside_a_ramp_keep_the_tempo_either_side() {
+        // 60 BPM gliding to 120 over four bars, then 120.
+        let bar = 4 * PPQ;
+        let mut ramp = Tempo::new(60.0);
+        ramp.set(4 * bar, 120.0);
+        assert!(ramp.set_ramp(0, true));
+        let old = ramp.map(48_000.0);
+        let span = |map: &TempoMap, from: u32, to: u32| {
+            map.exact_sample(f64::from(to)) - map.exact_sample(f64::from(from))
+        };
+        // Bar 2 deleted: the music after the cut starts at 90, as it did, and keeps its
+        // timing to the ramp's end and on.
+        let mut cut = ramp.clone();
+        cut.delete(bar, 2 * bar, 8 * bar);
+        let pair = |c: TempoChange| (c.tick, c.bpm, c.ramp);
+        let changes: Vec<_> = cut.changes().map(pair).collect();
+        assert_eq!(
+            changes,
+            [(0, 60.0, true), (bar, 90.0, true), (3 * bar, 120.0, false)]
+        );
+        let new = cut.map(48_000.0);
+        let after = span(&old, 2 * bar, 5 * bar) - span(&new, bar, 4 * bar);
+        assert!(after.abs() < 1e-6, "{after}");
+        // A bar inserted at bar 2 plays at the ramp's 75 there, and the music either side
+        // keeps its timing.
+        for at in [bar, 0] {
+            let mut grown = ramp.clone();
+            grown.insert(at, bar);
+            let new = grown.map(48_000.0);
+            assert_eq!(
+                new.exact_sample(f64::from(at)),
+                old.exact_sample(f64::from(at))
+            );
+            let held = span(&new, at, at + bar) - 4.0 * 48_000.0 * 60.0 / ramp.bpm_at(at);
+            assert!(held.abs() < 1e-6, "inserted at {at}: {held}");
+            let after = span(&old, at, 5 * bar) - span(&new, at + bar, 6 * bar);
+            assert!(after.abs() < 1e-6, "inserted at {at}: {after}");
+        }
     }
 
     #[test]

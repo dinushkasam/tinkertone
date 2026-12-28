@@ -1573,15 +1573,15 @@ impl CompiledSong {
         self.tracks.len()
     }
 
-    /// Track `track`'s automation at `sample`, as left and right gains to put after its
-    /// strip's: its gain line's level, by the balance of its pan line; 1 for a line without
-    /// points, and both 1 for a track the song doesn't have.
-    pub(crate) fn automation(&self, track: usize, sample: u64) -> [f32; 2] {
+    /// Track `track`'s automation at `sample`, which falls on `tick`, as left and right
+    /// gains to put after its strip's: its gain line's level, by the balance of its pan
+    /// line; 1 for a line without points, and both 1 for a track the song doesn't have.
+    pub(crate) fn automation(&self, track: usize, sample: u64, tick: f64) -> [f32; 2] {
         let Some([gain, pan]) = self.automation.get(track) else {
             return [1.0; 2];
         };
-        let level = value_at_sample(gain, sample).map_or(1.0, db_to_gain);
-        let (left, right) = value_at_sample(pan, sample).map_or((1.0, 1.0), balance);
+        let level = value_at_sample(gain, sample, tick).map_or(1.0, db_to_gain);
+        let (left, right) = value_at_sample(pan, sample, tick).map_or((1.0, 1.0), balance);
         [level * left, level * right]
     }
 
