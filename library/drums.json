@@ -48,6 +48,7 @@
     {
       "files": "vcsl/Idiophones/Struck Idiophones/Hi-Hat Cymbal/HiHat_HitC_{layer}_rr1_Mid.wav",
       "key": "F#2",
+      "tones": 128,
       "level_db": -6,
       "choke": 1,
       "layers": [
@@ -60,6 +61,7 @@
     {
       "files": "vcsl/Idiophones/Struck Idiophones/Hi-Hat Cymbal/HiHat_Close_rr1_Mid.wav",
       "key": "G#2",
+      "tones": 128,
       "level_db": -6,
       "layer": "pedal",
       "choke": 1,
@@ -68,6 +70,7 @@
     {
       "files": "vcsl/Idiophones/Struck Idiophones/Hi-Hat Cymbal/HiHat_HitO_rr1_Mid.wav",
       "key": "A#2",
+      "tones": 1024,
       "level_db": -6,
       "layer": "open",
       "choke": 1,
@@ -76,7 +79,7 @@
     {
       "files": "vcsl/Idiophones/Struck Idiophones/Suspended Cymbal 2/susCymb2_hit_stick_{layer}1.wav",
       "key": "C#3",
-      "tones": 1024,
+      "tones": 128,
       "choke": 2,
       "level_db": -3,
       "layers": [
@@ -88,7 +91,7 @@
     {
       "files": "vcsl/Idiophones/Struck Idiophones/Suspended Cymbal 1/susCymb1_hit_stick_{layer}1.wav",
       "key": "D#3",
-      "tones": 1024,
+      "tones": 128,
       "choke": 3,
       "level_db": -6,
       "layers": [
@@ -100,7 +103,7 @@
     {
       "files": "vcsl/Idiophones/Struck Idiophones/Suspended Cymbal 1/susCymb1_hit_bell_{layer}1.wav",
       "key": "F3",
-      "tones": 1024,
+      "tones": 128,
       "choke": 3,
       "level_db": -6,
       "layers": [
