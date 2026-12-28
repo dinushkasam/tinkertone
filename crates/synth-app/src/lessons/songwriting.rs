@@ -1288,7 +1288,8 @@ fn capital(text: &str) -> Cow<'_, str> {
 // ---------------------------------------------------------------------------------------
 // Lessons 17 to 22: bass, drums, form, roles and energy
 
-static FLUTE: LazyLock<Arc<Instrument>> = LazyLock::new(|| Arc::new(start::FLUTE.instrument()));
+pub(super) static FLUTE: LazyLock<Arc<Instrument>> =
+    LazyLock::new(|| Arc::new(start::FLUTE.instrument()));
 
 /// Drums that make a fill: the snares and toms of the recorded kit, by the General MIDI
 /// drums its rows are named for.

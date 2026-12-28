@@ -126,6 +126,8 @@ pub enum Spot {
     Tempo,
     /// The transport's Time signature menu.
     TimeSignature,
+    /// The transport's Swing button; its menu works with it.
+    Swing,
     /// The Drum grid's drums and steps.
     DrumGrid,
     /// The Piano roll's Scale menu.

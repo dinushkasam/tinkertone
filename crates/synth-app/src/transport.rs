@@ -422,6 +422,7 @@ fn swing_controls(ui: &mut Ui, project: &mut Project) -> bool {
         })
         .inner;
     response.widget_info(|| WidgetInfo::selected(Role::Button, true, before.is_some(), "Swing"));
+    tours::spot(ui, Spot::Swing, response.rect);
     let shown = match before {
         None => "Off.".to_owned(),
         Some(s) => format!("{} at {:.0} %.", unit_name(Some(s.unit)), s.amount * 100.0),

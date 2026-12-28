@@ -12282,9 +12282,9 @@ mod tests {
         let names: Vec<&str> = h.state().tours.lessons.iter().map(|l| l.name).collect();
         assert_eq!(
             names.len(),
-            49,
+            53,
             "First music's ten, Songwriting's twelve, Making sounds' twelve, Mixing's seven, \
-             then Further's eight"
+             then Further's twelve"
         );
         assert_eq!(names.last(), Some(&LAST_LESSON));
         for name in names {
@@ -12313,7 +12313,7 @@ mod tests {
     mod further;
 
     /// The last lesson the Learn tab, the start screen and Help list.
-    const LAST_LESSON: &str = "Pivot chords";
+    const LAST_LESSON: &str = "A tune with all of it";
 
     /// The Microsoft Store's screenshots, rendered into `docs/screenshots/` by hand.
     mod screenshots;
