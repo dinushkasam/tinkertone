@@ -210,13 +210,13 @@ pub fn depth_place(depth: f32, target: LfoTarget) -> f32 {
 
 /// What a track's lanes do to its instrument's LFOs over one block (T25.6), at its start
 /// and end: each LFO's rate in Hz where a line sets it, a beat-synced LFO's position in
-/// cycles where its rate follows a line (the song's, which every voice shares), and what
-/// its depth line adds to its depth.
+/// cycles where its rate follows a line (the song's, which every voice shares), and its
+/// depth in its target's unit where a line sets it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct LfoLines {
     pub(crate) hz: [Option<[f64; 2]>; MAX_LFOS],
     pub(crate) cycles: [Option<[f64; 2]>; MAX_LFOS],
-    pub(crate) depth: [[f32; 2]; MAX_LFOS],
+    pub(crate) depth: [Option<[f32; 2]>; MAX_LFOS],
 }
 
 impl LfoLines {
@@ -224,7 +224,7 @@ impl LfoLines {
     pub(crate) const NONE: LfoLines = LfoLines {
         hz: [None; MAX_LFOS],
         cycles: [None; MAX_LFOS],
-        depth: [[0.0; 2]; MAX_LFOS],
+        depth: [None; MAX_LFOS],
     };
 }
 
@@ -292,7 +292,7 @@ impl LfoState {
                 }
             };
             *cycles = to;
-            let depth = lines.depth[i].map(|offset| (lfo.depth + offset).max(0.0));
+            let depth = lines.depth[i].unwrap_or([lfo.depth; 2]);
             let fade = |age: f64| {
                 if lfo.fade_in > 0.0 {
                     (age / f64::from(lfo.fade_in)).min(1.0) as f32

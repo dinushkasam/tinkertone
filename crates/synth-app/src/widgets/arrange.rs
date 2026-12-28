@@ -109,6 +109,9 @@ pub struct ArrangeView {
     pub automation: [Option<Param>; MAX_TRACKS],
     /// The Master row's open automation lane.
     pub master_automation: Option<BusParam>,
+    /// Whether the Master row's lane is the one Add automation point adds to: it was opened,
+    /// or a point on it focused or edited, since a track was last selected.
+    pub master_active: bool,
     /// The automation point with the keyboard's focus, as last shown.
     pub focused_point: Option<FocusedPoint>,
     /// The section whose card shows, in a song with an explanation (beta design §6.7).
@@ -131,6 +134,7 @@ impl Default for ArrangeView {
             dragged_bpm: None,
             automation: [None; MAX_TRACKS],
             master_automation: None,
+            master_active: false,
             focused_point: None,
             section: 0,
             playhead_section: None,
@@ -496,6 +500,7 @@ impl<'a> Arrange<'a> {
             && let Some(track) = lanes.at(pos.y)
         {
             out.select_track = Some(track);
+            view.master_active = false;
         }
         // A track's whole row, header and lane, takes an instrument dragged from the Library.
         for track in 0..lanes.count {
@@ -568,10 +573,12 @@ impl<'a> Arrange<'a> {
         let mut open = view.master_automation.map(Target::Bus);
         out.automation_changed |=
             automation_menu(ui, id, header, project, Owner::Master, &mut open);
-        view.master_automation = match open {
+        let opened = match open {
             Some(Target::Bus(param)) => Some(param),
             _ => None,
         };
+        view.master_active |= opened.is_some() && opened != view.master_automation;
+        view.master_automation = opened;
         if let Some((param, rect)) = lanes.master_automation() {
             let target = Target::Bus(param);
             let lane = automation::Lane {
@@ -582,7 +589,10 @@ impl<'a> Arrange<'a> {
                 playhead,
                 id: id.with(("automation lane", target)),
             };
-            out.automation_changed |= lane.show(ui, project, &mut view.focused_point);
+            let changed = lane.show(ui, project, &mut view.focused_point);
+            let focused = view.focused_point.is_some_and(|p| p.target == target);
+            view.master_active |= changed || focused;
+            out.automation_changed |= changed;
         }
         let palette = theme::palette(ui.visuals());
         let font = FontId::proportional(theme::TEXT_SIZE);

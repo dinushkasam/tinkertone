@@ -28,7 +28,7 @@ use synth_core::instrument::{
     MAX_UNISON, Sound, ToneFilter, VELOCITY_CURVE_RANGE,
 };
 use synth_core::lfo::{
-    LFO_FADE_RANGE, LFO_HZ_RANGE, Lfo, LfoRate, LfoShape, LfoSync, LfoTarget, MAX_LFOS,
+    self as lfo, LFO_FADE_RANGE, LFO_HZ_RANGE, Lfo, LfoRate, LfoShape, LfoSync, LfoTarget, MAX_LFOS,
 };
 use synth_core::wave::Wave;
 
@@ -169,7 +169,23 @@ pub enum Change {
 pub struct Owner<'a> {
     pub name: &'a str,
     pub colour: Color32,
+    /// Each LFO's rate and depth lines' places at the playhead, where its lanes in Arrange
+    /// set them: the knobs show them, locked (T25.6).
+    pub lfo_lanes: [LfoLanes; MAX_LFOS],
 }
+
+/// An LFO's rate and depth lines' places at the playhead, where it has them.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct LfoLanes {
+    pub rate: Option<f32>,
+    pub depth: Option<f32>,
+}
+
+/// Why an LFO's rate or depth can't be set while a lane in Arrange sets it.
+pub const LFO_RATE_AUTOMATED: &str =
+    "It follows the track's LFO rate automation in Arrange. Clear it there to set it here.";
+pub const LFO_DEPTH_AUTOMATED: &str =
+    "It follows the track's LFO depth automation in Arrange. Clear it there to set it here.";
 
 /// What a frame of the view did.
 pub struct SoundOutput {
@@ -361,7 +377,7 @@ impl SoundView {
                 Rect::from_min_max(pos2(main.left(), main.bottom() + 12.0), middle.max),
             )
         };
-        changed |= self.instrument(ui, side, inst, owner.colour);
+        changed |= self.instrument(ui, side, inst, owner);
 
         let colour = owner.colour;
         let zone = self.zone;
@@ -1360,8 +1376,9 @@ impl SoundView {
         ui: &mut Ui,
         rect: Rect,
         inst: &mut Instrument,
-        colour: Color32,
+        owner: &Owner<'_>,
     ) -> bool {
+        let colour = owner.colour;
         let p = theme::palette(ui.visuals());
         let Some(content) = self.card(ui, rect, "Instrument", "All zones", None) else {
             return false;
@@ -1571,7 +1588,7 @@ impl SoundView {
         rule(ui, &p, content, y);
         y += 12.0;
 
-        changed |= self.lfos(ui, content, y, &mut inst.voice.lfos);
+        changed |= self.lfos(ui, content, y, &mut inst.voice.lfos, &owner.lfo_lanes);
 
         // Gain, at the bottom, 12 px under the LFO's rows.
         changed |= gain_row(ui, content, &mut inst.gain);
@@ -1588,7 +1605,9 @@ impl SoundView {
         content: Rect,
         top: f32,
         lfos: &mut [Option<Lfo>; MAX_LFOS],
+        lanes: &[LfoLanes; MAX_LFOS],
     ) -> bool {
+        let lanes = lanes[self.lfo];
         let p = theme::palette(ui.visuals());
         let mut changed = false;
         let mut y = top;
@@ -1681,7 +1700,16 @@ impl SoundView {
         // columns.
         let step = content.width() / 5.0;
         let centre = |i: f32| pos2(content.left() + step * (i + 0.5), y + 16.0);
-        match &mut shown.rate {
+        // While a lane sets them, the rate and depth show its value at the playhead, locked.
+        let mut locked = ui.new_child(UiBuilder::new().id_salt("lfo rate lock"));
+        let mut rate = lanes
+            .rate
+            .map_or(shown.rate, |place| lfo::rate_at(place, shown.rate));
+        if lanes.rate.is_some() {
+            locked.disable();
+        }
+        let why_rate = lanes.rate.map_or(Ok(()), |_| Err(LFO_RATE_AUTOMATED));
+        match &mut rate {
             LfoRate::Hz(hz) => {
                 let knob = Knob::new(
                     hz,
@@ -1690,10 +1718,16 @@ impl SoundView {
                     lfo_hz,
                     "How many times a second it cycles.",
                 );
-                knob.name("LFO rate")
-                    .show(ui, centre(0.0), Id::unique("lfo rate"));
+                knob.name("LFO rate").why_disabled(LFO_RATE_AUTOMATED).show(
+                    &mut locked,
+                    centre(0.0),
+                    Id::unique("lfo rate"),
+                );
             }
-            LfoRate::Note(value) => note_value(ui, centre(0.0), step, value),
+            LfoRate::Note(value) => note_value(&mut locked, centre(0.0), step, value, why_rate),
+        }
+        if lanes.rate.is_none() {
+            shown.rate = rate;
         }
         let (depth_text, readout): (_, fn(f32) -> String) = match shown.target {
             LfoTarget::Pitch => ("How far it moves the pitch either way.", cents),
@@ -1702,9 +1736,20 @@ impl SoundView {
             LfoTarget::Pan => ("How far it moves each note either way.", percent),
         };
         let travel = Travel::linear(shown.target.depth_range(), shown.target.default_depth());
-        let knob = Knob::new(&mut shown.depth, travel, "Depth", readout, depth_text);
+        let mut locked = ui.new_child(UiBuilder::new().id_salt("lfo depth lock"));
+        let mut depth = lanes
+            .depth
+            .map_or(shown.depth, |p| lfo::depth_at(p, shown.target));
+        if lanes.depth.is_some() {
+            locked.disable();
+        }
+        let knob = Knob::new(&mut depth, travel, "Depth", readout, depth_text);
         knob.name("LFO depth")
-            .show(ui, centre(1.0), Id::unique("lfo depth"));
+            .why_disabled(LFO_DEPTH_AUTOMATED)
+            .show(&mut locked, centre(1.0), Id::unique("lfo depth"));
+        if lanes.depth.is_none() {
+            shown.depth = depth;
+        }
         let knob = Knob::new(
             &mut shown.fade_in,
             Travel::linear(LFO_FADE_RANGE, 0.0),
@@ -2715,7 +2760,13 @@ fn lfo_menu<T: Copy + PartialEq>(
 
 /// An LFO's rate as a note value, chosen from a menu `width` wide centred where a knob
 /// would be at `centre`, with "Rate" under it as a knob's label.
-fn note_value(ui: &mut Ui, centre: Pos2, width: f32, value: &mut f32) {
+fn note_value(
+    ui: &mut Ui,
+    centre: Pos2,
+    width: f32,
+    value: &mut f32,
+    why: Result<(), &'static str>,
+) {
     let p = theme::palette(ui.visuals());
     let field = Rect::from_center_size(centre, vec2(width - 4.0, CONTROL_HEIGHT));
     let (_, name, _) = nearest_note(*value);
@@ -2738,7 +2789,7 @@ fn note_value(ui: &mut Ui, centre: Pos2, width: f32, value: &mut f32) {
     let response = menu.inner.response;
     response.widget_info(|| WidgetInfo::labeled(Role::ComboBox, true, "LFO rate"));
     let help = "How long each cycle takes, as a note value at the song's tempo.";
-    actions::describe(response, "Rate", help, Ok(()));
+    actions::describe(response, "Rate", help, why);
     ui.painter().text(
         centre + vec2(0.0, RADIUS + 10.0),
         Align2::CENTER_CENTER,
@@ -2801,6 +2852,7 @@ mod tests {
                     let owner = Owner {
                         name: "Violin",
                         colour: theme::TRACK_COLOURS[0],
+                        lfo_lanes: Default::default(),
                     };
                     let out = state.view.show(ui, &mut state.inst, &owner, &state.holds);
                     match out.change {

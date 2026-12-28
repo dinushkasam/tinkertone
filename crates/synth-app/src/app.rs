@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use eframe::egui::text::LayoutJob;
 use eframe::egui::{self, Color32, FontId, RichText, Role, Stroke, TextFormat, WidgetInfo};
 use egui_dock::{DockArea, DockState, TabViewer};
+use synth_core::automation::Param;
 use synth_core::engine::{MidiEvent, PREVIEW_SLOT, Played, PreviewMix};
 use synth_core::instrument::{BakedInstrument, DEFAULT_MAX_RATE, Instrument, InstrumentBaker};
 use synth_core::loudness::FullPlay;
@@ -36,7 +37,7 @@ use crate::mixer::{Levels, Mixer};
 use crate::report::Reports;
 use crate::settings::{self, Settings, SettingsWindow};
 use crate::shortcuts;
-use crate::sound::{Change, Owner, SoundView};
+use crate::sound::{Change, LfoLanes, Owner, SoundView};
 use crate::start::{self, StartScreen};
 use crate::theme::{self, Look};
 use crate::tours::{self, Course, Heard, Seen, Spot, TOURS, Tours};
@@ -44,7 +45,7 @@ use crate::tracks::{TrackList, name_stand_in};
 use crate::transport::{Playback, Snap, Transport, position_text};
 use crate::update::{self, Store, UpdateCheck};
 use crate::widgets::arrange::{Arrange, ArrangeView, RangeClip};
-use crate::widgets::automation::FocusedPoint;
+use crate::widgets::automation::{FocusedPoint, Target};
 use crate::widgets::drum_grid::{self, DrumGrid};
 use crate::widgets::meter::Meter;
 use crate::widgets::piano_roll::{self, PianoRoll, RollView, Tool};
@@ -582,6 +583,8 @@ impl App {
     /// whether the Piano roll is in sight or not.
     fn selection_changed(&mut self) {
         self.roll.show_track(self.selected);
+        // Add automation point adds to the selected track's lane again.
+        self.arrange.master_active = false;
         if let Some(track) = self.project.tracks().get(self.selected) {
             self.editor.select_start(&track.instrument);
         }
@@ -890,7 +893,7 @@ impl App {
                 Err(_) => Err("No audio output"),
             },
             Action::AddAutomationPoint if self.audio.is_err() => Err("No audio output"),
-            Action::AddAutomationPoint => (self.arrange.automation[self.selected])
+            Action::AddAutomationPoint => (self.active_lane())
                 .map(drop)
                 .ok_or("The selected track's automation lane isn't open"),
             Action::SongExplanation if self.explanation().is_none() => {
@@ -963,6 +966,16 @@ impl App {
     }
 
     /// The automation point the keyboard has reached in Arrange, while it keeps the focus.
+    /// The lane Add automation point adds to: the Master row's, if it was opened or used
+    /// since a track was last selected, or else the selected track's open lane.
+    fn active_lane(&self) -> Option<Target> {
+        let master = (self.arrange.master_automation)
+            .filter(|_| self.arrange.master_active)
+            .map(Target::Bus);
+        let track = self.selected;
+        master.or_else(|| self.arrange.automation[track].map(|p| Target::Track(track, p)))
+    }
+
     fn focused_point(&self) -> Option<FocusedPoint> {
         (self.arrange.focused_point).filter(|p| self.focused == Some(p.id))
     }
@@ -1031,14 +1044,12 @@ impl App {
             Action::AddAutomationPoint => {
                 // A step of its own, not part of the arrows' turn of a focused point.
                 self.history.record(&self.project, false);
-                let track = self.selected;
-                if let (Some(param), Some(at)) =
-                    (self.arrange.automation[track], self.playhead_on_snap())
-                {
-                    let t = &self.project.tracks()[track];
-                    let line = t.automation().line(param);
-                    let value = line.value(f64::from(at)).unwrap_or(t.setting(param));
-                    if self.project.set_point(track, param, at, value) {
+                if let (Some(target), Some(at)) = (self.active_lane(), self.playhead_on_snap()) {
+                    let line = target.line(&self.project);
+                    let value = line
+                        .value(f64::from(at))
+                        .unwrap_or(target.held(&self.project));
+                    if target.set(&mut self.project, at, value) {
                         self.automation_changed();
                     }
                 }
@@ -1313,6 +1324,8 @@ impl App {
         self.roll.chord = None;
         self.arrange.range = None;
         self.arrange.automation = Default::default();
+        self.arrange.master_automation = None;
+        self.arrange.master_active = false;
         self.arrange.section = 0;
         self.arrange.playhead_section = None;
         self.show_explanation = self.assist() != Assist::Pro;
@@ -2250,13 +2263,22 @@ impl App {
     /// instrument. The audition strip's notes play at the edited zone's velocity.
     fn sound(&mut self, ui: &mut egui::Ui) {
         let selected = self.selected;
+        let playhead = self.playhead_tick();
         let track = self.project.track_mut(selected).expect("a selected track");
         let waiting =
             (self.bakes.waiting_for(&track.instrument)).then(|| Arc::clone(&track.instrument));
         let name = name_stand_in(&track.name, selected).unwrap_or_else(|| track.name.clone());
+        // The LFO lanes' places at the playhead lock the knobs they set.
+        let at = playhead.unwrap_or(0.0);
+        let lanes = track.automation();
+        let lfo_lanes = std::array::from_fn(|n| LfoLanes {
+            rate: lanes.line(Param::LfoRate(n as u8)).value(at),
+            depth: lanes.line(Param::LfoDepth(n as u8)).value(at),
+        });
         let owner = Owner {
             name: &name,
             colour: theme::track_colour(track.colour),
+            lfo_lanes,
         };
         let before = Arc::as_ptr(&track.instrument);
         let instrument = Arc::make_mut(&mut track.instrument);
@@ -3032,7 +3054,6 @@ mod tests {
     use eframe::egui::{Key, Modifiers, Pos2, pos2, vec2};
     use egui_kittest::Harness;
     use egui_kittest::kittest::Queryable;
-    use synth_core::automation::Param;
     use synth_core::bake::Baker;
     use synth_core::curve::{Curve, Interp, Point};
     use synth_core::effects::{DelayTime, LowCut};
@@ -6889,6 +6910,115 @@ mod tests {
             actions::rest_on(&mut h, &point);
             h.get_by_label_contains(text);
         }
+    }
+
+    #[test]
+    fn a_master_point_is_added_from_the_keyboard_and_new_closes_the_master_lane() {
+        use synth_core::automation::BusParam;
+        let app = offline_app(None);
+        let mut engine = last_engine();
+        let mut h = window_with_tracks(app, &[&[Note::new(0, PPQ, 60)]]);
+        let step = |h: &Harness<'_, App>| h.state().history.undo_name().map(str::to_owned);
+        let enter = |h: &mut Harness<'_, App>, label: &str| {
+            h.get_by_label(label).focus();
+            h.run();
+            h.key_press(Key::Enter);
+            h.run();
+        };
+        let add = |h: &mut Harness<'_, App>| {
+            h.key_press_modifiers(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::A);
+            h.run();
+        };
+        let points = |h: &Harness<'_, App>| {
+            let line = h
+                .state()
+                .project
+                .bus_automation()
+                .line(BusParam::MasterGain);
+            line.points()
+                .iter()
+                .map(|p| (p.tick, p.value))
+                .collect::<Vec<_>>()
+        };
+        // Track 1's volume lane is open too; the Master row's, opened after it, takes the
+        // point, on the snap at the playhead, at the master fader's −6 dB.
+        h.state_mut().project.set_master_gain_db(-6.0);
+        open_lane(&mut h, "Volume lane");
+        let sample = Tempo::new(120.0).map(48_000.0).sample(BAR + PPQ + 50);
+        seek_to(&mut h, &mut engine, sample);
+        enter(&mut h, "Master automation");
+        enter(&mut h, "Volume lane");
+        add(&mut h);
+        assert_eq!(points(&h), [(BAR + PPQ, -6.0)]);
+        assert_eq!(step(&h).as_deref(), Some("Add master volume point"));
+        assert_eq!(
+            automation_points(&h, Param::Gain),
+            [],
+            "not the track's lane"
+        );
+        // Selecting the track gives Add automation point back to its lane.
+        let headers = h
+            .get_by_role_and_label(Role::Canvas, "Track headers")
+            .rect();
+        let header = pos2(headers.center().x, in_lane(&h, 0, 0).y);
+        click_at(&mut h, header);
+        add(&mut h);
+        assert_eq!(automation_points(&h, Param::Gain), [(BAR + PPQ, 0.0)]);
+        // A new song closes the Master lane, as it closes the tracks'.
+        h.get_by_label("File").click();
+        h.run();
+        h.get_by_label("New").click();
+        h.run();
+        h.get_by_label("Don't save").click();
+        h.run();
+        assert_eq!(h.state().arrange.master_automation, None);
+        assert_eq!(h.state().arrange.automation[0], None);
+    }
+
+    #[test]
+    fn sounds_lfo_knobs_follow_their_lanes_locked_saying_why() {
+        use egui_kittest::kittest::NodeT;
+        use synth_core::lfo::{self, Lfo, LfoRate, LfoTarget};
+        let mut app = offline_app(None);
+        let mut inst = (*app.project.tracks()[0].instrument).clone();
+        inst.voice.lfos[0] = Some(Lfo {
+            rate: LfoRate::Hz(5.0),
+            depth: 6.0,
+            target: LfoTarget::Volume,
+            ..Lfo::default()
+        });
+        app.project.track_mut(0).unwrap().instrument = Arc::new(inst);
+        assert!(
+            app.project
+                .set_point(0, Param::LfoRate(0), 0, lfo::rate_place(LfoRate::Hz(2.0)))
+        );
+        let mut h = sound_window_of(app);
+        let value = |h: &Harness<'_, App>, name: &str| {
+            h.get_by_label(name).accesskit_node().numeric_value()
+        };
+        // The rate follows its lane, locked; the depth, without one, is the knob's.
+        let rate = value(&h, "LFO rate").unwrap();
+        assert!((rate - 2.0).abs() < 1e-3, "{rate}");
+        assert!(h.get_by_label("LFO rate").accesskit_node().is_disabled());
+        assert!(!h.get_by_label("LFO depth").accesskit_node().is_disabled());
+        assert_eq!(value(&h, "LFO depth"), Some(6.0));
+        let song = h.state().project.clone();
+        let centre = h.get_by_label("LFO rate").rect().center();
+        drag(&mut h, centre, centre + vec2(0.0, -60.0));
+        assert_eq!(h.state().project, song, "a drag moves nothing");
+        actions::rest_on(&mut h, "LFO rate");
+        h.get_by_label(crate::sound::LFO_RATE_AUTOMATED);
+        // A depth lane locks the depth too, at its value: half of the volume's 24 dB.
+        assert!(
+            h.state_mut()
+                .project
+                .set_point(0, Param::LfoDepth(0), 0, 0.5)
+        );
+        h.run();
+        assert_eq!(value(&h, "LFO depth"), Some(12.0));
+        assert!(h.get_by_label("LFO depth").accesskit_node().is_disabled());
+        actions::rest_on(&mut h, "LFO depth");
+        h.get_by_label(crate::sound::LFO_DEPTH_AUTOMATED);
     }
 
     #[test]
