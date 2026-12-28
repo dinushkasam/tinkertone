@@ -1098,6 +1098,22 @@ mod tests {
     }
 
     #[test]
+    fn an_export_plays_each_note_where_a_tempo_ramp_puts_it() {
+        // A pluck on bar 2's second beat, after 60 BPM glides to 120 over bar 1: 4 · ln 2
+        // seconds, then half a second.
+        let mut p = Project::default();
+        let mut pluck = Track::new("Pluck", pluck());
+        pluck.add_note(Note::new(BAR + PPQ, PPQ, 72)).unwrap();
+        *p.track_mut(0).unwrap() = pluck;
+        assert!(p.set_tempo(0, 60.0) && p.set_tempo(BAR, 120.0));
+        assert!(p.set_tempo_ramp(0, true));
+        let (_, frames) = read(&export(&p));
+        let onset = (48_000.0 * (4.0 * 2_f64.ln() + 0.5)).round() as usize;
+        assert!(frames[..onset].iter().flatten().all(|&s| s == 0.0));
+        assert!(frames[onset].iter().all(|&s| s != 0.0), "on the beat");
+    }
+
+    #[test]
     fn a_swung_song_exports_and_stems_each_note_where_the_swing_puts_it() {
         // A pluck on the first beat's second 8th: at 62.5 % it plays at tick 600, not 480.
         let mut p = Project::default();

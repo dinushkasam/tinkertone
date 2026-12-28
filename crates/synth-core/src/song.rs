@@ -643,6 +643,8 @@ impl PartialEq for KeptLoop {
 struct RawProject {
     bpm: f64,
     #[serde(default)]
+    tempo_ramp: bool,
+    #[serde(default)]
     tempo_changes: Vec<TempoChange>,
     time_signature: TimeSignature,
     #[serde(default)]
@@ -671,7 +673,7 @@ impl TryFrom<RawProject> for Project {
         raw.dismissed_hints.sort_unstable();
         raw.dismissed_hints.dedup();
         let mut project = Project {
-            tempo: Tempo::with_changes(raw.bpm, raw.tempo_changes),
+            tempo: Tempo::with_changes(raw.bpm, raw.tempo_ramp, raw.tempo_changes),
             meter: Meter::with_changes(raw.time_signature, raw.signature_changes)?,
             swing: raw.swing,
             length: raw.length,
@@ -1139,12 +1141,24 @@ impl Project {
         true
     }
 
-    /// Adds a tempo change at `tick` at the tempo already in effect there, so nothing
-    /// moves until its tempo is set; `false` (and no change) if a change, the start's
-    /// included, is there already, or `tick` is at or past the song's end.
+    /// Adds a tempo change at `tick` at the tempo already there, gliding on if a ramp is,
+    /// so nothing moves until its tempo is set; `false` (and no change) if a change, the
+    /// start's included, is there already, or `tick` is at or past the song's end.
     pub fn add_tempo_change(&mut self, tick: u32) -> bool {
         let at = self.tempo.at(tick);
-        at.tick != tick && self.set_tempo(tick, at.bpm)
+        if at.tick == tick || !self.set_tempo(tick, self.tempo.bpm_at(tick)) {
+            return false;
+        }
+        // A change inside a ramp has the ramp's next change after it.
+        self.tempo.set_ramp(tick, at.ramp);
+        true
+    }
+
+    /// Makes the tempo change at `tick` (the start's at 0) glide to the next one, or step;
+    /// `false` (and no change) if there is none there, or it is the last: nothing follows
+    /// it to glide to.
+    pub fn set_tempo_ramp(&mut self, tick: u32, ramp: bool) -> bool {
+        self.tempo.at(tick).tick == tick && self.tempo.set_ramp(tick, ramp)
     }
 
     /// Moves the tempo change at `from` to `to`; `false` (and no change) unless there is
@@ -1156,8 +1170,7 @@ impl Project {
         if from == 0 || change.tick != from || to == 0 || to >= self.length || taken {
             return false;
         }
-        self.tempo.remove(from);
-        self.tempo.set(to, change.bpm);
+        self.tempo.move_change(from, to);
         true
     }
 
@@ -1449,6 +1462,7 @@ impl Project {
     pub fn needs_version_3(&self) -> bool {
         self.swing.is_some()
             || self.scales.has_changes()
+            || self.tempo.has_ramps()
             || self
                 .tracks
                 .iter()
@@ -1559,15 +1573,15 @@ impl CompiledSong {
         self.tracks.len()
     }
 
-    /// Track `track`'s automation at `sample`, as left and right gains to put after its
-    /// strip's: its gain line's level, by the balance of its pan line; 1 for a line without
-    /// points, and both 1 for a track the song doesn't have.
-    pub(crate) fn automation(&self, track: usize, sample: u64) -> [f32; 2] {
+    /// Track `track`'s automation at `sample`, which falls on `tick`, as left and right
+    /// gains to put after its strip's: its gain line's level, by the balance of its pan
+    /// line; 1 for a line without points, and both 1 for a track the song doesn't have.
+    pub(crate) fn automation(&self, track: usize, sample: u64, tick: f64) -> [f32; 2] {
         let Some([gain, pan]) = self.automation.get(track) else {
             return [1.0; 2];
         };
-        let level = value_at_sample(gain, sample).map_or(1.0, db_to_gain);
-        let (left, right) = value_at_sample(pan, sample).map_or((1.0, 1.0), balance);
+        let level = value_at_sample(gain, sample, tick).map_or(1.0, db_to_gain);
+        let (left, right) = value_at_sample(pan, sample, tick).map_or((1.0, 1.0), balance);
         [level * left, level * right]
     }
 
@@ -1613,6 +1627,8 @@ pub enum SongError {
     /// A tempo change at the start, not after the one before it, or past the last whole
     /// bar.
     TempoChange(u32),
+    /// The last tempo change, at this tick, glides: nothing follows it to glide to.
+    TempoRamp(u32),
     TimeSignature(TimeSignature),
     /// A time signature change at the start, not at a later bar than the one before it,
     /// or whose first bar runs past the last tick; its bar, counted from 0.
@@ -1675,6 +1691,10 @@ impl fmt::Display for SongError {
                 f,
                 "tempo changes must come after the start, each later than the one before \
                  and before the last whole bar a song can reach, not at tick {tick}"
+            ),
+            Self::TempoRamp(tick) => write!(
+                f,
+                "the last tempo change, at tick {tick}, can't glide: no change follows it"
             ),
             Self::TimeSignature(ts) => write!(
                 f,
@@ -2557,6 +2577,41 @@ mod tests {
         assert_eq!(
             p.tempo().map(48_000.0).tick(bar_2 + 48_000),
             f64::from(BAR + PPQ)
+        );
+    }
+
+    #[test]
+    fn notes_under_a_ramp_play_on_the_samples_of_its_integral() {
+        // 60 BPM gliding to 120 over bar 1: tick t falls 4 · 48 000 · ln(1 + t / 3840)
+        // samples in, at 48 kHz; the integral of 60/BPM.
+        let mut p = Project::default();
+        let starts = [PPQ, 2 * PPQ + PPQ / 3, BAR, BAR + PPQ];
+        for start in starts {
+            p.track_mut(0)
+                .unwrap()
+                .add_note(Note::new(start, PPQ / 4, 60));
+        }
+        assert!(p.set_tempo(0, 60.0) && p.set_tempo(BAR, 120.0));
+        assert!(p.set_tempo_ramp(0, true));
+        let integral = |tick: u32| {
+            let into = f64::from(tick.min(BAR));
+            let ramp = 4.0 * 48_000.0 * (1.0 + into / f64::from(BAR)).ln();
+            (ramp + f64::from(tick.saturating_sub(BAR)) * 24_000.0 / f64::from(PPQ)).round()
+        };
+        let song = p.compile(48_000.0);
+        let at: Vec<u64> = song.events(0).iter().map(|e| e.at).collect();
+        let want: Vec<u64> = starts.iter().map(|&t| integral(t) as u64).collect();
+        assert_eq!(at, want);
+        // A change added inside the ramp splits it where it stands: nothing moves.
+        assert!(p.add_tempo_change(2 * PPQ));
+        assert_eq!(p.tempo().at(2 * PPQ).bpm, 90.0);
+        let again = p.compile(48_000.0);
+        assert!(
+            again
+                .events(0)
+                .iter()
+                .map(|e| e.at)
+                .eq(want.iter().copied())
         );
     }
 

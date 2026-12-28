@@ -1,5 +1,5 @@
 //! A song's tempo (beta design §3.1): its tempo at the start and the changes after it,
-//! each a step at its tick; and [`TempoMap`], the one conversion between ticks and samples,
+//! each a step at its tick or a glide to the next (v0.5 design §4); and [`TempoMap`], the one conversion between ticks and samples,
 //! which everything that times the song goes through.
 
 use std::iter;
@@ -8,18 +8,25 @@ use serde::{Deserialize, Serialize};
 
 use crate::song::{BPM_RANGE, PPQ, SongError};
 
-/// From `tick` on, `bpm` quarter notes a minute.
+/// From `tick` on, `bpm` quarter notes a minute; with `ramp`, gliding from there to the
+/// next change's tempo, linear in BPM over the ticks between them.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct TempoChange {
     pub tick: u32,
     pub bpm: f64,
+    /// Saved only when set, so a song without ramps saves as before.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ramp: bool,
 }
 
 /// A song's tempo: the tempo at its start, then the changes after it, each later than the
-/// one before. Files hold it as `bpm` and, only when there are any, `tempo_changes`.
+/// one before. Files hold it as `bpm`, `tempo_ramp` when the start glides, and, only when
+/// there are any, `tempo_changes`. The last change never glides: nothing follows it.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Tempo {
     bpm: f64,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    tempo_ramp: bool,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     tempo_changes: Vec<TempoChange>,
 }
@@ -27,11 +34,19 @@ pub struct Tempo {
 impl Tempo {
     /// `bpm` throughout.
     pub fn new(bpm: f64) -> Self {
-        Self::with_changes(bpm, Vec::new())
+        Self::with_changes(bpm, false, Vec::new())
     }
 
-    pub(crate) fn with_changes(bpm: f64, tempo_changes: Vec<TempoChange>) -> Self {
-        Self { bpm, tempo_changes }
+    pub(crate) fn with_changes(
+        bpm: f64,
+        tempo_ramp: bool,
+        tempo_changes: Vec<TempoChange>,
+    ) -> Self {
+        Self {
+            bpm,
+            tempo_ramp,
+            tempo_changes,
+        }
     }
 
     /// Every change, the start's first, at tick 0.
@@ -39,6 +54,7 @@ impl Tempo {
         iter::once(TempoChange {
             tick: 0,
             bpm: self.bpm,
+            ramp: self.tempo_ramp,
         })
         .chain(self.tempo_changes.iter().copied())
     }
@@ -51,14 +67,41 @@ impl Tempo {
             .expect("the start's tempo is at tick 0")
     }
 
+    /// The tempo at `tick`, a ramp's part of the way to the next change.
+    pub fn bpm_at(&self, tick: u32) -> f64 {
+        let change = self.at(tick);
+        match self.changes().find(|c| c.tick > tick) {
+            Some(next) if change.ramp => {
+                let part = f64::from(tick - change.tick) / f64::from(next.tick - change.tick);
+                change.bpm + (next.bpm - change.bpm) * part
+            }
+            _ => change.bpm,
+        }
+    }
+
+    /// Whether any change glides to the next.
+    pub fn has_ramps(&self) -> bool {
+        self.changes().any(|c| c.ramp)
+    }
+
     /// The conversion between ticks and samples at `sample_rate`.
     pub fn map(&self, sample_rate: f32) -> TempoMap {
         let mut segments: Vec<Segment> = Vec::with_capacity(self.tempo_changes.len() + 1);
-        for TempoChange { tick, bpm } in self.changes() {
+        let nexts = self.changes().skip(1).map(Some).chain(iter::once(None));
+        for (TempoChange { tick, bpm, ramp }, next) in self.changes().zip(nexts) {
             let start = segments.last().map_or(0.0, |s| {
-                s.start + in_samples(f64::from(tick - s.tick), s.bpm, sample_rate)
+                s.start + s.samples(f64::from(tick - s.tick), sample_rate)
             });
-            segments.push(Segment { tick, bpm, start });
+            let slope = match next {
+                Some(next) if ramp => (next.bpm - bpm) / f64::from(next.tick - tick),
+                _ => 0.0,
+            };
+            segments.push(Segment {
+                tick,
+                bpm,
+                slope,
+                start,
+            });
         }
         TempoMap {
             sample_rate,
@@ -77,7 +120,10 @@ impl Tempo {
         if let Some((_, tick)) = pairs.find(|&(before, tick)| tick <= before || tick >= last) {
             return Err(SongError::TempoChange(tick));
         }
-        Ok(())
+        match self.changes().last() {
+            Some(change) if change.ramp => Err(SongError::TempoRamp(change.tick)),
+            _ => Ok(()),
+        }
     }
 
     /// The last change's tick: 0 without changes after the start.
@@ -96,31 +142,91 @@ impl Tempo {
         let i = self.tempo_changes.partition_point(|c| c.tick < tick);
         match self.tempo_changes.get_mut(i) {
             Some(change) if change.tick == tick => change.bpm = bpm,
-            _ => self.tempo_changes.insert(i, TempoChange { tick, bpm }),
+            _ => self.tempo_changes.insert(
+                i,
+                TempoChange {
+                    tick,
+                    bpm,
+                    ramp: false,
+                },
+            ),
         }
     }
 
-    /// Removes the change after the start at `tick`; `false` if there is none.
+    /// Makes the change at `tick` glide to the next, or step; `false` (and no change) if
+    /// there is no change there, or it is the last and so has nothing to glide to.
+    pub(crate) fn set_ramp(&mut self, tick: u32, ramp: bool) -> bool {
+        if ramp && tick >= self.last_tick() {
+            return false;
+        }
+        if tick == 0 {
+            self.tempo_ramp = ramp;
+            return true;
+        }
+        match self.tempo_changes.iter_mut().find(|c| c.tick == tick) {
+            Some(change) => change.ramp = ramp,
+            None => return false,
+        }
+        true
+    }
+
+    /// Removes the change after the start at `tick`; `false` if there is none. A change
+    /// left last stops gliding.
     pub(crate) fn remove(&mut self, tick: u32) -> bool {
         let before = self.tempo_changes.len();
         self.tempo_changes.retain(|c| c.tick != tick || tick == 0);
+        self.settle();
         self.tempo_changes.len() < before
     }
 
+    /// Moves the change after the start at `from` to `to`, free of another, with its tempo
+    /// and glide.
+    pub(crate) fn move_change(&mut self, from: u32, to: u32) {
+        let Some(i) = self.tempo_changes.iter().position(|c| c.tick == from) else {
+            return;
+        };
+        let mut change = self.tempo_changes.remove(i);
+        change.tick = to;
+        let i = self.tempo_changes.partition_point(|c| c.tick < to);
+        self.tempo_changes.insert(i, change);
+        self.settle();
+    }
+
+    /// The last change stops gliding: nothing follows it.
+    fn settle(&mut self) {
+        match self.tempo_changes.last_mut() {
+            Some(change) => change.ramp = false,
+            None => self.tempo_ramp = false,
+        }
+    }
+
     /// `len` ticks inserted at `at`: the changes at or after it move on. The start's stays,
-    /// so bars inserted at the start play at its tempo.
+    /// so bars inserted at the start play at its tempo. A ramp gliding into `at` holds
+    /// its tempo there over the new ticks, then glides on from their end, so the music
+    /// either side keeps its tempo.
     pub(crate) fn insert(&mut self, at: u32, len: u32) {
+        let held = self.at(at.saturating_sub(1)).ramp.then(|| self.bpm_at(at));
         for change in self.tempo_changes.iter_mut().filter(|c| c.tick >= at) {
             change.tick += len;
+        }
+        if let Some(bpm) = held {
+            let resumes = self.at(at + len).tick != at + len;
+            self.set(at, bpm);
+            self.set_ramp(at, false);
+            if resumes {
+                self.set(at + len, bpm);
+                self.set_ramp(at + len, true);
+            }
         }
     }
 
     /// Ticks `start..end` deleted from a song `length` long: the changes after them move
     /// back by their length. The changes from `start` to `end`, both included, become one
     /// at `start` with the tempo in effect at `end`, so the music after the cut keeps its
-    /// tempo; none is made where nothing follows the cut.
+    /// tempo; none is made where nothing follows the cut. A ramp across the cut makes one
+    /// too, gliding on from its tempo at `end`; the ramp before the cut then glides to it.
     pub(crate) fn delete(&mut self, start: u32, end: u32, length: u32) {
-        let bpm = self.at(end).bpm;
+        let (bpm, ramp) = (self.bpm_at(end), self.at(end).ramp);
         let inside = |tick: u32| (start..=end).contains(&tick);
         let any = self.tempo_changes.iter().any(|c| inside(c.tick));
         self.tempo_changes.retain(|c| !inside(c.tick));
@@ -129,9 +235,12 @@ impl Tempo {
         }
         if start == 0 {
             self.bpm = bpm;
-        } else if any && end < length {
+            self.tempo_ramp = ramp;
+        } else if (any || ramp) && end < length {
             self.set(start, bpm);
+            self.set_ramp(start, ramp);
         }
+        self.settle();
     }
 }
 
@@ -148,7 +257,28 @@ pub struct TempoMap {
 struct Segment {
     tick: u32,
     bpm: f64,
+    /// BPM a tick: 0 for a step.
+    slope: f64,
     start: f64,
+}
+
+impl Segment {
+    /// `ticks` on from its change, as a length in samples, unrounded: the integral of
+    /// 60/BPM, a log under a ramp.
+    fn samples(&self, ticks: f64, sample_rate: f32) -> f64 {
+        if self.slope == 0.0 {
+            return in_samples(ticks, self.bpm, sample_rate);
+        }
+        per_tick(sample_rate) / self.slope * (self.slope * ticks / self.bpm).ln_1p()
+    }
+
+    /// The ticks on from its change that `samples` take: [`Segment::samples`] undone.
+    fn ticks(&self, samples: f64, sample_rate: f32) -> f64 {
+        if self.slope == 0.0 {
+            return samples * self.bpm / per_tick(sample_rate);
+        }
+        self.bpm / self.slope * (self.slope * samples / per_tick(sample_rate)).exp_m1()
+    }
 }
 
 impl TempoMap {
@@ -163,15 +293,25 @@ impl TempoMap {
     /// never drift however long the song.
     pub fn exact_sample(&self, tick: f64) -> f64 {
         let s = self.segment(self.segments.partition_point(|s| f64::from(s.tick) <= tick));
-        s.start + in_samples(tick - f64::from(s.tick), s.bpm, self.sample_rate)
+        s.start + s.samples(tick - f64::from(s.tick), self.sample_rate)
     }
 
     /// The tick at `sample`, unrounded: where to draw the playhead, or put a note played.
     pub fn tick(&self, sample: u64) -> f64 {
         let at = sample as f64;
         let s = self.segment(self.segments.partition_point(|s| s.start <= at));
-        f64::from(s.tick)
-            + (at - s.start) * s.bpm * f64::from(PPQ) / (60.0 * f64::from(self.sample_rate))
+        f64::from(s.tick) + s.ticks(at - s.start, self.sample_rate)
+    }
+
+    /// The tempo at `sample`, a ramp's part of the way to the next change.
+    pub fn bpm(&self, sample: u64) -> f64 {
+        let s = self.segment(self.first_after(sample));
+        s.bpm + s.slope * s.ticks(sample as f64 - s.start, self.sample_rate)
+    }
+
+    /// Whether the tempo glides at `sample`.
+    pub fn ramps(&self, sample: u64) -> bool {
+        self.segment(self.first_after(sample)).slope != 0.0
     }
 
     /// Where `sample` belongs under `to`, a new tempo of the same song, to stay on its
@@ -187,6 +327,7 @@ impl TempoMap {
         TempoChange {
             tick: s.tick,
             bpm: s.bpm,
+            ramp: s.slope != 0.0,
         }
     }
 
@@ -196,13 +337,9 @@ impl TempoMap {
         Some(next.start.round() as u64)
     }
 
-    /// `ticks` as a length in samples at the tempo in effect at `sample`, unrounded.
+    /// `ticks` as a length in samples at the tempo at `sample`, held, unrounded.
     pub fn length_at(&self, ticks: u32, sample: u64) -> f64 {
-        in_samples(
-            f64::from(ticks),
-            self.change_at(sample).bpm,
-            self.sample_rate,
-        )
+        in_samples(f64::from(ticks), self.bpm(sample), self.sample_rate)
     }
 
     /// The place of the first segment whose change falls after `sample`.
@@ -219,7 +356,12 @@ impl TempoMap {
 
 /// `ticks` as a length in samples at `bpm`, unrounded.
 fn in_samples(ticks: f64, bpm: f64, sample_rate: f32) -> f64 {
-    ticks * f64::from(sample_rate) * 60.0 / (bpm * f64::from(PPQ))
+    ticks * per_tick(sample_rate) / bpm
+}
+
+/// Samples a tick takes at 1 BPM.
+fn per_tick(sample_rate: f32) -> f64 {
+    f64::from(sample_rate) * 60.0 / f64::from(PPQ)
 }
 
 #[cfg(test)]
@@ -279,6 +421,166 @@ mod tests {
         assert_eq!(map.length_at(PPQ, bar_2 + 5), 48_000.0);
     }
 
+    /// 60 BPM gliding to 120 over bar 1, then 120, in 4/4.
+    fn ramp() -> Tempo {
+        let mut tempo = Tempo::new(60.0);
+        tempo.set(4 * PPQ, 120.0);
+        assert!(tempo.set_ramp(0, true));
+        tempo
+    }
+
+    #[test]
+    fn a_ramp_times_each_tick_by_the_integral_of_its_tempo() {
+        let map = ramp().map(48_000.0);
+        // The integral of 60/BPM, summed in a million steps.
+        let summed = |tick: u32| {
+            let steps = 1_000_000;
+            let dt = f64::from(tick) / f64::from(steps);
+            let bpm = |t: f64| 60.0 + 60.0 * t / f64::from(4 * PPQ);
+            let seconds_a_tick = |t: f64| 60.0 / (bpm(t) * f64::from(PPQ));
+            let midpoints = (0..steps).map(|i| seconds_a_tick((f64::from(i) + 0.5) * dt));
+            48_000.0 * dt * midpoints.sum::<f64>()
+        };
+        for tick in [PPQ / 3, PPQ, 2 * PPQ + 7, 4 * PPQ] {
+            let at = map.exact_sample(f64::from(tick));
+            assert!((at - summed(tick)).abs() < 1e-3, "tick {tick}: {at}");
+            assert!((map.tick(at.round() as u64) - f64::from(tick)).abs() < 0.03);
+        }
+        // Closed: 60 → 120 over 4 beats is 4 · ln 2 seconds.
+        let bar_2 = 48_000.0 * 4.0 * 2_f64.ln();
+        assert!((map.exact_sample(f64::from(4 * PPQ)) - bar_2).abs() < 1e-6);
+        // Then 120 BPM: a beat every 24 000 samples.
+        let beat = map.exact_sample(f64::from(5 * PPQ)) - bar_2;
+        assert!((beat - 24_000.0).abs() < 1e-6);
+        // Halfway in ticks, the tempo is halfway.
+        let halfway = map.sample(2 * PPQ);
+        assert!((map.bpm(halfway) - 90.0).abs() < 0.01);
+        assert!(map.ramps(halfway) && !map.ramps(map.sample(4 * PPQ)));
+        assert_eq!(map.bpm(map.sample(4 * PPQ)), 120.0);
+    }
+
+    #[test]
+    fn a_ramp_down_times_its_ticks_as_one_up_does() {
+        // 120 gliding down to 60 over 4 beats also takes 4 · ln 2 seconds.
+        let mut down = Tempo::new(120.0);
+        down.set(4 * PPQ, 60.0);
+        assert!(down.set_ramp(0, true));
+        let map = down.map(48_000.0);
+        let bar = 48_000.0 * 4.0 * 2_f64.ln();
+        assert!((map.exact_sample(f64::from(4 * PPQ)) - bar).abs() < 1e-6);
+        // Its first beat, from 120 to 105, takes 4 · ln(120 / 105) seconds.
+        let beat = 48_000.0 * 4.0 * (120.0_f64 / 105.0).ln();
+        assert!((map.exact_sample(f64::from(PPQ)) - beat).abs() < 1e-6);
+        let halfway = map.sample(2 * PPQ);
+        assert!((map.bpm(halfway) - 90.0).abs() < 0.01);
+        for tick in [PPQ / 3, PPQ, 3 * PPQ + 5] {
+            let sample = map.sample(tick);
+            assert!(
+                (map.tick(sample) - f64::from(tick)).abs() < 0.03,
+                "tick {tick}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_ramp_between_equal_tempos_is_a_step() {
+        // The same samples to the bit.
+        let mut level = Tempo::new(100.0);
+        level.set(4 * PPQ, 100.0);
+        assert!(level.set_ramp(0, true));
+        let (level, plain) = (level.map(48_000.0), Tempo::new(100.0).map(48_000.0));
+        for tick in [1, PPQ, 4 * PPQ, 9 * PPQ + 7] {
+            let tick = f64::from(tick);
+            assert_eq!(level.exact_sample(tick), plain.exact_sample(tick));
+        }
+        assert!(!level.ramps(1_000) && level.bpm(1_000) == 100.0);
+    }
+
+    #[test]
+    fn a_ramp_late_in_a_long_song_keeps_its_ticks_both_ways() {
+        // 20 BPM gliding to 300 over the last billion ticks a song can hold, then 300: a
+        // tick's sample is near 10^11, and a sample there is under 0.1 of a tick.
+        let mut tempo = Tempo::new(120.0);
+        tempo.set(3_000_000_000, 20.0);
+        tempo.set(4_000_000_000, 300.0);
+        assert!(tempo.set_ramp(3_000_000_000, true));
+        let map = tempo.map(48_000.0);
+        let ticks = [3_000_000_000, 3_000_000_001, 3_000_123_457, 3_600_000_000];
+        for tick in ticks
+            .into_iter()
+            .chain([3_999_999_999, 4_000_000_000, 4_294_000_000])
+        {
+            let sample = map.sample(tick);
+            let back = map.tick(sample);
+            assert!((back - f64::from(tick)).abs() < 0.06, "{tick}: {back}");
+            assert!(
+                (map.bpm(sample) - tempo.bpm_at(tick)).abs() < 1e-4,
+                "{tick}"
+            );
+        }
+    }
+
+    #[test]
+    fn bars_inserted_or_deleted_inside_a_ramp_keep_the_tempo_either_side() {
+        // 60 BPM gliding to 120 over four bars, then 120.
+        let bar = 4 * PPQ;
+        let mut ramp = Tempo::new(60.0);
+        ramp.set(4 * bar, 120.0);
+        assert!(ramp.set_ramp(0, true));
+        let old = ramp.map(48_000.0);
+        let span = |map: &TempoMap, from: u32, to: u32| {
+            map.exact_sample(f64::from(to)) - map.exact_sample(f64::from(from))
+        };
+        // Bar 2 deleted: the music after the cut starts at 90, as it did, and keeps its
+        // timing to the ramp's end and on.
+        let mut cut = ramp.clone();
+        cut.delete(bar, 2 * bar, 8 * bar);
+        let pair = |c: TempoChange| (c.tick, c.bpm, c.ramp);
+        let changes: Vec<_> = cut.changes().map(pair).collect();
+        assert_eq!(
+            changes,
+            [(0, 60.0, true), (bar, 90.0, true), (3 * bar, 120.0, false)]
+        );
+        let new = cut.map(48_000.0);
+        let after = span(&old, 2 * bar, 5 * bar) - span(&new, bar, 4 * bar);
+        assert!(after.abs() < 1e-6, "{after}");
+        // A bar inserted at bar 2 plays at the ramp's 75 there, and the music either side
+        // keeps its timing.
+        for at in [bar, 0] {
+            let mut grown = ramp.clone();
+            grown.insert(at, bar);
+            let new = grown.map(48_000.0);
+            assert_eq!(
+                new.exact_sample(f64::from(at)),
+                old.exact_sample(f64::from(at))
+            );
+            let held = span(&new, at, at + bar) - 4.0 * 48_000.0 * 60.0 / ramp.bpm_at(at);
+            assert!(held.abs() < 1e-6, "inserted at {at}: {held}");
+            let after = span(&old, at, 5 * bar) - span(&new, at + bar, 6 * bar);
+            assert!(after.abs() < 1e-6, "inserted at {at}: {after}");
+        }
+    }
+
+    #[test]
+    fn the_last_change_never_glides() {
+        let mut tempo = ramp();
+        assert!(!tempo.set_ramp(4 * PPQ, true), "nothing to glide to");
+        assert_eq!(tempo.check(8 * PPQ), Ok(()));
+        // Moved, the ramp goes with its change; the change left last stops gliding.
+        tempo.set(2 * PPQ, 90.0);
+        assert!(tempo.set_ramp(2 * PPQ, true));
+        tempo.move_change(2 * PPQ, PPQ);
+        assert!(tempo.at(PPQ).ramp);
+        assert!(tempo.remove(4 * PPQ));
+        assert!(!tempo.at(PPQ).ramp && tempo.at(0).ramp);
+        assert!(tempo.remove(PPQ));
+        assert!(!tempo.has_ramps());
+        // A file whose last change glides is refused.
+        let mut file = ramp();
+        file.tempo_changes[0].ramp = true;
+        assert_eq!(file.check(8 * PPQ), Err(SongError::TempoRamp(4 * PPQ)));
+    }
+
     #[test]
     fn a_change_starts_on_its_unrounded_sample_and_rounds_like_a_note() {
         // At 173 BPM and 44.1 kHz a beat is 15 294.8 samples.
@@ -303,7 +605,8 @@ mod tests {
             cut.tempo_changes,
             [TempoChange {
                 tick: bar,
-                bpm: 240.0
+                bpm: 240.0,
+                ramp: false,
             }]
         );
         // Half of bar 2 goes: the music after the cut is still at 60 from where it starts.
@@ -319,7 +622,8 @@ mod tests {
             cut.tempo_changes,
             [TempoChange {
                 tick: 3 * PPQ,
-                bpm: 240.0
+                bpm: 240.0,
+                ramp: false,
             }]
         );
         // Nothing follows a cut to the end, so no change is left at it.

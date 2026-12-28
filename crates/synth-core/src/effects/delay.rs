@@ -3,7 +3,9 @@
 //! feedback, so the echoes alternate sides starting on the left.
 //!
 //! A new delay time crossfades from the old tap to the new one, so it never sweeps the
-//! pitch; times are whole samples, so echoes are never smoothed by interpolation.
+//! pitch; times are whole samples, so echoes are never smoothed by interpolation. Under a
+//! tempo ramp alone, a time set as a note value glides instead: the tap slides between
+//! samples, block by block, as a tape delay's would.
 
 use std::f32::consts::PI;
 
@@ -17,6 +19,8 @@ pub const MAX_DELAY_SECONDS: f32 = 2.0;
 const MAX_FEEDBACK: f32 = 0.95;
 /// The lowest high cut, in Hz.
 const MIN_HIGH_CUT_HZ: f32 = 20.0;
+/// The most a ramp may move the tap in a block, in samples; more is a jump.
+const MAX_GLIDE: f64 = 32.0;
 
 /// The delay's time.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -142,6 +146,12 @@ pub struct Delay {
     /// How many of the latest samples in each line are its history, up to their length;
     /// the taps read older ones as silence. 0 once it is silent: it forgets its lines.
     history: usize,
+    /// Under a tempo ramp, the tap's exact place in samples at the next block's start and
+    /// end; it stays at the end until a new time is set.
+    glide: Option<[f64; 2]>,
+    /// While a crossfade takes over from a glide, the exact place of the tap it fades
+    /// out, between samples.
+    from_tap: Option<f64>,
 }
 
 impl Delay {
@@ -156,22 +166,76 @@ impl Delay {
             high_cut: [OnePole::default(); 2],
             quiet: 0,
             history: 0,
+            glide: None,
+            from_tap: None,
         }
     }
 
     /// Fades to new coefficients over 20 ms: a new time crossfades between the taps.
     pub fn set(&mut self, coefficients: DelayCoefficients) {
-        self.fade.set(coefficients);
+        self.fade_to(coefficients);
     }
 
     /// Times a delay set as a note value at `bpm`, crossfading as [`Delay::set`] does; a
     /// delay holding nothing yet takes the new time at once.
     pub fn set_tempo(&mut self, bpm: f64, sample_rate: f32) {
         let latest = self.fade.pending.unwrap_or(self.fade.to);
-        self.fade.set(latest.at_tempo(bpm, sample_rate));
+        self.fade_to(latest.at_tempo(bpm, sample_rate));
         if self.history == 0 {
             self.fade.land();
+            self.from_tap = None;
         }
+    }
+
+    /// Fades to `coefficients`; after a glide, at once, from the tap's exact place.
+    fn fade_to(&mut self, coefficients: DelayCoefficients) {
+        match self.glide.take() {
+            Some([_, at]) => {
+                self.from_tap = Some(at);
+                self.fade.start(coefficients);
+            }
+            None => self.fade.set(coefficients),
+        }
+    }
+
+    /// Times a delay set as a note value at `bpm` under a tempo ramp: over the next block
+    /// the tap slides to the new time, with no crossfade to hold the next block's. A
+    /// delay holding nothing, or a move of more than [`MAX_GLIDE`], takes it as
+    /// [`Delay::set_tempo`] does; during a crossfade it waits, and once that lands the
+    /// tap glides on from there.
+    pub fn glide_tempo(&mut self, bpm: f64, sample_rate: f32) {
+        let latest = self.fade.pending.unwrap_or(self.fade.to);
+        let Some(value) = latest.note else {
+            return;
+        };
+        if self.history == 0 {
+            self.set_tempo(bpm, sample_rate);
+            return;
+        }
+        if !self.fade.is_idle() {
+            return;
+        }
+        let seconds = f64::from(value) * 4.0 * 60.0 / bpm;
+        let to = (seconds * f64::from(sample_rate)).clamp(1.0, f64::from(longest(sample_rate)));
+        let from = self
+            .glide
+            .map_or(f64::from(self.fade.to.samples), |[_, to]| to);
+        if (to - from).abs() > MAX_GLIDE {
+            // A jump, as a seek makes, not a ramp: it crossfades.
+            self.set_tempo(bpm, sample_rate);
+            return;
+        }
+        self.glide = Some([from, to]);
+        // Settled on the nearest whole sample, for when a crossfade takes over.
+        let settled = latest.at_tempo(bpm, sample_rate);
+        self.fade.from = settled;
+        self.fade.to = settled;
+    }
+
+    /// Whether the taps are crossfading.
+    #[cfg(test)]
+    pub(crate) fn is_crossfading(&self) -> bool {
+        !self.fade.is_idle()
     }
 
     /// The delay time, in samples, the taps are fading to (or sit at once settled).
@@ -183,6 +247,8 @@ impl Delay {
     /// Forgets the signal, and lands on the latest coefficients at once.
     pub fn reset(&mut self) {
         self.fade.land();
+        self.glide = None;
+        self.from_tap = None;
         self.history = 0;
         self.write = 0;
         self.high_cut = [OnePole::default(); 2];
@@ -202,8 +268,17 @@ impl Delay {
         let capacity = self.mask + 1;
         let (line_l, line_r) = self.lines.split_at_mut(capacity);
         let mask = self.mask;
-        for (l, r) in left.iter_mut().zip(right.iter_mut()) {
+        let count = left.len() as f64;
+        for (n, (l, r)) in left.iter_mut().zip(right.iter_mut()).enumerate() {
             self.fade.next();
+            if self.fade.t == 0.0 {
+                // The fade from a glide's tap has ended, or a pending one starts.
+                self.from_tap = None;
+            }
+            let glide = self
+                .glide
+                .map(|[a, b]| a + (b - a) * (n + 1) as f64 / count);
+            let from_tap = self.from_tap;
             let (from, to, t) = (&self.fade.from, &self.fade.to, self.fade.t);
             let history = self.history;
             let read = |line: &[f32], samples: u32| {
@@ -214,12 +289,22 @@ impl Delay {
                     line[self.write.wrapping_sub(samples) & mask]
                 }
             };
+            // Between two samples, by a straight line.
+            let between = |line: &[f32], at: f64| {
+                let whole = at.floor();
+                let part = (at - whole) as f32;
+                let whole = whole as u32;
+                lerp(read(line, whole), read(line, whole + 1), part)
+            };
             let tap = |line: &[f32]| {
+                if let Some(at) = glide {
+                    return between(line, at);
+                }
                 let new = read(line, to.samples);
-                if from.samples == to.samples {
-                    new
-                } else {
-                    lerp(read(line, from.samples), new, t)
+                match from_tap {
+                    Some(at) => lerp(between(line, at), new, t),
+                    None if from.samples == to.samples => new,
+                    None => lerp(read(line, from.samples), new, t),
                 }
             };
             let (yl, yr) = (tap(line_l), tap(line_r));
@@ -259,5 +344,6 @@ impl Delay {
             *l = yl;
             *r = yr;
         }
+        self.glide = self.glide.map(|[_, to]| [to, to]);
     }
 }

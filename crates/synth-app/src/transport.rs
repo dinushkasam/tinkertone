@@ -655,6 +655,7 @@ mod tests {
                         tempo: TempoChange {
                             tick: 0,
                             bpm: 120.0,
+                            ramp: false,
                         },
                         signature: Project::default().meter().at(0),
                     },

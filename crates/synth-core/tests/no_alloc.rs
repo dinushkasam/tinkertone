@@ -353,7 +353,7 @@ fn applying_commands_and_rendering_do_not_allocate() {
     }
     tx.push(Command::NoteOff { key: 50 }).unwrap();
     // A song of 40 overlapping notes on 32 voices (steals again), looping every 1000
-    // samples or so, through a tempo change, which times the delay again, its gain and pan
+    // samples or so, through a tempo ramp and change, which time the delay again, its gain and pan
     // automated across the change, and with a time signature change, which the metronome
     // looks up.
     let mut project = Project::default();
@@ -362,7 +362,7 @@ fn applying_commands_and_rendering_do_not_allocate() {
         track.add_note(Note::new(i, 40, 50 + i as u8)).unwrap();
     }
     assert!(project.set_loop_range(Some((0, 40))));
-    assert!(project.set_tempo(20, 90.0));
+    assert!(project.set_tempo(20, 90.0) && project.set_tempo_ramp(0, true));
     for (tick, db, pan) in [(5, -12.0, -1.0), (30, 0.0, 0.5), (35, -6.0, 1.0)] {
         assert!(project.set_point(0, Param::Gain, tick, db));
         assert!(project.set_point(0, Param::Pan, tick, pan));

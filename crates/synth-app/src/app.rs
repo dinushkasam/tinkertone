@@ -6274,6 +6274,40 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_tempo_change_is_set_to_glide_to_the_next_in_its_popup_as_one_step() {
+        let mut app = offline_app(None);
+        assert!(app.project.set_tempo(BAR, 90.0));
+        let mut h = window_with_tracks(app, &[&[Note::new(0, PPQ, 60)]]);
+        let glides = |h: &Harness<'_, App>| -> Vec<bool> {
+            h.state()
+                .project
+                .tempo()
+                .changes()
+                .map(|c| c.ramp)
+                .collect()
+        };
+        // The last change has nothing to glide to.
+        h.get_by_label("Tempo change at 2.1").click();
+        h.run();
+        assert!(h.query_by_label("Glide to the next tempo").is_none());
+        h.get_by_label("Tempo at the start").click();
+        h.run();
+        h.get_by_label("Glide to the next tempo").click();
+        h.run();
+        assert_eq!(glides(&h), [true, false]);
+        let step = h.state().history.undo_name().map(str::to_owned);
+        assert_eq!(step.as_deref(), Some("Glide to the next tempo"));
+        h.get_by_label("Glide to the next tempo").click();
+        h.run();
+        assert_eq!(glides(&h), [false, false]);
+        let step = h.state().history.undo_name().map(str::to_owned);
+        assert_eq!(step.as_deref(), Some("Step to the next tempo"));
+        h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+        h.run();
+        assert_eq!(glides(&h), [true, false]);
+    }
+
     /// The time signatures as (bar, signature) pairs, the start's first.
     fn signatures(h: &Harness<'_, App>) -> Vec<(u32, String)> {
         let changes = h.state().project.meter().changes();
