@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use serde::Deserialize;
 use synth_core::instrument::{Category, MAX_KEYFRAMES, MAX_NOISE_BANDS, VoiceSettings};
 use synth_core::partials::MAX_PARTIALS;
+use synth_core::tones::MAX_TONES;
 
 use crate::sound::Hold;
 
@@ -153,6 +154,10 @@ pub struct Source {
     /// reference level, dB: a kit's mix, its pieces having been recorded apart. Default 0.
     #[serde(default)]
     pub level_db: f32,
+    /// For an unpitched manifest, its zones play this many tones at most, picked from
+    /// each recording, in place of partials (T24.7): a cymbal's modes. Default none.
+    #[serde(default)]
+    pub tones: Option<usize>,
 }
 
 /// A kit piece designed rather than recorded, such as a kick from a sine (#49): its sound,
@@ -303,6 +308,20 @@ impl Manifest {
                     "`{}`'s level must be -{MAX_LAYER_STEP_DB} to 0 dB",
                     source.files
                 ));
+            }
+            if let Some(tones) = source.tones {
+                if !self.unpitched {
+                    return Err(format!(
+                        "`{}` has tones, which only an unpitched manifest's sources may have",
+                        source.files
+                    ));
+                }
+                if !(1..=MAX_TONES).contains(&tones) {
+                    return Err(format!(
+                        "`{}`'s tones must be 1 to {MAX_TONES}",
+                        source.files
+                    ));
+                }
             }
         }
         if let Some(model) = &self.model {
