@@ -76,6 +76,10 @@ The site's navigation comes from this list (design §12, Site):
 - [Mixolydian and Lydian](learn/mixolydian-and-lydian/index.md)
 - [The lift: up a key](learn/the-lift-up-a-key/index.md)
 - [Pivot chords](learn/pivot-chords/index.md)
+- [Two melodies at once](learn/two-melodies-at-once/index.md)
+- [Fifths and octaves](learn/fifths-and-octaves/index.md)
+- [Swing feel](learn/swing/index.md)
+- [A tune with all of it](learn/a-tune-with-all-of-it/index.md)
 
 # Words
 
