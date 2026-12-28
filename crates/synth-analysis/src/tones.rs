@@ -112,6 +112,7 @@ pub fn fit(signal: &[f32], sample_rate: f32, note: &Note, most: usize) -> Option
     let powers = group_powers(signal, sample_rate, note);
     let shares = tonal_shares(signal, sample_rate, n, fr);
     let mut levels = vec![Vec::new(); GROUPS];
+    let mut dropped = [false; GROUPS];
     for (g, level) in levels.iter_mut().enumerate() {
         let members: Vec<&FitTone> = tones.iter().filter(|t| t.group == g).collect();
         if members.is_empty() {
@@ -125,11 +126,13 @@ pub fn fit(signal: &[f32], sample_rate: f32, note: &Note, most: usize) -> Option
         let power: Vec<f32> = powers.iter().map(|p| p[g]).collect();
         let share: Vec<f32> = shares.iter().map(|s| s[g]).collect();
         let Some(lift) = lifts(&power, &share, |j| modelled(j as f32 / fr)) else {
+            dropped[g] = true;
             continue;
         };
         let smoothed = smooth_db(&lift);
         let peak = smoothed.iter().copied().fold(0.0_f32, f32::max);
         if peak <= 0.0 {
+            dropped[g] = true;
             continue;
         }
         for t in tones.iter_mut().filter(|t| t.group == g) {
@@ -151,7 +154,6 @@ pub fn fit(signal: &[f32], sample_rate: f32, note: &Note, most: usize) -> Option
             (tonal + s * p, whole + p)
         });
     let rings = whole > 0.0 && tonal / whole >= RINGS_TONAL;
-    let playing: [bool; GROUPS] = std::array::from_fn(|g| !levels[g].is_empty());
     let kept = |j: usize| {
         let after = j as f32 / fr - SHARE_SPANS[0].1;
         if rings {
@@ -160,7 +162,7 @@ pub fn fit(signal: &[f32], sample_rate: f32, note: &Note, most: usize) -> Option
             1.0
         }
     };
-    let noise = residual_noise(&powers, &shares, &playing, kept);
+    let noise = residual_noise(&powers, &shares, &dropped, kept);
     let noise_freqs = (0..GROUPS)
         .map(|g| GROUPS_FROM * 2.0_f32.powf(g as f32 / 3.0))
         .collect();
@@ -173,13 +175,13 @@ pub fn fit(signal: &[f32], sample_rate: f32, note: &Note, most: usize) -> Option
 }
 
 /// What the tones leave as noise: per frame, each group's density (power per Hz), its
-/// power less its tonal share where it `playing` tones, all of it where it plays none (a
-/// group with no tones kept, or dropped as measured silent), as nothing else plays its
-/// tonal power there; times `kept(j)`.
+/// power less its tonal share, times `kept(j)`. A group `dropped` as measured silent
+/// keeps all its power, as no tone plays it. A group whose tones the cap took gives its
+/// share up all the same: the kit was chosen blind with that tonal power gone.
 fn residual_noise(
     powers: &[[f32; GROUPS]],
     shares: &[[f32; GROUPS]],
-    playing: &[bool; GROUPS],
+    dropped: &[bool; GROUPS],
     kept: impl Fn(usize) -> f32,
 ) -> Vec<Vec<f32>> {
     (powers.iter().zip(shares).enumerate())
@@ -187,7 +189,7 @@ fn residual_noise(
             (0..GROUPS)
                 .map(|g| {
                     let (lo, hi) = group_span(g);
-                    let tonal = if playing[g] { share[g] } else { 0.0 };
+                    let tonal = if dropped[g] { 0.0 } else { share[g] };
                     kept(j) * (1.0 - tonal) * power[g] / (hi - lo)
                 })
                 .collect()
@@ -625,14 +627,15 @@ mod tests {
     }
 
     #[test]
-    fn a_group_that_plays_no_tones_keeps_all_its_power_in_the_noise() {
-        // Two groups half tonal: the first plays its tones, the second was dropped.
+    fn a_dropped_group_keeps_all_its_power_in_the_noise() {
+        // Two groups half tonal: the first's tones were thinned away by the cap, or play;
+        // the second's were dropped as measured silent.
         let mut power = [0.0; GROUPS];
         let mut share = [0.0; GROUPS];
         (power[5], power[9], share[5], share[9]) = (1.0, 1.0, 0.5, 0.5);
-        let mut playing = [false; GROUPS];
-        playing[5] = true;
-        let noise = residual_noise(&[power], &[share], &playing, |_| 1.0);
+        let mut dropped = [false; GROUPS];
+        dropped[9] = true;
+        let noise = residual_noise(&[power], &[share], &dropped, |_| 1.0);
         let width = |g: usize| group_span(g).1 - group_span(g).0;
         assert!((noise[0][5] * width(5) - 0.5).abs() < 1e-6);
         assert!((noise[0][9] * width(9) - 1.0).abs() < 1e-6);
