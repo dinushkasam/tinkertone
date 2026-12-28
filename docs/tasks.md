@@ -930,9 +930,10 @@ Planned in v0.5-design §3 (2026-12-27).
   - A track with it on saves as version 3.
   - Done when: tests show both speeds and the change between them, the bench's case stays under 50 %, and you choose its voicing by ear, from a few drawn, on the drawbar organ.
   - Done on 2026-12-28. Each track strip starts with a Rotary section: on or off, and Slow or Fast. You chose voicing A, Classic, by ear; it's fixed once released, since only on and fast are saved. With the rotary on in all 16 tracks, the bench's worst buffer is 21.6 %.
-- [ ] **T24.4 The spectrum view** (needs nothing) — [#118](https://github.com/dinushkasam/tinkertone/issues/118)
+- [x] **T24.4 The spectrum view** (needs nothing) — [#118](https://github.com/dinushkasam/tinkertone/issues/118)
   - While the view is shown, the engine sends the shown strip's sound to the UI through a queue, as it sends the loudness meter's: a track's after its EQ, or the master's. The UI takes its FFT with `realfft`, which synth-core already uses, and draws it behind the EQ curve, 20 Hz to 20 kHz.
   - Done when: a test feeds a sine through a strip and finds the spectrum's peak at its frequency, and you see the view in the app.
+  - Done on 2026-12-28. The Mixer shows the spectrum of the strip whose EQ settings are open, or else the selected track's; the master's when its EQ settings are open. Each point is the mean power of a sixth of an octave around it, as you chose over summing. A 440 Hz sine through a track and through the master peaks within a bin of 440 Hz. With the Mixer out of sight the engine sends nothing. You approved the view from renders.
 - [x] **T24.5 Spike: the crash and ride cymbals** (needs nothing) — [#107](https://github.com/dinushkasam/tinkertone/issues/107)
   - You hear noise mainly in the crash and the ride (2026-12-26). The kit draws each zone with at most 16 partials, its manifest's limit (the engine allows 64), and the rest as noise in up to eight bands. The crash's overtones miss their target by 0.8–1.2 dB and the hi-hats' by 0.1–1.7 dB (`library/reports/drums.md`). The ride meets every target, and you still hear noise in it, so the report's measures don't catch what you hear.
   - Measured as played; richer models tried offline: more partials, up to the engine's 64; more noise filters; or a metallic source of dense modes. A blind kit against today's.
