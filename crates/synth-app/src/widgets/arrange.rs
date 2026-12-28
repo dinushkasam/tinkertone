@@ -611,6 +611,7 @@ impl<'a> Arrange<'a> {
         actions::status_hint(&signatures, SIGNATURE_HINT);
         actions::status_hint(&scales, SCALE_HINT);
         tours::spot(ui, Spot::Lanes, lanes_response.rect);
+        tours::spot(ui, Spot::ScaleLane, scales.rect);
         out
     }
 }

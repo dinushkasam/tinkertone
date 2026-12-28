@@ -25,3 +25,4 @@ pub mod sound;
 pub mod spectrum;
 #[cfg(test)]
 mod synthetic;
+pub mod tones;

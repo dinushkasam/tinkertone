@@ -1123,16 +1123,21 @@ impl SoundView {
     /// grid, their level envelope, and the selected one's fields.
     fn partials(&mut self, ui: &mut Ui, rect: Rect, sound: &mut Sound, colour: Color32) -> bool {
         tours::spot(ui, Spot::Partials, rect);
-        let summary = match &sound.partials {
-            Some(partials) => {
-                let n = partials.partials().len();
-                if n == 1 {
-                    "1 overtone".to_owned()
-                } else {
-                    format!("{n} overtones")
-                }
+        let overtones = sound.partials.as_ref().map(|partials| {
+            let n = partials.partials().len();
+            if n == 1 {
+                "1 overtone".to_owned()
+            } else {
+                format!("{n} overtones")
             }
-            None => "Off".to_owned(),
+        });
+        // A cymbal's tones come from its recording and play with the partials; they
+        // can't be edited, so they are only counted here.
+        let tones = (sound.tones.as_ref()).map(|tones| format!("{} tones", tones.count()));
+        let summary = match (overtones, tones) {
+            (Some(overtones), Some(tones)) => format!("{overtones} and {tones}"),
+            (Some(only), None) | (None, Some(only)) => only,
+            (None, None) => "Off".to_owned(),
         };
         let mut changed = section_switch(
             ui,
