@@ -25,7 +25,7 @@ So when two lines move in **parallel fifths** or **parallel octaves**, staying a
 A fifth or an octave on its own is fine. The trouble is two in a row with both lines going the same way. To fix it:
 
 - move one line the other way, so the motion is [contrary](../two-melodies-at-once/index.md#four-ways-to-move);
-- or move a note to a third or a sixth under the tune. A **sixth** under a note is six notes of the scale down, counting the note itself: under C5, that's A4.
+- or move a note to a third or a sixth under the tune. A **sixth** under a note is six notes of the scale down, counting the note itself: under C5, that's C, B, A, G, F, E, so E4.
 
 A fifth or an octave reached by contrary motion is fine.
 

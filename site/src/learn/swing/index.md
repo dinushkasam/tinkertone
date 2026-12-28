@@ -4,7 +4,7 @@
 
 ## Long, short
 
-Count a beat as two [8ths](../hi-hats-and-groove/index.md#eighth-notes): 1 and 2 and. Played straight, the two are even. **Swung**, the first of each pair is longer and the second shorter: long, short, long, short. Jazz, blues and shuffles swing their 8ths.
+Count beats as pairs of [8ths](../hi-hats-and-groove/index.md#eighth-notes): 1 and, 2 and. Played straight, the two in each pair are even. **Swung**, the first is longer and the second shorter: long, short, long, short. Jazz, blues and shuffles swing their 8ths.
 
 **Listen: a straight beat.** Kick, snare and hi-hats in 8ths, even.
 

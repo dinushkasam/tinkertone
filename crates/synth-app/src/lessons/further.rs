@@ -1178,23 +1178,31 @@ fn kept_apart(now: &Seen) -> Said {
 }
 
 /// Lesson 53's second line: a note under the tune as each of the 8 bars starts, every note
-/// in the key at its bar (C major, then D major from bar 5), and no parallel fifths or
-/// octaves.
+/// in the key at its bar (C major, then D major from bar 5), one held into a bar counting
+/// in that bar's key too, and no parallel fifths or octaves.
 fn second_line(now: &Seen) -> Said {
-    under_the_tune(now, 8)?;
+    let out_of_key = |n: u32, key: u8, scale: Scale| {
+        Err(format!(
+            "Bar {n}'s note, {}, isn't in {scale}, the key there. Try {} or {}.",
+            note_name(key),
+            note_name(key + 1),
+            note_name(key.saturating_sub(1))
+        )
+        .into())
+    };
+    for (bar, (_, key)) in (0..).zip(under_the_tune(now, 8)?) {
+        if let Some(scale) = now.project.scale_at(bar * BAR)
+            && !scale.contains(key)
+        {
+            return out_of_key(bar + 1, key, scale);
+        }
+    }
     for note in notes_of(now, 0) {
         let Some(scale) = now.project.scale_at(note.start) else {
             continue;
         };
         if !scale.contains(note.key) {
-            return Err(format!(
-                "Bar {}'s note, {}, isn't in {scale}, the key there. Try {} or {}.",
-                note.start / BAR + 1,
-                note_name(note.key),
-                note_name(note.key + 1),
-                note_name(note.key.saturating_sub(1))
-            )
-            .into());
+            return out_of_key(note.start / BAR + 1, note.key, scale);
         }
     }
     no_parallels(now)
@@ -1442,8 +1450,9 @@ fn fifths_and_octaves() -> Lesson {
                        with both lines going the same way. To fix it, move one line the \
                        other way, so the motion is contrary, or move a note to a third or a \
                        sixth under the tune. A sixth under a note is six notes of the scale \
-                       down, counting the note itself: under C5, that's A4."
-                    .to_owned(),
+                       down, counting the note itself: under C5, that's C, B, A, G, F, E, so \
+                       E4."
+                .to_owned(),
                 kind: Kind::Explain {
                     examples: vec![Example {
                         mixed: false,
@@ -1548,8 +1557,8 @@ fn swing_feel() -> Lesson {
         steps: vec![
             Step {
                 heading: "Long, short",
-                text: "Count a beat as two 8ths: 1 and 2 and. Played straight, the two are \
-                       even. Swung, the first of each pair is longer and the second shorter: \
+                text: "Count beats as pairs of 8ths: 1 and, 2 and. Played straight, the two \
+                       in each pair are even. Swung, the first is longer and the second shorter: \
                        long, short, long, short. Jazz, blues and shuffles swing their 8ths."
                     .to_owned(),
                 kind: Kind::Explain {
@@ -2293,6 +2302,15 @@ mod tests {
              the tune."
         );
         assert_eq!(second_line(&finished(&line(A4, E5))), Ok(()));
+        // C5 started in bar 4, in C major, and held into bars 5 and 6 sounds there in D
+        // major.
+        let mut held = finished(&[(REST, 2 * W), (D5, W), (B4, W)]);
+        let track = held.project.to_mut().track_mut(0).unwrap();
+        track.add_note(Note::new(3 * BAR, 3 * BAR, C5)).unwrap();
+        assert_eq!(
+            said(second_line(&held)),
+            "Bar 5's note, C5, isn't in D major, the key there. Try C#5 or B4."
+        );
     }
 
     #[test]

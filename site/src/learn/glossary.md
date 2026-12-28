@@ -446,7 +446,7 @@ A quarter of a beat. A bar of four beats holds sixteen. [Swing feel](swing/index
 
 ## Sixth
 
-The note six notes of the scale away, counting both: under C5, A4. [Fifths and octaves](fifths-and-octaves/index.md#fixing-them)
+The note six notes of the scale away, counting both: under C5, E4. [Fifths and octaves](fifths-and-octaves/index.md#fixing-them)
 
 
 ## Slash chord
