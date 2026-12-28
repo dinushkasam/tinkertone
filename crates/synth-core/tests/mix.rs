@@ -349,6 +349,53 @@ fn a_removed_return_fades_out_as_itself() {
     }
 }
 
+#[test]
+fn a_removed_return_fades_out_on_its_own_tail_not_the_next_ones_sound() {
+    // Track 1 rings Delay 2, 5 ms and echoing; track 2 starts at 1 s, sending to Reverb 3
+    // or not. Delay 2 is removed at 1 s, and Reverb 3 moves into its slot, its sends with
+    // it, while Delay 2 fades out over 20 ms. Fed Reverb 3's sound, its echoes would carry
+    // it within the fade.
+    let mut p = project(&[57], 4 * PPQ);
+    let mut next = Track::new("Next", saw());
+    next.add_note(Note::new(2 * PPQ, 2 * PPQ, 64)).unwrap();
+    p.add_track(next).unwrap();
+    let mut returns = *p.returns();
+    let mut delay = returns.delay;
+    delay.params.time = DelayTime::Ms(5.0);
+    delay.params.feedback = 0.5;
+    assert!(returns.add(ExtraReturn::Delay(delay)));
+    assert!(returns.add(ExtraReturn::Reverb(returns.reverb)));
+    assert!(p.set_returns(returns));
+    p.track_mut(0).unwrap().extra_sends_db[0] = 0.0;
+    let run = |sent: bool| {
+        let mut p = p.clone();
+        if sent {
+            p.track_mut(1).unwrap().extra_sends_db[1] = 0.0;
+        }
+        let mut offline = playing(&p);
+        left(&mut offline, SR as usize);
+        assert!(p.remove_return(2));
+        for (track, strip) in p.tracks().iter().map(|t| t.strip(false, SR)).enumerate() {
+            offline.send(Command::SetStrip { track, strip });
+        }
+        for (bus, params) in p.return_params(SR).into_iter().enumerate() {
+            offline.send(Command::SetReturn { bus, params });
+        }
+        let fade = left(&mut offline, (0.015 * SR) as usize);
+        let fading = offline.shared().return_peaks(2)[0];
+        // The meters' peaks are each buffer's: the rest of the fade goes in the first.
+        left(&mut offline, SR as usize / 10);
+        left(&mut offline, SR as usize / 10);
+        (fade, fading, offline.shared().return_peaks(2)[0])
+    };
+    let (sent, fading, after) = run(true);
+    let (unsent, _, quiet) = run(false);
+    assert!(fading > 0.0, "Delay 2's tail rings on");
+    assert!(sent == unsent, "Delay 2 takes nothing of Reverb 3's sound");
+    // Once Delay 2 has faded, Reverb 3 plays its sends in the slot.
+    assert!(after > 0.0 && quiet == 0.0, "{after}, {quiet}");
+}
+
 /// Sends `p`'s first track's strip and every return to `offline`, as the app does after
 /// a return is added or removed.
 fn send_returns(offline: &mut Offline, p: &Project) {
