@@ -2,13 +2,15 @@
 //! a semitone from one another track holds, on a strong beat. They point things out and
 //! forbid nothing; each can be dismissed for the song ([`Project::dismiss_hint`]).
 //!
-//! - *The key* is the chord helper's ([`piano_roll::helper_key`]): the song's Scale, or the
-//!   key guessed from its notes. With neither, no note is outside it.
+//! - *The key* is the chord helper's at the note's bar ([`piano_roll::helper_key`]): the
+//!   song's Scale there, or the key guessed from the notes between the scale changes either
+//!   side. With neither, no note is outside it.
 //! - *Passing notes* aren't marked: a note no longer than a beat, not on a strong beat, with
 //!   an in-key note a step (one or two semitones) from it among the notes starting just
 //!   before it and among those starting just after it.
 //! - *Blue notes* aren't marked: the flat third, fifth or seventh above the tonic of a key
-//!   with a major third, once the song plays at least two of the three.
+//!   with a major third, once the song plays at least two of the three in that key's
+//!   stretch.
 //! - *Strong beats* are a bar's first beat, and its middle one in a bar of four, six, eight
 //!   or more beats (4/4's third, 6/8's fourth), in that bar's time signature.
 //! - Only notes that sound at their pitch count ([`theory::is_pitched`]), so drums never
@@ -41,17 +43,25 @@ pub fn find(project: &Project, track: usize) -> Vec<NoteHint> {
     let Some(shown) = project.tracks().get(track) else {
         return Vec::new();
     };
-    let key = piano_roll::helper_key(project);
-    let spelt = |pc: u8| theory::spell(pc, key.map(|(scale, _)| scale));
     let meter = project.meter();
+    // Each stretch between scale changes: its first bar, its key and whether it's a blues.
+    let stretches: Vec<_> = (project.scales().changes())
+        .map(|change| {
+            let key = piano_roll::helper_key(project, change.bar);
+            let blues = key.is_some_and(|(scale, _)| blues(project, scale, change.bar));
+            (change.bar, key, blues)
+        })
+        .collect();
     let notes = shown.notes();
-    let blues = key.is_some_and(|(scale, _)| blues(project, scale));
     let wanted = |hint| !project.dismissed_hints().contains(&hint);
     let mut hints = Vec::new();
     for (i, note) in notes.iter().enumerate() {
         if !theory::is_pitched(&shown.instrument, note) {
             continue;
         }
+        let bar = meter.bar(note.start);
+        let (_, key, blues) = stretches[stretches.partition_point(|s| s.0 <= bar) - 1];
+        let spelt = |pc: u8| theory::spell(pc, key.map(|(scale, _)| scale));
         let pc = theory::pitch_class(note.key);
         if let Some((scale, guessed)) = key
             && !scale.contains(note.key)
@@ -164,17 +174,20 @@ fn passing(notes: &[Note], i: usize, scale: Scale, meter: &Meter, instrument: &I
     before.is_some_and(step_at) && after.is_some_and(step_at)
 }
 
-/// Whether the song plays the blues in `scale`: the scale has a major third, and the song's
-/// notes hold at least two of its flat third, fifth and seventh.
-fn blues(project: &Project, scale: Scale) -> bool {
+/// Whether the song plays the blues in `scale` in the stretch between the scale changes
+/// either side of bar `bar`: the scale has a major third, and the notes starting there hold
+/// at least two of its flat third, fifth and seventh.
+fn blues(project: &Project, scale: Scale, bar: u32) -> bool {
     if !scale.kind.degrees().contains(&4) {
         return false;
     }
+    let stretch = project.scale_stretch(bar);
     let mut played = [false; 3];
     for track in project.tracks() {
         for note in track.notes() {
             let above = theory::interval(scale.root, theory::pitch_class(note.key));
             if let Some(at) = BLUE.iter().position(|&b| b == above)
+                && stretch.contains(&note.start)
                 && theory::is_pitched(&track.instrument, note)
             {
                 played[at] = true;
@@ -201,7 +214,7 @@ mod tests {
     /// A song in `scale` (none: guessed) with a track for each of `tracks`' notes.
     fn song(scale: Option<Scale>, tracks: &[&[Note]]) -> Project {
         let mut project = Project::default();
-        assert!(project.set_scale(scale));
+        assert!(project.set_scale(0, scale));
         for (i, notes) in tracks.iter().enumerate() {
             if i > 0 {
                 let track = Track::new(format!("Track {}", i + 1), Instrument::init());
@@ -271,7 +284,7 @@ mod tests {
         );
         tune.extend([short, f, home]);
         let mut p = song(None, &[&tune]);
-        let guess = theory::song_key(&p).unwrap().scale;
+        let guess = theory::song_key(&p, 0).unwrap().scale;
         assert!(!guess.contains(66), "{guess}");
         let seem = format!(
             "F# isn't in {}, the key your notes seem to be in. That's fine if you meant it.",
@@ -308,6 +321,33 @@ mod tests {
         let p = song(Some(a_minor), &[&tones]);
         assert_eq!(find(&p, 0).len(), 1);
         assert_eq!(find(&p, 0)[0].note, d_sharp);
+    }
+
+    #[test]
+    fn a_note_is_judged_by_the_key_of_its_bar() {
+        // F# in bar 1, in C major, and in bar 3, after a change to D major; F in bar 4.
+        let early = Note::new(0, PPQ, 66);
+        let late = Note::new(2 * BAR, PPQ, 66);
+        let f = Note::new(3 * BAR, PPQ, 65);
+        let mut p = song(Some(C_MAJOR), &[&[early, late, f]]);
+        let d_major = Scale { root: 2, ..C_MAJOR };
+        assert!(p.set_scale(2, Some(d_major)));
+        let marked = |p: &Project| -> Vec<(Note, Hint)> {
+            find(p, 0).into_iter().map(|h| (h.note, h.hint)).collect()
+        };
+        assert_eq!(
+            marked(&p),
+            [(early, Hint::OutOfKey(6)), (f, Hint::OutOfKey(5))]
+        );
+        // Eb and Bb over C major make a blues only in one stretch: a change, though to C
+        // major again, between them leaves both marked.
+        let (e_flat, b_flat) = (Note::new(0, PPQ, 63), Note::new(2 * BAR, PPQ, 70));
+        let mut p = song(Some(C_MAJOR), &[&[e_flat, b_flat]]);
+        assert!(p.set_scale(2, Some(C_MAJOR)));
+        assert_eq!(
+            marked(&p),
+            [(e_flat, Hint::OutOfKey(3)), (b_flat, Hint::OutOfKey(10))]
+        );
     }
 
     #[test]

@@ -425,14 +425,25 @@ The **Tempo** field in the transport bar shows the tempo where the playhead is, 
 
 ### Change the time signature part way
 
-A song can change its bars too, say from 4/4 to 3/4 for a waltz in the middle: the Time lane's bottom row shows a marker for each time signature. The first, at bar 1, is the one the song starts in; each later one is a **time signature change**, at the start of a bar.
+A song can change its bars too, say from 4/4 to 3/4 for a waltz in the middle: the Time lane's middle row shows a marker for each time signature. The first, at bar 1, is the one the song starts in; each later one is a **time signature change**, at the start of a bar.
 
-1. **Add a change:** double-click the bottom row near the bar where it should start, or press **Ctrl+Shift+T** (or **Add time signature change** on Arrange's toolbar) to add one at the bar line nearest the playhead. It starts in the signature already there, so no bar moves yet.
+1. **Add a change:** double-click the middle row near the bar where it should start, or press **Ctrl+Shift+T** (or **Add time signature change** on Arrange's toolbar) to add one at the bar line nearest the playhead. It starts in the signature already there, so no bar moves yet.
 2. **Set it:** click the marker (or Tab to it and press Enter) and pick a signature, say 3/4. The bars from there on are 3/4: the ruler counts them, the grid and the Bar and Beat snaps follow them, and the metronome clicks three to a bar, the first higher. Your notes stay where they are while the bar lines move, the changes after it keep their bar numbers, and the song keeps its number of bars.
 3. **Move it:** drag the marker along the row. It moves by whole bars of the signature before it, between the markers either side, and moves when you let go. In its box, **Bar** moves it too: type the bar it should start at and press Enter.
 4. **Delete it:** click the marker and press **Delete time signature change**. The marker at bar 1 can't be moved or deleted, only set.
 
 The **time signature** menu in the transport bar shows the signature where the playhead is, and choosing there sets that marker's signature. Each add, move, set and delete is one step for **Edit → Undo** ("Undo Move time signature change"). **Insert bars** inserts bars in the signature before them and pushes a change at their start on with the music; **Delete bars** keeps the signature of the music after the cut. A signature change moves no note in time, so you can make one while you record.
+
+### Change the key part way
+
+A song can change key too, say up a step for its last chorus: the Time lane's bottom row shows a marker for each scale. The first, at bar 1, is the song's **Scale**; each later one is a **scale change**, at the start of a bar.
+
+1. **Add a change:** double-click the bottom row near the bar where it should start, or press **Ctrl+Shift+K** to add one at the bar line nearest the playhead. It starts in the scale already there.
+2. **Set it:** click the marker (or Tab to it and press Enter) and pick a key and a kind, as in the Piano roll's **Scale** menu, say D major. From there on, the Piano roll shades the rows outside D major, **Snap to scale** keeps notes in it, the hints judge notes by it, and the chord helper offers its chords while the playhead is there.
+3. **Move it:** drag the marker along the row, or type its **Bar** in its box. It moves by whole bars, between the markers either side.
+4. **Delete it:** click the marker and press **Delete scale change**. The marker at bar 1 can't be moved or deleted, only set.
+
+The **Scale** menu in the Piano roll shows the scale where the playhead is, and choosing there sets that marker's scale. Each add, move, set and delete is one step for **Edit → Undo** ("Undo Move scale change"). **Insert bars** and **Delete bars** move the changes with the music. A song with a scale change saves in a form TinkerTone 0.4 can't open.
 
 ### Automate volume and pan
 

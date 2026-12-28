@@ -925,10 +925,11 @@ Planned in v0.5-design §3 (2026-12-27).
   - Up to two per instrument, in its voice settings: a shape (sine, triangle, square, saw, random), a rate in Hz or in note lengths at the song's tempo, a depth, a fade-in, and a target (the pitch, the volume, the tone filter or the pan). Each note starts its own, or all follow the beat. Applied per voice each 32-frame block, as the envelopes are; set in the Sound tab.
   - An instrument with an LFO saves as version 3, and so does a song carrying one.
   - Done when: tests show each target moving as set, and an instrument with an LFO, alone and in a song, saving as version 3 and opening again; the bench's case for 32 voices with two LFOs each stays under 50 %; and you approve the LFO by ear.
-- [ ] **T24.3 The rotary speaker** (needs T23.4) — [#117](https://github.com/dinushkasam/tinkertone/issues/117)
+- [x] **T24.3 The rotary speaker** (needs T23.4) — [#117](https://github.com/dinushkasam/tinkertone/issues/117)
   - An effect first in a track's strip, off by default (D35, D40): a horn and a drum split at a crossover, each turning at its own rate, slow or fast, speeding up and slowing down between them, heard as movement in level, pitch and stereo.
   - A track with it on saves as version 3.
   - Done when: tests show both speeds and the change between them, the bench's case stays under 50 %, and you choose its voicing by ear, from a few drawn, on the drawbar organ.
+  - Done on 2026-12-28. Each track strip starts with a Rotary section: on or off, and Slow or Fast. You chose voicing A, Classic, by ear; it's fixed once released, since only on and fast are saved. With the rotary on in all 16 tracks, the bench's worst buffer is 21.6 %.
 - [ ] **T24.4 The spectrum view** (needs nothing) — [#118](https://github.com/dinushkasam/tinkertone/issues/118)
   - While the view is shown, the engine sends the shown strip's sound to the UI through a queue, as it sends the loudness meter's: a track's after its EQ, or the master's. The UI takes its FFT with `realfft`, which synth-core already uses, and draws it behind the EQ curve, 20 Hz to 20 kHz.
   - Done when: a test feeds a sine through a strip and finds the spectrum's peak at its frequency, and you see the view in the app.
@@ -962,14 +963,16 @@ Planned in v0.5-design §4 (2026-12-27).
   - A synced delay's tap moves on its own each block under a ramp. Today's 20 ms crossfade for a new delay time (`Delay::set_tempo`) holds later changes until it ends, so it would follow a ramp in steps.
   - A song with a ramp saves as version 3.
   - Done when: tests show notes landing on the integral's samples, playing and exporting alike; a delay's echoes of an impulse, the metronome's clicks and a synced LFO's phase all following a ramp; and the MIDI export's steps.
-- [ ] **T25.3 Key changes** (needs T23.4) — [#122](https://github.com/dinushkasam/tinkertone/issues/122)
+- [x] **T25.3 Key changes** (needs T23.4) — [#122](https://github.com/dinushkasam/tinkertone/issues/122)
   - Scale changes at bars follow the song's scale, as time-signature changes do. Snap to scale, the roll's shading, the chord helper, the hints, Explain this song and the key guess each read the scale at the bar.
   - A song with a scale change saves as version 3.
   - Done when: tests show each of those reading the scale at its bar.
-- [ ] **T25.4 Swing** (needs T23.4) — [#123](https://github.com/dinushkasam/tinkertone/issues/123)
+  - Done on 2026-12-28. A song keeps its scale changes at bars (`Project::set_scale`, `scale_at`), and each of those reads the scale at its bar. Arrange's Time lane has a Scale row, and Ctrl+Shift+K adds a change at the playhead; the Piano roll's ruler names each change.
+- [x] **T25.4 Swing** (needs T23.4) — [#123](https://github.com/dinushkasam/tinkertone/issues/123)
   - One setting per song: 8ths or 16ths, and an amount from 50 % (straight) to 75 %. Applied as the song is compiled for playing: each pair is warped so the first takes that share of the pair, and notes in between move in proportion. Export, stems and MIDI export give what you hear; the roll shows the notes where they're written.
   - A song with swing saves as version 3.
   - Done when: tests show the warped times in playback, export and MIDI export, and you hear it in the app.
+  - Done on 2026-12-28. A Swing button after the time signature opens a menu: Off, 8ths or 16ths, and an amount. Each pair is warped from its bar line, note starts and ends alike, and the tempo map, automation and metronome stay as written. Export, stems and MIDI export give what you hear; recording stores a note where it would be written.
 - [ ] **T25.5 Automation: the sends and the tone filter** (needs T23.4, T24.1) — [#124](https://github.com/dinushkasam/tinkertone/issues/124)
   - A lane's target grows from a track's volume and pan to any automatable setting, and the engine moves each by the lane's own path every block, as it moves those two. The effects' 20 ms setting fades, which hold later changes until they end, stay for edits, seeks, and a lane being added or removed. First each send's level, and the tone filter's brightness, an offset in octaves on the track's voices.
   - A song with any of these lanes saves as version 3.
