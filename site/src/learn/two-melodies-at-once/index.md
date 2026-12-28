@@ -14,7 +14,7 @@
 
 As two lines go from one note to the next, they move in one of four ways:
 
-| Motion | The two lines | Under a tune going G4 to A4 |
+| Motion | The two lines | Example |
 |---|---|---|
 | **Contrary** | one goes up as the other goes down | E4 down to C4 |
 | **Oblique** | one holds its note while the other moves | the tune holds G4 as E4 goes down to C4 |
