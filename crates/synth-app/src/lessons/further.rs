@@ -1263,14 +1263,7 @@ fn two_melodies_at_once() -> Lesson {
                        same way and keep the same distance."
                     .to_owned(),
                 kind: Kind::Explain {
-                    examples: MOTIONS
-                        .iter()
-                        .map(|&(label, song)| Example {
-                            mixed: false,
-                            label,
-                            song,
-                        })
-                        .collect(),
+                    examples: MOTIONS.to_vec(),
                 },
             },
             Step {
@@ -1367,15 +1360,28 @@ fn two_melodies_at_once() -> Lesson {
     }
 }
 
-/// Lesson 50's four motions, each the climb's first two notes over a line of two: its
-/// label and its song.
-const MOTIONS: [(&str, fn() -> Project); 4] = [
-    ("contrary motion", || duet(&CLIMB[..2], &[(E4, W), (C4, W)])),
-    ("oblique motion", || {
-        duet(&[(G4, 2 * W)], &[(E4, W), (C4, W)])
-    }),
-    ("similar motion", || duet(&CLIMB[..2], &[(C4, W), (F4, W)])),
-    ("parallel motion", || duet(&CLIMB[..2], &THIRDS[..2])),
+/// Lesson 50's four motions, each the climb's first two notes over a line of two.
+const MOTIONS: [Example; 4] = [
+    Example {
+        mixed: false,
+        label: "contrary motion",
+        song: || duet(&CLIMB[..2], &[(E4, W), (C4, W)]),
+    },
+    Example {
+        mixed: false,
+        label: "oblique motion",
+        song: || duet(&[(G4, 2 * W)], &[(E4, W), (C4, W)]),
+    },
+    Example {
+        mixed: false,
+        label: "similar motion",
+        song: || duet(&CLIMB[..2], &[(C4, W), (F4, W)]),
+    },
+    Example {
+        mixed: false,
+        label: "parallel motion",
+        song: || duet(&CLIMB[..2], &THIRDS[..2]),
+    },
 ];
 
 /// The counterpoint lessons' view: C5 down to below G3 across four bars, new notes a bar
@@ -2110,8 +2116,8 @@ mod tests {
     fn the_counterpoint_examples_move_as_their_words_say() {
         use Motion::*;
         // Each motion example is one track: the climb's notes over the line's.
-        for ((label, song), want) in MOTIONS.iter().zip([Contrary, Oblique, Similar, Parallel]) {
-            let song = song();
+        for (example, want) in MOTIONS.iter().zip([Contrary, Oblique, Similar, Parallel]) {
+            let (label, song) = (example.label, (example.song)());
             let (upper, lower): (Vec<Note>, Vec<Note>) =
                 song.tracks()[0].notes().iter().partition(|n| n.key >= G4);
             let found: Vec<Motion> = (theory::motions(&upper, &lower).iter())
