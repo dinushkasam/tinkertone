@@ -2,6 +2,7 @@
 //! brightness as lines through points in ticks, and their compiled form in samples, which
 //! the engine follows.
 
+use std::collections::BTreeMap;
 use std::ops::RangeInclusive;
 
 use serde::{Deserialize, Serialize};
@@ -147,18 +148,23 @@ impl Line {
     /// Each point later than the one before, at or before `last`, and in `param`'s
     /// range.
     fn check(&self, param: Param, last: u32) -> Result<(), SongError> {
-        let range = param.range();
+        self.bad_point(param.range(), last)
+            .map_or(Ok(()), |point| Err(SongError::Automation(param, point)))
+    }
+
+    /// The first point not later than the one before, past `last` or outside `range`.
+    fn bad_point(&self, range: RangeInclusive<f32>, last: u32) -> Option<Point> {
         let mut before = None;
         for &point in &self.points {
             if before.is_some_and(|b| point.tick <= b)
                 || point.tick > last
                 || !range.contains(&point.value)
             {
-                return Err(SongError::Automation(param, point));
+                return Some(point);
             }
             before = Some(point.tick);
         }
-        Ok(())
+        None
     }
 
     /// The line in samples through `map`, the map of `tempo`: a knot at each point, and
@@ -269,6 +275,144 @@ impl Automation {
     /// Every line in samples, in [`Param::ALL`]'s order.
     pub(crate) fn compile(&self, tempo: &Tempo, map: &TempoMap) -> [Box<[Knot]>; Param::COUNT] {
         Param::ALL.map(|param| self.line(param).compile(tempo, map))
+    }
+}
+
+/// What the song's buses' automation can move (v0.5 design §4): the master's volume, on a
+/// lane of its own. Each is saved under a key of its own ([`BusParam::key`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum BusParam {
+    /// The master's gain, in dB.
+    MasterGain,
+}
+
+impl BusParam {
+    /// How many there are: the length of [`BusParam::ALL`].
+    pub const COUNT: usize = 1;
+
+    pub const ALL: [BusParam; BusParam::COUNT] = [BusParam::MasterGain];
+
+    /// Its place in [`BusParam::ALL`].
+    pub const fn index(self) -> usize {
+        match self {
+            BusParam::MasterGain => 0,
+        }
+    }
+
+    /// Its values' range: the master fader's.
+    pub fn range(self) -> RangeInclusive<f32> {
+        match self {
+            BusParam::MasterGain => GAIN_DB_RANGE,
+        }
+    }
+
+    /// Its key in a file.
+    pub fn key(self) -> String {
+        match self {
+            BusParam::MasterGain => "master_gain".to_owned(),
+        }
+    }
+
+    /// The one saved under `key`, if any.
+    pub fn from_key(key: &str) -> Option<BusParam> {
+        BusParam::ALL.into_iter().find(|p| p.key() == key)
+    }
+}
+
+impl Serialize for BusParam {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&self.key())
+    }
+}
+
+impl<'de> Deserialize<'de> for BusParam {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let key = String::deserialize(deserializer)?;
+        BusParam::from_key(&key)
+            .ok_or_else(|| serde::de::Error::custom(format!("unknown bus automation {key:?}")))
+    }
+}
+
+/// The song's buses' automation: a line for each [`BusParam`] with points. Files hold it as
+/// `bus_automation`, a map from each line's key to its points, only when a line has any.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct BusAutomation {
+    lines: BTreeMap<BusParam, Line>,
+}
+
+impl BusAutomation {
+    /// `param`'s line: empty where it has no points.
+    pub fn line(&self, param: BusParam) -> &Line {
+        static EMPTY: Line = Line { points: Vec::new() };
+        self.lines.get(&param).unwrap_or(&EMPTY)
+    }
+
+    /// Whether `param` follows a line rather than its control.
+    pub fn is_automated(&self, param: BusParam) -> bool {
+        !self.line(param).is_empty()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.lines.is_empty()
+    }
+
+    /// Edits `param`'s line, dropping it once it has no points, so equal automation is
+    /// equal and an empty one saves nothing.
+    pub(crate) fn edit<T>(&mut self, param: BusParam, edit: impl FnOnce(&mut Line) -> T) -> T {
+        let line = self.lines.entry(param).or_default();
+        let out = edit(line);
+        if line.is_empty() {
+            self.lines.remove(&param);
+        }
+        out
+    }
+
+    /// The last point's tick, 0 without points.
+    pub(crate) fn last_tick(&self) -> u32 {
+        (self.lines.values())
+            .filter_map(|line| line.points.last())
+            .map(|p| p.tick)
+            .max()
+            .unwrap_or(0)
+    }
+
+    /// `len` ticks inserted at `at`, in every line ([`Line::insert`]).
+    pub(crate) fn insert(&mut self, at: u32, len: u32) {
+        self.lines
+            .values_mut()
+            .for_each(|line| line.insert(at, len));
+    }
+
+    /// Ticks `start..end` deleted, from every line ([`Line::delete`]).
+    pub(crate) fn delete(&mut self, start: u32, end: u32) {
+        self.lines
+            .values_mut()
+            .for_each(|line| line.delete(start, end));
+        self.lines.retain(|_, line| !line.is_empty());
+    }
+
+    /// Every line's points in order, in range and at or before `last`; no line saved empty.
+    pub(crate) fn check(&self, last: u32) -> Result<(), SongError> {
+        for (&param, line) in &self.lines {
+            let bad = if line.is_empty() {
+                Some(Point {
+                    tick: 0,
+                    value: f32::NAN,
+                })
+            } else {
+                line.bad_point(param.range(), last)
+            };
+            if let Some(point) = bad {
+                return Err(SongError::BusAutomation(param, point));
+            }
+        }
+        Ok(())
+    }
+
+    /// Every line in samples, in [`BusParam::ALL`]'s order.
+    pub(crate) fn compile(&self, tempo: &Tempo, map: &TempoMap) -> [Box<[Knot]>; BusParam::COUNT] {
+        BusParam::ALL.map(|param| self.line(param).compile(tempo, map))
     }
 }
 

@@ -1015,15 +1015,7 @@ impl Engine {
         let clock = (self.sample_rate, self.lfo_clock(len));
         // Where automation is read: the block's start and the next block's, and their
         // ticks, once for every track.
-        let next = self.playhead.saturating_add(len as u64);
-        let end = if self.playing { next } else { self.playhead };
-        let ends = (self.song.as_ref()).map(|song| {
-            let tempo = song.tempo();
-            [
-                (self.playhead, tempo.tick(self.playhead)),
-                (end, tempo.tick(end)),
-            ]
-        });
+        let ends = self.automation_ends(len);
         let (left, right) = (&mut self.left[..len], &mut self.right[..len]);
         left.fill(0.0);
         right.fill(0.0);
@@ -1165,7 +1157,8 @@ impl Engine {
             for ret in &mut mixer.returns {
                 ret.gain.skip(len as u32);
             }
-            mixer.master.gain.skip(len as u32);
+            mixer.master.gain.begin([1.0; 2], self.glide_len);
+            mixer.master.gain.skip([1.0; 2], len as u32);
             return false;
         }
         let channel = &mut mixer.channel;
@@ -1211,16 +1204,22 @@ impl Engine {
         } else {
             0
         };
-        mixer.master.process(left, right);
+        mixer.master.process([1.0; 2], self.glide_len, left, right);
         true
     }
 
     /// Puts one block of the mix through the master: its EQ, compressor and gain, then
     /// the limiter.
     fn master_block(&mut self, len: usize) {
+        let line = self
+            .automation_ends(len)
+            .zip(self.song.as_ref())
+            .map_or([1.0; 2], |(ends, song)| {
+                ends.map(|(sample, tick)| song.master_gain(sample, tick))
+            });
         let (left, right) = (&mut self.left[..len], &mut self.right[..len]);
         let master = &mut self.master;
-        master.process(left, right);
+        master.process(line, self.glide_len, left, right);
         let compressor = master.compressor.gain_reduction_db();
         self.master_reduction = self.master_reduction.max(compressor);
         let limiter = master.limiter.gain_reduction_db();
@@ -1902,6 +1901,20 @@ impl Engine {
         }
     }
 
+    /// Where automation is read for a block of `len` samples: its start and the next
+    /// block's (the playhead's while stopped), and their ticks; `None` without a song.
+    fn automation_ends(&self, len: usize) -> Option<[(u64, f64); 2]> {
+        let next = self.playhead.saturating_add(len as u64);
+        let end = if self.playing { next } else { self.playhead };
+        (self.song.as_ref()).map(|song| {
+            let tempo = song.tempo();
+            [
+                (self.playhead, tempo.tick(self.playhead)),
+                (end, tempo.tick(end)),
+            ]
+        })
+    }
+
     /// Whether the playhead is at or past the song's end.
     fn past_song_end(&self) -> bool {
         self.song
@@ -2471,12 +2484,13 @@ impl Return {
     }
 }
 
-/// The master (MVP design §4.3): its EQ, compressor and gain, then the limiter.
+/// The master (MVP design §4.3): its EQ, compressor and gain, then the limiter. Its gain
+/// is its fader's times its volume line's (T25.6), as a track's level is ([`Level`]).
 #[derive(Clone, Debug)]
 struct Master {
     eq: Eq,
     compressor: Compressor,
-    gain: Glide,
+    gain: Level<2>,
     limiter: Limiter,
     /// Whether it has had no settings yet: the first take effect at once.
     fresh: bool,
@@ -2487,7 +2501,7 @@ impl Master {
         Self {
             eq: Eq::new(sample_rate, params.eq),
             compressor: Compressor::new(sample_rate, params.compressor),
-            gain: Glide::new(params.gain),
+            gain: Level::new([params.gain; 2]),
             limiter: Limiter::new(sample_rate, params.limiter),
             fresh: true,
         }
@@ -2495,7 +2509,7 @@ impl Master {
 
     /// Glides and fades to `params` over `glide_len` samples, the first at once.
     fn set(&mut self, params: &MasterParams, glide_len: u32) {
-        self.gain.set(params.gain, glide_len);
+        self.gain.set_strip([params.gain; 2], glide_len, self.fresh);
         self.eq.set(params.eq);
         self.compressor.set(params.compressor);
         self.limiter.set(params.limiter);
@@ -2507,15 +2521,14 @@ impl Master {
         }
     }
 
-    /// Puts a block through its EQ, compressor and gain, then the limiter.
-    fn process(&mut self, left: &mut [f32], right: &mut [f32]) {
+    /// Puts a block through its EQ, compressor and gain, its volume line running from
+    /// `line[0]` toward `line[1]` (1 without one), then the limiter.
+    fn process(&mut self, line: [f32; 2], glide_len: u32, left: &mut [f32], right: &mut [f32]) {
         self.eq.process(left, right);
         self.compressor.process(left, right);
-        for (l, r) in left.iter_mut().zip(right.iter_mut()) {
-            let gain = self.gain.next_sample();
-            *l *= gain;
-            *r *= gain;
-        }
+        self.gain.begin([line[0]; 2], glide_len);
+        self.gain
+            .apply(line.map(|g| [g; 2]), glide_len, left, right);
         self.limiter.process(left, right);
     }
 }
@@ -4825,11 +4838,11 @@ mod tests {
         let steady = saw_with(0, set(), []);
         let glide = (GLIDE_SECONDS * 48_000.0).round() as usize;
         // Each change, the share of the steady output each side ends at, and how far along
-        // its first frame is: a strip's level glides as its automation does, from the
-        // level the frame would have had, and the master's gain a step in.
+        // its first frame is: a strip's level and the master's gain each glide as their
+        // automation does, from the level the frame would have had (T25.6).
         for (change, ends, first) in [
             (strip(0.25, 0.125), [0.5, 0.25], 0),
-            (master(0.5), [0.5, 0.5], 1),
+            (master(0.5), [0.5, 0.5], 0),
         ] {
             let changed = saw_with(0, set(), [change]);
             for (i, (frame, steady)) in changed.iter().zip(&steady).enumerate() {

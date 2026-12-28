@@ -1195,6 +1195,25 @@ mod tests {
     }
 
     #[test]
+    fn a_master_volume_lane_exports_as_the_fader_it_holds_and_leaves_the_stems_alone() {
+        use synth_core::automation::BusParam;
+        // A line holding −9 dB from the start plays as the fader set there; the stems,
+        // before the master, don't change.
+        let p = song();
+        let mut fader = p.clone();
+        fader.set_master_gain_db(-9.0);
+        let mut lane = p.clone();
+        assert!(lane.set_bus_point(BusParam::MasterGain, 0, -9.0));
+        let (mix, want) = (read(&export(&lane)).1, read(&export(&fader)).1);
+        assert!(read(&export(&p)).1 != want, "the fader is heard");
+        assert_eq!(mix.len(), want.len());
+        let apart = (mix.iter().flatten().zip(want.iter().flatten()))
+            .fold(0.0_f32, |m, (a, b)| m.max((a - b).abs()));
+        assert!(apart < 1e-5, "{apart}");
+        assert_eq!(export_stems(&lane), export_stems(&p));
+    }
+
+    #[test]
     fn swing_off_or_straight_exports_byte_identically() {
         let mut p = song();
         let plain = export(&p);

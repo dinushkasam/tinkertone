@@ -524,6 +524,42 @@ mod tests {
     }
 
     #[test]
+    fn a_song_with_a_master_volume_lane_saves_as_version_3_and_without_as_0_4_did() {
+        use crate::automation::BusParam;
+        let mut song = project_from_json(SONG_V0_4).unwrap();
+        assert!(song.set_bus_point(BusParam::MasterGain, BAR, -6.0));
+        let saved = project_to_json(&song);
+        let value: Value = serde_json::from_str(&saved).unwrap();
+        assert_eq!(value["version"], 3);
+        let point = serde_json::json!({"master_gain": [{"tick": BAR, "value": -6.0}]});
+        assert_eq!(value["bus_automation"], point);
+        assert_eq!(project_from_json(&saved).unwrap(), song);
+        // Its point deleted, it saves as 0.4 did.
+        assert!(song.remove_bus_point(BusParam::MasterGain, BAR));
+        assert_eq!(project_to_json(&song), SONG_V0_4);
+        // An unknown line, one out of range and one saved empty are refused.
+        let mut value: Value = serde_json::from_str(SONG_V0_4).unwrap();
+        for (lines, refused) in [
+            (
+                serde_json::json!({"master_pan": [{"tick": 0, "value": 0.0}]}),
+                "master_pan",
+            ),
+            (
+                serde_json::json!({"master_gain": [{"tick": 0, "value": 13.0}]}),
+                "13 at tick 0",
+            ),
+            (
+                serde_json::json!({"master_gain": []}),
+                "master_gain automation",
+            ),
+        ] {
+            value["bus_automation"] = lines;
+            let error = project_from_json(&value.to_string()).unwrap_err();
+            assert!(error.contains(refused), "{error}");
+        }
+    }
+
+    #[test]
     fn an_instrument_keeps_its_category_and_one_without_is_my_own() {
         for category in Category::ALL {
             let mut instrument = Instrument::init();

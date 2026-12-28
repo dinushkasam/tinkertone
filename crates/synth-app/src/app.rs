@@ -608,6 +608,10 @@ impl App {
                 .filter(|_| mix)
                 .map(|track| track.strip(any_solo, rate))
                 .collect();
+            if mix {
+                // The master's fader counts its volume line's, as a strip does.
+                audio.queue_master(self.project.master_params(rate));
+            }
             audio.set_song(song, self.project.loop_samples(rate), &strips, retime);
         }
     }
@@ -1042,7 +1046,7 @@ impl App {
             Action::Delete if self.focused_point().is_some() => {
                 self.history.record(&self.project, false);
                 if let Some(p) = self.focused_point()
-                    && self.project.remove_point(p.track, p.param, p.tick)
+                    && p.target.remove(&mut self.project, p.tick)
                 {
                     self.automation_changed();
                 }
@@ -1346,7 +1350,7 @@ impl App {
         if !jumped {
             return;
         }
-        let changes = history::changes(&old, &self.project);
+        let mut changes = history::changes(&old, &self.project);
         let last = self.project.tracks().len() - 1;
         let reselected = self.selected > last;
         self.selected = self.selected.min(last);
@@ -1380,6 +1384,8 @@ impl App {
         // changed too (automation taking over or handing back), in one buffer.
         if changes.tempo || changes.song {
             self.send_song_with(changes.tempo, changes.mix);
+            // The master went with the song.
+            changes.master &= !changes.mix;
         } else {
             if changes.loop_range {
                 self.send_loop();
@@ -6085,10 +6091,11 @@ mod tests {
     }
 
     /// Where `tick` falls in track `track`'s lane in Arrange, as a new app shows it: 0.02
-    /// points per tick, the lanes sharing their height up to 72 points each.
+    /// points per tick, the lanes and the Master row under them sharing their height up
+    /// to 72 points each.
     fn in_lane(h: &Harness<'_, App>, track: usize, tick: u32) -> Pos2 {
         let lanes = h.get_by_role_and_label(Role::Canvas, "Arrange").rect();
-        let count = h.state().project.tracks().len() as f32;
+        let count = h.state().project.tracks().len() as f32 + 1.0;
         let height = (lanes.height() / count).min(72.0).floor();
         let y = lanes.top() + (track as f32 + 0.5) * height;
         pos2(lanes.left() + tick as f32 * 0.02, y)
@@ -6668,7 +6675,8 @@ mod tests {
     /// −60 dB at the bottom of the room the points have, +12 at its top.
     fn in_volume_lane(h: &Harness<'_, App>, tick: u32, db: f32) -> Pos2 {
         let lane = h.get_by_role_and_label(Role::Canvas, "Track 1 volume lane");
-        let inner = lane.rect().shrink2(vec2(0.0, 6.0));
+        let rect = lane.rect();
+        let inner = rect.shrink2(vec2(0.0, 6.0_f32.min(rect.height() / 4.0)));
         let y = inner.bottom() - (db + 60.0) / 72.0 * inner.height();
         pos2(inner.left() + tick as f32 * 0.02, y)
     }
@@ -6819,6 +6827,62 @@ mod tests {
     }
 
     #[test]
+    fn the_master_row_opens_its_volume_lane_whose_points_are_named_and_undone() {
+        use synth_core::automation::BusParam;
+        let app = offline_app(None);
+        let mut engine = last_engine();
+        let mut h = window_with_tracks(app, &[&[Note::new(0, 4 * BAR, 60)]]);
+        let step = |h: &Harness<'_, App>| h.state().history.undo_name().map(str::to_owned);
+        let points = |h: &Harness<'_, App>| {
+            let line = h
+                .state()
+                .project
+                .bus_automation()
+                .line(BusParam::MasterGain);
+            line.points()
+                .iter()
+                .map(|p| (p.tick, p.value.round()))
+                .collect::<Vec<_>>()
+        };
+        h.state_mut().send_song();
+        h.state_mut().audio.as_mut().unwrap().play();
+        h.get_by_label("Master automation").click();
+        h.run();
+        assert!(h.query_by_label("Clear master volume automation").is_none());
+        h.get_by_label("Volume lane").click();
+        h.run();
+        assert_eq!(
+            h.state().arrange.master_automation,
+            Some(BusParam::MasterGain)
+        );
+        let rect = h
+            .get_by_role_and_label(Role::Canvas, "Master volume lane")
+            .rect();
+        let inner = rect.shrink2(vec2(0.0, 6.0_f32.min(rect.height() / 4.0)));
+        let y = inner.bottom() - (-24.0 + 60.0) / 72.0 * inner.height();
+        click_at(&mut h, pos2(inner.left() + (BAR + 30) as f32 * 0.02, y));
+        assert_eq!(points(&h), [(BAR, -24.0)]);
+        assert_eq!(step(&h).as_deref(), Some("Add master volume point"));
+        // The engine plays it: at −24 dB the master is far quieter than at its 0 dB.
+        let quiet = settled_peak(&mut engine);
+        assert!(quiet > 1e-4, "{quiet}");
+        h.get_by_label("Master volume point at 2.1").click();
+        h.run();
+        h.get_by_label("Delete point").click();
+        h.run();
+        assert_eq!(points(&h), []);
+        assert_eq!(step(&h).as_deref(), Some("Delete master volume point"));
+        assert!(
+            settled_peak(&mut engine) > 10.0 * quiet,
+            "back at the fader's 0 dB"
+        );
+        h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+        h.run();
+        assert_eq!(points(&h), [(BAR, -24.0)]);
+        assert!(settled_peak(&mut engine) < 2.0 * quiet, "the line again");
+    }
+
+    #[test]
     fn send_and_brightness_lanes_open_from_the_menu_and_name_their_points() {
         use synth_core::mix::ExtraReturn;
         let app = offline_app(None);
@@ -6864,7 +6928,7 @@ mod tests {
             open_lane(&mut h, &format!("{lane} lane"));
             let canvas = format!("Track 1 {} lane", lane.to_lowercase());
             let rect = h.get_by_role_and_label(Role::Canvas, &canvas).rect();
-            let inner = rect.shrink2(vec2(0.0, 6.0));
+            let inner = rect.shrink2(vec2(0.0, 6.0_f32.min(rect.height() / 4.0)));
             let range = param.range();
             let share = (value - range.start()) / (range.end() - range.start());
             let y = inner.bottom() - share * inner.height();
@@ -6972,6 +7036,9 @@ mod tests {
         assert!(app.project.set_point(0, Param::Pan, 0, -1.0));
         assert!(app.project.set_point(0, Param::Send(0), 0, -60.0));
         assert!(app.project.set_point(0, Param::Send(0), 2 * BAR, 0.0));
+        let master = synth_core::automation::BusParam::MasterGain;
+        assert!(app.project.set_bus_point(master, 0, -60.0));
+        assert!(app.project.set_bus_point(master, 2 * BAR, 0.0));
         let song = app.project.clone();
         let mut h = mixer_window(app);
         let value = |h: &Harness<'_, App>, name: &str| {
@@ -6984,11 +7051,17 @@ mod tests {
         assert_eq!(value(&h, "Track 1 gain"), Some(-30.0));
         assert_eq!(value(&h, "Track 1 pan"), Some(-1.0));
         assert_eq!(value(&h, "Track 1 reverb send"), Some(-30.0));
+        assert_eq!(value(&h, "Master gain"), Some(-30.0));
         render(&mut engine, 48_000);
         h.run();
         assert_eq!(value(&h, "Track 1 gain"), Some(-15.0));
         // Locked: a drag moves none, and the tooltips say why.
-        for name in ["Track 1 gain", "Track 1 pan", "Track 1 reverb send"] {
+        for name in [
+            "Track 1 gain",
+            "Track 1 pan",
+            "Track 1 reverb send",
+            "Master gain",
+        ] {
             assert!(
                 h.get_by_label(name).accesskit_node().is_disabled(),
                 "{name}"
@@ -7003,6 +7076,8 @@ mod tests {
         h.get_by_label(crate::mixer::PAN_AUTOMATED);
         actions::rest_on(&mut h, "Track 1 reverb send");
         h.get_by_label(crate::mixer::SEND_AUTOMATED);
+        actions::rest_on(&mut h, "Master gain");
+        h.get_by_label(crate::mixer::MASTER_AUTOMATED);
     }
 
     #[test]
@@ -10365,14 +10440,15 @@ mod tests {
         let mut app = no_audio();
         app.start.close();
         // Taller than `large`, whose Arrange the Time lane's three rows leave too short.
-        let h = sized(app, vec2(1440.0, 960.0));
+        let h = sized(app, vec2(1440.0, 1440.0));
         let hint = h.get_by_label_contains(EMPTY_SONG).rect();
         let lanes = h.get_by_role_and_label(Role::Canvas, "Arrange").rect();
         let headers = h
             .get_by_role_and_label(Role::Canvas, "Track headers")
             .rect();
-        // One track: a lane as tall as Arrange gives one, with room to spare below it.
-        let lane_bottom = lanes.top() + 72.0;
+        // One track: a lane as tall as Arrange gives one, and the Master row under it, with
+        // room to spare below them.
+        let lane_bottom = lanes.top() + 2.0 * 72.0;
         assert!(headers.bottom() > lane_bottom + 88.0);
         // Its backdrop reaches 10 px past the text.
         assert!(

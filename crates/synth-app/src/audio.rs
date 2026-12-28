@@ -478,6 +478,12 @@ impl Audio {
         }
     }
 
+    /// Holds the master's settings for the next song: they go in its write, as the
+    /// strips do, so the master's volume line and its fader change together.
+    pub fn queue_master(&mut self, params: MasterParams) {
+        self.pending_master = Some(params);
+    }
+
     /// Sets the master's settings; if the queue is full, the newest waits for
     /// [`Audio::pump`].
     pub fn set_master(&mut self, params: MasterParams) {
@@ -668,7 +674,10 @@ impl Audio {
         }
         // A reset waiting goes only with a song (`forget_plays`).
         let reset = self.pending_reset && self.pending_song.is_some();
+        // The master goes with a song, as the strips do.
+        let master = self.pending_song.is_some() && self.pending_master.is_some();
         let together = usize::from(reset)
+            + usize::from(master)
             + usize::from(self.pending_song.is_some())
             + usize::from(self.pending_loop.is_some())
             + self.pending_strips.iter().flatten().count();
@@ -694,7 +703,10 @@ impl Audio {
                         strip: strip.take()?,
                     })
                 });
-            chunk.fill_from_iter(reset.into_iter().chain(song).chain(range).chain(strips));
+            let master = (master.then(|| self.pending_master.take()).flatten())
+                .map(|params| Command::SetMaster { params });
+            let commands = reset.into_iter().chain(song).chain(range).chain(strips);
+            chunk.fill_from_iter(commands.chain(master));
         }
         for bus in 0..RETURNS {
             let Some(params) = self.pending_returns[bus].take() else {

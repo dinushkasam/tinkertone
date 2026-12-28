@@ -1097,3 +1097,115 @@ fn brightness_glides_where_its_line_jumps_at_the_loops_wrap_and_a_seek() {
     let (step, steady) = brightness_step(&seek(&p), &seek(&plain), latency);
     assert!(step < 2.0 * steady, "at the seek: {step}, {steady} plain");
 }
+
+#[test]
+fn a_master_volume_lane_sets_the_master_at_its_points_between_them_and_after_a_seek() {
+    // A held A2, 12 dB down, so the limiter never acts; and the same with the master's
+    // volume automated, its fader's own −30 dB left aside.
+    use synth_core::automation::BusParam;
+    // A second note from bar 2's second beat sounds after the seek.
+    let mut plain = project(&[45], 3 * BAR);
+    let track = plain.track_mut(0).unwrap();
+    track.gain_db = -12.0;
+    track
+        .add_note(Note::new(BAR + PPQ, 2 * BAR - PPQ, 52))
+        .unwrap();
+    let mut automated = plain.clone();
+    automated.set_master_gain_db(-30.0);
+    let points = [
+        (PPQ + 100, -12.0),
+        (BAR + PPQ + 100, 6.0),
+        (BAR + 3 * PPQ, -20.0),
+    ];
+    for (tick, db) in points {
+        assert!(automated.set_bus_point(BusParam::MasterGain, tick, db));
+    }
+    let map = plain.tempo().map(SR);
+    let at = |tick| map.sample(tick) as usize;
+    let latency = Offline::new(SR).latency();
+    let frames = at(points[2].0) + 2_000 + latency;
+    let (plain_out, out) = (
+        left(&mut playing(&plain), frames),
+        left(&mut playing(&automated), frames),
+    );
+    let (from, to) = (at(points[0].0), at(points[1].0));
+    let middle = from + (to - from) / 3;
+    let checks = [
+        ("the first samples", 100, -12.0),
+        ("the first point", from, -12.0),
+        (
+            "a third of the way",
+            middle,
+            -12.0 + 18.0 * (middle - from) as f32 / (to - from) as f32,
+        ),
+        ("the second point", to, 6.0),
+        ("the third point", at(points[2].0), -20.0),
+        ("after the last point", at(points[2].0) + 1_500, -20.0),
+    ];
+    let ratio = |out: &[f32], plain: &[f32], sample: usize| {
+        assert!(
+            plain[sample + latency].abs() > 1e-3,
+            "sample {sample}: it sounds"
+        );
+        out[sample + latency] / plain[sample + latency]
+    };
+    for (name, sample, db) in checks {
+        let (got, want) = (ratio(&out, &plain_out, sample), 10_f32.powf(db / 20.0));
+        assert!((got / want - 1.0).abs() < 1e-4, "{name}: {got}, not {want}");
+    }
+    // Seeking back from past the last point to just before the second note: the master
+    // glides to the line there and follows it on past the third point.
+    let seek = at(BAR + PPQ) - 200;
+    let seek_to = |p: &Project| {
+        let mut offline = playing(p);
+        left(&mut offline, frames - latency);
+        offline.send(Command::Seek(seek as u64));
+        left(&mut offline, at(points[2].0) - seek + latency + 400)
+    };
+    let (plain_after, after) = (seek_to(&plain), seek_to(&automated));
+    for (name, sample, db) in [
+        ("the second point", to, 6.0),
+        ("past the third", at(points[2].0) + 300, -20.0),
+    ] {
+        let k = sample - seek;
+        let (got, want) = (ratio(&after, &plain_after, k), 10_f32.powf(db / 20.0));
+        assert!(
+            (got / want - 1.0).abs() < 1e-4,
+            "after the seek, {name}: {got}, not {want}"
+        );
+    }
+}
+
+#[test]
+fn a_master_volume_line_glides_where_the_loop_wraps() {
+    // A held triangle looping over a bar, the master's line from −60 dB at the start to
+    // 0 dB at the loop's end: at each wrap it jumps back down, gliding, so the note's
+    // tail doesn't step.
+    use synth_core::automation::BusParam;
+    let mut p = Project::default();
+    p.track_mut(0)
+        .unwrap()
+        .add_note(Note::new(0, 2 * BAR, 58))
+        .unwrap();
+    assert!(p.set_loop_range(Some((0, BAR))));
+    let mut automated = p.clone();
+    for (tick, db) in [(0, -60.0), (BAR, 0.0)] {
+        assert!(automated.set_bus_point(BusParam::MasterGain, tick, db));
+    }
+    let latency = Offline::new(SR).latency();
+    let wrap = p.tempo().map(SR).sample(BAR) as usize;
+    let render = |p: &Project| {
+        let mut offline = playing(p);
+        offline.send(Command::SetLoop(p.loop_samples(SR)));
+        left(&mut offline, wrap + latency + 2_000)
+    };
+    let (plain, out) = (render(&p), render(&automated));
+    let at = wrap + latency;
+    let steady = largest_step(&plain[at - 2_000..at - 200]);
+    let step = largest_step(&out[at - 200..at + 1_500]);
+    assert!(
+        out[at - 200..at].iter().any(|s| s.abs() > 1e-2),
+        "it sounds"
+    );
+    assert!(step < 2.0 * steady, "{step} at the wrap, {steady} steady");
+}

@@ -1,5 +1,6 @@
 //! An automation lane (beta design §3.3, v0.5 design §4): under a track's lane in
-//! Arrange, the line its volume, pan, a send or its brightness follows, through its points.
+//! Arrange, the line its volume, pan, a send or its brightness follows, through its points;
+//! or under the Master row, the master's volume's.
 //!
 //! - Click the lane: a point there, on the snap, at the value its height stands for (the
 //!   point already on that tick takes the value).
@@ -14,7 +15,7 @@ use eframe::egui::{
     Align2, Button, DragValue, FontId, Id, Key, Popup, PopupCloseBehavior, Rect, Sense, Shape,
     Stroke, Ui, WidgetInfo, pos2, vec2,
 };
-use synth_core::automation::{Param, Point};
+use synth_core::automation::{BusParam, Line, Param, Point};
 use synth_core::mix::Returns;
 use synth_core::song::Project;
 
@@ -43,9 +44,149 @@ pub const HINT: &str = "Click to add a point · drag one to move it · click one
 pub struct FocusedPoint {
     /// Its widget, which must still have the focus.
     pub id: Id,
-    pub track: usize,
-    pub param: Param,
+    pub target: Target,
     pub tick: u32,
+}
+
+/// Whose lanes a row of Arrange shows: a track's, or the master's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Owner {
+    Track(usize),
+    Master,
+}
+
+/// What a lane automates: a track's setting, or a bus's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Target {
+    Track(usize, Param),
+    Bus(BusParam),
+}
+
+impl Target {
+    /// Its line in `project`.
+    pub fn line(self, project: &Project) -> &Line {
+        match self {
+            Target::Track(track, param) => project.tracks()[track].automation().line(param),
+            Target::Bus(param) => project.bus_automation().line(param),
+        }
+    }
+
+    /// Sets its point at `tick` ([`Project::set_point`]).
+    pub fn set(self, project: &mut Project, tick: u32, value: f32) -> bool {
+        match self {
+            Target::Track(track, param) => project.set_point(track, param, tick, value),
+            Target::Bus(param) => project.set_bus_point(param, tick, value),
+        }
+    }
+
+    /// Moves its point at `from` to `to` ([`Project::move_point`]).
+    pub fn move_point(self, project: &mut Project, from: u32, to: Point) -> bool {
+        match self {
+            Target::Track(track, param) => project.move_point(track, param, from, to),
+            Target::Bus(param) => project.move_bus_point(param, from, to),
+        }
+    }
+
+    /// Removes its point at `tick` ([`Project::remove_point`]).
+    pub fn remove(self, project: &mut Project, tick: u32) -> bool {
+        match self {
+            Target::Track(track, param) => project.remove_point(track, param, tick),
+            Target::Bus(param) => project.remove_bus_point(param, tick),
+        }
+    }
+
+    /// Its values' range.
+    pub fn range(self) -> std::ops::RangeInclusive<f32> {
+        match self {
+            Target::Track(_, param) => param.range(),
+            Target::Bus(param) => param.range(),
+        }
+    }
+
+    /// Its setting where no line moves it: the fader's or the knob's.
+    pub fn held(self, project: &Project) -> f32 {
+        match self {
+            Target::Track(track, param) => project.tracks()[track].setting(param),
+            Target::Bus(BusParam::MasterGain) => project.master_gain_db(),
+        }
+    }
+
+    /// What its lane is called, and what its points are named after.
+    pub fn name(self, project: &Project) -> String {
+        match self {
+            Target::Track(_, param) => param_name(param, project.returns()),
+            Target::Bus(param) => bus_param_name(param).to_owned(),
+        }
+    }
+
+    /// Whose it is, as its lane's and points' names begin: "Track 1", "Master".
+    pub fn owner_name(self, project: &Project) -> String {
+        match self {
+            Target::Track(track, _) => {
+                let t = &project.tracks()[track];
+                name_stand_in(&t.name, track).unwrap_or_else(|| t.name.clone())
+            }
+            Target::Bus(_) => "Master".to_owned(),
+        }
+    }
+
+    /// A value as a point's tooltip and field show it.
+    fn value_text(self, value: f32) -> String {
+        match self {
+            Target::Track(_, param) => value_text(param, value),
+            Target::Bus(BusParam::MasterGain) => db_text(value),
+        }
+    }
+
+    /// How much ↑ or ↓ changes a focused point's value.
+    fn step(self) -> f32 {
+        match self {
+            Target::Track(_, Param::Gain | Param::Send(_)) => GAIN_STEP_DB,
+            Target::Track(_, Param::Pan) => PAN_STEP,
+            Target::Track(_, Param::Brightness) => OCTAVE_STEP,
+            Target::Bus(BusParam::MasterGain) => GAIN_STEP_DB,
+        }
+    }
+
+    /// Its point's field: how fast a drag moves it, its decimals and its unit.
+    fn field(self) -> (f64, usize, &'static str) {
+        match self {
+            Target::Track(_, Param::Gain | Param::Send(_)) => (0.1, 1, " dB"),
+            Target::Track(_, Param::Pan) => (0.01, 2, ""),
+            Target::Track(_, Param::Brightness) => (0.01, 2, " octaves"),
+            Target::Bus(BusParam::MasterGain) => (0.1, 1, " dB"),
+        }
+    }
+
+    /// Its point's field's help.
+    fn help(self) -> &'static str {
+        match self {
+            Target::Track(_, Param::Gain) => {
+                "The volume here, −60 to +12 dB: drag, or click to type."
+            }
+            Target::Track(_, Param::Pan) => {
+                "Where the track sits here, −1 (left) to 1 (right): drag, or click to type."
+            }
+            Target::Track(_, Param::Send(_)) => {
+                "How much goes to the return here, −60 (none) to +12 dB: drag, or click to \
+                 type."
+            }
+            Target::Track(_, Param::Brightness) => {
+                "How far the tone filter's cutoff moves here, −4 to +4 octaves: drag, or click \
+                 to type."
+            }
+            Target::Bus(BusParam::MasterGain) => {
+                "The master's volume here, −60 to +12 dB: drag, or click to type."
+            }
+        }
+    }
+}
+
+/// What the master's lane of `param` is called.
+pub fn bus_param_name(param: BusParam) -> &'static str {
+    match param {
+        BusParam::MasterGain => "Volume",
+    }
 }
 
 /// What the lane of `param` is called, and what its points are named after: a send by
@@ -69,13 +210,12 @@ fn value_text(param: Param, value: f32) -> String {
     }
 }
 
-/// Track `track`'s lane for `param`, at `rect`.
+/// The lane of `target`, at `rect`.
 pub struct Lane<'a> {
     pub rect: Rect,
     pub axis: &'a TimeAxis,
     pub snap: Snap,
-    pub track: usize,
-    pub param: Param,
+    pub target: Target,
     pub playhead: Option<f64>,
     pub id: Id,
 }
@@ -84,8 +224,8 @@ impl Lane<'_> {
     /// Shows the lane and applies its edits to `project`; whether the automation changed.
     /// A point with the keyboard's focus goes in `focused`.
     pub fn show(&self, ui: &Ui, project: &mut Project, focused: &mut Option<FocusedPoint>) -> bool {
-        let (track, param, rect) = (self.track, self.param, self.rect);
-        let travel = Travel::linear(param.range(), 0.0);
+        let (target, rect) = (self.target, self.rect);
+        let travel = Travel::linear(target.range(), 0.0);
         let inset = (POINT_RADIUS + 2.0).min(rect.height() / 4.0);
         let inner = rect.shrink2(vec2(0.0, inset));
         let y_of = |value: f32| inner.bottom() - travel.position(value) * inner.height();
@@ -93,9 +233,8 @@ impl Lane<'_> {
         let mut changed = false;
 
         let lane = ui.interact(rect, self.id, Sense::CLICK);
-        let t = &project.tracks()[track];
-        let name = name_stand_in(&t.name, track).unwrap_or_else(|| t.name.clone());
-        let what = param_name(param, project.returns()).to_lowercase();
+        let name = target.owner_name(project);
+        let what = target.name(project).to_lowercase();
         let label = format!("{name} {what} lane");
         lane.widget_info(|| WidgetInfo::labeled(Role::Canvas, true, &label));
         actions::status_hint(&lane, HINT);
@@ -103,12 +242,15 @@ impl Lane<'_> {
             && let Some(pos) = lane.interact_pointer_pos()
         {
             let tick = self.snap.nearest(project.meter(), self.axis.tick(pos.x));
-            changed |= project.set_point(track, param, tick, value_at(pos.y));
+            changed |= target.set(project, tick, value_at(pos.y));
         }
 
         let visuals = ui.visuals();
         let palette = theme::palette(visuals);
-        let colour = theme::track_colour(project.tracks()[track].colour);
+        let colour = match target {
+            Target::Track(track, _) => theme::track_colour(project.tracks()[track].colour),
+            Target::Bus(_) => palette.text,
+        };
         let painter = ui.painter_at(rect);
         painter.rect_filled(rect, 0.0, palette.panel);
         // The fader's middle: 0 dB, or the centre.
@@ -121,7 +263,7 @@ impl Lane<'_> {
                 (top, rect.top() + 2.0, Align2::LEFT_TOP),
                 (bottom, rect.bottom() - 2.0, Align2::LEFT_BOTTOM),
             ] {
-                let text = value_text(param, value);
+                let text = target.value_text(value);
                 painter.text(
                     pos2(rect.left() + 4.0, y),
                     align,
@@ -132,11 +274,7 @@ impl Lane<'_> {
             }
         }
 
-        let points = project.tracks()[track]
-            .automation()
-            .line(param)
-            .points()
-            .to_vec();
+        let points = target.line(project).points().to_vec();
         let grab_id = self.id.with("grab");
         // A dragged point: its place, its tick and value as it was, and where it is going.
         let grab = ui.data(|d| d.get_temp::<(usize, Point, Point)>(grab_id));
@@ -144,8 +282,7 @@ impl Lane<'_> {
             Some((dragged, _, to)) if dragged == i => to,
             _ => point,
         };
-        let t = &project.tracks()[track];
-        let held = t.setting(param);
+        let held = target.held(project);
         let mut line: Vec<_> = (points.iter().enumerate())
             .map(|(i, &p)| {
                 let p = shown(i, p);
@@ -179,7 +316,7 @@ impl Lane<'_> {
             response.widget_info(|| WidgetInfo::labeled(Role::Button, true, &point_name));
             let help = format!(
                 "{}. Drag to move it; click to set its value or delete it.",
-                value_text(param, point.value)
+                target.value_text(point.value)
             );
             let response = actions::describe(response, &point_name, &help, Ok(()));
             // It stays between its neighbours, and in the song.
@@ -220,11 +357,7 @@ impl Lane<'_> {
                 let presses = |key| ui.input(|i| i.num_presses(key) as i32);
                 let along = presses(Key::ArrowRight) - presses(Key::ArrowLeft);
                 let up = presses(Key::ArrowUp) - presses(Key::ArrowDown);
-                let step = match param {
-                    Param::Gain | Param::Send(_) => GAIN_STEP_DB,
-                    Param::Pan => PAN_STEP,
-                    Param::Brightness => OCTAVE_STEP,
-                };
+                let step = target.step();
                 let mut to = Point {
                     tick: point.tick,
                     value: (point.value + up as f32 * step)
@@ -245,8 +378,7 @@ impl Lane<'_> {
                 }
                 *focused = Some(FocusedPoint {
                     id: response.id,
-                    track,
-                    param,
+                    target,
                     tick: to.tick,
                 });
             }
@@ -260,7 +392,7 @@ impl Lane<'_> {
             };
             painter.circle(centre, POINT_RADIUS, fill, Stroke::new(1.0, palette.panel));
 
-            let name = param_name(param, project.returns());
+            let name = target.name(project);
             Popup::from_toggle_button_response(&response)
                 .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
                 .show(|ui| {
@@ -268,53 +400,28 @@ impl Lane<'_> {
                     let field = ui
                         .horizontal(|ui| {
                             let label = ui.label(&name);
-                            let range = param.range();
-                            let field = match param {
-                                Param::Gain | Param::Send(_) => DragValue::new(&mut value)
-                                    .range(range)
-                                    .speed(0.1)
-                                    .fixed_decimals(1)
-                                    .suffix(" dB"),
-                                Param::Pan => DragValue::new(&mut value)
-                                    .range(range)
-                                    .speed(0.01)
-                                    .fixed_decimals(2),
-                                Param::Brightness => DragValue::new(&mut value)
-                                    .range(range)
-                                    .speed(0.01)
-                                    .fixed_decimals(2)
-                                    .suffix(" octaves"),
-                            };
+                            let (speed, decimals, suffix) = target.field();
+                            let field = DragValue::new(&mut value)
+                                .range(target.range())
+                                .speed(speed)
+                                .fixed_decimals(decimals)
+                                .suffix(suffix);
                             ui.add(field).labelled_by(label.id)
                         })
                         .inner;
-                    let help = match param {
-                        Param::Gain => "The volume here, −60 to +12 dB: drag, or click to type.",
-                        Param::Pan => {
-                            "Where the track sits here, −1 (left) to 1 (right): drag, or click \
-                             to type."
-                        }
-                        Param::Send(_) => {
-                            "How much goes to the return here, −60 (none) to +12 dB: drag, or \
-                             click to type."
-                        }
-                        Param::Brightness => {
-                            "How far the tone filter's cutoff moves here, −4 to +4 octaves: \
-                             drag, or click to type."
-                        }
-                    };
+                    let help = target.help();
                     actions::describe(field, &name, help, Ok(()));
                     if value != point.value {
-                        changed |= project.set_point(track, param, point.tick, value);
+                        changed |= target.set(project, point.tick, value);
                     }
                     if ui.add(Button::new("Delete point")).clicked() {
-                        changed |= project.remove_point(track, param, point.tick);
+                        changed |= target.remove(project, point.tick);
                         ui.close();
                     }
                 });
         }
         if let Some((_, from, to)) = moved {
-            changed |= project.move_point(track, param, from, to);
+            changed |= target.move_point(project, from, to);
         }
         let end = self.axis.x(f64::from(project.length()));
         timeline::paint_past_end(&painter, rect, end, visuals);
