@@ -151,22 +151,16 @@ pub fn fit(signal: &[f32], sample_rate: f32, note: &Note, most: usize) -> Option
             (tonal + s * p, whole + p)
         });
     let rings = whole > 0.0 && tonal / whole >= RINGS_TONAL;
-    let noise = (powers.iter().zip(&shares).enumerate())
-        .map(|(j, (power, share))| {
-            let after = j as f32 / fr - SHARE_SPANS[0].1;
-            let kept = if rings {
-                (1.0 - after / NOISE_FADE).clamp(0.0, 1.0)
-            } else {
-                1.0
-            };
-            (0..GROUPS)
-                .map(|g| {
-                    let (lo, hi) = group_span(g);
-                    kept * (1.0 - share[g]) * power[g] / (hi - lo)
-                })
-                .collect()
-        })
-        .collect();
+    let playing: [bool; GROUPS] = std::array::from_fn(|g| !levels[g].is_empty());
+    let kept = |j: usize| {
+        let after = j as f32 / fr - SHARE_SPANS[0].1;
+        if rings {
+            (1.0 - after / NOISE_FADE).clamp(0.0, 1.0)
+        } else {
+            1.0
+        }
+    };
+    let noise = residual_noise(&powers, &shares, &playing, kept);
     let noise_freqs = (0..GROUPS)
         .map(|g| GROUPS_FROM * 2.0_f32.powf(g as f32 / 3.0))
         .collect();
@@ -176,6 +170,29 @@ pub fn fit(signal: &[f32], sample_rate: f32, note: &Note, most: usize) -> Option
         noise,
         noise_freqs,
     })
+}
+
+/// What the tones leave as noise: per frame, each group's density (power per Hz), its
+/// power less its tonal share where it `playing` tones, all of it where it plays none (a
+/// group with no tones kept, or dropped as measured silent), as nothing else plays its
+/// tonal power there; times `kept(j)`.
+fn residual_noise(
+    powers: &[[f32; GROUPS]],
+    shares: &[[f32; GROUPS]],
+    playing: &[bool; GROUPS],
+    kept: impl Fn(usize) -> f32,
+) -> Vec<Vec<f32>> {
+    (powers.iter().zip(shares).enumerate())
+        .map(|(j, (power, share))| {
+            (0..GROUPS)
+                .map(|g| {
+                    let (lo, hi) = group_span(g);
+                    let tonal = if playing[g] { share[g] } else { 0.0 };
+                    kept(j) * (1.0 - tonal) * power[g] / (hi - lo)
+                })
+                .collect()
+        })
+        .collect()
 }
 
 /// How far one group's level lifts its tones over their own fall, frame by frame: what
@@ -483,6 +500,11 @@ fn smooth_db(levels: &[f32]) -> Vec<f32> {
     let half = LEVEL_SMOOTH / 2;
     (0..levels.len())
         .map(|j| {
+            // A measured zero stays silent: averaging its neighbours would play the group
+            // where it has no tonal power.
+            if levels[j] <= 0.0 {
+                return 0.0;
+            }
             let span = &levels[j.saturating_sub(half)..(j + half + 1).min(levels.len())];
             let db: Vec<f32> = span
                 .iter()
@@ -590,6 +612,30 @@ mod tests {
         // Never measured: no level.
         assert_eq!(lifts(&[0.0; 4], &[0.5; 4], model), None);
         assert_eq!(lifts(&[1.0; 4], &[0.5; 4], |_| 0.0), None);
+    }
+
+    #[test]
+    fn smoothing_keeps_a_measured_zero_at_zero() {
+        let smoothed = smooth_db(&[0.0, 0.0, 0.5, 0.5, 0.5, 0.5]);
+        assert_eq!(&smoothed[..2], [0.0, 0.0]);
+        assert!(
+            smoothed[2..].iter().all(|&l| (l - 0.5).abs() < 1e-6),
+            "{smoothed:?}"
+        );
+    }
+
+    #[test]
+    fn a_group_that_plays_no_tones_keeps_all_its_power_in_the_noise() {
+        // Two groups half tonal: the first plays its tones, the second was dropped.
+        let mut power = [0.0; GROUPS];
+        let mut share = [0.0; GROUPS];
+        (power[5], power[9], share[5], share[9]) = (1.0, 1.0, 0.5, 0.5);
+        let mut playing = [false; GROUPS];
+        playing[5] = true;
+        let noise = residual_noise(&[power], &[share], &playing, |_| 1.0);
+        let width = |g: usize| group_span(g).1 - group_span(g).0;
+        assert!((noise[0][5] * width(5) - 0.5).abs() < 1e-6);
+        assert!((noise[0][9] * width(9) - 1.0).abs() < 1e-6);
     }
 
     #[test]
