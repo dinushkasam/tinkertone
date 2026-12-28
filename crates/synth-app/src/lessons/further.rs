@@ -1,19 +1,22 @@
 //! Tier 4, Further (v0.5 design §5): lessons that go on from Songwriting, on its song
 //! builders and checks. Seventh chords, the dominant seventh and ii–V–I place chords from
 //! the chord strip with its Sevenths switch on; Inversions and the bass moves a bass line
-//! under Smooth chords' I–V–vi–IV. Every check reads chords through the theory core.
+//! under Smooth chords' I–V–vi–IV. Dorian, and Mixolydian and Lydian, turn a tune into a
+//! mode from the Scale menu; The lift and Pivot chords change key at a bar, in Arrange's
+//! Scale row. Every check reads chords and scales through the theory core and the song.
 
 use std::borrow::Cow;
 
-use synth_core::song::{BAR, Note, Project};
+use synth_core::song::{BAR, Note, PPQ, Project, Scale, ScaleKind};
 use synth_core::theory::{self, Chord};
 
 use super::first_music::{
-    BASS, C_MAJOR, PIANO, Said, W, notes_of, piano, play, play_step, redone, shown, tune,
+    BASS, C_MAJOR, H, PIANO, Q, Said, W, notes_of, piano, play, play_step, redone, rows, shown,
+    tune,
 };
 use super::songwriting::{
-    SMOOTH, band, built, chord_of, chord_on, chords, in_key, no_chord_under, progression, select,
-    sounding, tones,
+    SMOOTH, at, band, bar_chord, built, chord_of, chord_on, chords, in_key, list, no_chord_under,
+    progression, select, sounding, tones,
 };
 use super::{Answer, Example, Kind, Lesson, Step, View};
 use crate::actions::Action;
@@ -22,9 +25,10 @@ use crate::start;
 use crate::tours::{Seen, Spot, Target, keys};
 use crate::widgets::canvas::note_name;
 
-const CHAPTER: &str = "Further";
+pub(super) const CHAPTER: &str = "Further";
 
 const F2: u8 = 41;
+const B2: u8 = 47;
 const G2: u8 = 43;
 const A2: u8 = 45;
 const C3: u8 = 48;
@@ -37,6 +41,7 @@ const C4: u8 = 60;
 const D4: u8 = 62;
 const E4: u8 = 64;
 const F4: u8 = 65;
+const FS4: u8 = 66;
 const G4: u8 = 67;
 const A4: u8 = 69;
 const BB4: u8 = 70;
@@ -51,6 +56,10 @@ pub fn lessons() -> Vec<Lesson> {
         the_dominant_seventh(),
         ii_v_i(),
         inversions_and_the_bass(),
+        dorian_lesson(),
+        mixolydian_and_lydian(),
+        the_lift_up_a_key(),
+        pivot_chords(),
     ]
 }
 
@@ -297,6 +306,353 @@ fn pedal(now: &Seen) -> Said {
 }
 
 // ---------------------------------------------------------------------------------------
+// Lessons 46 to 49: modes and key changes
+
+const D_MINOR: Scale = Scale {
+    root: 2,
+    kind: ScaleKind::Minor,
+};
+const D_DORIAN: Scale = Scale {
+    root: 2,
+    kind: ScaleKind::Dorian,
+};
+const C_MIXOLYDIAN: Scale = Scale {
+    root: 0,
+    kind: ScaleKind::Mixolydian,
+};
+const C_LYDIAN: Scale = Scale {
+    root: 0,
+    kind: ScaleKind::Lydian,
+};
+const D_MAJOR: Scale = Scale {
+    root: 2,
+    kind: ScaleKind::Major,
+};
+const G_MAJOR: Scale = Scale {
+    root: 7,
+    kind: ScaleKind::Major,
+};
+
+/// Lesson 46's tune in D minor, a quarter note each; in D Dorian its two Bbs are Bs.
+const MINOR_TUNE: [u8; 8] = [D4, F4, A4, BB4, C5, BB4, A4, D4];
+/// Lesson 47's tune in C major, a quarter note each; C Mixolydian lowers its B to Bb, and
+/// C Lydian raises its F to F#.
+const MAJOR_TUNE: [u8; 8] = [C4, E4, G4, B4, A4, F4, E4, C4];
+/// Lesson 48's chorus: a melody over C, then G, a bar each.
+const CHORUS: [(u8, u32); 7] = [
+    (E4, Q),
+    (G4, Q),
+    (A4, Q),
+    (G4, Q),
+    (F4, Q),
+    (E4, Q),
+    (D4, H),
+];
+const CHORUS_CHORDS: [[u8; 3]; 2] = [[C3, E3, G3], [B2, D3, G3]];
+/// Lesson 49's chords, each moving little to the next: C, Am, Em, F, D and G.
+const PIVOT_C: [u8; 3] = [C4, E4, G4];
+const PIVOT_AM: [u8; 3] = [C4, E4, A4];
+const PIVOT_EM: [u8; 3] = [B3, E4, G4];
+const PIVOT_G: [u8; 3] = [B3, D4, G4];
+const PIVOT_F: [u8; 3] = [C4, F4, A4];
+const PIVOT_D: [u8; 3] = [D4, FS4, A4];
+const PIVOT_G_HIGH: [u8; 3] = [D4, G4, B4];
+
+/// The scales of a mode: from `tonic`, up to the octave, a quarter note each.
+fn going_up(tonic: u8, kind: ScaleKind) -> Project {
+    let mut keys: Vec<u8> = kind.degrees().iter().map(|d| tonic + d).collect();
+    keys.push(tonic + 12);
+    piano(2, tune(&keys.iter().map(|&k| (k, Q)).collect::<Vec<_>>()))
+}
+
+/// `keys` a quarter note each, from bar 1, each one `scale` lacks moved a semitone `way`.
+fn tune_in(keys: &[u8], scale: Scale, way: i16) -> Vec<Note> {
+    let notes: Vec<(u8, u32)> = (keys.iter())
+        .map(|&k| match scale.contains(k) {
+            true => (k, Q),
+            false => (k.saturating_add_signed(way as i8), Q),
+        })
+        .collect();
+    tune(&notes)
+}
+
+/// Lesson 48's chorus on the piano, its melody over its chords, then again `by`
+/// semitones higher.
+fn lift(by: u8) -> Project {
+    let mut once = tune(&CHORUS);
+    once.extend(chords(&CHORUS_CHORDS));
+    let again = once.iter().map(|n| Note {
+        start: n.start + 2 * BAR,
+        key: n.key + by,
+        ..*n
+    });
+    let notes: Vec<Note> = once.iter().copied().chain(again).collect();
+    piano(4, notes)
+}
+
+/// `key`'s name with its octave, spelt as `scale` spells it: "Bb4", "F#4".
+fn named_in(key: u8, scale: Scale) -> String {
+    let name = theory::spell(theory::pitch_class(key), Some(scale));
+    let octave = i32::from(key / 12) - 1;
+    // B# and Cb are written across the octave's edge from the keys they play.
+    let octave = match (name.as_bytes()[0], key % 12) {
+        (b'B', 0) => octave - 1,
+        (b'C', 11) => octave + 1,
+        _ => octave,
+    };
+    format!("{name}{octave}")
+}
+
+/// A scale's name, or "no scale".
+fn scale_name(scale: Option<Scale>) -> String {
+    scale.map_or_else(|| "no scale".to_owned(), |s| s.to_string())
+}
+
+/// Whether the song's scale is `scale`, picked from the Scale menu; or what to try.
+fn picked(now: &Seen, scale: Scale) -> Said {
+    match now.project.scale_at(0) {
+        Some(s) if s == scale => Ok(()),
+        other => Err(format!(
+            "The scale is {}. Open Scale and pick {scale}.",
+            scale_name(other)
+        )
+        .into()),
+    }
+}
+
+/// Whether the song is still in `scale`, set in the step before, and the selected track's
+/// notes are `want`, the tune the step's text asks for, made from `source` (in `from`) by
+/// moving the notes it names; or what to try: Redo for the scale (only Undo could have
+/// changed it here), Undo for a note gone or added, or the first note that isn't as
+/// wanted, with the rows to move it.
+fn moved_into(now: &Seen, scale: Scale, from: Scale, source: &[Note], want: &[Note]) -> Said {
+    if now.project.scale_at(0) != Some(scale) {
+        let redo = keys(Action::Redo);
+        return Err(format!(
+            "The scale went back to {}. Press {redo} to set {scale} again.",
+            scale_name(now.project.scale_at(0))
+        )
+        .into());
+    }
+    let notes = shown(now);
+    let undo = keys(Action::Undo);
+    for (was, want) in source.iter().zip(want) {
+        let Some(found) = (notes.iter()).find(|n| n.start == want.start && n.len == want.len)
+        else {
+            return Err(
+                format!("A note of the tune is gone: press {undo} to bring it back.").into(),
+            );
+        };
+        if found.key == want.key {
+            continue;
+        }
+        let name = match found.key == was.key {
+            true => named_in(found.key, from),
+            false => named_in(found.key, scale),
+        };
+        let rows = rows(i16::from(want.key) - i16::from(found.key));
+        let to = named_in(want.key, scale);
+        let said = match (scale.contains(found.key), was.key == want.key) {
+            (false, _) => format!("{name} isn't in {scale}. Move it {rows}, to {to}."),
+            (true, true) => format!("{name} should stay {to}: move it {rows}."),
+            (true, false) => format!(
+                "{name} is in {scale}, but this step moves {} to {to}: move it {rows}.",
+                named_in(was.key, from)
+            ),
+        };
+        return Err(said.into());
+    }
+    if notes.len() > want.len() {
+        return Err(format!("The tune has a note it didn't: press {undo} to take it out.").into());
+    }
+    Ok(())
+}
+
+/// Lesson 46's goal: D Dorian, the tune's Bbs raised to B.
+fn dorian(now: &Seen) -> Said {
+    let source = tune_in(&MINOR_TUNE, D_MINOR, 0);
+    let want = tune_in(&MINOR_TUNE, D_DORIAN, 1);
+    moved_into(now, D_DORIAN, D_MINOR, &source, &want)
+}
+
+/// Lesson 47's first goal: C Mixolydian, the tune's B lowered to Bb.
+fn mixolydian(now: &Seen) -> Said {
+    let source = tune_in(&MAJOR_TUNE, C_MAJOR, 0);
+    let want = tune_in(&MAJOR_TUNE, C_MIXOLYDIAN, -1);
+    moved_into(now, C_MIXOLYDIAN, C_MAJOR, &source, &want)
+}
+
+/// Lesson 47's goal: C Lydian picked, then the tune's Bb raised back to B and its F to F#.
+fn lydian(now: &Seen) -> Said {
+    picked(now, C_LYDIAN)?;
+    let source = tune_in(&MAJOR_TUNE, C_MIXOLYDIAN, -1);
+    let want = tune_in(&MAJOR_TUNE, C_LYDIAN, 1);
+    moved_into(now, C_LYDIAN, C_MIXOLYDIAN, &source, &want)
+}
+
+/// Whether the song starts in C major and changes to `to` at bar `bar` (from 0) and
+/// nowhere else; or what to try in Arrange's Scale row, `why` saying why `to`.
+fn key_changed(now: &Seen, bar: u32, to: Scale, why: &str) -> Said {
+    let n = bar + 1;
+    let mut changes = now.project.scales().changes();
+    let start = changes.next().and_then(|c| c.scale);
+    if start != Some(C_MAJOR) {
+        return Err(format!(
+            "The song starts in {} now. Click the first marker in the Scale row and pick C \
+             major again.",
+            scale_name(start)
+        )
+        .into());
+    }
+    let changes: Vec<_> = changes.collect();
+    if let Some(other) = changes.iter().find(|c| c.bar != bar) {
+        let m = other.bar + 1;
+        let said = match changes.iter().any(|c| c.bar == bar) {
+            true => format!(
+                "The scale changes at bar {m} too. Click its marker and pick Delete scale \
+                 change."
+            ),
+            false => format!("The scale changes at bar {m}. Drag its marker to bar {n}."),
+        };
+        return Err(said.into());
+    }
+    let Some(change) = changes.first() else {
+        return Err(format!(
+            "From bar {n} the song is still in C major. In Arrange, double-click the Scale \
+             row, under 4/4, at bar {n} to add a scale change there."
+        )
+        .into());
+    };
+    if change.scale != Some(to) {
+        return Err(format!(
+            "The scale from bar {n} is {}. Click its marker and pick {to}: {why}.",
+            scale_name(change.scale)
+        )
+        .into());
+    }
+    Ok(())
+}
+
+/// Lesson 48's key change: D major from bar 3.
+fn up_a_key(now: &Seen) -> Said {
+    key_changed(now, 2, D_MAJOR, "the Chords track plays D major there")
+}
+
+/// Lesson 48's lift: the Melody track's chorus in bars 1 and 2 as it was, and in bars 3
+/// and 4 the same notes, each a tone higher.
+fn lifted(now: &Seen) -> Said {
+    let undo = keys(Action::Undo);
+    let melody = notes_of(now, 0);
+    let (first, again): (Vec<Note>, Vec<Note>) = (melody.iter()).partition(|n| n.start < 2 * BAR);
+    if first != tune(&CHORUS) {
+        return Err(format!(
+            "The first chorus, bars 1 and 2, changed. Press {undo} to put it back: only bars 3 \
+             and 4 move up."
+        )
+        .into());
+    }
+    for note in &first {
+        let start = note.start + 2 * BAR;
+        let want = note.key + 2;
+        let Some(found) = again.iter().find(|n| n.start == start && n.len == note.len) else {
+            return Err(format!(
+                "The note at {} is gone. Press {undo} to bring it back.",
+                at(start)
+            )
+            .into());
+        };
+        if found.key != want {
+            return Err(format!(
+                "The note at {} is {}; a tone above {}'s {} is {}: move it {}.",
+                at(start),
+                named_in(found.key, C_MAJOR),
+                at(note.start),
+                named_in(note.key, C_MAJOR),
+                named_in(want, D_MAJOR),
+                rows(i16::from(want) - i16::from(found.key))
+            )
+            .into());
+        }
+    }
+    if again.len() != first.len() {
+        return Err(format!(
+            "Bars 3 and 4 hold notes the first chorus doesn't. Press {undo} to take them out."
+        )
+        .into());
+    }
+    Ok(())
+}
+
+/// Lesson 48's goal: D major from bar 3, and the melody there a tone higher.
+fn the_lift(now: &Seen) -> Said {
+    up_a_key(now)?;
+    lifted(now)
+}
+
+/// Lesson 49's pivot: a chord in bar 2 whose notes are all in both C major and G major,
+/// with C, D and G still in bars 1, 3 and 4.
+fn pivot(now: &Seen) -> Said {
+    let notes = shown(now);
+    let undo = keys(Action::Undo);
+    for (bar, want) in [(0, PIVOT_C), (2, PIVOT_D), (3, PIVOT_G_HIGH)] {
+        let want = chord_of(&want).expect("a chord");
+        let has = bar_chord(notes, bar).and_then(|(_, c)| c);
+        if !has.is_some_and(|c| (c.root, c.quality) == (want.root, want.quality)) {
+            return Err(format!(
+                "Bar {} should still hold {}. Press {undo} to bring it back.",
+                bar + 1,
+                want.name(Some(C_MAJOR))
+            )
+            .into());
+        }
+    }
+    let suggest = "Place a chord both keys share: C, Em, G or Am.";
+    let chord = match bar_chord(notes, 1) {
+        None => {
+            return Err(
+                "Bar 2 has no chord yet. Place one both keys share, such as vi Am from the \
+                 chord strip."
+                    .into(),
+            );
+        }
+        Some((keys, None)) => {
+            return Err(format!(
+                "Bar 2's notes, {}, make no chord yet. {suggest}",
+                list(&keys.iter().map(|&k| note_name(k)).collect::<Vec<_>>())
+            )
+            .into());
+        }
+        Some((_, Some(chord))) => chord,
+    };
+    for key in [C_MAJOR, G_MAJOR] {
+        if let Some(tone) = chord.tones().find(|&t| !key.contains(t)) {
+            let plain = Chord {
+                inversion: 0,
+                ..chord
+            };
+            return Err(format!(
+                "Bar 2 holds {}, whose {} isn't in {key}. {suggest}",
+                plain.name(Some(C_MAJOR)),
+                theory::spell(tone, Some(C_MAJOR))
+            )
+            .into());
+        }
+    }
+    Ok(())
+}
+
+/// Lesson 49's key change: G major from the pivot's bar, bar 2.
+fn into_g(now: &Seen) -> Said {
+    key_changed(now, 1, G_MAJOR, "from the pivot on, the song is in G major")
+}
+
+/// Lesson 49's goal: the pivot, and the key changing at it.
+fn pivoted(now: &Seen) -> Said {
+    pivot(now)?;
+    into_g(now)
+}
+
+// ---------------------------------------------------------------------------------------
 // The lessons
 
 /// The chord strip's view: C4 to C5 across four bars, new notes a bar long, the chord
@@ -321,9 +677,9 @@ fn seventh_chords() -> Lesson {
             Step {
                 heading: "One more note",
                 text: "A triad is a chord of three notes: a root, a third above the root \
-                       and a fifth above the root. Stack one more third on top and you have a seventh \
-                       chord, four notes. Its top note is a seventh above the root, 10 or 11 \
-                       semitones: on C, that's Bb or B."
+                       and a fifth above the root. Stack one more third on top and you have a \
+                       seventh chord, four notes. Its top note is a seventh above the root, 10 \
+                       or 11 semitones: on C, that's Bb or B."
                     .to_owned(),
                 kind: Kind::Explain {
                     examples: vec![Example {
@@ -833,13 +1189,553 @@ fn inversions_and_the_bass() -> Lesson {
     }
 }
 
+/// Tier 1's view, C4 to C5 over two bars, with new notes a beat long.
+const TUNE_VIEW: View = View {
+    note_len: PPQ,
+    ..View::FIRST_MUSIC
+};
+
+/// A step setting the Scale menu to `scale`.
+fn pick_step(heading: &'static str, text: &str, check: super::Check) -> Step {
+    Step {
+        heading,
+        text: text.to_owned(),
+        kind: Kind::Do {
+            target: Some(Target::Spot(Spot::ScaleMenu)),
+            tab: Some(Tab::PianoRoll),
+            check,
+            done: None,
+            open: &[],
+        },
+    }
+}
+
+fn dorian_lesson() -> Lesson {
+    Lesson {
+        chapter: CHAPTER,
+        name: "Dorian",
+        about: "Turn a tune in D minor into D Dorian, its sixth raised",
+        song: || in_key(piano(2, tune_in(&MINOR_TUNE, D_MINOR, 0)), D_MINOR),
+        slug: "dorian",
+        page: None,
+        view: TUNE_VIEW,
+        steps: vec![
+            Step {
+                heading: "Modes",
+                text: "A mode is a scale made from another scale's notes, starting on a \
+                       different one. Play C major's notes from D up to the next D and you \
+                       have D Dorian: D, E, F, G, A, B and C. The Scale menu lists the modes \
+                       after major and minor: Dorian, Phrygian, Lydian, Mixolydian and \
+                       Locrian."
+                    .to_owned(),
+                kind: Kind::Explain {
+                    examples: vec![
+                        Example {
+                            mixed: false,
+                            label: "C major, going up",
+                            song: || going_up(C4, ScaleKind::Major),
+                        },
+                        Example {
+                            mixed: false,
+                            label: "D Dorian, going up",
+                            song: || going_up(D4, ScaleKind::Dorian),
+                        },
+                    ],
+                },
+            },
+            Step {
+                heading: "Minor, with a brighter sixth",
+                text: "D Dorian is D minor with one note a semitone higher: its sixth, \
+                       counting D as the first. D minor has Bb there, and D Dorian has B. Its \
+                       third, F, keeps it minor, but the raised sixth makes it less sad. It \
+                       gives D Dorian a G major chord, which D minor doesn't have: Dm to G is \
+                       the Dorian sound. \"Scarborough Fair\" and Miles Davis's \"So What\" \
+                       use it."
+                    .to_owned(),
+                kind: Kind::Explain {
+                    examples: vec![
+                        Example {
+                            mixed: false,
+                            label: "D minor, going up",
+                            song: || going_up(D4, ScaleKind::Minor),
+                        },
+                        Example {
+                            mixed: false,
+                            label: "Dm, then G, and again",
+                            song: || {
+                                let (dm, g) = ([D4, F4, A4], [D4, G4, B4]);
+                                piano_chords(&[&dm, &g, &dm, &g])
+                            },
+                        },
+                    ],
+                },
+            },
+            Step {
+                heading: "Which is Dorian?",
+                text: "Both play the same tune, one in D minor and one in D Dorian. Which is \
+                       Dorian?"
+                    .to_owned(),
+                kind: Kind::Question {
+                    examples: vec![
+                        Example {
+                            mixed: false,
+                            label: "first",
+                            song: || piano(2, tune_in(&MINOR_TUNE, D_MINOR, 0)),
+                        },
+                        Example {
+                            mixed: false,
+                            label: "second",
+                            song: || piano(2, tune_in(&MINOR_TUNE, D_DORIAN, 1)),
+                        },
+                    ],
+                    answers: vec![
+                        Answer {
+                            text: "The first",
+                            right: false,
+                            why: "Listen again: the first's fourth and sixth notes are Bb, \
+                                  D minor's darker sixth. The second's are B, a semitone \
+                                  higher: that's Dorian.",
+                        },
+                        Answer {
+                            text: "The second",
+                            right: true,
+                            why: "Its fourth and sixth notes are B, a semitone above D \
+                                  minor's Bb: Dorian's raised sixth, brighter but still \
+                                  minor.",
+                        },
+                    ],
+                },
+            },
+            pick_step(
+                "Set D Dorian",
+                "This tune is in D minor, and so is the song's Scale. Open Scale, in the Piano \
+                 roll's toolbar, and pick D Dorian.",
+                |now, _| picked(now, D_DORIAN),
+            ),
+            Step {
+                heading: "Raise the sixth",
+                text: "The tune's two Bbs aren't in D Dorian. Click each one, then press ↑ to \
+                       move it up a semitone, to B."
+                    .to_owned(),
+                kind: Kind::Do {
+                    target: Some(Target::Spot(Spot::RollGrid)),
+                    tab: Some(Tab::PianoRoll),
+                    check: |now, _| dorian(now),
+                    done: None,
+                    open: &[],
+                },
+            },
+            play_step(
+                "Play it",
+                format!(
+                    "Press {} to hear your tune in D Dorian.",
+                    keys(Action::PlayStop)
+                ),
+                |now, base| redone(dorian(now)).and(play(now, base)),
+            ),
+            Step {
+                heading: "What you learnt",
+                text: "A mode is a scale made from another's notes, starting on another one. \
+                       Dorian is a minor scale with its sixth a semitone higher: D Dorian has \
+                       B where D minor has Bb. It sounds minor, but brighter."
+                    .to_owned(),
+                kind: Kind::Recap,
+            },
+        ],
+    }
+}
+
+fn mixolydian_and_lydian() -> Lesson {
+    Lesson {
+        chapter: CHAPTER,
+        name: "Mixolydian and Lydian",
+        about: "Lower a major tune's seventh, then raise its fourth",
+        song: || in_key(piano(2, tune_in(&MAJOR_TUNE, C_MAJOR, 0)), C_MAJOR),
+        slug: "mixolydian-and-lydian",
+        page: None,
+        view: TUNE_VIEW,
+        steps: vec![
+            Step {
+                heading: "Mixolydian",
+                text: "C Mixolydian is C major with its seventh, B, a semitone lower: Bb. It \
+                       still sounds major, but with no B leading up to C, it sounds relaxed \
+                       and earthy. Rock and folk songs lean on it."
+                    .to_owned(),
+                kind: Kind::Explain {
+                    examples: vec![
+                        Example {
+                            mixed: false,
+                            label: "C major, going up",
+                            song: || going_up(C4, ScaleKind::Major),
+                        },
+                        Example {
+                            mixed: false,
+                            label: "C Mixolydian, going up",
+                            song: || going_up(C4, ScaleKind::Mixolydian),
+                        },
+                    ],
+                },
+            },
+            Step {
+                heading: "Lydian",
+                text: "C Lydian is C major with its fourth, F, a semitone higher: F#. It \
+                       sounds bright and floating, like a dream, and film music often uses it."
+                    .to_owned(),
+                kind: Kind::Explain {
+                    examples: vec![Example {
+                        mixed: false,
+                        label: "C Lydian, going up",
+                        song: || going_up(C4, ScaleKind::Lydian),
+                    }],
+                },
+            },
+            Step {
+                heading: "Which is Lydian?",
+                text: "Both play a tune in C major with one note moved. Which one is Lydian, \
+                       its fourth raised?"
+                    .to_owned(),
+                kind: Kind::Question {
+                    examples: vec![
+                        Example {
+                            mixed: false,
+                            label: "first",
+                            song: || piano(2, tune_in(&MAJOR_TUNE, C_LYDIAN, 1)),
+                        },
+                        Example {
+                            mixed: false,
+                            label: "second",
+                            song: || piano(2, tune_in(&MAJOR_TUNE, C_MIXOLYDIAN, -1)),
+                        },
+                    ],
+                    answers: vec![
+                        Answer {
+                            text: "The first",
+                            right: true,
+                            why: "Its F#, a semitone above F, is Lydian's raised fourth: \
+                                  bright and floating. The second's Bb, a lowered seventh, \
+                                  makes it Mixolydian.",
+                        },
+                        Answer {
+                            text: "The second",
+                            right: false,
+                            why: "Listen again: the second's Bb, a semitone under B, is \
+                                  Mixolydian's lowered seventh. The first's F#, a raised \
+                                  fourth, is Lydian's.",
+                        },
+                    ],
+                },
+            },
+            pick_step(
+                "Set C Mixolydian",
+                "This tune is in C major. Open Scale, in the Piano roll's toolbar, and pick C \
+                 Mixolydian.",
+                |now, _| picked(now, C_MIXOLYDIAN),
+            ),
+            Step {
+                heading: "Lower the seventh",
+                text: "The tune's B isn't in C Mixolydian. Click it, then press ↓ to move it \
+                       down a semitone, to Bb."
+                    .to_owned(),
+                kind: Kind::Do {
+                    target: Some(Target::Spot(Spot::RollGrid)),
+                    tab: Some(Tab::PianoRoll),
+                    check: |now, _| mixolydian(now),
+                    done: None,
+                    open: &[],
+                },
+            },
+            Step {
+                heading: "Now Lydian",
+                text: "Now make it Lydian: pick C Lydian from Scale, then move the Bb back up \
+                       to B, and the F up a semitone to F#, each with ↑."
+                    .to_owned(),
+                kind: Kind::Do {
+                    target: Some(Target::Spot(Spot::ScaleMenu)),
+                    tab: Some(Tab::PianoRoll),
+                    check: |now, _| lydian(now),
+                    done: None,
+                    open: &[Target::Spot(Spot::RollGrid)],
+                },
+            },
+            play_step(
+                "Play it",
+                format!(
+                    "Press {} to hear your tune in C Lydian.",
+                    keys(Action::PlayStop)
+                ),
+                |now, base| redone(lydian(now)).and(play(now, base)),
+            ),
+            Step {
+                heading: "What you learnt",
+                text: "Mixolydian is a major scale with its seventh a semitone lower: C \
+                       Mixolydian has Bb. Lydian is a major scale with its fourth a semitone \
+                       higher: C Lydian has F#. Both still sound major, Mixolydian relaxed and \
+                       Lydian bright."
+                    .to_owned(),
+                kind: Kind::Recap,
+            },
+        ],
+    }
+}
+
+fn the_lift_up_a_key() -> Lesson {
+    Lesson {
+        chapter: CHAPTER,
+        name: "The lift: up a key",
+        about: "Move the last chorus up a tone, with the scale changing at its bar",
+        song: || {
+            let melody = [CHORUS, CHORUS].concat();
+            let [c, g] = CHORUS_CHORDS;
+            let up = |chord: [u8; 3]| chord.map(|k| k + 2);
+            band(
+                4,
+                &[
+                    ("Melody", &start::PIANO, &PIANO, tune(&melody)),
+                    (
+                        "Chords",
+                        &start::PIANO,
+                        &PIANO,
+                        chords(&[c, g, up(c), up(g)]),
+                    ),
+                ],
+            )
+        },
+        slug: "the-lift-up-a-key",
+        page: None,
+        view: View {
+            bars: 4,
+            ..TUNE_VIEW
+        },
+        steps: vec![
+            Step {
+                heading: "The lift",
+                text: "Many pop songs move everything up for the last chorus: a semitone, or \
+                       a tone, which is two semitones. It's called a key change, or the lift. \
+                       The same tune, higher, sounds brighter and bigger, so the end feels \
+                       like a new start."
+                    .to_owned(),
+                kind: Kind::Explain {
+                    examples: vec![Example {
+                        mixed: false,
+                        label: "a chorus, then the same a tone up",
+                        song: || lift(2),
+                    }],
+                },
+            },
+            Step {
+                heading: "Which one lifts?",
+                text: "Both play a chorus twice. In which does the second time lift?".to_owned(),
+                kind: Kind::Question {
+                    examples: vec![
+                        Example {
+                            mixed: false,
+                            label: "first",
+                            song: || lift(1),
+                        },
+                        Example {
+                            mixed: false,
+                            label: "second",
+                            song: || lift(0),
+                        },
+                    ],
+                    answers: vec![
+                        Answer {
+                            text: "The first",
+                            right: true,
+                            why: "Its second time is a semitone higher, from C major to Db \
+                                  major: it lifts. The second plays it the same twice.",
+                        },
+                        Answer {
+                            text: "The second",
+                            right: false,
+                            why: "Listen again: the second plays the chorus the same both \
+                                  times. In the first, the second time is a semitone higher.",
+                        },
+                    ],
+                },
+            },
+            Step {
+                heading: "Change the key at bar 3",
+                text: "Here the Chords track already moves up a tone in bars 3 and 4, from C \
+                       major to D major, but the song's scale doesn't yet. A scale can \
+                       change at a bar: in Arrange, double-click the Scale row, the last row \
+                       of the Time lane, under 4/4, at bar 3. Then click the marker it adds \
+                       and pick D."
+                    .to_owned(),
+                kind: Kind::Do {
+                    target: Some(Target::Spot(Spot::ScaleLane)),
+                    tab: Some(Tab::Arrange),
+                    check: |now, _| up_a_key(now),
+                    done: Some(
+                        "From bar 3 the song is in D major: the Scale row shows it, and so \
+                         does the Piano roll's ruler.",
+                    ),
+                    open: &[],
+                },
+            },
+            Step {
+                heading: "Lift the melody",
+                text: "The Melody track still plays bars 3 and 4 in C major. Press 1 for the \
+                       Select tool, drag a box around bars 3 and 4's notes, then press ↑ \
+                       twice to move them up a tone."
+                    .to_owned(),
+                kind: Kind::Do {
+                    target: Some(Target::Spot(Spot::RollGrid)),
+                    tab: Some(Tab::PianoRoll),
+                    check: |now, _| lifted(now),
+                    done: None,
+                    open: &[],
+                },
+            },
+            play_step(
+                "Play it",
+                format!("Press {} to hear the lift.", keys(Action::PlayStop)),
+                |now, base| redone(the_lift(now)).and(play(now, base)),
+            ),
+            Step {
+                heading: "What you learnt",
+                text: "A lift moves the last chorus up a semitone or a tone, into a new key, \
+                       so the song's end sounds bigger. The scale changes with it, from that \
+                       bar on: a scale change in Arrange's Scale row."
+                    .to_owned(),
+                kind: Kind::Recap,
+            },
+        ],
+    }
+}
+
+fn pivot_chords() -> Lesson {
+    Lesson {
+        chapter: CHAPTER,
+        name: "Pivot chords",
+        about: "Move from C major to G major through a chord both keys share",
+        song: || {
+            let bars: [&[u8]; 4] = [&PIVOT_C, &[], &PIVOT_D, &PIVOT_G_HIGH];
+            in_key(piano_chords(&bars), C_MAJOR)
+        },
+        slug: "pivot-chords",
+        page: None,
+        view: STRIP_VIEW,
+        steps: vec![
+            Step {
+                heading: "Shared chords",
+                text: "Keys next to each other share chords. C major and G major differ in \
+                       one note: F in C major, F# in G major. Of C major's triads, the four \
+                       without F are also in G major: C, Em, G and Am. Each has a numeral in \
+                       each key: Am is vi in C major and ii in G major."
+                    .to_owned(),
+                kind: Kind::Explain {
+                    examples: vec![Example {
+                        mixed: false,
+                        label: "C, Em, G and Am, in both keys",
+                        song: || piano_chords(&[&PIVOT_C, &PIVOT_EM, &PIVOT_G, &PIVOT_AM]),
+                    }],
+                },
+            },
+            Step {
+                heading: "The pivot",
+                text: "To change key smoothly, a song can use a chord both keys share as a \
+                       hinge: a pivot chord. C to Am is C major's I to vi. Am to D to G is G \
+                       major's ii, V and I. Am belongs to both, so the song turns from one \
+                       key to the other on it, and the scale changes at its bar."
+                    .to_owned(),
+                kind: Kind::Explain {
+                    examples: vec![Example {
+                        mixed: false,
+                        label: "C, Am, D and G: into G major through Am",
+                        song: || piano_chords(&[&PIVOT_C, &PIVOT_AM, &PIVOT_D, &PIVOT_G_HIGH]),
+                    }],
+                },
+            },
+            Step {
+                heading: "Which turns smoothly?",
+                text: "Both go from C major to G major. Which one turns smoothly?".to_owned(),
+                kind: Kind::Question {
+                    examples: vec![
+                        Example {
+                            mixed: false,
+                            label: "first",
+                            song: || piano_chords(&[&PIVOT_C, &PIVOT_F, &PIVOT_D, &PIVOT_G_HIGH]),
+                        },
+                        Example {
+                            mixed: false,
+                            label: "second",
+                            song: || piano_chords(&[&PIVOT_C, &PIVOT_AM, &PIVOT_D, &PIVOT_G_HIGH]),
+                        },
+                    ],
+                    answers: vec![
+                        Answer {
+                            text: "The first",
+                            right: false,
+                            why: "Listen again: in the first, F goes straight to D, whose \
+                                  F# rubs against the F just heard. The second goes through \
+                                  Am, which both keys share.",
+                        },
+                        Answer {
+                            text: "The second",
+                            right: true,
+                            why: "It goes through Am, which both keys share, so C major \
+                                  hands over to G major. In the first, F goes straight to D, \
+                                  whose F# rubs against the F.",
+                        },
+                    ],
+                },
+            },
+            Step {
+                heading: "Place the pivot",
+                text: "Bars 1, 3 and 4 hold C, D and G. Place a chord both keys share at the \
+                       start of bar 2: vi Am from the chord strip (vi7 Am7 if it shows \
+                       sevenths)."
+                    .to_owned(),
+                kind: Kind::Do {
+                    target: Some(Target::Spot(Spot::ChordHelper)),
+                    tab: Some(Tab::PianoRoll),
+                    check: |now, _| pivot(now),
+                    done: None,
+                    open: &[],
+                },
+            },
+            Step {
+                heading: "Change the key at the pivot",
+                text: "Now the scale. In Arrange, double-click the Scale row, the last row of \
+                       the Time lane, under 4/4, at bar 2, the pivot's bar. Then click the \
+                       marker it adds and pick G: from there the song is in G major."
+                    .to_owned(),
+                kind: Kind::Do {
+                    target: Some(Target::Spot(Spot::ScaleLane)),
+                    tab: Some(Tab::Arrange),
+                    check: |now, _| into_g(now),
+                    done: None,
+                    open: &[],
+                },
+            },
+            play_step(
+                "Play it",
+                format!(
+                    "Press {} to hear the song turn into G major.",
+                    keys(Action::PlayStop)
+                ),
+                |now, base| redone(pivoted(now)).and(play(now, base)),
+            ),
+            Step {
+                heading: "What you learnt",
+                text: "Keys next to each other share chords: C major and G major share C, Em, \
+                       G and Am. A pivot chord is one of them, used as a hinge between the \
+                       keys: Am is vi in C major and ii in G major. The scale changes at the \
+                       pivot's bar."
+                    .to_owned(),
+                kind: Kind::Recap,
+            },
+        ],
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use crate::tours::Heard;
 
     use super::*;
 
-    const B2: u8 = 47;
     const E5: u8 = 76;
     const F5: u8 = 77;
     const G5: u8 = 79;
@@ -1102,5 +1998,396 @@ mod tests {
             said(check(two_five_one, &[&dm7, &g7, &[A4, C5, E5, G5]])),
             "Bar 3 holds Am7 (vi7). It needs Imaj7, Cmaj7 (C, E, G and B)."
         );
+    }
+
+    /// Lesson `name`'s song as it starts, changed by `edit`.
+    fn lesson_song(name: &str, edit: impl FnOnce(&mut Project)) -> Seen<'static> {
+        let lesson = lessons().into_iter().find(|l| l.name == name).unwrap();
+        let mut song = (lesson.song)();
+        edit(&mut song);
+        seen(song, false)
+    }
+
+    /// Track `track`'s notes made `notes`.
+    fn renote(song: &mut Project, track: usize, notes: &[Note]) {
+        let track = song.track_mut(track).unwrap();
+        let all: Vec<usize> = (0..track.notes().len()).collect();
+        track.remove_notes(&all);
+        for &note in notes {
+            track.add_note(note).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_mode_is_picked_from_the_scale_menu_then_the_tune_moved_into_it() {
+        let dorian_set = |song: &mut Project| assert!(song.set_scale(0, Some(D_DORIAN)));
+        let start = lesson_song("Dorian", |_| {});
+        assert_eq!(
+            said(picked(&start, D_DORIAN)),
+            "The scale is D minor. Open Scale and pick D Dorian."
+        );
+        assert_eq!(
+            said(dorian(&start)),
+            "The scale went back to D minor. Press Ctrl+Shift+Z to set D Dorian again."
+        );
+        let set = lesson_song("Dorian", dorian_set);
+        assert_eq!(picked(&set, D_DORIAN), Ok(()));
+        assert_eq!(
+            said(dorian(&set)),
+            "Bb4 isn't in D Dorian. Move it one row up, to B4."
+        );
+        let one = lesson_song("Dorian", |song| {
+            dorian_set(song);
+            let mut keys = MINOR_TUNE;
+            keys[3] = B4;
+            renote(song, 0, &tune_in(&keys, D_MINOR, 0));
+        });
+        assert_eq!(
+            said(dorian(&one)),
+            "Bb4 isn't in D Dorian. Move it one row up, to B4.",
+            "the second Bb"
+        );
+        let short = lesson_song("Dorian", |song| {
+            dorian_set(song);
+            renote(song, 0, &tune_in(&[D4, F4, A4], D_DORIAN, 0));
+        });
+        assert_eq!(
+            said(dorian(&short)),
+            "A note of the tune is gone: press Ctrl+Z to bring it back."
+        );
+        let raised = lesson_song("Dorian", |song| {
+            dorian_set(song);
+            renote(song, 0, &tune_in(&MINOR_TUNE, D_DORIAN, 1));
+        });
+        assert_eq!(dorian(&raised), Ok(()));
+        // Each note goes where the step says, not just somewhere in the mode.
+        let dorian_tune = |keys: [u8; 8]| {
+            lesson_song("Dorian", move |song| {
+                dorian_set(song);
+                renote(song, 0, &tune_in(&keys, D_DORIAN, 0));
+            })
+        };
+        assert_eq!(
+            said(dorian(&dorian_tune([D4, F4, A4, A4, C5, A4, A4, D4]))),
+            "A4 is in D Dorian, but this step moves Bb4 to B4: move it two rows up."
+        );
+        assert_eq!(
+            said(dorian(&dorian_tune([E4, F4, A4, B4, C5, B4, A4, D4]))),
+            "E4 should stay D4: move it two rows down."
+        );
+        let added = lesson_song("Dorian", |song| {
+            dorian_set(song);
+            renote(song, 0, &tune_in(&MINOR_TUNE, D_DORIAN, 1));
+            song.track_mut(0)
+                .unwrap()
+                .add_note(Note::new(0, PPQ, G4))
+                .unwrap();
+        });
+        assert_eq!(
+            said(dorian(&added)),
+            "The tune has a note it didn't: press Ctrl+Z to take it out."
+        );
+
+        // Mixolydian lowers the B; Lydian, picked after it, raises the Bb and the F.
+        let with = |scale: Scale, tune: Vec<Note>| {
+            lesson_song("Mixolydian and Lydian", move |song| {
+                assert!(song.set_scale(0, Some(scale)));
+                renote(song, 0, &tune);
+            })
+        };
+        let major = tune_in(&MAJOR_TUNE, C_MAJOR, 0);
+        let mixed = tune_in(&MAJOR_TUNE, C_MIXOLYDIAN, -1);
+        assert_eq!(
+            said(picked(
+                &lesson_song("Mixolydian and Lydian", |_| {}),
+                C_MIXOLYDIAN
+            )),
+            "The scale is C major. Open Scale and pick C Mixolydian."
+        );
+        assert_eq!(
+            said(mixolydian(&with(C_MIXOLYDIAN, major.clone()))),
+            "B4 isn't in C Mixolydian. Move it one row down, to Bb4."
+        );
+        assert_eq!(mixolydian(&with(C_MIXOLYDIAN, mixed.clone())), Ok(()));
+        assert_eq!(
+            said(lydian(&with(C_MIXOLYDIAN, mixed.clone()))),
+            "The scale is C Mixolydian. Open Scale and pick C Lydian."
+        );
+        assert_eq!(
+            said(lydian(&with(C_LYDIAN, mixed))),
+            "Bb4 isn't in C Lydian. Move it one row up, to B4."
+        );
+        assert_eq!(
+            said(lydian(&with(C_LYDIAN, major))),
+            "F4 isn't in C Lydian. Move it one row up, to F#4."
+        );
+        let lydian_tune = tune_in(&MAJOR_TUNE, C_LYDIAN, 1);
+        assert_eq!(lydian(&with(C_LYDIAN, lydian_tune)), Ok(()));
+        // The wrong way, or too far, into a note of the mode isn't the move asked for.
+        let keyed = |keys: [u8; 8]| tune_in(&keys, C_MAJOR, 0);
+        assert_eq!(
+            said(mixolydian(&with(
+                C_MIXOLYDIAN,
+                keyed([C4, E4, G4, A4, A4, F4, E4, C4])
+            ))),
+            "A4 is in C Mixolydian, but this step moves B4 to Bb4: move it one row up."
+        );
+        assert_eq!(
+            said(mixolydian(&with(
+                C_MIXOLYDIAN,
+                keyed([C4, E4, G4, C5, A4, F4, E4, C4])
+            ))),
+            "C5 is in C Mixolydian, but this step moves B4 to Bb4: move it two rows down."
+        );
+        assert_eq!(
+            said(lydian(&with(
+                C_LYDIAN,
+                keyed([C4, E4, G4, A4, A4, F4, E4, C4])
+            ))),
+            "A4 is in C Lydian, but this step moves Bb4 to B4: move it two rows up."
+        );
+        assert_eq!(
+            said(lydian(&with(
+                C_LYDIAN,
+                keyed([C4, E4, G4, B4, A4, E4, E4, C4])
+            ))),
+            "E4 is in C Lydian, but this step moves F4 to F#4: move it two rows up."
+        );
+    }
+
+    #[test]
+    fn a_key_change_is_wanted_at_its_bar_in_its_key_and_nowhere_else() {
+        let lift = |edit: fn(&mut Project)| up_a_key(&lesson_song("The lift: up a key", edit));
+        assert_eq!(
+            said(lift(|_| {})),
+            "From bar 3 the song is still in C major. In Arrange, double-click the Scale row, \
+             under 4/4, at bar 3 to add a scale change there."
+        );
+        assert_eq!(
+            said(lift(|song| assert!(song.set_scale(3, Some(D_MAJOR))))),
+            "The scale changes at bar 4. Drag its marker to bar 3."
+        );
+        assert_eq!(
+            said(lift(|song| assert!(song.add_scale_change(2)))),
+            "The scale from bar 3 is C major. Click its marker and pick D major: the Chords track \
+             plays D major there."
+        );
+        assert_eq!(
+            said(lift(|song| assert!(song.set_scale(2, None)))),
+            "The scale from bar 3 is no scale. Click its marker and pick D major: the Chords track \
+             plays D major there."
+        );
+        assert_eq!(
+            said(lift(|song| {
+                assert!(song.set_scale(2, Some(D_MAJOR)) && song.set_scale(3, Some(G_MAJOR)));
+            })),
+            "The scale changes at bar 4 too. Click its marker and pick Delete scale change."
+        );
+        assert_eq!(
+            said(lift(|song| {
+                assert!(song.set_scale(2, Some(D_MAJOR)) && song.set_scale(0, Some(G_MAJOR)));
+            })),
+            "The song starts in G major now. Click the first marker in the Scale row and pick \
+             C major again."
+        );
+        assert_eq!(
+            lift(|song| assert!(song.set_scale(2, Some(D_MAJOR)))),
+            Ok(())
+        );
+        assert_eq!(
+            said(lift(|song| assert!(song.set_scale(2, Some(D_DORIAN))))),
+            "The scale from bar 3 is D Dorian. Click its marker and pick D major: the Chords \
+             track plays D major there."
+        );
+        let pivot_song = |edit: fn(&mut Project)| into_g(&lesson_song("Pivot chords", edit));
+        assert_eq!(
+            said(pivot_song(|song| assert!(song.add_scale_change(1)))),
+            "The scale from bar 2 is C major. Click its marker and pick G major: from the pivot \
+             on, the song is in G major."
+        );
+        // The right key in another mode is no change of key.
+        assert_eq!(
+            said(pivot_song(|song| {
+                let g_mixolydian = Scale {
+                    root: 7,
+                    kind: ScaleKind::Mixolydian,
+                };
+                assert!(song.set_scale(1, Some(g_mixolydian)));
+            })),
+            "The scale from bar 2 is G Mixolydian. Click its marker and pick G major: from the \
+             pivot on, the song is in G major."
+        );
+        assert_eq!(
+            pivot_song(|song| assert!(song.set_scale(1, Some(G_MAJOR)))),
+            Ok(())
+        );
+    }
+
+    #[test]
+    fn the_lift_wants_bars_3_and_4_a_tone_above_bars_1_and_2() {
+        let chorus = tune(&CHORUS);
+        let up = |by: u8| -> Vec<Note> {
+            let mut notes = chorus.clone();
+            notes.extend(chorus.iter().map(|n| Note {
+                start: n.start + 2 * BAR,
+                key: n.key + by,
+                ..*n
+            }));
+            notes
+        };
+        let melody = |notes: Vec<Note>| {
+            lesson_song("The lift: up a key", move |song| renote(song, 0, &notes))
+        };
+        assert_eq!(
+            said(lifted(&melody(up(0)))),
+            "The note at bar 3 is E4; a tone above bar 1's E4 is F#4: move it two rows up."
+        );
+        assert_eq!(
+            said(lifted(&melody(up(1)))),
+            "The note at bar 3 is F4; a tone above bar 1's E4 is F#4: move it one row up."
+        );
+        assert_eq!(lifted(&melody(up(2))), Ok(()));
+        // Bars 1 and 2 moved too.
+        let all_up: Vec<Note> = (up(0).iter())
+            .map(|n| Note {
+                key: n.key + 2,
+                ..*n
+            })
+            .collect();
+        assert_eq!(
+            said(lifted(&melody(all_up))),
+            "The first chorus, bars 1 and 2, changed. Press Ctrl+Z to put it back: only bars 3 \
+             and 4 move up."
+        );
+        let mut gone = up(2);
+        gone.remove(8);
+        assert_eq!(
+            said(lifted(&melody(gone))),
+            "The note at bar 3, beat 2 is gone. Press Ctrl+Z to bring it back."
+        );
+        let mut more = up(2);
+        more.push(Note::new(3 * BAR + PPQ, PPQ, C5));
+        assert_eq!(
+            said(lifted(&melody(more))),
+            "Bars 3 and 4 hold notes the first chorus doesn't. Press Ctrl+Z to take them out."
+        );
+        // The goal wants the key change too.
+        let song = lesson_song("The lift: up a key", |song| {
+            renote(song, 0, &up(2));
+            assert!(song.set_scale(2, Some(D_MAJOR)));
+        });
+        assert_eq!(the_lift(&song), Ok(()));
+        assert!(the_lift(&melody(up(2))).is_err());
+        // Lesson 48's examples play bars 1 and 2 again from bar 3, lifted as they say.
+        for by in [0, 1, 2] {
+            let notes = lift(by).tracks()[0].notes().to_vec();
+            let (first, again): (Vec<Note>, Vec<Note>) =
+                notes.iter().partition(|n| n.start < 2 * BAR);
+            let moved: Vec<Note> = (first.iter())
+                .map(|n| Note {
+                    start: n.start + 2 * BAR,
+                    key: n.key + by,
+                    ..*n
+                })
+                .collect();
+            let mut again = again;
+            let mut moved = moved;
+            for list in [&mut again, &mut moved] {
+                list.sort_by_key(|n| (n.start, n.key));
+            }
+            assert_eq!(again, moved, "{by}");
+        }
+    }
+
+    #[test]
+    fn a_pivot_is_a_chord_both_keys_share() {
+        let bar_2 = |keys: &[u8]| {
+            let keys = keys.to_vec();
+            pivot(&lesson_song("Pivot chords", move |song| {
+                let track = song.track_mut(0).unwrap();
+                for key in keys {
+                    track.add_note(Note::new(BAR, BAR, key)).unwrap();
+                }
+            }))
+        };
+        let try_shared = "Place a chord both keys share: C, Em, G or Am.";
+        assert_eq!(
+            said(bar_2(&[])),
+            "Bar 2 has no chord yet. Place one both keys share, such as vi Am from the chord \
+             strip."
+        );
+        assert_eq!(
+            said(bar_2(&[C4, E4])),
+            format!("Bar 2's notes, C4 and E4, make no chord yet. {try_shared}")
+        );
+        assert_eq!(
+            said(bar_2(&[C4, F4, A4])),
+            format!("Bar 2 holds F, whose F isn't in G major. {try_shared}")
+        );
+        assert_eq!(
+            said(bar_2(&[D4, FS4, A4])),
+            format!("Bar 2 holds D, whose F# isn't in C major. {try_shared}")
+        );
+        for shared in [
+            &[A4, C5, E5][..],
+            &[A4, C5, E5, G5],
+            &[B3, E4, G4],
+            &[C4, E4, G4],
+        ] {
+            assert_eq!(bar_2(shared), Ok(()), "{shared:?}");
+        }
+        let without_d = pivot(&lesson_song("Pivot chords", |song| {
+            let track = song.track_mut(0).unwrap();
+            track.add_note(Note::new(BAR, BAR, A4)).unwrap();
+            let d: Vec<usize> = (track.notes().iter().enumerate())
+                .filter(|(_, n)| n.start == 2 * BAR)
+                .map(|(i, _)| i)
+                .collect();
+            track.remove_notes(&d);
+        }));
+        assert_eq!(
+            said(without_d),
+            "Bar 3 should still hold D. Press Ctrl+Z to bring it back."
+        );
+    }
+
+    #[test]
+    fn the_modes_examples_play_their_scales() {
+        for (tonic, kind) in [
+            (C4, ScaleKind::Major),
+            (D4, ScaleKind::Dorian),
+            (D4, ScaleKind::Minor),
+            (C4, ScaleKind::Mixolydian),
+            (C4, ScaleKind::Lydian),
+        ] {
+            let scale = Scale {
+                root: tonic % 12,
+                kind,
+            };
+            let song = going_up(tonic, kind);
+            let keys: Vec<u8> = song.tracks()[0].notes().iter().map(|n| n.key).collect();
+            assert_eq!(keys.len(), 8, "{scale}");
+            assert!(keys.iter().all(|&k| scale.contains(k)), "{scale}");
+            assert!(keys.windows(2).all(|w| w[0] < w[1]), "{scale} goes up");
+        }
+        // The tunes differ from their source in the notes the lessons move, and only those.
+        let differ = |a: Vec<Note>, b: Vec<Note>| a.iter().zip(&b).filter(|(x, y)| x != y).count();
+        assert_eq!(
+            differ(
+                tune_in(&MINOR_TUNE, D_MINOR, 0),
+                tune_in(&MINOR_TUNE, D_DORIAN, 1)
+            ),
+            2
+        );
+        let major = || tune_in(&MAJOR_TUNE, C_MAJOR, 0);
+        assert_eq!(differ(major(), tune_in(&MAJOR_TUNE, C_MIXOLYDIAN, -1)), 1);
+        assert_eq!(differ(major(), tune_in(&MAJOR_TUNE, C_LYDIAN, 1)), 1);
+        // Lesson 49's chords are the ones its words name, and its pivot both keys'.
+        let names: Vec<String> = [PIVOT_C, PIVOT_EM, PIVOT_G, PIVOT_AM, PIVOT_F, PIVOT_D]
+            .iter()
+            .map(|keys| chord_of(keys).unwrap().name(None))
+            .collect();
+        assert_eq!(names, ["C", "Em/B", "G/B", "Am/C", "F/C", "D"]);
+        assert_eq!(theory::name_chord(&PIVOT_G_HIGH)[0].name(None), "G/D");
     }
 }
