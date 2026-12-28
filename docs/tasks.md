@@ -1008,9 +1008,10 @@ Planned in v0.5-design §5 (2026-12-27).
   - Dorian; Mixolydian and Lydian; the lift: up a key; pivot chords. Each with its Learn page and examples.
   - Done when: a test drives each lesson to its end, and you approve each lesson and its page.
   - Done on 2026-12-28. Further holds lessons 46–49, each with its Learn page and examples, and you approved each. A test drives each lesson to its end. Further's lessons start with the Draw tool and give yours back when they end.
-- [ ] **T26.4 Lessons 50–53: counterpoint and swing** (needs T26.1, T25.3, T25.4) — [#131](https://github.com/dinushkasam/tinkertone/issues/131)
+- [x] **T26.4 Lessons 50–53: counterpoint and swing** (needs T26.1, T25.3, T25.4) — [#131](https://github.com/dinushkasam/tinkertone/issues/131)
   - Two melodies at once; fifths and octaves; swing; a tune with all of it. Each with its Learn page and examples.
   - Done when: a test drives each lesson to its end, and you approve each lesson and its page.
+  - Done on 2026-12-28. Further holds lessons 50–53, each with its Learn page and examples, and you approved each. A test drives each lesson to its end. Lesson 52 is named "Swing feel", as a lesson named "Swing" would share the Swing button's name.
 - [ ] **T26.5 M26's code review** (needs T26.1–T26.4) — [#132](https://github.com/dinushkasam/tinkertone/issues/132)
   - As T23.1 reviews 0.4's code: in slices side by side, with the changed lines' history and the PRs' earlier reviews, each finding checked against the code before it's listed.
   - Done when: you've decided each finding, and the ones you approved are fixed.
