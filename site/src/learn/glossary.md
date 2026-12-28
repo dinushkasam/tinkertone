@@ -453,7 +453,7 @@ A knob on a track's strip that passes some of the track to a return, the Reverb 
 
 ## Seventh chord
 
-A triad with one more third on top: four notes, the top one 10 or 11 semitones above the root, such as Cmaj7, Dm7 and G7. [Seventh chords](seventh-chords/index.md#one-more-note)
+A triad with one more third on top: four notes, the top one a seventh above the root, such as Cmaj7, Dm7 and G7, whose sevenths are 10 or 11 semitones up. [Seventh chords](seventh-chords/index.md#one-more-note)
 
 ## Sharp
 

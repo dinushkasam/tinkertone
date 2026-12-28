@@ -282,7 +282,7 @@ fn walking(now: &Seen) -> Said {
 }
 
 /// Lesson 45's pedal: one bass note, held or played again, sounding under the chords as
-/// each of bars 1 to 4 starts.
+/// each of bars 1 to 4 starts, and no other bass note sounding with it.
 fn pedal(now: &Seen) -> Said {
     let (bass, chords) = (notes_of(now, 0), notes_of(now, 1));
     if bass.is_empty() && now.selected != 0 {
@@ -299,6 +299,17 @@ fn pedal(now: &Seen) -> Said {
             .into());
         };
         under_the_chords(key, &sounding(chords, tick), n)?;
+        if let Some(&other) = sounding(bass, tick).iter().find(|&&k| k != key) {
+            return Err(format!(
+                "{} sounds over the pedal's {} as bar {n} starts. A pedal is one note alone: \
+                 remove {}, or move it to {}.",
+                note_name(other),
+                note_name(key),
+                note_name(other),
+                note_name(key)
+            )
+            .into());
+        }
         match first {
             None => first = Some((key, n)),
             Some((pedal, at)) if pedal != key => {
@@ -690,8 +701,8 @@ fn seventh_chords() -> Lesson {
                 heading: "One more note",
                 text: "A triad is a chord of three notes: a root, a third above the root \
                        and a fifth above the root. Stack one more third on top and you have a \
-                       seventh chord, four notes. Its top note is a seventh above the root, 10 \
-                       or 11 semitones: on C, that's Bb or B."
+                       seventh chord, four notes. Its top note is a seventh above the root: in \
+                       the three this lesson teaches, 10 or 11 semitones, so on C, Bb or B."
                     .to_owned(),
                 kind: Kind::Explain {
                     examples: vec![Example {
@@ -1929,6 +1940,32 @@ fn under_the_tune(now: &Seen, bars: u32) -> Result<Vec<(u8, u8)>, Cow<'static, s
     if line.is_empty() && now.selected != 0 {
         return Err(select("Second line", "first"));
     }
+    // The theory core reads the note started last where a line's notes overlap, so a
+    // note added over another would hide it: a line plays one note at a time.
+    let together = (line.iter()).enumerate().find_map(|(i, a)| {
+        (line[i + 1..].iter())
+            .find(|b| b.key != a.key && b.start < a.end() && a.start < b.end())
+            .map(|b| (a, b))
+    });
+    if let Some((a, b)) = together {
+        let (first, then) = match (b.start, b.key) < (a.start, a.key) {
+            true => (b, a),
+            false => (a, b),
+        };
+        // A note started over one still sounding is the one added; of two started
+        // together, either may be.
+        let fix = match then.start > first.start {
+            true => format!("move {} or remove it", note_name(then.key)),
+            false => "move one of them or remove it".to_owned(),
+        };
+        return Err(format!(
+            "Your line plays {} and {} together at {}. A line plays one note at a time: {fix}.",
+            note_name(first.key),
+            note_name(then.key),
+            at(then.start)
+        )
+        .into());
+    }
     let mut pairs = Vec::new();
     for bar in 0..bars {
         let (tick, n) = (bar * BAR, bar + 1);
@@ -2477,7 +2514,7 @@ fn swing_feel() -> Lesson {
                 text: "Swing can work on 16ths instead, the four notes in each beat, for a \
                        funk or hip-hop feel. How much it swings is its amount: the first \
                        note's share of each pair. 50 % is straight. 66 % is a triplet feel, \
-                       the first note twice as long as the second. 75 % is hard, three times \
+                       the first note about twice as long as the second. 75 % is hard, three times \
                        as long."
                     .to_owned(),
                 kind: Kind::Explain {
@@ -2968,6 +3005,15 @@ mod tests {
         assert_eq!(
             said(pedal(&with_bass(&[(C4, 4 * W)]))),
             "Bar 1's bass note, C4, isn't under the chords. Write it below C4."
+        );
+        // C3 drawn under the walking line, which still sounds over it, is no pedal.
+        let mut layered = with_bass(&WALKING);
+        let track = layered.project.to_mut().track_mut(0).unwrap();
+        track.add_note(Note::new(0, 4 * BAR, C3)).unwrap();
+        assert_eq!(
+            said(pedal(&layered)),
+            "D3 sounds over the pedal's C3 as bar 2 starts. A pedal is one note alone: remove \
+             D3, or move it to C3."
         );
     }
 
@@ -3520,6 +3566,32 @@ mod tests {
         );
         // A tenth isn't a third.
         assert!(in_thirds(&climb(&[(E3, W), (F4, W), (G4, W), (A4, W)])).is_err());
+        // The thirds added over the old line, still sounding, don't make it a third under.
+        let layered = |extra: &[Note]| {
+            let mut seen = climb(&AGAINST);
+            let track = seen.project.to_mut().track_mut(0).unwrap();
+            for &note in extra {
+                track.add_note(note).unwrap();
+            }
+            seen
+        };
+        let thirds = [(1, F4), (2, G4), (3, A4)].map(|(bar, key)| Note::new(bar * BAR, BAR, key));
+        let added = layered(&thirds);
+        let one_at_a_time = "Your line plays D4 and F4 together at bar 2. A line plays one note \
+                             at a time: move one of them or remove it.";
+        assert_eq!(said(in_thirds(&added)), one_at_a_time);
+        assert_eq!(said(against(&added)), one_at_a_time);
+        assert_eq!(said(kept_apart(&added)), one_at_a_time);
+        // A note started over one held is the one to move.
+        let over = layered(&[Note::new(BAR + 2 * PPQ, PPQ, G4)]);
+        assert_eq!(
+            said(in_thirds(&over)),
+            "Your line plays D4 and G4 together at bar 2, beat 3. A line plays one note at a \
+             time: move G4 or remove it."
+        );
+        // The same key played again over itself is one note.
+        let again = layered(&[Note::new(BAR + 2 * PPQ, PPQ, D4)]);
+        assert!(!said(in_thirds(&again)).starts_with("Your line plays"));
     }
 
     #[test]
@@ -3591,6 +3663,11 @@ mod tests {
         // major.
         let mut held = finished(&[(REST, 2 * W), (D5, W), (B4, W)]);
         let track = held.project.to_mut().track_mut(0).unwrap();
+        let bar_4: Vec<usize> = (track.notes().iter().enumerate())
+            .filter(|(_, n)| n.start == 3 * BAR)
+            .map(|(i, _)| i)
+            .collect();
+        track.remove_notes(&bar_4);
         track.add_note(Note::new(3 * BAR, 3 * BAR, C5)).unwrap();
         assert_eq!(
             said(second_line(&held)),
