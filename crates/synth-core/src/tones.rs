@@ -277,10 +277,12 @@ pub(crate) struct ToneBank {
     fall: Bank,
     freq: f64,
     pace: f64,
-    /// The tones the pitch has just taken to half the sample rate or above: each plays
-    /// one block more at its last turn below it, fading 60 dB, as a partial fades out
-    /// over a block, and is then silent for good.
-    fading: [[bool; LANES]; BANK_LANES],
+    /// The tones the pitch has just taken to half the sample rate or above, by the
+    /// samples each has left to fade: each plays [`BLOCK_LEN`] samples more at its last
+    /// turn below it, fading 60 dB, as a partial fades out over a block, and is then
+    /// silent for good. The samples are counted across renders, as the engine cuts its
+    /// blocks short at note-ons, automation points and buffer ends.
+    fading: [[u8; LANES]; BANK_LANES],
     any_fading: bool,
     /// Each group's tones still sounding, the first ones in it.
     sounding: [usize; MAX_TONE_GROUPS],
@@ -304,7 +306,7 @@ impl ToneBank {
         fall: [[0.0; LANES]; BANK_LANES],
         freq: 0.0,
         pace: 0.0,
-        fading: [[false; LANES]; BANK_LANES],
+        fading: [[0; LANES]; BANK_LANES],
         any_fading: false,
         sounding: [0; MAX_TONE_GROUPS],
         clocks: [EnvelopeClock::START; MAX_TONE_GROUPS],
@@ -343,7 +345,7 @@ impl ToneBank {
                 }
             }
         }
-        self.fading = [[false; LANES]; BANK_LANES];
+        self.fading = [[0; LANES]; BANK_LANES];
         self.any_fading = false;
         self.falls(tones, pace, sr);
         self.turns(tones, freq, sr, true);
@@ -358,7 +360,7 @@ impl ToneBank {
         for (g, group) in tones.groups.iter().enumerate() {
             for (i, tone) in group.tones[..self.sounding[g]].iter().enumerate() {
                 let at = group.start + i;
-                if !self.fading[at / LANES][at % LANES] {
+                if self.fading[at / LANES][at % LANES] == 0 {
                     self.fall[at / LANES][at % LANES] =
                         (-f64::from(tone.rate) * per_sample).exp() as f32;
                 }
@@ -377,7 +379,7 @@ impl ToneBank {
             for (i, tone) in group.tones[..self.sounding[g]].iter().enumerate() {
                 let (lane, l) = ((group.start + i) / LANES, (group.start + i) % LANES);
                 let silent = self.re[lane][l] == 0.0 && self.im[lane][l] == 0.0;
-                if silent || self.fading[lane][l] {
+                if silent || self.fading[lane][l] > 0 {
                     continue;
                 }
                 let turn = TAU * freq * f64::from(tone.ratio) / sr;
@@ -387,7 +389,7 @@ impl ToneBank {
                 } else if starting {
                     (self.re[lane][l], self.im[lane][l]) = (0.0, 0.0);
                 } else {
-                    self.fading[lane][l] = true;
+                    self.fading[lane][l] = BLOCK_LEN as u8;
                     self.fall[lane][l] = FADE_STEP;
                     self.any_fading = true;
                 }
@@ -443,9 +445,14 @@ impl ToneBank {
         self.elapsed += dt;
         // Tones that have faded out past half the sample rate are silent for good.
         if std::mem::take(&mut self.any_fading) {
-            for (lane, fading) in self.fading.iter().enumerate() {
-                for l in (0..LANES).filter(|&l| fading[l]) {
-                    (self.re[lane][l], self.im[lane][l]) = (0.0, 0.0);
+            for (lane, fading) in self.fading.iter_mut().enumerate() {
+                for (l, left) in fading.iter_mut().enumerate().filter(|(_, left)| **left > 0) {
+                    *left = left.saturating_sub(n as u8);
+                    if *left == 0 {
+                        (self.re[lane][l], self.im[lane][l]) = (0.0, 0.0);
+                    } else {
+                        self.any_fading = true;
+                    }
                 }
             }
         }
@@ -690,6 +697,55 @@ mod tests {
             .filter(|&i| out[i] * out[i - 1] < 0.0)
             .count();
         assert!(flips >= 13, "{flips} sign changes in 15 samples");
+    }
+
+    #[test]
+    fn the_fade_past_half_the_sample_rate_runs_its_32_samples_across_short_blocks() {
+        let baked = tones(vec![(flat(1.0), vec![tone(1.0, 1.0, 1_000.0)])]);
+        let mut banks = ToneBanks::new(48_000.0);
+        let mut state = ToneState::Waiting;
+        let owner = Owner { note: 1, zone: 0 };
+        let mut out = vec![0.0; 20 * BLOCK_LEN + 64];
+        let (before, after) = out.split_at_mut(20 * BLOCK_LEN);
+        for block in before.chunks_mut(BLOCK_LEN) {
+            banks.next_block();
+            banks.play(
+                &mut state,
+                owner,
+                &baked,
+                (23_000.0, 1.0, 0.0),
+                false,
+                block,
+            );
+        }
+        // Past half the sample rate, in blocks of 1, 5, 26 and then 32 samples.
+        let mut at = 0;
+        for len in [1, 5, 26, 32] {
+            banks.next_block();
+            let block = &mut after[at..at + len];
+            banks.play(
+                &mut state,
+                owner,
+                &baked,
+                (25_000.0, 1.0, 0.0),
+                false,
+                block,
+            );
+            at += len;
+        }
+        let level = before[19 * BLOCK_LEN..]
+            .iter()
+            .fold(0.0_f32, |m, s| m.max(s.abs()));
+        let last = after.iter().rposition(|&s| s != 0.0).unwrap();
+        assert_eq!(last, BLOCK_LEN - 1, "32 samples of fade, then silence");
+        // Falling all through them, never cut off near full level.
+        let peak = |from: usize| {
+            after[from..from + 4]
+                .iter()
+                .fold(0.0_f32, |m, s| m.max(s.abs()))
+        };
+        assert!(peak(0) > 0.5 * level && peak(28) < 0.02 * level);
+        assert!(peak(4) < peak(0) && peak(8) < peak(4) && peak(28) < peak(8));
     }
 
     #[test]
