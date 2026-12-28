@@ -13,6 +13,7 @@ use synth_core::instrument::{Instrument, NoiseLayer, Sound, ToneFilter, VoiceSet
 use synth_core::meter::Meter;
 use synth_core::mix::MasterBus;
 use synth_core::partials::Partials;
+use synth_core::scales::Scales;
 use synth_core::song::{Note, Project, Track, moved_place};
 use synth_core::tempo::Tempo;
 use synth_core::wave::Wave;
@@ -150,6 +151,7 @@ fn step_name(before: &Project, after: &Project) -> Cow<'static, str> {
         Ordering::Equal if before.meter() != after.meter() => {
             meter_step(before.meter(), after.meter())
         }
+        Ordering::Equal if before.swing() != after.swing() => "Change the swing",
         Ordering::Equal if before.loop_range() != after.loop_range() => {
             match (before.loop_range(), after.loop_range()) {
                 (None, Some(_)) => "Switch looping on",
@@ -157,7 +159,9 @@ fn step_name(before: &Project, after: &Project) -> Cow<'static, str> {
                 _ => "Set the loop",
             }
         }
-        Ordering::Equal if before.scale() != after.scale() => "Change the scale",
+        Ordering::Equal if before.scales() != after.scales() => {
+            scales_step(before.scales(), after.scales())
+        }
         Ordering::Equal if before.dismissed_hints() != after.dismissed_hints() => {
             if after.dismissed_hints().len() > before.dismissed_hints().len() {
                 "Dismiss hint"
@@ -230,6 +234,18 @@ fn meter_step(old: &Meter, new: &Meter) -> &'static str {
     }
 }
 
+/// What an edit did to the scales: a change added, deleted or moved, or a scale changed.
+fn scales_step(old: &Scales, new: &Scales) -> &'static str {
+    let bars = |scales: &Scales| scales.changes().map(|c| c.bar).collect::<Vec<_>>();
+    let (old, new) = (bars(old), bars(new));
+    match new.len().cmp(&old.len()) {
+        Ordering::Greater => "Add scale change",
+        Ordering::Less => "Delete scale change",
+        Ordering::Equal if old != new => "Move scale change",
+        Ordering::Equal => "Change the scale",
+    }
+}
+
 fn track_step(old: &Track, new: &Track) -> Cow<'static, str> {
     Cow::Borrowed(if old.name != new.name {
         "Rename track"
@@ -241,6 +257,18 @@ fn track_step(old: &Track, new: &Track) -> Cow<'static, str> {
         "Change track gain"
     } else if old.pan != new.pan {
         "Change pan"
+    } else if old.rotary.on != new.rotary.on {
+        if new.rotary.on {
+            "Switch the rotary speaker on"
+        } else {
+            "Switch the rotary speaker off"
+        }
+    } else if old.rotary != new.rotary {
+        if new.rotary.fast {
+            "Speed up the rotary speaker"
+        } else {
+            "Slow down the rotary speaker"
+        }
     } else if old.eq.on != new.eq.on {
         if new.eq.on {
             "Switch the EQ on"
@@ -610,11 +638,11 @@ pub struct Changes {
     /// The tracks whose instruments changed.
     pub instruments: Vec<usize>,
     /// The song the engine plays changed: notes, the length it stops at, the time
-    /// signature it counts beats and bars in, or a track's automation, whose lines it
-    /// carries.
+    /// signature it counts beats and bars in, the swing, or a track's automation, whose
+    /// lines it carries.
     pub song: bool,
-    /// A track's gain, pan, mute, solo, EQ, compressor, sends or automation, which takes
-    /// over its gain or pan.
+    /// A track's gain, pan, mute, solo, rotary speaker, EQ, compressor, sends or
+    /// automation, which takes over its gain or pan.
     pub mix: bool,
     /// The reverb's or the delay's settings or level.
     pub returns: bool,
@@ -642,6 +670,7 @@ pub fn changes(old: &Project, new: &Project) -> Changes {
             .collect(),
         song: old.length() != new.length()
             || old.meter() != new.meter()
+            || old.swing() != new.swing()
             || pairs().any(|(x, y)| x.notes() != y.notes() || x.automation() != y.automation()),
         mix: pairs().any(|(x, y)| {
             (
@@ -649,6 +678,7 @@ pub fn changes(old: &Project, new: &Project) -> Changes {
                 x.pan,
                 x.mute,
                 x.solo,
+                x.rotary,
                 x.eq,
                 x.compressor,
                 x.sends_db,
@@ -657,6 +687,7 @@ pub fn changes(old: &Project, new: &Project) -> Changes {
                 y.pan,
                 y.mute,
                 y.solo,
+                y.rotary,
                 y.eq,
                 y.compressor,
                 y.sends_db,
@@ -672,7 +703,8 @@ pub fn changes(old: &Project, new: &Project) -> Changes {
 
 #[cfg(test)]
 mod tests {
-    use synth_core::song::{BAR, PPQ, TimeSignature};
+    use synth_core::song::{BAR, PPQ, Scale, ScaleKind, TimeSignature};
+    use synth_core::swing::{Swing, SwingUnit};
 
     use super::*;
 
@@ -726,6 +758,39 @@ mod tests {
         ] {
             assert_eq!(step_name(before, after), name);
         }
+    }
+
+    #[test]
+    fn scale_change_edits_are_named_for_what_they_did_and_undo() {
+        let start = Project::default();
+        let scale = Some(Scale {
+            root: 2,
+            kind: ScaleKind::Major,
+        });
+        let mut added = start.clone();
+        assert!(added.add_scale_change(1));
+        let mut moved = added.clone();
+        assert!(moved.move_scale_change(1, 2));
+        let mut changed = added.clone();
+        assert!(changed.set_scale(1, scale));
+        let mut at_start = start.clone();
+        assert!(at_start.set_scale(0, scale));
+        for (before, after, name) in [
+            (&start, &added, "Add scale change"),
+            (&added, &moved, "Move scale change"),
+            (&added, &changed, "Change the scale"),
+            (&added, &start, "Delete scale change"),
+            (&start, &at_start, "Change the scale"),
+        ] {
+            assert_eq!(step_name(before, after), name);
+        }
+        let mut history = History::new(&start);
+        let mut p = changed.clone();
+        history.record(&p, false);
+        assert!(history.undo(&mut p));
+        assert_eq!(p, start);
+        assert!(history.redo(&mut p));
+        assert_eq!(p.scale_at(BAR), scale);
     }
 
     #[test]
@@ -868,6 +933,21 @@ mod tests {
         assert!(six_eight.set_time_signature(0, TimeSignature { beats: 6, unit: 8 }));
         assert_eq!(six_eight.length(), three_four.length());
         assert!(super::changes(&three_four, &six_eight).song);
+        // Swing moves the notes the engine plays.
+        let mut swung = old.clone();
+        swung.set_swing(Some(Swing {
+            unit: SwingUnit::Eighths,
+            amount: 0.6,
+        }));
+        let to_swing = super::changes(&old, &swung);
+        assert_eq!(
+            to_swing,
+            Changes {
+                song: true,
+                ..Changes::default()
+            }
+        );
+        assert_eq!(step_name(&old, &swung), "Change the swing");
     }
 
     #[test]
@@ -881,6 +961,8 @@ mod tests {
         let eq = track_edit(|t| t.eq.peak.gain_db = 3.0);
         let eq_off = track_edit(|t| t.eq.on = false);
         let on = track_edit(|t| t.compressor.on = true);
+        let rotary_on = track_edit(|t| t.rotary.on = true);
+        let rotary_fast = track_edit(|t| t.rotary.fast = true);
         let send = track_edit(|t| t.sends_db[1] = -12.0);
         let mut returns = *old.returns();
         returns.reverb.params.decay_s = 3.0;
@@ -906,6 +988,8 @@ mod tests {
             (&eq, "Change track EQ", &mix),
             (&eq_off, "Switch the EQ off", &mix),
             (&on, "Switch the compressor on", &mix),
+            (&rotary_on, "Switch the rotary speaker on", &mix),
+            (&rotary_fast, "Speed up the rotary speaker", &mix),
             (&send, "Change delay send", &mix),
             (
                 &reverb,

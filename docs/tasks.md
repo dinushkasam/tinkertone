@@ -925,14 +925,15 @@ Planned in v0.5-design §3 (2026-12-27).
   - Up to two per instrument, in its voice settings: a shape (sine, triangle, square, saw, random), a rate in Hz or in note lengths at the song's tempo, a depth, a fade-in, and a target (the pitch, the volume, the tone filter or the pan). Each note starts its own, or all follow the beat. Applied per voice each 32-frame block, as the envelopes are; set in the Sound tab.
   - An instrument with an LFO saves as version 3, and so does a song carrying one.
   - Done when: tests show each target moving as set, and an instrument with an LFO, alone and in a song, saving as version 3 and opening again; the bench's case for 32 voices with two LFOs each stays under 50 %; and you approve the LFO by ear.
-- [ ] **T24.3 The rotary speaker** (needs T23.4) — [#117](https://github.com/dinushkasam/tinkertone/issues/117)
+- [x] **T24.3 The rotary speaker** (needs T23.4) — [#117](https://github.com/dinushkasam/tinkertone/issues/117)
   - An effect first in a track's strip, off by default (D35, D40): a horn and a drum split at a crossover, each turning at its own rate, slow or fast, speeding up and slowing down between them, heard as movement in level, pitch and stereo.
   - A track with it on saves as version 3.
   - Done when: tests show both speeds and the change between them, the bench's case stays under 50 %, and you choose its voicing by ear, from a few drawn, on the drawbar organ.
+  - Done on 2026-12-28. Each track strip starts with a Rotary section: on or off, and Slow or Fast. You chose voicing A, Classic, by ear; it's fixed once released, since only on and fast are saved. With the rotary on in all 16 tracks, the bench's worst buffer is 21.6 %.
 - [x] **T24.4 The spectrum view** (needs nothing) — [#118](https://github.com/dinushkasam/tinkertone/issues/118)
   - While the view is shown, the engine sends the shown strip's sound to the UI through a queue, as it sends the loudness meter's: a track's after its EQ, or the master's. The UI takes its FFT with `realfft`, which synth-core already uses, and draws it behind the EQ curve, 20 Hz to 20 kHz.
   - Done when: a test feeds a sine through a strip and finds the spectrum's peak at its frequency, and you see the view in the app.
-  - Done on 2026-12-27. The Mixer shows the spectrum of the strip whose EQ settings are open, or else the selected track's; the master's when its EQ settings are open. A 440 Hz sine through a track and through the master peaks within a bin of 440 Hz. With the Mixer out of sight the engine sends nothing.
+  - Done on 2026-12-28. The Mixer shows the spectrum of the strip whose EQ settings are open, or else the selected track's; the master's when its EQ settings are open. Each point is the mean power of a sixth of an octave around it, as you chose over summing. A 440 Hz sine through a track and through the master peaks within a bin of 440 Hz. With the Mixer out of sight the engine sends nothing. You approved the view from renders.
 - [x] **T24.5 Spike: the crash and ride cymbals** (needs nothing) — [#107](https://github.com/dinushkasam/tinkertone/issues/107)
   - You hear noise mainly in the crash and the ride (2026-12-26). The kit draws each zone with at most 16 partials, its manifest's limit (the engine allows 64), and the rest as noise in up to eight bands. The crash's overtones miss their target by 0.8–1.2 dB and the hi-hats' by 0.1–1.7 dB (`library/reports/drums.md`). The ride meets every target, and you still hear noise in it, so the report's measures don't catch what you hear.
   - Measured as played; richer models tried offline: more partials, up to the engine's 64; more noise filters; or a metallic source of dense modes. A blind kit against today's.
@@ -963,14 +964,16 @@ Planned in v0.5-design §4 (2026-12-27).
   - A synced delay's tap moves on its own each block under a ramp. Today's 20 ms crossfade for a new delay time (`Delay::set_tempo`) holds later changes until it ends, so it would follow a ramp in steps.
   - A song with a ramp saves as version 3.
   - Done when: tests show notes landing on the integral's samples, playing and exporting alike; a delay's echoes of an impulse, the metronome's clicks and a synced LFO's phase all following a ramp; and the MIDI export's steps.
-- [ ] **T25.3 Key changes** (needs T23.4) — [#122](https://github.com/dinushkasam/tinkertone/issues/122)
+- [x] **T25.3 Key changes** (needs T23.4) — [#122](https://github.com/dinushkasam/tinkertone/issues/122)
   - Scale changes at bars follow the song's scale, as time-signature changes do. Snap to scale, the roll's shading, the chord helper, the hints, Explain this song and the key guess each read the scale at the bar.
   - A song with a scale change saves as version 3.
   - Done when: tests show each of those reading the scale at its bar.
-- [ ] **T25.4 Swing** (needs T23.4) — [#123](https://github.com/dinushkasam/tinkertone/issues/123)
+  - Done on 2026-12-28. A song keeps its scale changes at bars (`Project::set_scale`, `scale_at`), and each of those reads the scale at its bar. Arrange's Time lane has a Scale row, and Ctrl+Shift+K adds a change at the playhead; the Piano roll's ruler names each change.
+- [x] **T25.4 Swing** (needs T23.4) — [#123](https://github.com/dinushkasam/tinkertone/issues/123)
   - One setting per song: 8ths or 16ths, and an amount from 50 % (straight) to 75 %. Applied as the song is compiled for playing: each pair is warped so the first takes that share of the pair, and notes in between move in proportion. Export, stems and MIDI export give what you hear; the roll shows the notes where they're written.
   - A song with swing saves as version 3.
   - Done when: tests show the warped times in playback, export and MIDI export, and you hear it in the app.
+  - Done on 2026-12-28. A Swing button after the time signature opens a menu: Off, 8ths or 16ths, and an amount. Each pair is warped from its bar line, note starts and ends alike, and the tempo map, automation and metronome stay as written. Export, stems and MIDI export give what you hear; recording stores a note where it would be written.
 - [ ] **T25.5 Automation: the sends and the tone filter** (needs T23.4, T24.1) — [#124](https://github.com/dinushkasam/tinkertone/issues/124)
   - A lane's target grows from a track's volume and pan to any automatable setting, and the engine moves each by the lane's own path every block, as it moves those two. The effects' 20 ms setting fades, which hold later changes until they end, stay for edits, seeks, and a lane being added or removed. First each send's level, and the tone filter's brightness, an offset in octaves on the track's voices.
   - A song with any of these lanes saves as version 3.
@@ -996,9 +999,10 @@ Planned in v0.5-design §5 (2026-12-27).
   - The theory core checks two lines against each other: their motion (contrary, oblique, similar, parallel), and parallel fifths and octaves.
   - Done when: tests show the helper's sevenths and each check (mutation-checked).
   - Done on 2026-12-27. A Sevenths switch beside the chord helper's caption gives C major's Cmaj7, Dm7, Em7, Fmaj7, G7, Am7 and Bm7b5 (Imaj7 to viiø7), and a lesson can point at it (`Spot::Sevenths`). `theory::motions` names each move between two lines, and `theory::parallel_fifths_and_octaves` finds the faults, compound intervals reduced, not across a rest, and not by contrary motion.
-- [ ] **T26.2 Lessons 42–45: sevenths and inversions** (needs T26.1) — [#129](https://github.com/dinushkasam/tinkertone/issues/129)
+- [x] **T26.2 Lessons 42–45: sevenths and inversions** (needs T26.1) — [#129](https://github.com/dinushkasam/tinkertone/issues/129)
   - Seventh chords; the dominant seventh; ii–V–I; inversions and the bass. Each with its Learn page and examples.
   - Done when: a test drives each lesson to its end, and you approve each lesson and its page.
+  - Done on 2026-12-28. The Further chapter holds lessons 42–45, each with its Learn page and examples, and you approved each. A test drives each lesson to its end.
 - [ ] **T26.3 Lessons 46–49: modes and key changes** (needs T25.3) — [#130](https://github.com/dinushkasam/tinkertone/issues/130)
   - Dorian; Mixolydian and Lydian; the lift: up a key; pivot chords. Each with its Learn page and examples.
   - Done when: a test drives each lesson to its end, and you approve each lesson and its page.

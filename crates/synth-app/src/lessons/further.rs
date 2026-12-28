@@ -1,0 +1,1106 @@
+//! Tier 4, Further (v0.5 design §5): lessons that go on from Songwriting, on its song
+//! builders and checks. Seventh chords, the dominant seventh and ii–V–I place chords from
+//! the chord strip with its Sevenths switch on; Inversions and the bass moves a bass line
+//! under Smooth chords' I–V–vi–IV. Every check reads chords through the theory core.
+
+use std::borrow::Cow;
+
+use synth_core::song::{BAR, Note, Project};
+use synth_core::theory::{self, Chord};
+
+use super::first_music::{
+    BASS, C_MAJOR, PIANO, Said, W, notes_of, piano, play, play_step, redone, shown, tune,
+};
+use super::songwriting::{
+    SMOOTH, band, built, chord_of, chord_on, chords, in_key, no_chord_under, progression, select,
+    sounding, tones,
+};
+use super::{Answer, Example, Kind, Lesson, Step, View};
+use crate::actions::Action;
+use crate::dock::Tab;
+use crate::start;
+use crate::tours::{Seen, Spot, Target, keys};
+use crate::widgets::canvas::note_name;
+
+const CHAPTER: &str = "Further";
+
+const F2: u8 = 41;
+const G2: u8 = 43;
+const A2: u8 = 45;
+const C3: u8 = 48;
+const D3: u8 = 50;
+const E3: u8 = 52;
+const F3: u8 = 53;
+const G3: u8 = 55;
+const B3: u8 = 59;
+const C4: u8 = 60;
+const D4: u8 = 62;
+const E4: u8 = 64;
+const F4: u8 = 65;
+const G4: u8 = 67;
+const A4: u8 = 69;
+const BB4: u8 = 70;
+const B4: u8 = 71;
+const C5: u8 = 72;
+const D5: u8 = 74;
+
+/// The tier's lessons, in order.
+pub fn lessons() -> Vec<Lesson> {
+    vec![
+        seventh_chords(),
+        the_dominant_seventh(),
+        ii_v_i(),
+        inversions_and_the_bass(),
+    ]
+}
+
+// ---------------------------------------------------------------------------------------
+// Songs
+
+/// Chords a bar long each, from bar 1, each the keys held together.
+fn held(bars: &[&[u8]]) -> Vec<Note> {
+    let mut notes = Vec::new();
+    for (bar, keys) in (0..).zip(bars) {
+        notes.extend(keys.iter().map(|&key| Note::new(bar * BAR, BAR, key)));
+    }
+    notes
+}
+
+/// The Grand piano holding each of `bars` together for a bar, one after another.
+fn piano_chords(bars: &[&[u8]]) -> Project {
+    piano(bars.len() as u32, held(bars))
+}
+
+/// ii7–V7–Imaj7 in C major moved `by` semitones, a bar each: each root low, and the
+/// chord's other notes close together above it.
+fn ii_v_i_in(by: i8) -> Project {
+    let ii_v_i: [[u8; 4]; 3] = [[D3, F4, A4, C5], [G2, F4, B4, D5], [C3, E4, G4, B4]];
+    let moved = ii_v_i.map(|keys| keys.map(|k| k.saturating_add_signed(by)));
+    let bars: Vec<&[u8]> = moved.iter().map(|keys| keys.as_slice()).collect();
+    piano_chords(&bars)
+}
+
+/// The same ii–V–I as plain triads, root low: Dm, G and C.
+fn ii_v_i_triads() -> Project {
+    piano_chords(&[&[D3, D4, F4, A4], &[G2, D4, G4, B4], &[C3, C4, E4, G4]])
+}
+
+/// I–V–vi–IV moving little, as Smooth chords leaves it, over the bass line `bass`, each
+/// note a key and a length in 16ths.
+fn over_bass(bass: &[(u8, u32)]) -> Project {
+    let mut notes = chords(&SMOOTH);
+    notes.extend(tune(bass));
+    piano(4, notes)
+}
+
+/// Lesson 43's G7 and the chords it goes to, each root low: C, and Am.
+const G7: [u8; 4] = [G2, B3, D4, F4];
+const C: [u8; 4] = [C3, C4, E4, G4];
+const AM: [u8; 4] = [A2, C4, E4, A4];
+
+/// Lesson 45's walking line under I–V–vi–IV, a bar a note: C, then G/D, Am/E and F.
+const WALKING: [(u8, u32); 4] = [(C3, W), (D3, W), (E3, W), (F3, W)];
+
+/// Lesson 45's pedal: C held under all four bars.
+const PEDAL: [(u8, u32); 1] = [(C3, 4 * W)];
+
+// ---------------------------------------------------------------------------------------
+// The checks
+
+/// Lesson 42's goal: Cmaj7, Dm7 and G7 placed. With the strip on triads, switching
+/// Sevenths on is the way to the rest.
+fn three_sevenths(now: &Seen) -> Said {
+    let want = ["Imaj7", "ii7", "V7"].map(|n| chord_on(n, C_MAJOR));
+    built(shown(now), &want, C_MAJOR, "place").map_err(|said| match now.sevenths {
+        true => said,
+        false => "The chord strip shows triads now. Click Sevenths, beside the key, to show \
+                  its seventh chords again."
+            .into(),
+    })
+}
+
+/// Lesson 43's tritone let go: F and B held together, then, later, the E a semitone under
+/// that F and the C a semitone over that B held together, in any octaves, with that F and
+/// B let go: E and C added to a tritone still held haven't resolved it until the last of
+/// the two is let go, which starts no note, so the keys held now count too.
+fn tritone_let_go(now: &Seen, base: &Seen) -> Said {
+    let heard: Vec<Vec<u8>> = now.heard.together(base.played()).collect();
+    // The latest F and B sounding together, with the keys they go to: down from F, up
+    // from B.
+    let mut wanted = None;
+    for keys in &heard {
+        if let Some((f, b, e, c)) = wanted
+            && keys.contains(&e)
+            && keys.contains(&c)
+            && !keys.contains(&f)
+            && !keys.contains(&b)
+        {
+            return Ok(());
+        }
+        let f = keys.iter().find(|&&k| theory::pitch_class(k) == 5);
+        let b = keys.iter().find(|&&k| theory::pitch_class(k) == 11);
+        if let (Some(&f), Some(&b)) = (f, b) {
+            wanted = Some((f, b, f - 1, b + 1));
+        }
+    }
+    let held: Vec<u8> = now.heard.held().collect();
+    if let Some((f, b, e, c)) = wanted
+        && held.contains(&e)
+        && held.contains(&c)
+        && !held.contains(&f)
+        && !held.contains(&b)
+    {
+        return Ok(());
+    }
+    match wanted {
+        None => Err("Hold F and B down together: F and J on your computer keyboard.".into()),
+        Some((_, _, e, c)) => {
+            // The computer keyboard's keys, where it plays them.
+            let keys = if (e, c) == (E4, C5) { ": D and K" } else { "" };
+            Err(format!(
+                "Now let them go, then hold {} and {} together{keys}.",
+                note_name(e),
+                note_name(c)
+            )
+            .into())
+        }
+    }
+}
+
+/// Lesson 43's goal: I–IV–V7–I, a bar each.
+fn cadence(now: &Seen) -> Said {
+    progression(shown(now), C_MAJOR, &["I", "IV", "V7", "I"])
+}
+
+/// Lesson 44's goal: ii7–V7–Imaj7, a bar each.
+fn two_five_one(now: &Seen) -> Said {
+    progression(shown(now), C_MAJOR, &["ii7", "V7", "Imaj7"])
+}
+
+/// The bass of each of bars 1 to 4 in lesson 45's song: track 0's lowest note sounding as
+/// the bar starts, a note held over from the bar before included, under all of the Chords
+/// track's notes sounding then, and a note of the chord they make. A note must start there
+/// too, so the line moves on each bar.
+fn basses(now: &Seen) -> Result<Vec<u8>, Cow<'static, str>> {
+    let (bass, chords) = (notes_of(now, 0), notes_of(now, 1));
+    if bass.is_empty() && now.selected != 0 {
+        return Err(select("Bass", "first"));
+    }
+    let mut found = Vec::new();
+    for bar in 0..4 {
+        let (tick, n) = (bar * BAR, bar + 1);
+        let under = sounding(chords, tick);
+        let Some(chord) = chord_of(&under) else {
+            return Err(no_chord_under(&under, &format!("bar {n}")));
+        };
+        let name = Chord {
+            inversion: 0,
+            ..chord
+        }
+        .name(Some(C_MAJOR));
+        let notes = tones(chord, C_MAJOR);
+        let started = bass.iter().any(|note| note.start == tick);
+        let Some(&key) = sounding(bass, tick).first().filter(|_| started) else {
+            return Err(format!(
+                "Bar {n} needs a bass note at its very start: one of {name}'s notes, {notes}."
+            )
+            .into());
+        };
+        under_the_chords(key, &under, n)?;
+        if !chord.tones().any(|pc| pc == theory::pitch_class(key)) {
+            return Err(format!(
+                "Bar {n}'s bass note, {}, isn't in {name}. Try one of its notes: {notes}.",
+                note_name(key)
+            )
+            .into());
+        }
+        found.push(key);
+    }
+    Ok(found)
+}
+
+/// Whether bar `n`'s bass note `key` is under `chords`, the keys sounding over it, lowest
+/// first; or what to try.
+fn under_the_chords(key: u8, chords: &[u8], n: u32) -> Said {
+    match chords.first() {
+        Some(&lowest) if key >= lowest => Err(format!(
+            "Bar {n}'s bass note, {}, isn't under the chords. Write it below {}.",
+            note_name(key),
+            note_name(lowest)
+        )
+        .into()),
+        _ => Ok(()),
+    }
+}
+
+/// Lesson 45's walking line: a bass note starting each of bars 1 to 4 under the chords,
+/// each a note of its bar's chord, and each a step (1 or 2 semitones) from the one before.
+fn walking(now: &Seen) -> Said {
+    let basses = basses(now)?;
+    for (bar, pair) in (1..).zip(basses.windows(2)) {
+        let (from, to) = (pair[0], pair[1]);
+        let said = match from.abs_diff(to) {
+            1 | 2 => continue,
+            0 => format!(
+                "From bar {bar} to bar {}, the bass stays on {}. Walk it a step: one or two \
+                 semitones.",
+                bar + 1,
+                note_name(from)
+            ),
+            far => format!(
+                "From bar {bar} to bar {}, the bass moves from {} to {}: {far} semitones. Walk \
+                 it a step: one or two semitones.",
+                bar + 1,
+                note_name(from),
+                note_name(to)
+            ),
+        };
+        return Err(said.into());
+    }
+    Ok(())
+}
+
+/// Lesson 45's pedal: one bass note, held or played again, sounding under the chords as
+/// each of bars 1 to 4 starts.
+fn pedal(now: &Seen) -> Said {
+    let (bass, chords) = (notes_of(now, 0), notes_of(now, 1));
+    if bass.is_empty() && now.selected != 0 {
+        return Err(select("Bass", "first"));
+    }
+    let mut first: Option<(u8, u32)> = None;
+    for bar in 0..4 {
+        let (tick, n) = (bar * BAR, bar + 1);
+        let Some(&key) = sounding(bass, tick).first() else {
+            return Err(format!(
+                "Nothing in the bass sounds as bar {n} starts. A pedal sounds under every \
+                 bar: hold one note on, or play it again in each bar."
+            )
+            .into());
+        };
+        under_the_chords(key, &sounding(chords, tick), n)?;
+        match first {
+            None => first = Some((key, n)),
+            Some((pedal, at)) if pedal != key => {
+                return Err(format!(
+                    "The bass moves from {} in bar {at} to {} in bar {n}. A pedal keeps one \
+                     note: move it to {}.",
+                    note_name(pedal),
+                    note_name(key),
+                    note_name(pedal)
+                )
+                .into());
+            }
+            Some(_) => {}
+        }
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------------------
+// The lessons
+
+/// The chord strip's view: C4 to C5 across four bars, new notes a bar long, the chord
+/// helper's row shown.
+const STRIP_VIEW: View = View {
+    top: 72.5,
+    bars: 4,
+    note_len: BAR,
+    chord_helper: true,
+};
+
+fn seventh_chords() -> Lesson {
+    Lesson {
+        chapter: CHAPTER,
+        name: "Seventh chords",
+        about: "Stack one more note on a chord: major, minor and dominant sevenths",
+        song: || in_key(piano(4, Vec::new()), C_MAJOR),
+        slug: "seventh-chords",
+        page: None,
+        view: STRIP_VIEW,
+        steps: vec![
+            Step {
+                heading: "One more note",
+                text: "A triad is a chord of three notes: a root, a third above the root \
+                       and a fifth above the root. Stack one more third on top and you have a seventh \
+                       chord, four notes. Its top note is a seventh above the root, 10 or 11 \
+                       semitones: on C, that's Bb or B."
+                    .to_owned(),
+                kind: Kind::Explain {
+                    examples: vec![Example {
+                        mixed: false,
+                        label: "C, then Cmaj7",
+                        song: || piano_chords(&[&[C4, E4, G4], &[C4, E4, G4, B4]]),
+                    }],
+                },
+            },
+            Step {
+                heading: "Three sevenths",
+                text: "Three seventh chords are the most used. A major seventh, as Cmaj7, is \
+                       a major chord with the note 11 semitones up: C, E, G and B. It sounds \
+                       soft and dreamy. A minor seventh, as Dm7, is a minor chord with the \
+                       note 10 up: D, F, A and C, mellow. A dominant seventh, as G7, is a \
+                       major chord with the note 10 up: G, B, D and F. It sounds restless, \
+                       as if it wants to move on."
+                    .to_owned(),
+                kind: Kind::Explain {
+                    examples: vec![
+                        Example {
+                            mixed: false,
+                            label: "Cmaj7, a major seventh",
+                            song: || piano_chords(&[&[C4, E4, G4, B4]]),
+                        },
+                        Example {
+                            mixed: false,
+                            label: "Dm7, a minor seventh",
+                            song: || piano_chords(&[&[D4, F4, A4, C5]]),
+                        },
+                        Example {
+                            mixed: false,
+                            label: "G7, a dominant seventh",
+                            song: || piano_chords(&[&[G3, B3, D4, F4]]),
+                        },
+                    ],
+                },
+            },
+            Step {
+                heading: "Which is Cmaj7?",
+                text: "Both are C major with a seventh on top. Which one is Cmaj7, the major \
+                       seventh?"
+                    .to_owned(),
+                kind: Kind::Question {
+                    examples: vec![
+                        Example {
+                            mixed: false,
+                            label: "first",
+                            song: || piano_chords(&[&[C4, E4, G4, BB4]]),
+                        },
+                        Example {
+                            mixed: false,
+                            label: "second",
+                            song: || piano_chords(&[&[C4, E4, G4, B4]]),
+                        },
+                    ],
+                    answers: vec![
+                        Answer {
+                            text: "The first",
+                            right: false,
+                            why: "Listen again: the first's top note is Bb, 10 semitones \
+                                  above C, which makes C7, a dominant seventh, restless. The \
+                                  second's B, 11 up, makes Cmaj7, softer.",
+                        },
+                        Answer {
+                            text: "The second",
+                            right: true,
+                            why: "Its top note is B, 11 semitones above C, just under the \
+                                  next C: soft and dreamy. The first's Bb, 10 up, makes C7, \
+                                  a dominant seventh.",
+                        },
+                    ],
+                },
+            },
+            Step {
+                heading: "Show the sevenths",
+                text: "The chord strip, under the Piano roll's toolbar, shows C major's \
+                       chords as triads. Click Sevenths, beside the key, to show its seventh \
+                       chords instead."
+                    .to_owned(),
+                kind: Kind::Do {
+                    target: Some(Target::Spot(Spot::Sevenths)),
+                    tab: Some(Tab::PianoRoll),
+                    check: |now, _| match now.sevenths {
+                        true => Ok(()),
+                        false => Err("Click Sevenths, beside the key in the chord helper's \
+                                      row."
+                            .into()),
+                    },
+                    done: Some(
+                        "The strip shows C major's seventh chords now, Imaj7 Cmaj7 to viiø7 \
+                         Bm7b5, each numbered with its seventh.",
+                    ),
+                    open: &[],
+                },
+            },
+            Step {
+                heading: "Place three sevenths",
+                text: "Place Imaj7 Cmaj7 in bar 1, ii7 Dm7 in bar 2 and V7 G7 in bar 3: \
+                       click each in the strip to hear and pick it, then click in the grid at \
+                       the start of its bar."
+                    .to_owned(),
+                kind: Kind::Do {
+                    target: Some(Target::Spot(Spot::ChordHelper)),
+                    tab: Some(Tab::PianoRoll),
+                    check: |now, _| three_sevenths(now),
+                    done: None,
+                    open: &[],
+                },
+            },
+            play_step(
+                "Play them",
+                format!(
+                    "Press {} to hear your three seventh chords.",
+                    keys(Action::PlayStop)
+                ),
+                |now, base| redone(three_sevenths(now)).and(play(now, base)),
+            ),
+            Step {
+                heading: "What you learnt",
+                text: "A seventh chord stacks one more third on a triad: four notes, the top \
+                       one a seventh above the root. A major seventh, as Cmaj7, adds the note \
+                       11 semitones up; a minor seventh, as Dm7, and a dominant seventh, as \
+                       G7, add the note 10 up, over a minor or a major chord. The chord \
+                       strip's Sevenths switch shows a key's seventh chords."
+                    .to_owned(),
+                kind: Kind::Recap,
+            },
+        ],
+    }
+}
+
+fn the_dominant_seventh() -> Lesson {
+    Lesson {
+        chapter: CHAPTER,
+        name: "The dominant seventh",
+        about: "Hear V7 pull home as its tritone lets go",
+        song: || in_key(piano(4, chords(&[SMOOTH[0], SMOOTH[3]])), C_MAJOR),
+        slug: "the-dominant-seventh",
+        page: None,
+        view: STRIP_VIEW,
+        steps: vec![
+            Step {
+                heading: "V7",
+                text: "The chord on V, the fifth note of a major key, is called the \
+                       dominant. With its seventh it's the dominant seventh, V7: in C major, \
+                       G7, which is G, B, D and F. Of all a key's chords, it pulls hardest \
+                       toward home, I."
+                    .to_owned(),
+                kind: Kind::Explain {
+                    examples: vec![Example {
+                        mixed: false,
+                        label: "G7, then C",
+                        song: || piano_chords(&[&G7, &C]),
+                    }],
+                },
+            },
+            Step {
+                heading: "The tritone",
+                text: "Inside G7, B and F are 6 semitones apart. That's a tritone, half an \
+                       octave: of all the distances between two notes, the tensest. Each of \
+                       its notes wants to move a semitone: B up to C, and F down to E. C and \
+                       E are notes of C major, so G7 goes to C, and the tension lets go. \
+                       That's called resolving."
+                    .to_owned(),
+                kind: Kind::Explain {
+                    examples: vec![Example {
+                        mixed: false,
+                        label: "F and B, then E and C",
+                        song: || piano_chords(&[&[F4, B4], &[E4, C5]]),
+                    }],
+                },
+            },
+            Step {
+                heading: "Which comes home?",
+                text: "Both play G7, then another chord. In which does G7 come home?".to_owned(),
+                kind: Kind::Question {
+                    examples: vec![
+                        Example {
+                            mixed: false,
+                            label: "first",
+                            song: || piano_chords(&[&G7, &AM]),
+                        },
+                        Example {
+                            mixed: false,
+                            label: "second",
+                            song: || piano_chords(&[&G7, &C]),
+                        },
+                    ],
+                    answers: vec![
+                        Answer {
+                            text: "The first",
+                            right: false,
+                            why: "Listen again: the first goes from G7 to Am, vi, a \
+                                  surprise that leaves you waiting. The second goes to C, I, \
+                                  home.",
+                        },
+                        Answer {
+                            text: "The second",
+                            right: true,
+                            why: "G7 goes to C, I: B rises to C, F falls to E, and the song \
+                                  is home. The first goes to Am, vi, a surprise.",
+                        },
+                    ],
+                },
+            },
+            Step {
+                heading: "Let the tritone go",
+                text: "Play the tritone, then resolve it. Hold F and B down together: F and \
+                       J on your computer keyboard. Then let go, and hold E and C together: \
+                       D and K."
+                    .to_owned(),
+                kind: Kind::Do {
+                    target: Some(Target::Spot(Spot::RollKeys)),
+                    tab: Some(Tab::PianoRoll),
+                    check: tritone_let_go,
+                    done: Some("B rose to C and F fell to E: the tritone resolved."),
+                    open: &[],
+                },
+            },
+            Step {
+                heading: "Place V7 and I",
+                text: "Bars 1 and 2 hold I and IV, C and F. With Sevenths on, beside the key, \
+                       place V7 G7 at the start of bar 3. Then turn Sevenths off for the \
+                       triads, and place I C at the start of bar 4."
+                    .to_owned(),
+                kind: Kind::Do {
+                    target: Some(Target::Spot(Spot::ChordHelper)),
+                    tab: Some(Tab::PianoRoll),
+                    check: |now, _| cadence(now),
+                    done: None,
+                    open: &[],
+                },
+            },
+            play_step(
+                "Play it",
+                format!(
+                    "Press {} to hear I–IV–V7–I come home.",
+                    keys(Action::PlayStop)
+                ),
+                |now, base| redone(cadence(now)).and(play(now, base)),
+            ),
+            Step {
+                heading: "What you learnt",
+                text: "V7, the dominant seventh, is the chord on a key's fifth note with its \
+                       seventh: G7 in C major. Its B and F make a tritone, 6 semitones apart, \
+                       the tensest distance between two notes. It resolves as B rises to C \
+                       and F falls to E, which is why V7 leads home to I."
+                    .to_owned(),
+                kind: Kind::Recap,
+            },
+        ],
+    }
+}
+
+fn ii_v_i() -> Lesson {
+    Lesson {
+        chapter: CHAPTER,
+        name: "ii–V–I",
+        about: "Write ii7–V7–Imaj7, the move jazz leans on",
+        song: || in_key(piano(3, Vec::new()), C_MAJOR),
+        slug: "ii-v-i",
+        page: None,
+        view: View {
+            bars: 3,
+            ..STRIP_VIEW
+        },
+        steps: vec![
+            Step {
+                heading: "ii–V–I",
+                text: "ii–V–I is three chords that lead home: ii, then V, then I. With \
+                       sevenths, in C major, they're Dm7, G7 and Cmaj7. Each root is a \
+                       fifth above the next: D is a fifth above G, and G a fifth above C. \
+                       That's the strongest step between two roots, so the row lands firmly \
+                       on I. Jazz is full of it, and pop and soul songs use it too."
+                    .to_owned(),
+                kind: Kind::Explain {
+                    examples: vec![Example {
+                        mixed: false,
+                        label: "ii7–V7–Imaj7 in C major",
+                        song: || ii_v_i_in(0),
+                    }],
+                },
+            },
+            Step {
+                heading: "In any key",
+                text: "Roman numerals work in every key, so ii–V–I does too. In F major it's \
+                       Gm7, C7 and Fmaj7; in G major, Am7, D7 and Gmaj7. Learn it once and \
+                       you can find it anywhere."
+                    .to_owned(),
+                kind: Kind::Explain {
+                    examples: vec![Example {
+                        mixed: false,
+                        label: "ii7–V7–Imaj7 in F major",
+                        song: || ii_v_i_in(-7),
+                    }],
+                },
+            },
+            Step {
+                heading: "Which has sevenths?",
+                text: "Both play ii–V–I in C major. Which one plays it with sevenths, Dm7, \
+                       G7 and Cmaj7?"
+                    .to_owned(),
+                kind: Kind::Question {
+                    examples: vec![
+                        Example {
+                            mixed: false,
+                            label: "first",
+                            song: ii_v_i_triads,
+                        },
+                        Example {
+                            mixed: false,
+                            label: "second",
+                            song: || ii_v_i_in(0),
+                        },
+                    ],
+                    answers: vec![
+                        Answer {
+                            text: "The first",
+                            right: false,
+                            why: "Listen again: the first's chords are triads, Dm, G and C, \
+                                  plainer. The second's each have a seventh on top, which \
+                                  makes them richer.",
+                        },
+                        Answer {
+                            text: "The second",
+                            right: true,
+                            why: "Each of its chords has a seventh on top, which makes them \
+                                  richer. The first plays the triads, Dm, G and C, plainer.",
+                        },
+                    ],
+                },
+            },
+            Step {
+                heading: "Write ii–V–I",
+                text: "With Sevenths on, beside the key, place ii7 Dm7 at the start of bar \
+                       1, V7 G7 at the start of bar 2 and Imaj7 Cmaj7 at the start of bar 3."
+                    .to_owned(),
+                kind: Kind::Do {
+                    target: Some(Target::Spot(Spot::ChordHelper)),
+                    tab: Some(Tab::PianoRoll),
+                    check: |now, _| two_five_one(now),
+                    done: None,
+                    open: &[],
+                },
+            },
+            play_step(
+                "Play it",
+                format!("Press {} to hear your ii–V–I.", keys(Action::PlayStop)),
+                |now, base| redone(two_five_one(now)).and(play(now, base)),
+            ),
+            Step {
+                heading: "What you learnt",
+                text: "ii–V–I leads home in three chords, each root a fifth above the next: \
+                       Dm7, G7 and Cmaj7 in C major. Written in Roman numerals, it works \
+                       in every key: Gm7, C7 and Fmaj7 in F major."
+                    .to_owned(),
+                kind: Kind::Recap,
+            },
+        ],
+    }
+}
+
+fn inversions_and_the_bass() -> Lesson {
+    Lesson {
+        chapter: CHAPTER,
+        name: "Inversions and the bass",
+        about: "Walk the bass under the chords, then hold a pedal",
+        song: || {
+            band(
+                4,
+                &[
+                    ("Bass", &start::BASS, &BASS, Vec::new()),
+                    ("Chords", &start::PIANO, &PIANO, chords(&SMOOTH)),
+                ],
+            )
+        },
+        slug: "inversions-and-the-bass",
+        page: None,
+        view: View {
+            top: 54.5,
+            bars: 4,
+            note_len: BAR,
+            chord_helper: false,
+        },
+        steps: vec![
+            Step {
+                heading: "The bass names the chord",
+                text: "The bass, the lowest note the band plays, decides how a chord is \
+                       named. Over C (C, E and G), a C in the bass makes plain C. An E makes \
+                       C/E, said \"C over E\", and a G makes C/G. A name with a slash is a \
+                       slash chord: the chord, then its bass. It's an inversion, played by \
+                       the bass."
+                    .to_owned(),
+                kind: Kind::Explain {
+                    examples: vec![Example {
+                        mixed: false,
+                        label: "C, C/E and C/G",
+                        song: || {
+                            piano_chords(&[&[C3, C4, E4, G4], &[E3, C4, E4, G4], &[G3, C4, E4, G4]])
+                        },
+                    }],
+                },
+            },
+            Step {
+                heading: "Walking and standing still",
+                text: "A bass can walk: step from chord to chord, a semitone or two at a \
+                       time, on a note of each chord. Under Smooth chords' I–V–vi–IV it can \
+                       climb C, D, E and F, making C, G/D, Am/E and F. Or it can stand still: \
+                       one note held under every chord is a pedal. Over a C pedal, G rubs, \
+                       and the rub lets go as Am arrives."
+                    .to_owned(),
+                kind: Kind::Explain {
+                    examples: vec![
+                        Example {
+                            mixed: false,
+                            label: "a walking bass under I–V–vi–IV",
+                            song: || over_bass(&WALKING),
+                        },
+                        Example {
+                            mixed: false,
+                            label: "a C pedal under I–V–vi–IV",
+                            song: || over_bass(&PEDAL),
+                        },
+                    ],
+                },
+            },
+            Step {
+                heading: "Which bass walks?",
+                text: "Both play I–V–vi–IV. In which does the bass walk, a step at a time?"
+                    .to_owned(),
+                kind: Kind::Question {
+                    examples: vec![
+                        Example {
+                            mixed: false,
+                            label: "first",
+                            song: || over_bass(&[(C3, W), (G2, W), (A2, W), (F2, W)]),
+                        },
+                        Example {
+                            mixed: false,
+                            label: "second",
+                            song: || over_bass(&WALKING),
+                        },
+                    ],
+                    answers: vec![
+                        Answer {
+                            text: "The first",
+                            right: false,
+                            why: "Listen again: the first's bass leaps from root to root, C \
+                                  down to G, up to A and down to F. The second's climbs a step \
+                                  a bar.",
+                        },
+                        Answer {
+                            text: "The second",
+                            right: true,
+                            why: "Its bass climbs a step a bar, C, D, E and F, so the chords \
+                                  over it become C, G/D, Am/E and F. The first's leaps from \
+                                  root to root.",
+                        },
+                    ],
+                },
+            },
+            Step {
+                heading: "Walk the bass",
+                text: "The Bass track is selected, under the Chords track's I–V–vi–IV. Write \
+                       a bass note at the start of each bar, a note of that bar's chord and a \
+                       step, one or two semitones, from the one before. Try C3, D3, E3 and F3."
+                    .to_owned(),
+                kind: Kind::Do {
+                    target: Some(Target::Spot(Spot::RollGrid)),
+                    tab: Some(Tab::PianoRoll),
+                    check: |now, _| walking(now),
+                    done: Some("Your bass walks, and the chords over it are named by it."),
+                    open: &[],
+                },
+            },
+            Step {
+                heading: "Hold a pedal",
+                text: "Now make it stand still: one bass note sounding as every bar starts, \
+                       held on or played again. Move each bar's bass note to C3."
+                    .to_owned(),
+                kind: Kind::Do {
+                    target: Some(Target::Spot(Spot::RollGrid)),
+                    tab: Some(Tab::PianoRoll),
+                    check: |now, _| pedal(now),
+                    done: None,
+                    open: &[],
+                },
+            },
+            play_step(
+                "Play it",
+                format!(
+                    "Press {} to hear the chords move over your pedal.",
+                    keys(Action::PlayStop)
+                ),
+                |now, base| redone(pedal(now)).and(play(now, base)),
+            ),
+            Step {
+                heading: "What you learnt",
+                text: "The bass decides a chord's name: C with E in the bass is C/E, a slash \
+                       chord. A bass can walk, a step at a time on notes of each chord, or \
+                       stand still on a pedal while the chords change over it."
+                    .to_owned(),
+                kind: Kind::Recap,
+            },
+        ],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::tours::Heard;
+
+    use super::*;
+
+    const B2: u8 = 47;
+    const E5: u8 = 76;
+    const F5: u8 = 77;
+    const G5: u8 = 79;
+
+    /// What a check sees of `song`, its first track selected, the strip on `sevenths`.
+    fn seen(song: Project, sevenths: bool) -> Seen<'static> {
+        Seen {
+            project: Cow::Owned(song),
+            selected: 0,
+            heard: Cow::Owned(Heard::default()),
+            plays: 0,
+            playing: false,
+            range: None,
+            exports: 0,
+            export_loudness: None,
+            last_play: None,
+            unsaved: false,
+            keyboards: 0,
+            saves: 0,
+            saved: None,
+            sevenths,
+        }
+    }
+
+    /// Lesson 45's song, its Bass track playing `bass`, each a key and a length in 16ths.
+    fn with_bass(bass: &[(u8, u32)]) -> Seen<'static> {
+        let mut song = (inversions_and_the_bass().song)();
+        let track = song.track_mut(0).unwrap();
+        for note in tune(bass) {
+            track.add_note(note).unwrap();
+        }
+        seen(song, false)
+    }
+
+    fn said(result: Said) -> String {
+        result.expect_err("it fails").into_owned()
+    }
+
+    /// The names of the chords sounding as each bar of `song`'s first track starts.
+    fn named(song: &Project) -> Vec<String> {
+        let notes = song.tracks()[0].notes();
+        let bars = song.length() / BAR;
+        (0..bars)
+            .map(|bar| {
+                chord_of(&sounding(notes, bar * BAR))
+                    .map_or_else(String::new, |c| c.name(Some(C_MAJOR)))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_examples_play_the_chords_their_words_name() {
+        let lessons = lessons();
+        let examples: Vec<(&str, Project)> = (lessons.iter())
+            .flat_map(|lesson| &lesson.steps)
+            .flat_map(|step| match &step.kind {
+                Kind::Explain { examples } => examples.as_slice(),
+                _ => &[],
+            })
+            .map(|e| (e.label, (e.song)()))
+            .collect();
+        let wanted: [(&str, &[&str]); 10] = [
+            ("C, then Cmaj7", &["C", "Cmaj7"]),
+            ("Cmaj7, a major seventh", &["Cmaj7"]),
+            ("Dm7, a minor seventh", &["Dm7"]),
+            ("G7, a dominant seventh", &["G7"]),
+            ("G7, then C", &["G7", "C"]),
+            ("F and B, then E and C", &["", ""]),
+            ("ii7–V7–Imaj7 in C major", &["Dm7", "G7", "Cmaj7"]),
+            ("C, C/E and C/G", &["C", "C/E", "C/G"]),
+            ("a walking bass under I–V–vi–IV", &["C", "G/D", "Am/E", "F"]),
+            ("a C pedal under I–V–vi–IV", &["C", "", "Am/C", "F/C"]),
+        ];
+        for (label, names) in wanted {
+            let song = &examples.iter().find(|(l, _)| *l == label).unwrap().1;
+            assert_eq!(named(song), names, "{label}");
+        }
+        let f_major = &examples
+            .iter()
+            .find(|(l, _)| l.ends_with("F major"))
+            .unwrap()
+            .1;
+        let notes = f_major.tracks()[0].notes();
+        let f = synth_core::song::Scale {
+            root: 5,
+            kind: synth_core::song::ScaleKind::Major,
+        };
+        let names: Vec<String> = (0..3)
+            .map(|bar| chord_of(&sounding(notes, bar * BAR)).unwrap().name(Some(f)))
+            .collect();
+        assert_eq!(names, ["Gm7", "C7", "Fmaj7"]);
+        // Lesson 43's question: G7 to Am, then G7 to C, each root low.
+        assert_eq!(named(&piano_chords(&[&G7, &AM])), ["G7", "Am"]);
+        assert_eq!(named(&ii_v_i_triads()), ["Dm", "G", "C"]);
+        // The walking example is lesson 45's walk, and the pedal its pedal.
+        assert_eq!(walking(&with_bass(&WALKING)), Ok(()));
+        assert_eq!(pedal(&with_bass(&PEDAL)), Ok(()));
+    }
+
+    #[test]
+    fn three_sevenths_want_cmaj7_dm7_and_g7_and_say_when_the_strip_shows_triads() {
+        let placed = |bars: &[&[u8]], sevenths| {
+            three_sevenths(&seen(in_key(piano_chords(bars), C_MAJOR), sevenths))
+        };
+        let (cmaj7, dm7, g7) = ([C4, E4, G4, B4], [D4, F4, A4, C5], [G4, B4, D5, F5]);
+        assert_eq!(placed(&[&cmaj7, &dm7, &g7], true), Ok(()));
+        assert_eq!(placed(&[&g7, &cmaj7, &dm7], false), Ok(()), "in any bars");
+        assert_eq!(
+            said(placed(&[&cmaj7, &[D4, F4, A4]], true)),
+            "The notes at bar 2 make Dm, D minor: not one of the chords to place."
+        );
+        assert_eq!(
+            said(placed(&[&cmaj7, &dm7], true)),
+            "So far: Cmaj7 and Dm7. Still to place: G7 (G, B, D and F)."
+        );
+        assert_eq!(
+            said(placed(&[&cmaj7, &[D4, F4, A4]], false)),
+            "The chord strip shows triads now. Click Sevenths, beside the key, to show its \
+             seventh chords again."
+        );
+    }
+
+    #[test]
+    fn the_tritone_lets_go_once_f_and_b_held_go_a_semitone_out_or_in() {
+        // Keys pressed (positive) and let go (negative), in order, after the step began.
+        let played = |events: &[i16]| {
+            let base = seen(Project::default(), false);
+            let mut heard = Heard::default();
+            for &e in events {
+                match e > 0 {
+                    true => heard.on(e as u8),
+                    false => heard.off(e.unsigned_abs() as u8),
+                }
+            }
+            let now = Seen {
+                heard: Cow::Owned(heard),
+                ..seen(Project::default(), false)
+            };
+            tritone_let_go(&now, &base)
+        };
+        let (f, b, e, c) = (F4 as i16, B4 as i16, E4 as i16, C5 as i16);
+        let hold = "Hold F and B down together: F and J on your computer keyboard.";
+        assert_eq!(said(played(&[])), hold);
+        assert_eq!(said(played(&[f, -f, b, -b])), hold, "one after the other");
+        let now = "Now let them go, then hold E4 and C5 together: D and K.";
+        assert_eq!(said(played(&[f, b, -f, -b])), now);
+        assert_eq!(said(played(&[f, b, -f, -b, e, -e, c, -c])), now);
+        assert_eq!(said(played(&[e, c, -e, -c, f, b])), now, "E and C first");
+        assert_eq!(played(&[f, b, -f, -b, e, c]), Ok(()));
+        // E and C added while F and B still sound haven't resolved them, nor with one of F
+        // and B still held; once the last is let go, E and C held resolve it.
+        assert_eq!(said(played(&[f, b, e, c])), now);
+        assert_eq!(said(played(&[f, b, -f, e, c])), now);
+        assert_eq!(played(&[f, b, -f, e, c, -b]), Ok(()));
+        assert_eq!(played(&[f, b, e, c, -f, -b]), Ok(()));
+        assert_eq!(played(&[f, b, e, c, -f, -b, -e, -c, e, c]), Ok(()));
+        // Let go of too, E and C no longer sound together.
+        assert_eq!(said(played(&[f, b, e, c, -f, -b, -e, -c])), now);
+        // B3 under F4 goes in, to C4 and E4; the keys aren't the computer keyboard's.
+        let b3 = i16::from(B3);
+        assert_eq!(
+            said(played(&[b3, f, -b3, -f])),
+            "Now let them go, then hold E4 and C4 together."
+        );
+        assert_eq!(played(&[b3, f, -b3, -f, i16::from(C4), e]), Ok(()));
+        // C and E a semitone off the tritone's own keys, or an octave away, don't count.
+        assert!(played(&[f, b, -f, -b, e - 12, c]).is_err());
+    }
+
+    #[test]
+    fn a_walking_bass_steps_on_each_chords_notes_under_them() {
+        let walk = |keys: [u8; 4]| walking(&with_bass(&keys.map(|k| (k, W))));
+        assert_eq!(walk([C3, D3, E3, F3]), Ok(()));
+        assert_eq!(walk([E3, D3, E3, F3]), Ok(()), "down then up");
+        assert_eq!(
+            said(walking(&with_bass(&[(C3, W)]))),
+            "Bar 2 needs a bass note at its very start: one of G's notes, G, B and D."
+        );
+        assert_eq!(
+            said(walk([C3, C3, E3, F3])),
+            "Bar 2's bass note, C3, isn't in G. Try one of its notes: G, B and D."
+        );
+        assert_eq!(
+            said(walk([C3, D3, A2, F3])),
+            "From bar 2 to bar 3, the bass moves from D3 to A2: 5 semitones. Walk it a step: \
+             one or two semitones."
+        );
+        assert_eq!(
+            said(walk([C3, B2, A2, A2])),
+            "From bar 3 to bar 4, the bass stays on A2. Walk it a step: one or two semitones."
+        );
+        assert_eq!(
+            said(walk([C3, D3, E3, C4])),
+            "Bar 4's bass note, C4, isn't under the chords. Write it below C4."
+        );
+        // A lower note held on under the line is the bass: C3 held four bars under D3, E3
+        // and F3 stays on C.
+        let mut held = with_bass(&[]);
+        let track = held.project.to_mut().track_mut(0).unwrap();
+        track.add_note(Note::new(0, 4 * BAR, C3)).unwrap();
+        for (bar, key) in [(1, D3), (2, E3), (3, F3)] {
+            track.add_note(Note::new(bar * BAR, BAR, key)).unwrap();
+        }
+        assert_eq!(
+            said(walking(&held)),
+            "Bar 2's bass note, C3, isn't in G. Try one of its notes: G, B and D."
+        );
+        // A note held over from bar 3 isn't bar 4's: the line needs a note there.
+        assert_eq!(
+            said(walking(&with_bass(&[(C3, W), (D3, W), (E3, 2 * W)]))),
+            "Bar 4 needs a bass note at its very start: one of F's notes, F, A and C."
+        );
+        // With the Chords track's notes gone there's no chord to walk under.
+        let mut gone = with_bass(&WALKING);
+        let chords = gone.project.to_mut().track_mut(1).unwrap();
+        let all: Vec<usize> = (0..chords.notes().len()).collect();
+        chords.remove_notes(&all);
+        assert!(said(walking(&gone)).starts_with("There's no chord under bar 1"));
+    }
+
+    #[test]
+    fn a_pedal_holds_one_bass_note_under_every_bar() {
+        assert_eq!(pedal(&with_bass(&[(C3, W); 4])), Ok(()), "played again");
+        assert_eq!(pedal(&with_bass(&[(G2, 4 * W)])), Ok(()), "any note");
+        assert_eq!(
+            said(pedal(&with_bass(&WALKING))),
+            "The bass moves from C3 in bar 1 to D3 in bar 2. A pedal keeps one note: move it \
+             to C3."
+        );
+        assert_eq!(
+            said(pedal(&with_bass(&[(C3, 3 * W)]))),
+            "Nothing in the bass sounds as bar 4 starts. A pedal sounds under every bar: hold \
+             one note on, or play it again in each bar."
+        );
+        assert_eq!(
+            said(pedal(&with_bass(&[(C4, 4 * W)]))),
+            "Bar 1's bass note, C4, isn't under the chords. Write it below C4."
+        );
+    }
+
+    #[test]
+    fn the_cadence_and_ii_v_i_want_their_sevenths() {
+        let check = |goal: fn(&Seen) -> Said, bars: &[&[u8]]| {
+            goal(&seen(in_key(piano_chords(bars), C_MAJOR), true))
+        };
+        let (c, f) = ([C4, E4, G4], [C4, F4, A4]);
+        let g7 = [G4, B4, D5, F5];
+        assert_eq!(check(cadence, &[&c, &f, &g7, &c]), Ok(()));
+        assert_eq!(
+            said(check(cadence, &[&c, &f, &[G4, B4, D5], &c])),
+            "Bar 3 holds G (V). It needs V7, G7 (G, B, D and F)."
+        );
+        assert_eq!(
+            said(check(cadence, &[&c, &f, &g7, &[C4, E4, G4, B4]])),
+            "Bar 4 holds Cmaj7 (Imaj7). It needs I, C (C, E and G)."
+        );
+        let (dm7, cmaj7) = ([D4, F4, A4, C5], [C4, E4, G4, B4]);
+        assert_eq!(check(two_five_one, &[&dm7, &g7, &cmaj7]), Ok(()));
+        assert_eq!(
+            said(check(two_five_one, &[&dm7, &g7, &[A4, C5, E5, G5]])),
+            "Bar 3 holds Am7 (vi7). It needs Imaj7, Cmaj7 (C, E, G and B)."
+        );
+    }
+}

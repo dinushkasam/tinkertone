@@ -1346,6 +1346,7 @@ mod tests {
             keyboards: 0,
             saves: 0,
             saved: None,
+            sevenths: false,
         }
     }
 

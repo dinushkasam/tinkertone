@@ -425,10 +425,6 @@ impl Heard {
     }
 
     /// The keys held now, in the order they went down.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "tier 2's chord lessons (T14.2) use it")
-    )]
     pub fn held(&self) -> impl Iterator<Item = u8> + '_ {
         (self.notes.iter())
             .filter(|note| note.off.is_none())
@@ -438,10 +434,6 @@ impl Heard {
     /// For each note kept that started as note `since` or later, the keys sounding as it
     /// started, its own among them, lowest first: a chord's notes held together show as
     /// one, and notes played one after another each alone.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "tier 2's chord lessons (T14.2) use it")
-    )]
     pub fn together(&self, since: u64) -> impl Iterator<Item = Vec<u8>> + '_ {
         (self.notes.iter()).filter(move |b| b.n >= since).map(|b| {
             let mut keys: Vec<u8> = (self.notes.iter())
@@ -483,6 +475,8 @@ pub struct Seen<'a> {
     pub saves: u64,
     /// The one saved last, as the Library reads it back.
     pub saved: Option<Arc<Instrument>>,
+    /// The chord helper's strip shows seventh chords (its Sevenths switch).
+    pub sevenths: bool,
 }
 
 impl Seen<'_> {
@@ -501,6 +495,7 @@ impl Seen<'_> {
             keyboards: self.keyboards,
             saves: self.saves,
             saved: self.saved.clone(),
+            sevenths: self.sevenths,
         }
     }
 
