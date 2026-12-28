@@ -3720,6 +3720,40 @@ mod tests {
     }
 
     #[test]
+    fn an_extra_delay_return_glides_under_a_ramp_as_the_delay_does() {
+        use crate::mix::ExtraReturn;
+        // Return 3, a delay of a 64th note, which a held note rings: 180 000 / BPM samples.
+        let mut project = speeding_up();
+        let track = project.track_mut(0).unwrap();
+        track.add_note(Note::new(0, 4 * BAR, 60)).unwrap();
+        track.extra_sends_db[0] = 0.0;
+        let mut returns = *project.returns();
+        let mut delay = returns.delay;
+        delay.params.time = DelayTime::Note(1.0 / 64.0);
+        assert!(returns.add(ExtraReturn::Delay(delay)));
+        assert!(project.set_returns(returns));
+        let map = project.tempo().map(48_000.0);
+        let mut r = Recorder::with(&project);
+        let strip = project.tracks()[0].strip(false, 48_000.0);
+        r.tx.push(Command::SetStrip { track: 0, strip }).unwrap();
+        for (bus, params) in project.return_params(48_000.0).into_iter().enumerate() {
+            r.tx.push(Command::SetReturn { bus, params }).unwrap();
+        }
+        r.tx.push(Command::Play).unwrap();
+        let time = |r: &Recorder| r.engine.returns[2].delay.fading_to();
+        let crossfading = |r: &Recorder| r.engine.returns[2].delay.is_crossfading();
+        for frames in [1_000, 20_000, 40_000] {
+            r.render(1, frames - r.shared.playhead() as usize);
+            let want = (180_000.0 / map.bpm(frames as u64)).round() as u32;
+            assert_eq!(time(&r), want, "after {frames} samples");
+            assert!(!crossfading(&r), "playing on, it glides");
+        }
+        r.tx.push(Command::Seek(30_000)).unwrap();
+        r.render(1, 32);
+        assert!(crossfading(&r), "after a seek");
+    }
+
+    #[test]
     fn a_retimed_song_keeps_the_playhead_on_the_tick_the_engines_own_song_put_it() {
         // Beat 3 at 120 BPM is sample 48 000; at 60 BPM it is 96 000. The engine has
         // played on to it since the app last looked, as a callback may.
