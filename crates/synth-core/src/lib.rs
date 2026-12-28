@@ -25,5 +25,6 @@ pub mod song;
 pub mod swing;
 pub mod tempo;
 pub mod theory;
+pub mod tones;
 mod voice;
 pub mod wave;

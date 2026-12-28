@@ -24,6 +24,7 @@ use synth_core::loudness::Metered;
 use synth_core::mix::{CompressorSettings, ExtraReturn, MasterBus, Returns};
 use synth_core::partials::{Beat, MAX_PARTIALS, Partial, Partials};
 use synth_core::song::{BAR, Event, Note, Project, TimeSignature, Track};
+use synth_core::tones::{MAX_TONE_GROUPS, MAX_TONES, Tone, ToneGroup, Tones};
 
 #[global_allocator]
 static ALLOCATOR: AllocDisabler = AllocDisabler;
@@ -846,4 +847,78 @@ fn effects_do_not_allocate_as_they_process_or_change() {
         reduction > 0.0,
         "the compressor and limiter turned the blocks down"
     );
+}
+
+/// Cymbals of tones, crossfading by velocity: every group a third-octave apart, all the
+/// tones a sound may have between them, each group's level swelling and then falling and
+/// releasing with the note.
+fn cymbals() -> Instrument {
+    let level = Envelope::new(
+        Curve::new(
+            vec![
+                Point::new(0.0, 0.2),
+                Point::new(0.05, 1.0),
+                Point::new(0.5, 0.3),
+            ],
+            vec![Interp::Linear; 2],
+        )
+        .unwrap(),
+        Some(Sustain::Point(1)),
+    )
+    .unwrap();
+    let per_group = MAX_TONES / MAX_TONE_GROUPS;
+    let groups = (0..MAX_TONE_GROUPS)
+        .map(|g| ToneGroup {
+            level: level.clone(),
+            tones: (0..per_group)
+                .map(|i| Tone {
+                    ratio: 0.05 * 2.0_f32.powf((g as f32 + i as f32 / per_group as f32) / 3.0),
+                    gain: 1.0 / (1 + i) as f32,
+                    decay: 0.1 + 0.05 * i as f32,
+                })
+                .collect(),
+        })
+        .collect();
+    let mut sound = Sound::init();
+    sound.tone_gain = 0.0;
+    sound.tones = Some(Tones::new(groups).unwrap());
+    let zone = |velocities| Zone {
+        velocities,
+        fixed_pitch: true,
+        ..Zone::everywhere(sound.clone())
+    };
+    Instrument::from_zones("Cymbals", vec![zone((0.0, 0.6)), zone((0.4, 1.0))]).unwrap()
+}
+
+#[test]
+fn tones_do_not_allocate_as_they_start_run_out_of_banks_and_stop() {
+    let (mut engine, mut tx, _rx) = Engine::with_queues(48_000.0, Arc::default());
+    tx.push(Command::SetInstrument {
+        slot: 0,
+        inst: Arc::new(InstrumentBaker::new().bake(&cymbals())),
+    })
+    .unwrap();
+    // Each note crossfades two zones, so 16 notes ring 32 zones of tones: as many as there
+    // are banks. Then 20 more, a pattern of hits, take the oldest notes' banks.
+    let mut project = Project::default();
+    let track = project.track_mut(0).unwrap();
+    for i in 0..36 {
+        let mut note = Note::new(i * 10, 200, 40 + (i % 24) as u8);
+        note.vel = 0.5;
+        track.add_note(note).unwrap();
+    }
+    tx.push(Command::SetSong(Arc::new(project.compile(48_000.0))))
+        .unwrap();
+    tx.push(Command::Play).unwrap();
+    let mut out = vec![0.0_f32; 2 * 4_800];
+    let mut heard = false;
+
+    assert_no_alloc(|| {
+        for _ in 0..40 {
+            engine.process(&mut out);
+            heard |= out.iter().any(|&s| s != 0.0);
+        }
+    });
+
+    assert!(heard);
 }

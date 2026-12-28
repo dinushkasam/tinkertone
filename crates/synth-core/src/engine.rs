@@ -21,6 +21,7 @@ use crate::loudness::{Meter, Metered};
 use crate::mix::{CompressorSettings, ReturnId, Returns};
 use crate::song::{CompiledSong, DEFAULT_BPM, Event, Note, PPQ, moved_place};
 use crate::tempo::TempoMap;
+use crate::tones::ToneBanks;
 use crate::voice::Voice;
 
 /// Track slots; a track's slot is its index.
@@ -597,6 +598,8 @@ pub struct Engine {
     tracks: Box<[[Voice; TRACK_VOICES]; MAX_TRACKS]>,
     /// Stolen notes, fading out.
     tails: Box<[Voice; TAIL_VOICES]>,
+    /// The tone oscillators every voice borrows from, for zones with tones.
+    tone_banks: ToneBanks,
     /// Each track's channel: its EQ, compressor, gains and sends.
     channels: Box<[Channel; MAX_TRACKS]>,
     /// The returns: the reverb, the delay, and two that are either.
@@ -715,6 +718,7 @@ impl Engine {
             audition: boxed(Voice::OFF),
             tracks: boxed([Voice::OFF; TRACK_VOICES]),
             tails: boxed(Voice::OFF),
+            tone_banks: ToneBanks::new(sample_rate),
             channels: boxed(Channel::new(sample_rate)),
             returns: returns.map(|params| Return::new(&params, sample_rate)),
             master: Master::new(&master, sample_rate),
@@ -1003,6 +1007,7 @@ impl Engine {
     /// centre; each track's notes, with their fading tails, through its channel, which
     /// also feeds the returns; then the returns.
     fn mix_block(&mut self, len: usize) {
+        self.tone_banks.next_block();
         let clock = (self.sample_rate, self.lfo_clock());
         let (left, right) = (&mut self.left[..len], &mut self.right[..len]);
         left.fill(0.0);
@@ -1022,7 +1027,7 @@ impl Engine {
                 sounding = true;
             }
             let inst = self.slots.get(voice.slot).and_then(Option::as_deref);
-            voice.render(inst, clock, bus_l, bus_r);
+            voice.render(inst, (clock.0, clock.1, &mut self.tone_banks), bus_l, bus_r);
         }
         if sounding {
             add_at(CENTRE, bus_l, bus_r, left, right);
@@ -1050,7 +1055,7 @@ impl Engine {
                     bus_r.fill(0.0);
                     sounding = true;
                 }
-                voice.render(inst, clock, bus_l, bus_r);
+                voice.render(inst, (clock.0, clock.1, &mut self.tone_banks), bus_l, bus_r);
             }
             let channel = &mut self.channels[track];
             // Automation, in place of the fader: the line from the block's start toward
@@ -1120,7 +1125,7 @@ impl Engine {
                 bus_r.fill(0.0);
                 sounding = true;
             }
-            voice.render(inst, clock, bus_l, bus_r);
+            voice.render(inst, (clock.0, clock.1, &mut self.tone_banks), bus_l, bus_r);
         }
         // No automation: the level's lines stay at 1.
         let line = [[1.0; 2]; 2];

@@ -268,6 +268,7 @@ pub fn noise_against_tone(
     let mut noise = zone.clone();
     noise.sound.tone_gain = 0.0;
     noise.sound.partials = None;
+    noise.sound.tones = None;
     let mut tone = zone.clone();
     tone.sound.noise = None;
     let noise = render(&noise, key, velocity, sample_rate, held, len)?;

@@ -75,6 +75,8 @@ struct BeforeLesson {
     zoom: f32,
     note_len: u32,
     snap: Snap,
+    /// With a lesson that starts with the Draw tool (`Lesson::draws`): the tool before it.
+    tool: Option<Tool>,
     /// With a lesson whose chapter arranges the dock (`Lesson::layout`): the dock before
     /// it, and how the lesson arranged it, to tell whether you rearranged it since.
     dock: Option<(DockState<Tab>, dock::Arrangement)>,
@@ -1276,14 +1278,19 @@ impl App {
         if let Some(lesson) = self.tours.song_replaced() {
             let view = lesson.view;
             self.lesson_layout = lesson.layout();
-            self.before_lesson.get_or_insert(BeforeLesson {
+            let before = self.before_lesson.get_or_insert(BeforeLesson {
                 left: self.roll.left,
                 top: self.roll.top,
                 zoom: self.roll.zoom,
                 note_len: self.roll.note_len,
                 snap: self.transport.snap,
+                tool: None,
                 dock: None,
             });
+            if lesson.draws() {
+                before.tool.get_or_insert(self.roll.tool);
+                self.roll.tool = Tool::Draw;
+            }
             self.roll.left = 0.0;
             self.roll.top = view.top;
             self.roll.zoom = view.zoom();
@@ -2623,6 +2630,9 @@ impl App {
             self.roll.zoom = before.zoom;
             self.roll.note_len = before.note_len;
             self.transport.snap = before.snap;
+            if let Some(tool) = before.tool {
+                self.roll.tool = tool;
+            }
             // `save` keeps the same dock while the lesson runs.
             if let Some((dock, arranged)) = before.dock
                 && dock::arrangement(&self.dock) == arranged
@@ -12272,9 +12282,9 @@ mod tests {
         let names: Vec<&str> = h.state().tours.lessons.iter().map(|l| l.name).collect();
         assert_eq!(
             names.len(),
-            45,
+            49,
             "First music's ten, Songwriting's twelve, Making sounds' twelve, Mixing's seven, \
-             then Further's four"
+             then Further's eight"
         );
         assert_eq!(names.last(), Some(&LAST_LESSON));
         for name in names {
@@ -12303,7 +12313,7 @@ mod tests {
     mod further;
 
     /// The last lesson the Learn tab, the start screen and Help list.
-    const LAST_LESSON: &str = "Inversions and the bass";
+    const LAST_LESSON: &str = "Pivot chords";
 
     /// The Microsoft Store's screenshots, rendered into `docs/screenshots/` by hand.
     mod screenshots;
@@ -13166,11 +13176,15 @@ mod tests {
             TOURS[0].name,
             "Beat and tempo",
         ];
-        for _ in 0..40 {
+        // As far as it takes: each lesson added makes the body longer.
+        for _ in 0..200 {
             for name in sections {
                 if in_sight(start_rect(&h, name)) && !seen.contains(&name) {
                     seen.push(name);
                 }
+            }
+            if seen.len() == sections.len() {
+                break;
             }
             let body = h.get_by_label("Close").rect().center() + vec2(-300.0, 200.0);
             wheel_at(&mut h, body, -60.0);

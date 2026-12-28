@@ -386,6 +386,34 @@ mod tests {
     }
 
     #[test]
+    fn an_instrument_with_tones_and_a_song_carrying_it_save_as_version_3() {
+        use crate::tones::{Tone, ToneGroup, Tones};
+        let mut song = project_from_json(SONG_V0_4).unwrap();
+        let mut instrument = instrument_from_json(INSTRUMENT_V0_4).unwrap();
+        let mut zone = instrument.zones()[0].clone();
+        let level = zone.sound.amp.clone();
+        let tone = Tone {
+            ratio: 3.7,
+            gain: 0.5,
+            decay: 2.0,
+        };
+        let groups = vec![ToneGroup {
+            level,
+            tones: vec![tone],
+        }];
+        zone.sound.tones = Some(Tones::new(groups).unwrap());
+        *instrument.zone_mut(0).unwrap() = zone;
+        let version = |json: &str| serde_json::from_str::<Value>(json).unwrap()["version"].clone();
+        let saved = instrument_to_json(&instrument);
+        assert_eq!(version(&saved), 3);
+        assert_eq!(instrument_from_json(&saved).unwrap(), instrument);
+        song.track_mut(0).unwrap().instrument = Arc::new(instrument);
+        let saved = project_to_json(&song);
+        assert_eq!(version(&saved), 3);
+        assert_eq!(project_from_json(&saved).unwrap(), song);
+    }
+
+    #[test]
     fn an_instrument_with_an_lfo_saves_as_version_3_alone_and_in_a_song() {
         let mut instrument = instrument_from_json(INSTRUMENT_V0_4).unwrap();
         instrument.voice.lfos[1] = Some(Lfo {

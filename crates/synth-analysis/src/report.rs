@@ -136,7 +136,10 @@ pub fn write(
                 f.name,
                 hold(f.fitted.hold),
                 f.fitted.keyframes.len(),
-                f.fitted.partials.len(),
+                match &f.fitted.sound.tones {
+                    Some(tones) => format!("{} tones", tones.count()),
+                    None => f.fitted.partials.len().to_string(),
+                },
                 star(
                     mark(m.overtones_db, target(Measure::Overtones), |v| format!(
                         "{v:.1} dB"
