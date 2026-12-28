@@ -12,7 +12,7 @@ use eframe::egui::{
 use egui_material_icons::MaterialIcon;
 use egui_material_icons::icons::{ICON_ADD, ICON_DELETE, ICON_POWER_SETTINGS_NEW};
 use rtrb::Consumer;
-use synth_core::automation::{BusParam, Param};
+use synth_core::automation::{BusParam, EffectParam, Param};
 use synth_core::effects::{
     CompressorParams, DelayParams, DelayTime, EqCoefficients, EqParams, ReverbParams, RotaryParams,
 };
@@ -45,6 +45,11 @@ pub const MASTER_AUTOMATED: &str =
     "It follows the master's volume automation in Arrange. Clear it there to set it here.";
 pub const SEND_AUTOMATED: &str =
     "It follows the track's send automation in Arrange. Clear it there to set it here.";
+pub const EFFECT_AUTOMATED: &str =
+    "It follows its automation lane in Arrange. Clear the lane there to set it here.";
+
+/// An effect setting's lane's value at the playhead, in its own units, if a lane moves it.
+type LaneAt<'a> = &'a dyn Fn(EffectParam) -> Option<f32>;
 
 /// Heights of a strip's sections, top to bottom, px. The fader takes the rest. The sends
 /// take a row for each two returns.
@@ -403,6 +408,26 @@ impl Mixer {
 
         let mut returns = *project.returns();
         let mut removed = None;
+        // The master's and the returns' effect lanes at the playhead, in their own units,
+        // which their controls show, locked.
+        let bus_lane = |param: BusParam| {
+            let (BusParam::Master(e) | BusParam::Return(_, e)) = param else {
+                return None;
+            };
+            (project.bus_automation().line(param))
+                .value(playhead)
+                .map(|v| e.from_line(v))
+        };
+        let master_lanes: [Option<f32>; EffectParam::MASTER] =
+            std::array::from_fn(|e| bus_lane(BusParam::Master(EffectParam::ALL[e])));
+        let return_lanes: [[Option<f32>; RETURN_LANES]; RETURNS] = std::array::from_fn(|n| {
+            std::array::from_fn(|e| {
+                bus_lane(BusParam::Return(
+                    n as u8,
+                    EffectParam::ALL[EffectParam::TRACK + e],
+                ))
+            })
+        });
 
         let mut bus = *project.master_bus();
         let mut gain = project.master_gain_db();
@@ -411,6 +436,7 @@ impl Mixer {
             bus: &mut bus,
             gain: &mut gain,
             line: (project.bus_automation().line(BusParam::MasterGain)).value(playhead),
+            lanes: master_lanes,
             meters: &mut self.master,
             spectrum: (tap == Tap::Master).then_some(&self.spectrum),
             limiter: self.limiter.db,
@@ -498,6 +524,7 @@ impl Mixer {
                     name: &names[bus],
                     meters,
                     sends,
+                    lanes: return_lanes[bus],
                 };
                 match bus {
                     0 => strip.reverb(ui, rect, Some(Spot::Reverb), &mut returns.reverb),
@@ -688,8 +715,23 @@ impl TrackStrip<'_> {
         };
         let clicked = actions::describe(header, &name, help, waiting).clicked();
 
+        // The effects' lanes at the playhead, in their own units, which their controls show.
+        let lanes: [Option<f32>; EffectParam::TRACK] = std::array::from_fn(|i| {
+            let e = EffectParam::ALL[i];
+            (track.automation().line(Param::Effect(e)))
+                .value(playhead)
+                .map(|v| e.from_line(v))
+        });
+        let lane = |e: EffectParam| lanes.get(e.index()).copied().flatten();
         let rotary = s.next(ROTARY);
-        let mut changed = rotary_section(ui, rotary, id.with("rotary"), &name, &mut track.rotary);
+        let mut changed = rotary_section(
+            ui,
+            rotary,
+            id.with("rotary"),
+            &name,
+            &mut track.rotary,
+            lane(EffectParam::RotarySpeed),
+        );
         let (eq, compressor) = (s.next(EQ), s.next(COMP));
         changed |= eq_section(
             ui,
@@ -699,6 +741,7 @@ impl TrackStrip<'_> {
             &mut track.eq,
             colour,
             spectrum,
+            &lane,
         );
         changed |= compressor_section(
             ui,
@@ -707,6 +750,7 @@ impl TrackStrip<'_> {
             &name,
             &mut track.compressor,
             meters.reduction.db,
+            &lane,
         );
 
         let sends = s.next(sends);
@@ -832,6 +876,52 @@ struct ReturnStrip<'a> {
     /// The sends section's height, which its rows of knobs share with the EQ's,
     /// compressor's and pan's.
     sends: f32,
+    /// Its effect's lanes at the playhead, in their own units, in [`EffectParam::ALL`]'s
+    /// order from the reverb's decay: a knob a lane moves shows it, locked.
+    lanes: [Option<f32>; RETURN_LANES],
+}
+
+/// A reverb knob: its value, travel, label, readout, help, centre, and its lane's value
+/// at the playhead, if a lane moves it.
+type ReverbKnob<'a> = (
+    &'a mut f32,
+    Travel,
+    &'static str,
+    Readout,
+    &'static str,
+    Pos2,
+    Option<f32>,
+);
+
+/// The effect settings a return's lanes can move: the reverb's, then the delay's.
+const RETURN_LANES: usize = EffectParam::COUNT - EffectParam::TRACK;
+
+/// A knob for an effect setting that `lane` (its lane's value at the playhead) may move:
+/// while it does, the knob shows the lane's value, locked, saying why.
+#[expect(clippy::too_many_arguments)]
+fn lane_knob(
+    ui: &mut Ui,
+    value: &mut f32,
+    lane: Option<f32>,
+    travel: Travel,
+    label: &str,
+    readout: Readout,
+    help: &str,
+    name: &str,
+    centre: Pos2,
+    id: Id,
+) {
+    let mut shown = lane.unwrap_or(*value);
+    let mut knob_ui = ui.new_child(UiBuilder::new().max_rect(ui.max_rect()));
+    if lane.is_some() {
+        knob_ui.disable();
+    }
+    let knob = Knob::new(&mut shown, travel, label, readout, help)
+        .name(name)
+        .why_disabled(EFFECT_AUTOMATED);
+    if knob.show(&mut knob_ui, centre, id).changed() && lane.is_none() {
+        *value = shown;
+    }
 }
 
 impl ReturnStrip<'_> {
@@ -873,7 +963,7 @@ impl ReturnStrip<'_> {
         bus: &mut ReturnBus<ReverbParams>,
     ) {
         let p = theme::palette(ui.visuals());
-        let (id, name) = (self.id, self.name);
+        let (id, name, lanes) = (self.id, self.name, self.lanes);
         let mut s = self.frame(ui, rect, spot);
         let rows = return_rows(&mut s, self.sends);
         separator(ui.painter(), &p, rows[0]);
@@ -881,7 +971,9 @@ impl ReturnStrip<'_> {
         let y = |row: Rect| row.top() + 14.0 + knob::RADIUS;
         let defaults = ReverbParams::default();
         let r = &mut bus.params;
-        let knobs: [(&mut f32, Travel, &str, Readout, &str, Pos2); 5] = [
+        // Size and pre-delay move the delay lines, so no lane moves them.
+        let lane = |e: EffectParam| lanes[e.index() - EffectParam::TRACK];
+        let knobs: [ReverbKnob; 5] = [
             (
                 &mut r.size,
                 Travel::linear(UNIT, defaults.size),
@@ -889,6 +981,7 @@ impl ReturnStrip<'_> {
                 percent,
                 "How big the room sounds.",
                 pos2(left, y(rows[0])),
+                None,
             ),
             (
                 &mut r.decay_s,
@@ -897,6 +990,7 @@ impl ReturnStrip<'_> {
                 seconds,
                 "How long the tail takes to die away by 60 dB.",
                 pos2(right, y(rows[0])),
+                lane(EffectParam::DecayS),
             ),
             (
                 &mut r.damping,
@@ -905,6 +999,7 @@ impl ReturnStrip<'_> {
                 percent,
                 "How much sooner the highs die away than the lows.",
                 pos2(left, y(rows[1])),
+                lane(EffectParam::Damping),
             ),
             (
                 &mut r.pre_delay_ms,
@@ -913,6 +1008,7 @@ impl ReturnStrip<'_> {
                 ms_text,
                 "How long before the reverb starts.",
                 pos2(right, y(rows[1])),
+                None,
             ),
             (
                 &mut r.width,
@@ -921,12 +1017,15 @@ impl ReturnStrip<'_> {
                 percent,
                 "How wide the reverb spreads, from mono to full stereo.",
                 pos2(rows[2].center().x, y(rows[2])),
+                lane(EffectParam::Width),
             ),
         ];
-        for (value, travel, label, readout, help, centre) in knobs {
+        for (value, travel, label, readout, help, centre, lane) in knobs {
             let name = format!("{name} {}", label.to_lowercase());
-            let knob = Knob::new(value, travel, label, readout, help).name(&name);
-            knob.show(ui, centre, id.with(label));
+            let id = id.with(label);
+            lane_knob(
+                ui, value, lane, travel, label, readout, help, &name, centre, id,
+            );
         }
         self.fader(ui, s.rest(), "the reverb", &mut bus.level_db);
     }
@@ -942,7 +1041,8 @@ impl ReturnStrip<'_> {
         bpm: f64,
     ) {
         let p = theme::palette(ui.visuals());
-        let (id, name) = (self.id, self.name);
+        let (id, name, lanes) = (self.id, self.name, self.lanes);
+        let lane = |e: EffectParam| lanes[e.index() - EffectParam::TRACK];
         let mut s = self.frame(ui, rect, spot);
         let rows = return_rows(&mut s, self.sends);
         separator(ui.painter(), &p, rows[0]);
@@ -954,14 +1054,38 @@ impl ReturnStrip<'_> {
         let defaults = DelayParams::default();
         let help = "How loud each repeat is against the one before.";
         let travel = Travel::linear(FEEDBACK_RANGE, defaults.feedback);
-        Knob::new(&mut d.feedback, travel, "Feedback", percent, help)
-            .name(&format!("{name} feedback"))
-            .show(ui, pos2(left, y), id.with("feedback"));
+        let (lane_value, knob) = (lane(EffectParam::Feedback), format!("{name} feedback"));
+        let at = (pos2(left, y), id.with("feedback"));
+        let (label, readout) = ("Feedback", percent as Readout);
+        lane_knob(
+            ui,
+            &mut d.feedback,
+            lane_value,
+            travel,
+            label,
+            readout,
+            help,
+            &knob,
+            at.0,
+            at.1,
+        );
         let help = "Each repeat loses the highs above this.";
         let travel = Travel::log(FREQ_HZ_RANGE, defaults.high_cut_hz);
-        Knob::new(&mut d.high_cut_hz, travel, "High cut", hz_text, help)
-            .name(&format!("{name} high cut"))
-            .show(ui, pos2(right, y), id.with("high cut"));
+        let (lane_value, knob) = (lane(EffectParam::HighCutHz), format!("{name} high cut"));
+        let at = (pos2(right, y), id.with("high cut"));
+        let (label, readout) = ("High cut", hz_text as Readout);
+        lane_knob(
+            ui,
+            &mut d.high_cut_hz,
+            lane_value,
+            travel,
+            label,
+            readout,
+            help,
+            &knob,
+            at.0,
+            at.1,
+        );
 
         let row = rows[2].shrink2(vec2(INSET, 0.0));
         let switch = Rect::from_min_size(pos2(row.left(), row.top() + 22.0), vec2(30.0, 16.0));
@@ -1280,6 +1404,9 @@ struct MasterStrip<'a> {
     /// Its volume line's value at the playhead, which the fader shows, locked, while the
     /// master's volume is automated.
     line: Option<f32>,
+    /// Its EQ's and compressor's lanes at the playhead, in their own units, which their
+    /// settings show, locked.
+    lanes: [Option<f32>; EffectParam::MASTER],
     meters: &'a mut StripMeters,
     /// The spectrum to draw behind its EQ curve, if it is the strip shown.
     spectrum: Option<&'a Spectrum>,
@@ -1298,12 +1425,14 @@ impl MasterStrip<'_> {
             bus,
             gain,
             line,
+            lanes,
             meters,
             spectrum,
             limiter,
             loudness,
             sends,
         } = self;
+        let lane = |e: EffectParam| lanes.get(e.index()).copied().flatten();
         tours::spot(ui, Spot::Master, rect);
         card(ui.painter(), &p, rect, p.muted, false);
         let mut s = Sections::new(rect);
@@ -1320,6 +1449,7 @@ impl MasterStrip<'_> {
             &mut bus.eq,
             p.text,
             spectrum,
+            &lane,
         );
         compressor_section(
             ui,
@@ -1328,6 +1458,7 @@ impl MasterStrip<'_> {
             "Master",
             &mut bus.compressor,
             meters.reduction.db,
+            &lane,
         );
 
         let section = s.next(sends + PAN);
@@ -1463,7 +1594,16 @@ fn eq_popup(eq: Id) -> Id {
 
 /// The rotary speaker (v0.5 design §3): its label and on/off switch, and its speed, Slow
 /// or Fast. `strip` names the strip. True if it changed.
-fn rotary_section(ui: &mut Ui, rect: Rect, id: Id, strip: &str, rotary: &mut RotaryParams) -> bool {
+/// While `lane` (its speed's lane's value at the playhead) moves it, its speed is locked,
+/// Fast lit from halfway up.
+fn rotary_section(
+    ui: &mut Ui,
+    rect: Rect,
+    id: Id,
+    strip: &str,
+    rotary: &mut RotaryParams,
+    lane: Option<f32>,
+) -> bool {
     let p = theme::palette(ui.visuals());
     let before = *rotary;
     separator(ui.painter(), &p, rect);
@@ -1504,12 +1644,18 @@ fn rotary_section(ui: &mut Ui, rect: Rect, id: Id, strip: &str, rotary: &mut Rot
             true,
         ),
     ];
+    let fast = lane.map_or(rotary.fast, |speed| speed >= 0.5);
+    let mut speed_ui = ui.new_child(UiBuilder::new().max_rect(rect));
+    if lane.is_some() {
+        speed_ui.disable();
+    }
+    let why = lane.map_or(Ok(()), |_| Err(EFFECT_AUTOMATED));
     for (rect, text, what, help, speed) in segments {
-        let on = rotary.fast == speed;
+        let on = fast == speed;
         let name = format!("{strip} rotary speaker {what}");
-        let response = ui.interact(rect, id.with(what), Sense::click());
+        let response = speed_ui.interact(rect, id.with(what), Sense::click());
         response.widget_info(|| WidgetInfo::selected(Role::RadioButton, true, on, &name));
-        if actions::describe(response, text, help, Ok(())).clicked() {
+        if actions::describe(response, text, help, why).clicked() && lane.is_none() {
             rotary.fast = speed;
         }
         // The speed chosen greys while it is off, as the label does.
@@ -1520,7 +1666,9 @@ fn rotary_section(ui: &mut Ui, rect: Rect, id: Id, strip: &str, rotary: &mut Rot
 
 /// The EQ (MVP design §2.10): its label and on/off switch, and its response curve in
 /// `colour`, over `spectrum` if given, which opens its settings. `strip` names the strip.
-/// True if it changed.
+/// A setting a lane moves shows the lane's value at the playhead (`lane`), locked, and the
+/// curve follows it. True if it changed.
+#[expect(clippy::too_many_arguments)]
 fn eq_section(
     ui: &mut Ui,
     rect: Rect,
@@ -1529,9 +1677,16 @@ fn eq_section(
     eq: &mut EqParams,
     colour: Color32,
     spectrum: Option<&Spectrum>,
+    lane: LaneAt,
 ) -> bool {
     let p = theme::palette(ui.visuals());
     let before = *eq;
+    let mut shown = *eq;
+    for e in EffectParam::EQ {
+        if let Some(value) = lane(e) {
+            e.set_eq(&mut shown, value);
+        }
+    }
     separator(ui.painter(), &p, rect);
     section_label(ui.painter(), &p, rect, "EQ", eq.on);
     let help = "Switches the EQ on or off. Off, it leaves the sound alone and keeps its \
@@ -1557,7 +1712,7 @@ fn eq_section(
         ui.painter(),
         &p,
         plot,
-        eq,
+        &shown,
         colour,
         spectrum,
         response.hovered(),
@@ -1568,7 +1723,17 @@ fn eq_section(
     Popup::from_toggle_button_response(&response)
         .id(eq_popup(id))
         .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
-        .show(|ui| eq_settings(ui, strip, eq));
+        .show(|ui| eq_settings(ui, strip, &mut shown, lane));
+    // What a lane moves stays as set.
+    for e in EffectParam::EQ {
+        if lane(e).is_some()
+            && let Some(value) = e.eq_value(eq)
+        {
+            e.set_eq(&mut shown, value);
+        }
+    }
+    shown.on = eq.on;
+    *eq = shown;
     *eq != before
 }
 
@@ -1640,10 +1805,11 @@ fn paint_curve(
     }
 }
 
-/// The EQ's settings, in a popup under its curve.
-fn eq_settings(ui: &mut Ui, strip: &str, eq: &mut EqParams) {
+/// The EQ's settings, in a popup under its curve; one a lane moves (`lane`) is locked.
+fn eq_settings(ui: &mut Ui, strip: &str, eq: &mut EqParams, lane: LaneAt) {
     ui.label(RichText::new(format!("{strip} EQ")).font(theme::heading_font()));
     ui.spacing_mut().slider_width = 150.0;
+    let locked = |e: EffectParam| lane(e).is_some();
     Grid::new("eq settings")
         .num_columns(2)
         .spacing([12.0, 6.0])
@@ -1653,43 +1819,67 @@ fn eq_settings(ui: &mut Ui, strip: &str, eq: &mut EqParams) {
                 ui.checkbox(&mut eq.low_cut.on, "")
             });
             let help = "Where the low cut is 3 dB down.";
-            labelled(ui, "Low cut frequency", help, |ui| {
-                ui.add(hz_slider(&mut eq.low_cut.freq_hz, LOW_CUT_HZ_RANGE))
-            });
+            lane_row(
+                ui,
+                "Low cut frequency",
+                help,
+                locked(EffectParam::LowCutHz),
+                |ui| ui.add(hz_slider(&mut eq.low_cut.freq_hz, LOW_CUT_HZ_RANGE)),
+            );
             let help = "Where the low shelf has half its gain.";
-            labelled(ui, "Low shelf frequency", help, |ui| {
-                ui.add(hz_slider(&mut eq.low_shelf.freq_hz, FREQ_HZ_RANGE))
-            });
+            lane_row(
+                ui,
+                "Low shelf frequency",
+                help,
+                locked(EffectParam::LowShelfHz),
+                |ui| ui.add(hz_slider(&mut eq.low_shelf.freq_hz, FREQ_HZ_RANGE)),
+            );
             let help = "Turns the lows up or down.";
-            labelled(ui, "Low shelf gain", help, |ui| {
-                ui.add(db_slider(&mut eq.low_shelf.gain_db, EQ_GAIN_DB_RANGE))
-            });
+            lane_row(
+                ui,
+                "Low shelf gain",
+                help,
+                locked(EffectParam::LowShelfDb),
+                |ui| ui.add(db_slider(&mut eq.low_shelf.gain_db, EQ_GAIN_DB_RANGE)),
+            );
             let help = "The middle of the peak.";
-            labelled(ui, "Peak frequency", help, |ui| {
-                ui.add(hz_slider(&mut eq.peak.freq_hz, FREQ_HZ_RANGE))
-            });
+            lane_row(
+                ui,
+                "Peak frequency",
+                help,
+                locked(EffectParam::PeakHz),
+                |ui| ui.add(hz_slider(&mut eq.peak.freq_hz, FREQ_HZ_RANGE)),
+            );
             let help = "Turns the band around the peak's frequency up or down.";
-            labelled(ui, "Peak gain", help, |ui| {
+            lane_row(ui, "Peak gain", help, locked(EffectParam::PeakDb), |ui| {
                 ui.add(db_slider(&mut eq.peak.gain_db, EQ_GAIN_DB_RANGE))
             });
             let help = "How narrow the peak is: higher is narrower.";
-            labelled(ui, "Peak Q", help, |ui| {
+            lane_row(ui, "Peak Q", help, locked(EffectParam::PeakQ), |ui| {
                 ui.add(Slider::new(&mut eq.peak.q, PEAK_Q_RANGE).logarithmic(true))
             });
             let help = "Where the high shelf has half its gain.";
-            labelled(ui, "High shelf frequency", help, |ui| {
-                ui.add(hz_slider(&mut eq.high_shelf.freq_hz, FREQ_HZ_RANGE))
-            });
+            lane_row(
+                ui,
+                "High shelf frequency",
+                help,
+                locked(EffectParam::HighShelfHz),
+                |ui| ui.add(hz_slider(&mut eq.high_shelf.freq_hz, FREQ_HZ_RANGE)),
+            );
             let help = "Turns the highs up or down.";
-            labelled(ui, "High shelf gain", help, |ui| {
-                ui.add(db_slider(&mut eq.high_shelf.gain_db, EQ_GAIN_DB_RANGE))
-            });
+            lane_row(
+                ui,
+                "High shelf gain",
+                help,
+                locked(EffectParam::HighShelfDb),
+                |ui| ui.add(db_slider(&mut eq.high_shelf.gain_db, EQ_GAIN_DB_RANGE)),
+            );
         });
 }
 
 /// The compressor (MVP design §2.10): its label and on/off switch, and its gain-reduction
-/// meter at `reduction` dB, which opens its settings. `strip` names the strip. True if it
-/// changed.
+/// meter at `reduction` dB, which opens its settings. `strip` names the strip. A setting a
+/// lane moves shows the lane's value at the playhead (`lane`), locked. True if it changed.
 fn compressor_section(
     ui: &mut Ui,
     rect: Rect,
@@ -1697,6 +1887,7 @@ fn compressor_section(
     strip: &str,
     compressor: &mut CompressorSettings,
     reduction: f32,
+    lane: LaneAt,
 ) -> bool {
     let p = theme::palette(ui.visuals());
     let before = *compressor;
@@ -1778,24 +1969,47 @@ fn compressor_section(
     let response = actions::describe(response, "Compressor settings", help, Ok(()));
     Popup::from_toggle_button_response(&response)
         .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
-        .show(|ui| compressor_settings(ui, strip, &mut compressor.params));
+        .show(|ui| {
+            let mut shown = *compressor;
+            for e in EffectParam::COMPRESSOR {
+                if let Some(value) = lane(e) {
+                    e.set_compressor(&mut shown, value);
+                }
+            }
+            compressor_settings(ui, strip, &mut shown.params, lane);
+            // What a lane moves stays as set.
+            for e in EffectParam::COMPRESSOR {
+                if lane(e).is_some()
+                    && let Some(value) = e.compressor_value(compressor)
+                {
+                    e.set_compressor(&mut shown, value);
+                }
+            }
+            compressor.params = shown.params;
+        });
     *compressor != before
 }
 
-/// The compressor's settings, in a popup under its meter.
-fn compressor_settings(ui: &mut Ui, strip: &str, c: &mut CompressorParams) {
+/// The compressor's settings, in a popup under its meter; one a lane moves (`lane`) is
+/// locked.
+fn compressor_settings(ui: &mut Ui, strip: &str, c: &mut CompressorParams, lane: LaneAt) {
     ui.label(RichText::new(format!("{strip} compressor")).font(theme::heading_font()));
     ui.spacing_mut().slider_width = 150.0;
+    let locked = |e: EffectParam| lane(e).is_some();
     Grid::new("compressor settings")
         .num_columns(2)
         .spacing([12.0, 6.0])
         .show(ui, |ui| {
             let help = "The level where it starts turning the sound down.";
-            labelled(ui, "Threshold", help, |ui| {
-                ui.add(db_slider(&mut c.threshold_db, THRESHOLD_DB_RANGE))
-            });
+            lane_row(
+                ui,
+                "Threshold",
+                help,
+                locked(EffectParam::ThresholdDb),
+                |ui| ui.add(db_slider(&mut c.threshold_db, THRESHOLD_DB_RANGE)),
+            );
             let help = "How many dB over the threshold go in for each that comes out.";
-            labelled(ui, "Ratio", help, |ui| {
+            lane_row(ui, "Ratio", help, locked(EffectParam::Ratio), |ui| {
                 let ratio = Slider::new(&mut c.ratio, RATIO_RANGE)
                     .logarithmic(true)
                     .fixed_decimals(1)
@@ -1807,17 +2021,21 @@ fn compressor_settings(ui: &mut Ui, strip: &str, c: &mut CompressorParams) {
                 ui.add(db_slider(&mut c.knee_db, KNEE_DB_RANGE))
             });
             let help = "How fast it turns down a louder sound.";
-            labelled(ui, "Attack", help, |ui| {
+            lane_row(ui, "Attack", help, locked(EffectParam::AttackMs), |ui| {
                 ui.add(ms_slider(&mut c.attack_ms, ATTACK_MS_RANGE))
             });
             let help = "How fast it lets go again.";
-            labelled(ui, "Release", help, |ui| {
+            lane_row(ui, "Release", help, locked(EffectParam::ReleaseMs), |ui| {
                 ui.add(ms_slider(&mut c.release_ms, RELEASE_MS_RANGE))
             });
             let help = "Turns the compressed sound back up.";
-            labelled(ui, "Make-up gain", help, |ui| {
-                ui.add(db_slider(&mut c.makeup_db, MAKEUP_DB_RANGE))
-            });
+            lane_row(
+                ui,
+                "Make-up gain",
+                help,
+                locked(EffectParam::MakeupDb),
+                |ui| ui.add(db_slider(&mut c.makeup_db, MAKEUP_DB_RANGE)),
+            );
         });
 }
 
@@ -1827,6 +2045,29 @@ fn labelled(ui: &mut Ui, label: &str, help: &str, add: impl FnOnce(&mut Ui) -> R
     let caption = ui.label(label);
     let response = add(ui).labelled_by(caption.id);
     actions::describe(response, label, help, Ok(()));
+    ui.end_row();
+}
+
+/// A grid row as [`labelled`] makes, its control disabled while `locked` by an automation
+/// lane, its tooltip saying so.
+fn lane_row(
+    ui: &mut Ui,
+    label: &str,
+    help: &str,
+    locked: bool,
+    add: impl FnOnce(&mut Ui) -> Response,
+) {
+    let caption = ui.label(label);
+    let response = ui
+        .add_enabled_ui(!locked, add)
+        .inner
+        .labelled_by(caption.id);
+    let why = if locked {
+        Err(EFFECT_AUTOMATED)
+    } else {
+        Ok(())
+    };
+    actions::describe(response, label, help, why);
     ui.end_row();
 }
 
@@ -2267,12 +2508,12 @@ pub fn percent(value: f32) -> String {
 }
 
 /// Milliseconds, whole.
-fn ms_text(ms: f32) -> String {
+pub(crate) fn ms_text(ms: f32) -> String {
     format!("{ms:.0} ms")
 }
 
 /// Seconds, with a decimal below 10.
-fn seconds(s: f32) -> String {
+pub(crate) fn seconds(s: f32) -> String {
     if s < 10.0 {
         format!("{s:.1} s")
     } else {

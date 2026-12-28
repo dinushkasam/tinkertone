@@ -487,6 +487,69 @@ mod tests {
     }
 
     #[test]
+    fn a_song_with_an_effect_lane_saves_as_version_3_and_without_as_0_4_did() {
+        use crate::automation::{BusParam, EffectParam, Param};
+        for e in &EffectParam::ALL[..EffectParam::TRACK] {
+            let param = Param::Effect(*e);
+            let range = param.range();
+            // Exact in a file: a quarter near the middle.
+            let value = (2.0 * (range.start() + range.end())).round() / 4.0;
+            let mut song = project_from_json(SONG_V0_4).unwrap();
+            assert!(song.set_point(0, param, BAR, value));
+            let saved = project_to_json(&song);
+            let json: Value = serde_json::from_str(&saved).unwrap();
+            assert_eq!(json["version"], 3, "{e:?}");
+            let line = &json["tracks"][0]["automation"]["effects"][e.key()];
+            let point = serde_json::json!([{"tick": BAR, "value": value}]);
+            assert_eq!(*line, point, "{e:?}");
+            assert_eq!(project_from_json(&saved).unwrap(), song, "{e:?}");
+            // Its point deleted, it saves as 0.4 did.
+            assert!(song.remove_point(0, param, BAR));
+            assert_eq!(project_to_json(&song), SONG_V0_4, "{e:?}");
+        }
+        // The master's and the returns' too, under `bus_automation`.
+        for param in BusParam::ALL {
+            let mut song = project_from_json(SONG_V0_4).unwrap();
+            let (BusParam::Master(e) | BusParam::Return(_, e)) = param else {
+                continue;
+            };
+            let range = param.range();
+            let value = (2.0 * (range.start() + range.end())).round() / 4.0;
+            if !song.set_bus_point(param, BAR, value) {
+                assert!(!song.has_bus_param(param), "{param:?}");
+                continue;
+            }
+            let saved = project_to_json(&song);
+            let json: Value = serde_json::from_str(&saved).unwrap();
+            assert_eq!(json["version"], 3, "{param:?}");
+            let point = serde_json::json!([{"tick": BAR, "value": value}]);
+            assert_eq!(json["bus_automation"][param.key()], point, "{e:?}");
+            assert_eq!(project_from_json(&saved).unwrap(), song, "{param:?}");
+            assert!(song.remove_bus_point(param, BAR));
+            assert_eq!(project_to_json(&song), SONG_V0_4, "{param:?}");
+        }
+        // A return's lane needs a return of its kind: the delay has no decay, and the
+        // fixture has no third return.
+        let mut value: Value = serde_json::from_str(SONG_V0_4).unwrap();
+        for key in ["return2_decay_s", "return3_feedback"] {
+            value["bus_automation"] = serde_json::json!({ key: [{"tick": 0, "value": 0.5}] });
+            assert!(project_from_json(&value.to_string()).is_err(), "{key}");
+        }
+        value["bus_automation"] = serde_json::json!({});
+        // A track can't hold a return's setting, an unknown one, or a value out of range.
+        let mut value: Value = serde_json::from_str(SONG_V0_4).unwrap();
+        let point = serde_json::json!([{"tick": 0, "value": 1.0}]);
+        for effects in [
+            serde_json::json!({"decay_s": point}),
+            serde_json::json!({"wobble": point}),
+            serde_json::json!({"peak_db": [{"tick": 0, "value": 30.0}]}),
+        ] {
+            value["tracks"][0]["automation"] = serde_json::json!({ "effects": effects });
+            assert!(project_from_json(&value.to_string()).is_err(), "{effects}");
+        }
+    }
+
+    #[test]
     fn a_song_with_a_send_or_brightness_lane_saves_as_version_3_and_without_as_0_4_did() {
         use crate::automation::Param;
         for (param, value, saved_as) in [

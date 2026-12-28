@@ -1,6 +1,8 @@
-//! Automation (beta design §3.3, v0.5 design §4): a track's gain, pan, sends and
-//! brightness as lines through points in ticks, and their compiled form in samples, which
+//! Automation (beta design §3.3, v0.5 design §4): a track's gain, pan, sends, brightness
+//! and effects as lines through points in ticks, and their compiled form in samples, which
 //! the engine follows.
+
+mod effects;
 
 use std::collections::BTreeMap;
 use std::ops::RangeInclusive;
@@ -11,6 +13,8 @@ use crate::engine::RETURNS;
 use crate::mix::{self, SEND_DB_RANGE};
 use crate::song::{GAIN_DB_RANGE, PAN_RANGE, SongError};
 use crate::tempo::{Tempo, TempoMap};
+
+pub use effects::{EffectLines, EffectParam, LineScale};
 
 /// The range of a track's brightness, in octaves: its tone filter's cutoff, moved on every
 /// voice of the track.
@@ -27,21 +31,31 @@ pub enum Param {
     Send(u8),
     /// An offset in octaves on its tone filter's cutoff, on every voice.
     Brightness,
+    /// One of its effects' settings: its EQ's, its compressor's or its rotary speaker's,
+    /// the first [`EffectParam::TRACK`] of [`EffectParam::ALL`].
+    Effect(EffectParam),
 }
 
 impl Param {
     /// How many there are: the length of [`Param::ALL`].
-    pub const COUNT: usize = 3 + RETURNS;
+    pub const COUNT: usize = 3 + RETURNS + EffectParam::TRACK;
 
-    pub const ALL: [Param; Param::COUNT] = [
-        Param::Gain,
-        Param::Pan,
-        Param::Send(0),
-        Param::Send(1),
-        Param::Send(2),
-        Param::Send(3),
-        Param::Brightness,
-    ];
+    pub const ALL: [Param; Param::COUNT] = {
+        let mut all = [Param::Gain; Param::COUNT];
+        all[1] = Param::Pan;
+        let mut n = 0;
+        while n < RETURNS {
+            all[2 + n] = Param::Send(n as u8);
+            n += 1;
+        }
+        all[2 + RETURNS] = Param::Brightness;
+        let mut e = 0;
+        while e < EffectParam::TRACK {
+            all[3 + RETURNS + e] = Param::Effect(EffectParam::ALL[e]);
+            e += 1;
+        }
+        all
+    };
 
     /// Its place in [`Param::ALL`].
     pub const fn index(self) -> usize {
@@ -50,16 +64,19 @@ impl Param {
             Param::Pan => 1,
             Param::Send(n) => 2 + n as usize,
             Param::Brightness => 2 + RETURNS,
+            Param::Effect(e) => 3 + RETURNS + e.index(),
         }
     }
 
-    /// Its values' range: the fader's, the send knob's, or [`BRIGHTNESS_RANGE`].
+    /// Its line's range: the fader's, the send knob's, [`BRIGHTNESS_RANGE`], or the
+    /// effect setting's ([`EffectParam::range`]).
     pub fn range(self) -> RangeInclusive<f32> {
         match self {
             Param::Gain => GAIN_DB_RANGE,
             Param::Pan => PAN_RANGE,
             Param::Send(_) => SEND_DB_RANGE,
             Param::Brightness => BRIGHTNESS_RANGE,
+            Param::Effect(e) => e.range(),
         }
     }
 }
@@ -189,9 +206,9 @@ impl Line {
     }
 }
 
-/// A track's automation: a line for its gain, its pan, each send and its brightness.
-/// Files hold it as `automation` only when a line has points, each line only when it has
-/// any, and the sends only when one has.
+/// A track's automation: a line for its gain, its pan, each send, its brightness and each
+/// of its effects' settings. Files hold it as `automation` only when a line has points,
+/// each line only when it has any, and the sends and the effects only when one has.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Automation {
     #[serde(default, skip_serializing_if = "mix::is_default")]
@@ -202,6 +219,8 @@ pub struct Automation {
     sends_db: [Line; RETURNS],
     #[serde(default, skip_serializing_if = "mix::is_default")]
     brightness: Line,
+    #[serde(default, skip_serializing_if = "EffectLines::is_empty")]
+    effects: EffectLines,
 }
 
 impl Automation {
@@ -212,6 +231,7 @@ impl Automation {
             Param::Pan => &self.pan,
             Param::Send(n) => &self.sends_db[usize::from(n)],
             Param::Brightness => &self.brightness,
+            Param::Effect(e) => self.effects.line(e),
         }
     }
 
@@ -221,12 +241,15 @@ impl Automation {
             Param::Pan => &mut self.pan,
             Param::Send(n) => &mut self.sends_db[usize::from(n)],
             Param::Brightness => &mut self.brightness,
+            Param::Effect(e) => self.effects.line_mut(e),
         }
     }
 
     /// Whether it has a line beyond the gain's and the pan's, which 0.4 would lose.
     pub(crate) fn needs_version_3(&self) -> bool {
-        self.sends_db.iter().any(|l| !l.is_empty()) || !self.brightness.is_empty()
+        self.sends_db.iter().any(|l| !l.is_empty())
+            || !self.brightness.is_empty()
+            || !self.effects.is_empty()
     }
 
     /// Return `bus`'s send line gone, the later ones moved up a return, as
@@ -267,6 +290,11 @@ impl Automation {
 
     /// Every line's points in order, in range and at or before `last`.
     pub(crate) fn check(&self, last: u32) -> Result<(), SongError> {
+        // Only a track's own effects: no reverb or delay setting.
+        if let Some(e) = (self.effects.automated()).find(|e| e.index() >= EffectParam::TRACK) {
+            let point = self.effects.line(e).points[0];
+            return Err(SongError::Automation(Param::Effect(e), point));
+        }
         Param::ALL
             .iter()
             .try_for_each(|&param| self.line(param).check(param, last))
@@ -279,37 +307,77 @@ impl Automation {
 }
 
 /// What the song's buses' automation can move (v0.5 design §4): the master's volume, on a
-/// lane of its own. Each is saved under a key of its own ([`BusParam::key`]).
+/// lane of its own, the master's effects' settings, and each return's. Each is saved under
+/// a key of its own ([`BusParam::key`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum BusParam {
     /// The master's gain, in dB.
     MasterGain,
+    /// One of the master's effects' settings: its EQ's or its compressor's, the first
+    /// [`EffectParam::MASTER`] of [`EffectParam::ALL`].
+    Master(EffectParam),
+    /// Return `n`'s (from 0, below [`RETURNS`]) effect setting: its reverb's decay, damping
+    /// or width ([`EffectParam::REVERB`]), or its delay's feedback or high cut
+    /// ([`EffectParam::DELAY`]), as the return is.
+    Return(u8, EffectParam),
 }
 
 impl BusParam {
-    /// How many there are: the length of [`BusParam::ALL`].
-    pub const COUNT: usize = 1;
+    /// The effect settings a return can have lanes for: the reverb's, then the delay's.
+    const RETURN_EFFECTS: usize = EffectParam::COUNT - EffectParam::TRACK;
 
-    pub const ALL: [BusParam; BusParam::COUNT] = [BusParam::MasterGain];
+    /// How many there are: the length of [`BusParam::ALL`].
+    pub const COUNT: usize = 1 + EffectParam::MASTER + RETURNS * BusParam::RETURN_EFFECTS;
+
+    pub const ALL: [BusParam; BusParam::COUNT] = {
+        let mut all = [BusParam::MasterGain; BusParam::COUNT];
+        let mut e = 0;
+        while e < EffectParam::MASTER {
+            all[1 + e] = BusParam::Master(EffectParam::ALL[e]);
+            e += 1;
+        }
+        let mut n = 0;
+        while n < RETURNS {
+            let mut e = 0;
+            while e < BusParam::RETURN_EFFECTS {
+                let effect = EffectParam::ALL[EffectParam::TRACK + e];
+                all[1 + EffectParam::MASTER + n * BusParam::RETURN_EFFECTS + e] =
+                    BusParam::Return(n as u8, effect);
+                e += 1;
+            }
+            n += 1;
+        }
+        all
+    };
 
     /// Its place in [`BusParam::ALL`].
     pub const fn index(self) -> usize {
         match self {
             BusParam::MasterGain => 0,
+            BusParam::Master(e) => 1 + e.index(),
+            BusParam::Return(n, e) => {
+                1 + EffectParam::MASTER
+                    + n as usize * BusParam::RETURN_EFFECTS
+                    + (e.index() - EffectParam::TRACK)
+            }
         }
     }
 
-    /// Its values' range: the master fader's.
+    /// Its line's range: the master fader's, or the effect setting's
+    /// ([`EffectParam::range`]).
     pub fn range(self) -> RangeInclusive<f32> {
         match self {
             BusParam::MasterGain => GAIN_DB_RANGE,
+            BusParam::Master(e) | BusParam::Return(_, e) => e.range(),
         }
     }
 
-    /// Its key in a file.
+    /// Its key in a file: "master_gain", "master_peak_db", "return3_decay_s".
     pub fn key(self) -> String {
         match self {
             BusParam::MasterGain => "master_gain".to_owned(),
+            BusParam::Master(e) => format!("master_{}", e.key()),
+            BusParam::Return(n, e) => format!("return{}_{}", n + 1, e.key()),
         }
     }
 
@@ -366,6 +434,26 @@ impl BusAutomation {
             self.lines.remove(&param);
         }
         out
+    }
+
+    /// Return `bus`'s lines gone, the later returns' moved up a return, as
+    /// [`crate::song::Project::remove_return`] moves the returns.
+    pub(crate) fn remove_return(&mut self, bus: usize) {
+        let lines = std::mem::take(&mut self.lines);
+        self.lines = (lines.into_iter())
+            .filter_map(|(param, line)| match param {
+                BusParam::Return(n, e) if usize::from(n) > bus => {
+                    Some((BusParam::Return(n - 1, e), line))
+                }
+                BusParam::Return(n, _) if usize::from(n) == bus => None,
+                _ => Some((param, line)),
+            })
+            .collect();
+    }
+
+    /// The params with lines, in order.
+    pub fn automated(&self) -> impl Iterator<Item = BusParam> + '_ {
+        self.lines.keys().copied()
     }
 
     /// The last point's tick, 0 without points.

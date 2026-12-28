@@ -1,6 +1,7 @@
 //! An automation lane (beta design §3.3, v0.5 design §4): under a track's lane in
-//! Arrange, the line its volume, pan, a send or its brightness follows, through its points;
-//! or under the Master row, the master's volume's.
+//! Arrange, the line its volume, pan, a send, its brightness or an effect's setting
+//! follows, through its points; or under the Master row, the master's volume's, one of its
+//! effects' settings', or one of a return's.
 //!
 //! - Click the lane: a point there, on the snap, at the value its height stands for (the
 //!   point already on that tick takes the value).
@@ -15,7 +16,7 @@ use eframe::egui::{
     Align2, Button, DragValue, FontId, Id, Key, Popup, PopupCloseBehavior, Rect, Sense, Shape,
     Stroke, Ui, WidgetInfo, pos2, vec2,
 };
-use synth_core::automation::{BusParam, Line, Param, Point};
+use synth_core::automation::{BusParam, EffectParam, Line, LineScale, Param, Point};
 use synth_core::mix::Returns;
 use synth_core::song::Project;
 
@@ -23,7 +24,7 @@ use super::ARROWS;
 use super::knob::Travel;
 use super::timeline::{self, TimeAxis};
 use crate::actions;
-use crate::mixer::{db_text, return_name, send_text, signed};
+use crate::mixer::{db_text, hz_text, ms_text, percent, return_name, seconds, send_text, signed};
 use crate::theme;
 use crate::tracks::{name_stand_in, pan_label};
 use crate::transport::{Snap, position_text};
@@ -103,30 +104,45 @@ impl Target {
         }
     }
 
-    /// Its setting where no line moves it: the fader's or the knob's.
+    /// Its setting where no line moves it, as its line holds it: the fader's or the
+    /// knob's.
     pub fn held(self, project: &Project) -> f32 {
         match self {
             Target::Track(track, param) => project.tracks()[track].setting(param),
-            Target::Bus(BusParam::MasterGain) => project.master_gain_db(),
+            Target::Bus(param) => project.bus_setting(param),
         }
     }
 
-    /// What its lane is called, and what its points are named after.
+    /// What its lane is called in its owner's menu, and what its points are named after.
     pub fn name(self, project: &Project) -> String {
         match self {
             Target::Track(_, param) => param_name(param, project.returns()),
-            Target::Bus(param) => bus_param_name(param).to_owned(),
+            Target::Bus(param) => bus_param_name(param, project.returns()),
         }
     }
 
-    /// Whose it is, as its lane's and points' names begin: "Track 1", "Master".
-    pub fn owner_name(self, project: &Project) -> String {
+    /// Its whole name, as its lane's and points' names begin: "Track 1 volume", "Master
+    /// EQ peak gain", "Reverb 2 decay" (a return's lanes are under the Master row, but
+    /// named for the return).
+    pub fn full_name(self, project: &Project) -> String {
+        let what = in_sentence(&self.name(project));
         match self {
             Target::Track(track, _) => {
                 let t = &project.tracks()[track];
-                name_stand_in(&t.name, track).unwrap_or_else(|| t.name.clone())
+                let owner = name_stand_in(&t.name, track).unwrap_or_else(|| t.name.clone());
+                format!("{owner} {what}")
             }
-            Target::Bus(_) => "Master".to_owned(),
+            Target::Bus(BusParam::Return(..)) => self.name(project),
+            Target::Bus(_) => format!("Master {what}"),
+        }
+    }
+
+    /// The effect setting it moves, if it moves one.
+    fn effect(self) -> Option<EffectParam> {
+        match self {
+            Target::Track(_, Param::Effect(e))
+            | Target::Bus(BusParam::Master(e) | BusParam::Return(_, e)) => Some(e),
+            _ => None,
         }
     }
 
@@ -135,6 +151,9 @@ impl Target {
         match self {
             Target::Track(_, param) => value_text(param, value),
             Target::Bus(BusParam::MasterGain) => db_text(value),
+            Target::Bus(BusParam::Master(e) | BusParam::Return(_, e)) => {
+                effect_text(e, e.from_line(value))
+            }
         }
     }
 
@@ -145,16 +164,22 @@ impl Target {
             Target::Track(_, Param::Pan) => PAN_STEP,
             Target::Track(_, Param::Brightness) => OCTAVE_STEP,
             Target::Bus(BusParam::MasterGain) => GAIN_STEP_DB,
+            // A fiftieth of an effect setting's travel.
+            _ => {
+                let range = self.range();
+                (range.end() - range.start()) / 50.0
+            }
         }
     }
 
-    /// Its point's field: how fast a drag moves it, its decimals and its unit.
+    /// Its point's field: how fast a drag moves it, its decimals and its unit. An effect
+    /// setting's field is in its own units instead ([`effect_field`]).
     fn field(self) -> (f64, usize, &'static str) {
         match self {
             Target::Track(_, Param::Gain | Param::Send(_)) => (0.1, 1, " dB"),
             Target::Track(_, Param::Pan) => (0.01, 2, ""),
             Target::Track(_, Param::Brightness) => (0.01, 2, " octaves"),
-            Target::Bus(BusParam::MasterGain) => (0.1, 1, " dB"),
+            _ => (0.1, 1, " dB"),
         }
     }
 
@@ -178,15 +203,136 @@ impl Target {
             Target::Bus(BusParam::MasterGain) => {
                 "The master's volume here, −60 to +12 dB: drag, or click to type."
             }
+            _ => "The setting here: drag, or click to type.",
         }
     }
 }
 
-/// What the master's lane of `param` is called.
-pub fn bus_param_name(param: BusParam) -> &'static str {
+/// What the lane of `param`, under the Master row, is called in its menu: "Volume", "EQ
+/// peak gain", or a return's setting by the return in `returns`, as "Reverb 2 decay".
+pub fn bus_param_name(param: BusParam, returns: &Returns) -> String {
     match param {
-        BusParam::MasterGain => "Volume",
+        BusParam::MasterGain => "Volume".to_owned(),
+        BusParam::Master(e) => effect_name(e).to_owned(),
+        BusParam::Return(n, e) => {
+            format!(
+                "{} {}",
+                return_name(returns, usize::from(n)),
+                effect_name(e)
+            )
+        }
     }
+}
+
+/// An effect setting's name, as its lane is called: "EQ peak gain", "Compressor ratio",
+/// and a return's setting's as it follows the return's name: "decay", "feedback".
+pub fn effect_name(e: EffectParam) -> &'static str {
+    match e {
+        EffectParam::LowCutHz => "EQ low cut frequency",
+        EffectParam::LowShelfHz => "EQ low shelf frequency",
+        EffectParam::LowShelfDb => "EQ low shelf gain",
+        EffectParam::PeakHz => "EQ peak frequency",
+        EffectParam::PeakDb => "EQ peak gain",
+        EffectParam::PeakQ => "EQ peak Q",
+        EffectParam::HighShelfHz => "EQ high shelf frequency",
+        EffectParam::HighShelfDb => "EQ high shelf gain",
+        EffectParam::ThresholdDb => "Compressor threshold",
+        EffectParam::Ratio => "Compressor ratio",
+        EffectParam::AttackMs => "Compressor attack",
+        EffectParam::ReleaseMs => "Compressor release",
+        EffectParam::MakeupDb => "Compressor make-up gain",
+        EffectParam::RotarySpeed => "Rotary speed",
+        EffectParam::DecayS => "decay",
+        EffectParam::Damping => "damping",
+        EffectParam::Width => "width",
+        EffectParam::Feedback => "feedback",
+        EffectParam::HighCutHz => "high cut",
+    }
+}
+
+/// What an effect setting's lane moves, for its menu item's tooltip.
+pub fn effect_help(e: EffectParam) -> &'static str {
+    match e {
+        EffectParam::LowCutHz => "Where the EQ's low cut is 3 dB down, 20 Hz to 2 kHz.",
+        EffectParam::LowShelfHz => "Where the EQ's low shelf has half its gain.",
+        EffectParam::LowShelfDb => "Turns the lows up or down, ±24 dB.",
+        EffectParam::PeakHz => "The middle of the EQ's peak, 20 Hz to 20 kHz.",
+        EffectParam::PeakDb => "Turns the band around the peak up or down, ±24 dB.",
+        EffectParam::PeakQ => "How narrow the EQ's peak is: higher is narrower.",
+        EffectParam::HighShelfHz => "Where the EQ's high shelf has half its gain.",
+        EffectParam::HighShelfDb => "Turns the highs up or down, ±24 dB.",
+        EffectParam::ThresholdDb => "The level where the compressor starts turning the sound down.",
+        EffectParam::Ratio => "How many dB over the threshold go in for each that comes out.",
+        EffectParam::AttackMs => "How fast the compressor turns down a louder sound.",
+        EffectParam::ReleaseMs => "How fast the compressor lets go again.",
+        EffectParam::MakeupDb => "Turns the compressed sound back up.",
+        EffectParam::RotarySpeed => {
+            "How fast the rotary speaker turns, from slow at the bottom to fast at the top. \
+             The rotors speed up and slow down to it at their own pace, as when it is switched."
+        }
+        EffectParam::DecayS => "How long the reverb takes to die away.",
+        EffectParam::Damping => "How much faster the reverb's highs die away than its lows.",
+        EffectParam::Width => "How wide the reverb spreads, from mono to the whole width.",
+        EffectParam::Feedback => "How loud each repeat is against the one before.",
+        EffectParam::HighCutHz => "Each repeat loses the highs above this.",
+    }
+}
+
+/// An effect setting's `value`, in its own units, as its knob or slider reads it.
+pub fn effect_text(e: EffectParam, value: f32) -> String {
+    match e {
+        EffectParam::LowCutHz
+        | EffectParam::LowShelfHz
+        | EffectParam::PeakHz
+        | EffectParam::HighShelfHz
+        | EffectParam::HighCutHz => hz_text(value),
+        EffectParam::LowShelfDb
+        | EffectParam::PeakDb
+        | EffectParam::HighShelfDb
+        | EffectParam::ThresholdDb
+        | EffectParam::MakeupDb => db_text(value),
+        EffectParam::PeakQ => format!("Q {value:.1}"),
+        EffectParam::Ratio => format!("{value:.1}:1"),
+        EffectParam::AttackMs | EffectParam::ReleaseMs => ms_text(value),
+        EffectParam::RotarySpeed => match value {
+            0.0 => "Slow".to_owned(),
+            1.0 => "Fast".to_owned(),
+            _ => format!("{} of the way to fast", percent(value)),
+        },
+        EffectParam::DecayS => seconds(value),
+        EffectParam::Damping | EffectParam::Width | EffectParam::Feedback => percent(value),
+    }
+}
+
+/// `name` inside a sentence: its first letter small, unless it starts with "EQ".
+pub fn in_sentence(name: &str) -> String {
+    if name.starts_with("EQ") {
+        return name.to_owned();
+    }
+    let mut chars = name.chars();
+    chars.next().map_or_else(String::new, |first| {
+        first.to_lowercase().chain(chars).collect()
+    })
+}
+
+/// A point's field for effect setting `e` holding `value` (as its line holds it), in the
+/// setting's own units, dragged in proportion on a log scale, so a frequency or a time
+/// moves as evenly as its line does.
+fn effect_field(ui: &mut Ui, e: EffectParam, value: &mut f32) -> eframe::egui::Response {
+    let mut own = e.from_line(*value);
+    let range = e.value_range();
+    let speed = match e.scale() {
+        LineScale::Linear => (range.end() - range.start()) / 200.0,
+        LineScale::Log => own * 0.01,
+    };
+    let response = ui.add(
+        DragValue::new(&mut own)
+            .range(range)
+            .speed(speed)
+            .custom_formatter(|v, _| effect_text(e, v as f32)),
+    );
+    *value = e.to_line(own);
+    response
 }
 
 /// What the lane of `param` is called, and what its points are named after: a send by
@@ -197,6 +343,7 @@ pub fn param_name(param: Param, returns: &Returns) -> String {
         Param::Pan => "Pan".to_owned(),
         Param::Send(n) => format!("{} send", return_name(returns, usize::from(n))),
         Param::Brightness => "Brightness".to_owned(),
+        Param::Effect(e) => effect_name(e).to_owned(),
     }
 }
 
@@ -207,6 +354,7 @@ fn value_text(param: Param, value: f32) -> String {
         Param::Pan => pan_label(value),
         Param::Send(_) => send_text(value),
         Param::Brightness => format!("{} oct", signed(value, 1, true)),
+        Param::Effect(e) => effect_text(e, e.from_line(value)),
     }
 }
 
@@ -233,9 +381,8 @@ impl Lane<'_> {
         let mut changed = false;
 
         let lane = ui.interact(rect, self.id, Sense::CLICK);
-        let name = target.owner_name(project);
-        let what = target.name(project).to_lowercase();
-        let label = format!("{name} {what} lane");
+        let full_name = target.full_name(project);
+        let label = format!("{full_name} lane");
         lane.widget_info(|| WidgetInfo::labeled(Role::Canvas, true, &label));
         actions::status_hint(&lane, HINT);
         if lane.clicked()
@@ -253,8 +400,10 @@ impl Lane<'_> {
         };
         let painter = ui.painter_at(rect);
         painter.rect_filled(rect, 0.0, palette.panel);
-        // The fader's middle: 0 dB, or the centre.
-        painter.hline(rect.x_range(), y_of(0.0), Stroke::new(1.0, palette.border));
+        // The fader's middle: 0 dB, or the centre, where the range holds it.
+        if target.range().contains(&0.0) {
+            painter.hline(rect.x_range(), y_of(0.0), Stroke::new(1.0, palette.border));
+        }
         let font = FontId::proportional(theme::SMALL_SIZE);
         let (top, bottom) = (travel.value(1.0), travel.value(0.0));
         // A lane too low for both labels, as in the Mix layout's short Arrange, shows neither.
@@ -309,10 +458,7 @@ impl Lane<'_> {
             let centre = pos2(self.axis.x(f64::from(p.tick)), y_of(p.value));
             let hit = Rect::from_center_size(centre, vec2(12.0, 12.0)).intersect(rect);
             let response = ui.interact(hit, self.id.with(("point", i)), Sense::click_and_drag());
-            let point_name = format!(
-                "{name} {what} point at {}",
-                position_text(point.tick, &meter)
-            );
+            let point_name = format!("{full_name} point at {}", position_text(point.tick, &meter));
             response.widget_info(|| WidgetInfo::labeled(Role::Button, true, &point_name));
             let help = format!(
                 "{}. Drag to move it; click to set its value or delete it.",
@@ -400,6 +546,9 @@ impl Lane<'_> {
                     let field = ui
                         .horizontal(|ui| {
                             let label = ui.label(&name);
+                            if let Some(e) = target.effect() {
+                                return effect_field(ui, e, &mut value).labelled_by(label.id);
+                            }
                             let (speed, decimals, suffix) = target.field();
                             let field = DragValue::new(&mut value)
                                 .range(target.range())
