@@ -21,16 +21,16 @@ Written by `synth-analyze build library/drums.json` from the recordings that `to
 | v2 Gb2 | Gb2 | 0.20–0.55 (checked at 0.38) | HiHat_HitC_v2_rr1_Mid | once | 0 ms | 1 | 29 tones | 5.4 dB ✗* | 0.8 dB ✓ | – | no vibrato | no vibrato | 2.0 dB ✓ | – | +0.0 dB ✓ |
 | v3 Gb2 | Gb2 | 0.45–0.80 (checked at 0.62) | HiHat_HitC_v3_rr1_Mid | once | 0 ms | 1 | 49 tones | 5.0 dB ✗ | 0.4 dB ✓ | – | no vibrato | no vibrato | 1.3 dB ✓ | – | +0.0 dB ✓ |
 | v4 Gb2 | Gb2 | 0.70–1.00 (checked at 0.85) | HiHat_HitC_v4_rr1_Mid | once | 0 ms | 1 | 76 tones | 3.1 dB ✓ | 0.7 dB ✓ | – | no vibrato | no vibrato | 1.2 dB ✓ | – | +0.0 dB ✓ |
-| pedal Ab2 | Ab2 | 0.00–1.00 (checked at 0.50) | HiHat_Close_rr1_Mid | once | 0 ms | 1 | 26 tones | 4.8 dB ✗ | 0.5 dB ✓ | – | no vibrato | no vibrato | 1.6 dB ✓ | – | +0.0 dB ✓ |
+| pedal Ab2 | Ab2 | 0.00–1.00 (checked at 0.50) | HiHat_Close_rr1_Mid | once | 0 ms | 1 | 25 tones | 4.7 dB ✗ | 0.5 dB ✓ | – | no vibrato | no vibrato | 1.5 dB ✓ | – | +0.0 dB ✓ |
 | v2 A2 | A2 | 0.00–0.38 (checked at 0.19) | TomL_HitS_v2_rr1_Mid | once | 0 ms | 1 | 14 | 2.0 dB ✓ | 0.3 dB ✓ | – | no vibrato | no vibrato | 1.3 dB ✓ | – | +0.0 dB ✓ |
 | v3 A2 | A2 | 0.28–0.72 (checked at 0.50) | TomL_HitS_v3_rr1_Mid | once | 0 ms | 1 | 16 | 2.6 dB ✓ | 0.3 dB ✓ | – | no vibrato | no vibrato | 0.3 dB ✓ | – | +0.0 dB ✓ |
 | v4 A2 | A2 | 0.62–1.00 (checked at 0.81) | TomL_HitS_v4_rr1_Mid | once | 0 ms | 1 | 15 | 2.9 dB ✓ | 0.4 dB ✓ | – | no vibrato | no vibrato | 0.4 dB ✓ | – | +0.0 dB ✓ |
-| open Bb2 | Bb2 | 0.00–1.00 (checked at 0.50) | HiHat_HitO_rr1_Mid | once | 0 ms | 1 | 767 tones | 4.5 dB ✗ | 0.4 dB ✓ | – | no vibrato | no vibrato | 0.9 dB ✓ | – | +0.0 dB ✓ |
+| open Bb2 | Bb2 | 0.00–1.00 (checked at 0.50) | HiHat_HitO_rr1_Mid | once | 0 ms | 1 | 767 tones | 4.5 dB ✗ | 0.4 dB ✓ | – | no vibrato | no vibrato | 1.0 dB ✓ | – | +0.0 dB ✓ |
 | v2 C3 | C3 | 0.00–0.38 (checked at 0.19) | TomH_HitS_v2_rr1_Mid | once | 0 ms | 1 | 14 | 1.9 dB ✓ | 0.4 dB ✓ | – | no vibrato | no vibrato | 0.6 dB ✓ | – | +0.0 dB ✓ |
 | v3 C3 | C3 | 0.28–0.72 (checked at 0.50) | TomH_HitS_v3_rr1_Mid | once | 0 ms | 1 | 14 | 2.8 dB ✓ | 0.4 dB ✓ | – | no vibrato | no vibrato | 0.4 dB ✓ | – | +0.0 dB ✓ |
 | v4 C3 | C3 | 0.62–1.00 (checked at 0.81) | TomH_HitS_v4_rr1_Mid | once | 0 ms | 1 | 13 | 3.1 dB ✓ | 0.4 dB ✓ | – | no vibrato | no vibrato | 0.5 dB ✓ | – | +0.0 dB ✓ |
 | pp Db3 | Db3 | 0.00–0.38 (checked at 0.19) | susCymb2_hit_stick_pp1 | once | 0 ms | 1 | 128 tones | 11.0 dB ✗ | 0.7 dB ✓ | – | no vibrato | no vibrato | 1.0 dB ✓ | – | +0.0 dB ✓ |
-| mp Db3 | Db3 | 0.28–0.72 (checked at 0.50) | susCymb2_hit_stick_mp1 | once | 0 ms | 1 | 128 tones | 25.1 dB ✗* | 0.8 dB ✓ | – | no vibrato | no vibrato | 1.0 dB ✓ | – | +0.0 dB ✓ |
+| mp Db3 | Db3 | 0.28–0.72 (checked at 0.50) | susCymb2_hit_stick_mp1 | once | 0 ms | 1 | 128 tones | 25.1 dB ✗* | 0.8 dB ✓ | – | no vibrato | no vibrato | 0.9 dB ✓ | – | +0.0 dB ✓ |
 | mf Db3 | Db3 | 0.62–1.00 (checked at 0.81) | susCymb2_hit_stick_mf1 | once | 0 ms | 1 | 128 tones | 14.3 dB ✗* | 0.8 dB ✓ | – | no vibrato | no vibrato | 2.8 dB ✗ | – | +0.0 dB ✓ |
 | pp Eb3 | Eb3 | 0.00–0.38 (checked at 0.19) | susCymb1_hit_stick_pp1 | once | 0 ms | 1 | 128 tones | 3.2 dB ✓ | 0.8 dB ✓ | – | no vibrato | no vibrato | 0.9 dB ✓ | – | +0.0 dB ✓ |
 | mp Eb3 | Eb3 | 0.28–0.72 (checked at 0.50) | susCymb1_hit_stick_mp1 | once | 0 ms | 1 | 128 tones | 11.9 dB ✗ | 0.9 dB ✓ | – | no vibrato | no vibrato | 0.8 dB ✓ | – | +0.0 dB ✓ |
@@ -112,13 +112,13 @@ A drum's strike changes faster than the windows that measure it (100 ms for its 
   - Overtones 5.4 dB (target 4 dB, ceiling 4.2 dB): partials. Each of the drum's modes is one partial with one attack and one or two exponential decays, or a beat with one other sine, at most 64; a cymbal's modes are many and close together, beat as they decay and come and go in its noise.
 - **v3 Gb2** (fits tried: 0 partials, noise fitted to what they leave in 3 bands, each at its own level: overtones 4.9 dB, noise 1.9 dB; 0 partials, noise fitted to what they leave in 7 bands, each at its own level: overtones 5.0 dB, noise 1.3 dB):
   - Overtones 5.0 dB (target 4 dB, ceiling 3.5 dB): partials. Each of the drum's modes is one partial with one attack and one or two exponential decays, or a beat with one other sine, at most 64; a cymbal's modes are many and close together, beat as they decay and come and go in its noise.
-- **pedal Ab2** (fits tried: 0 partials, noise fitted to what they leave in 3 bands, each at its own level: overtones 4.8 dB, noise 1.7 dB; 0 partials, noise fitted to what they leave in 4 bands, each at its own level: overtones 4.8 dB, noise 1.6 dB):
-  - Overtones 4.8 dB (target 4 dB, ceiling 1.7 dB): partials. Each of the drum's modes is one partial with one attack and one or two exponential decays, or a beat with one other sine, at most 64; a cymbal's modes are many and close together, beat as they decay and come and go in its noise.
-- **open Bb2** (fits tried: 0 partials, noise fitted to what they leave in 3 bands, each at its own level: overtones 4.6 dB, noise 1.9 dB; 0 partials, noise fitted to what they leave in 4 bands, each at its own level: overtones 4.5 dB, noise 0.9 dB):
+- **pedal Ab2** (fits tried: 0 partials, noise fitted to what they leave in 3 bands, each at its own level: overtones 4.6 dB, noise 1.6 dB; 0 partials, noise fitted to what they leave in 4 bands, each at its own level: overtones 4.7 dB, noise 1.5 dB):
+  - Overtones 4.7 dB (target 4 dB, ceiling 1.7 dB): partials. Each of the drum's modes is one partial with one attack and one or two exponential decays, or a beat with one other sine, at most 64; a cymbal's modes are many and close together, beat as they decay and come and go in its noise.
+- **open Bb2** (fits tried: 0 partials, noise fitted to what they leave in 3 bands, each at its own level: overtones 4.6 dB, noise 1.9 dB; 0 partials, noise fitted to what they leave in 4 bands, each at its own level: overtones 4.5 dB, noise 1.0 dB):
   - Overtones 4.5 dB (target 4 dB, ceiling 2.1 dB): partials. Each of the drum's modes is one partial with one attack and one or two exponential decays, or a beat with one other sine, at most 64; a cymbal's modes are many and close together, beat as they decay and come and go in its noise.
 - **pp Db3** (fits tried: 0 partials, noise fitted to what they leave in 3 bands, each at its own level: overtones 11.2 dB, noise 1.0 dB; 0 partials, noise fitted to what they leave in 7 bands, each at its own level: overtones 10.8 dB, noise 1.5 dB):
   - Overtones 11.0 dB (target 4 dB, ceiling 3.1 dB): partials. Each of the drum's modes is one partial with one attack and one or two exponential decays, or a beat with one other sine, at most 64; a cymbal's modes are many and close together, beat as they decay and come and go in its noise.
-- **mp Db3** (fits tried: 0 partials, noise fitted to what they leave in 3 bands, each at its own level: overtones 25.3 dB, noise 1.0 dB; 0 partials, noise fitted to what they leave in 4 bands, each at its own level: overtones 25.3 dB, noise 1.1 dB):
+- **mp Db3** (fits tried: 0 partials, noise fitted to what they leave in 3 bands, each at its own level: overtones 25.3 dB, noise 0.9 dB; 0 partials, noise fitted to what they leave in 4 bands, each at its own level: overtones 25.3 dB, noise 1.1 dB):
   - Overtones 25.1 dB (target 4 dB, ceiling 4.0 dB): partials. Each of the drum's modes is one partial with one attack and one or two exponential decays, or a beat with one other sine, at most 64; a cymbal's modes are many and close together, beat as they decay and come and go in its noise.
 - **mf Db3** (fits tried: 0 partials, noise fitted to what they leave in 3 bands, each at its own level: overtones 14.6 dB, noise 3.5 dB; 0 partials, noise fitted to what they leave in 7 bands, each at its own level: overtones 14.3 dB, noise 2.8 dB):
   - Overtones 14.3 dB (target 4 dB, ceiling 4.3 dB): partials. Each of the drum's modes is one partial with one attack and one or two exponential decays, or a beat with one other sine, at most 64; a cymbal's modes are many and close together, beat as they decay and come and go in its noise.
@@ -157,7 +157,7 @@ Gain: how far each zone's amp was scaled down to set its level (Levels), or abov
 | v2 Gb2 | Gb2 (92.5 Hz) | -15.6 dB | – | 0.00 s | 3 | 3, 2, 2, 29 |
 | v3 Gb2 | Gb2 (92.5 Hz) | -6.0 dB | – | 0.00 s | 7 | 3, 2, 2, 30 |
 | v4 Gb2 | Gb2 (92.5 Hz) | -1.9 dB | – | 0.00 s | 3 | 3, 2, 2, 27 |
-| pedal Ab2 | Ab2 (103.8 Hz) | -4.5 dB | – | 0.00 s | 4 | 3, 2, 2, 38 |
+| pedal Ab2 | Ab2 (103.8 Hz) | -4.2 dB | – | 0.00 s | 4 | 3, 2, 2, 38 |
 | v2 A2 | A2 (110.0 Hz) | -6.2 dB | – | 0.00 s | 6 | 3, 2, 2, 64 |
 | v3 A2 | A2 (110.0 Hz) | -11.1 dB | – | 0.00 s | 4 | 3, 2, 2, 38 |
 | v4 A2 | A2 (110.0 Hz) | -15.7 dB | – | 0.00 s | 3 | 3, 2, 2, 63 |
