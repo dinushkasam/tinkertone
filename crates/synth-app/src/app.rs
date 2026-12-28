@@ -11386,6 +11386,68 @@ mod tests {
     }
 
     #[test]
+    fn a_tours_animated_scroll_to_the_master_strip_moves_every_strip_with_it() {
+        let mut app = no_audio();
+        let mut lesson = lessons::tests::sounds_and_mixes();
+        let limiter = lesson.steps.iter().position(|s| s.heading == "Limiter");
+        lesson.steps.drain(..limiter.expect("a limiter step"));
+        app.tours.lessons = vec![lesson];
+        app.start.close();
+        // Frames a 60th of a second apart, so the tour's scroll animates over several.
+        let mut h = Harness::builder()
+            .with_size(vec2(1440.0, 900.0))
+            .with_step_dt(1.0 / 60.0)
+            .with_max_steps(12)
+            .build_ui_state(
+                theme::themed(|ui, app: &mut App| {
+                    app.read_keyboard(&ui.ctx().clone());
+                    app.draw(ui);
+                }),
+                app,
+            );
+        h.run();
+        h.get_by_role_and_label(Role::Button, "Learn").click();
+        h.run();
+        h.get_by_role_and_label(Role::Button, "Sounds and mixes")
+            .click();
+        h.run();
+        h.state_mut().dock = DockState::new(vec![Tab::Mixer]);
+        h.run();
+        assert_eq!(lesson_at(&h), Some((0, 0)));
+        // The master's meter ends higher than a track's, over its limiter's reduction.
+        let meter = |h: &Harness<'_, App>, name: &str| {
+            h.get_by_role_and_label(Role::Meter, name).rect().bottom()
+        };
+        let raised = meter(&h, "Lead level") - meter(&h, "Master level");
+        // Too short for the Limiter: the step scrolls to it, as tours do, animated; the
+        // master strip stays level with the others in every frame on the way.
+        // The Lead's EQ, at the strips' top, moves only as they scroll.
+        let eq = |h: &Harness<'_, App>| h.get_by_label("Lead EQ settings").rect().top();
+        let start = eq(&h);
+        h.set_size(vec2(1440.0, 330.0));
+        let (mut moving, mut last) = (0, start);
+        for _ in 0..60 {
+            h.step();
+            let lead = meter(&h, "Lead level");
+            assert_eq!(lead - meter(&h, "Master level"), raised, "level");
+            moving += usize::from(eq(&h) != last);
+            last = eq(&h);
+        }
+        assert!(last < start, "the strips scrolled");
+        assert!(
+            moving > 1,
+            "over more than one frame, as tours scroll: {moving}"
+        );
+        let ceiling = h
+            .get_by_role_and_label(Role::Slider, "Limiter ceiling")
+            .rect();
+        assert!(
+            h.ctx.content_rect().contains_rect(ceiling),
+            "{ceiling:?} in sight"
+        );
+    }
+
+    #[test]
     fn in_a_narrow_mixer_a_later_strip_scrolled_to_stays_and_works_in_its_step() {
         use egui_kittest::kittest::NodeT;
         let mut app = no_audio();
