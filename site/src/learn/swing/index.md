@@ -27,7 +27,7 @@ How much it swings is its **amount**: the first note's share of each pair.
 | Amount | Feel | The first note against the second |
 |---|---|---|
 | 50 % | straight | as long |
-| 66 % | a triplet feel | twice as long |
+| 66 % | a triplet feel | about twice as long |
 | 75 % | hard | three times as long |
 
 **Listen: a light swing, 58 %.**
