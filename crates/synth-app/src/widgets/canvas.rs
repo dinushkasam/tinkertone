@@ -238,10 +238,11 @@ pub fn segments(
             }
         }
         let colour = if pressed { p.text } else { p.muted };
-        let font = if icon.is_some() {
-            FontId::proportional(theme::TEXT_SIZE)
-        } else {
+        // Numbers, as Unison's, in the number font; words in the text font.
+        let font = if label.chars().all(|c| c.is_ascii_digit()) {
             theme::number_font()
+        } else {
+            FontId::proportional(theme::TEXT_SIZE)
         };
         match icon {
             Some(icon) => {

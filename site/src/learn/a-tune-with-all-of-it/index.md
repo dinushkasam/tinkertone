@@ -24,7 +24,7 @@ The song brings the chapter together:
 
 ## The lift
 
-At bar 5 the key changes, up a [whole step](../glossary.md#whole-step) from C major to D major, and the four bars play again, every note 2 semitones higher: Cmaj7 becomes Dmaj7, and the bass walks D, E, F# and G. A key change like this lifts a song. Arrange's Time lane shows it at bar 5.
+At bar 5 the key changes, up a [whole step](../glossary.md#whole-step) from C major to D major, and the four bars play again, every note 2 semitones higher: Cmaj7 becomes Dmaj7, and the bass walks D, E, F# and G. It's [the lift](../the-lift-up-a-key/index.md#the-lift), and Arrange's Scale row shows it at bar 5.
 
 **Listen: the tune in C, then in D.**
 

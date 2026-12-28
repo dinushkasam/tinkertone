@@ -134,6 +134,8 @@ pub enum Spot {
     ScaleMenu,
     /// The Piano roll's velocity lane.
     Velocity,
+    /// Arrange's Scale row, the last of its Time lane, with its markers.
+    ScaleLane,
     /// The chord helper's row (the chord's name, the inversions and the strip) and the
     /// Piano roll under it, which it works on.
     ChordHelper,
@@ -181,6 +183,7 @@ impl Spot {
             Spot::Keyframes => &[A::ConvertToCurve, A::ConvertToHarmonics],
             Spot::Wave | Spot::Harmonics => &[A::CurveZoomIn, A::CurveZoomOut, A::CurveFit],
             Spot::SoundName => &[A::SaveInstrument],
+            Spot::ScaleLane => &[A::AddScaleChange],
             _ => &[],
         }
     }

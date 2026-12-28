@@ -4,7 +4,7 @@
 //! noise bands, shaped by its amp envelope and placed in stereo; noise at its own level is
 //! added after the amp. The keyframes may play as up to three detuned unison copies spread
 //! across the stereo field, and each note's level, pitch and brightness may vary a little
-//! at random.
+//! at random, or move with the instrument's LFOs.
 
 use std::f32::consts::{FRAC_PI_4, SQRT_2};
 
@@ -15,6 +15,7 @@ use crate::instrument::{
     BakedInstrument, BakedToneFilter, BakedZone, CUTOFF_RANGE, MAX_NOISE_BANDS, MAX_UNISON,
     NoiseFilter, VARIATION_CENTS, VARIATION_DB, VARIATION_OCTAVES, VoiceSettings, ZoneChoice,
 };
+use crate::lfo::{LfoClock, LfoState};
 use crate::noise::{Svf, SvfCoefficients, Xorshift32};
 use crate::partials::{PartialOscillators, PartialsBlock};
 
@@ -64,6 +65,8 @@ pub(crate) struct Voice {
     placement: Placement,
     /// Its per-hit variation.
     variation: Variation,
+    /// Its LFOs' phases and its age.
+    lfo: LfoState,
     /// Let go at this very sample by a legato instrument: it releases as it next renders,
     /// unless a note joins it first.
     pending_off: bool,
@@ -90,6 +93,16 @@ struct Placement {
     /// The left and right gains of the partials and noise, and of a lone copy: the voice's
     /// own place.
     pan: (f32, f32),
+    /// The voice's own place, from -1 to 1, and the outer copies' offsets from it.
+    place: f32,
+    spread: f32,
+}
+
+/// Where the LFOs move a zone over one block, at its start and its end: its pitch, as a
+/// ratio, and its placement.
+struct Moved {
+    pitch: [f64; 2],
+    places: [Placement; 2],
 }
 
 /// A note's per-hit variation (MVP design §3.2): factors to its level and pitch, and a
@@ -168,6 +181,7 @@ impl Voice {
         midi: false,
         placement: Placement::CENTRE,
         variation: Variation::NONE,
+        lfo: LfoState::START,
         pending_off: false,
         level: 1.0,
         level_rate: 0.0,
@@ -296,6 +310,7 @@ impl Voice {
             part_count,
             placement,
             variation,
+            lfo: LfoState::new(seed_slot, seed_note),
             held: [(key, vel); HELD_KEYS],
             held_count: 1,
             ..Voice::OFF
@@ -494,8 +509,11 @@ impl Voice {
     ///
     /// Control values come from the envelopes at the block's start; amp and noise level
     /// ramp across the block, and each partial's level too, and a legato note's level and
-    /// zone weights. The zones plan their partials first, so that each skips those more
-    /// than 90 dB below the voice's loudest. The voice ends when every zone's amp curve
+    /// zone weights. The LFOs, from `clock` for those that follow the beat, move the pitch,
+    /// level, tone filter and place from their values at the block's start to those at its
+    /// end; the partials take the pitch at the start, as they take the pitch envelope's.
+    /// The zones plan their partials first, so that each skips those more than 90 dB below
+    /// the voice's loudest. The voice ends when every zone's amp curve
     /// has, and the level curve of any noise playing at its own level, fading out over
     /// [`END_FADE`] if one ends above silence, and straight away if its instrument is gone.
     /// A zone that an edit has taken away is silent and counts as ended; a voice whose
@@ -504,7 +522,7 @@ impl Voice {
     pub(crate) fn render(
         &mut self,
         inst: Option<&BakedInstrument>,
-        sample_rate: f32,
+        (sample_rate, clock): (f32, LfoClock),
         left: &mut [f32],
         right: &mut [f32],
     ) {
@@ -519,12 +537,25 @@ impl Voice {
         let n = left.len();
         let level = self.level;
         self.level = move_to(level, 1.0, self.level_rate * n as f32 / sample_rate);
+        let moves = self
+            .lfo
+            .block(&inst.voice.lfos, clock, n as f64 / f64::from(sample_rate));
         let gain = self.vel.powf(inst.voice.velocity_curve) * inst.gain * self.variation.level;
-        let gain = (gain * level, gain * self.level);
+        // 10^0 is exactly 1, so without an LFO on the volume every sample is as it was.
+        let db = moves.db.map(|db| 10.0_f32.powf(db / 20.0));
+        let gain = (gain * level * db[0], gain * self.level * db[1]);
         let filter = inst.filter.as_ref().map(|filter| {
             let shift = filter.velocity_octaves * self.vel + self.variation.octaves;
-            (filter, shift)
+            (filter, moves.octaves.map(|octaves| shift + octaves))
         });
+        let moved = Moved {
+            pitch: moves.cents.map(|cents| f64::from(cents / 1200.0).exp2()),
+            places: if moves.pan == [0.0; 2] {
+                [self.placement; 2]
+            } else {
+                moves.pan.map(|shift| self.placement.moved(shift))
+            },
+        };
         let fade = self.fade;
         let mut steps = [0.0; 2];
         let mut partials: [Option<PartialsBlock>; 2] = [None; 2];
@@ -532,7 +563,7 @@ impl Voice {
         for ((part, block), step) in parts.zip(&mut partials).zip(&mut steps) {
             *step = part.warp(n, sample_rate);
             if let Some(zone) = inst.zones().get(part.zone) {
-                *block = part.plan_partials(zone, ending, sample_rate, *step);
+                *block = part.plan_partials(zone, ending, sample_rate, *step, moved.pitch[0]);
             }
         }
         let loudest = partials
@@ -558,7 +589,7 @@ impl Voice {
                 (sample_rate, step),
                 block.as_ref(),
                 filter,
-                &self.placement,
+                &moved,
                 left,
                 right,
             ));
@@ -759,14 +790,16 @@ impl Part {
     }
 
     /// Plans the zone's partials for its next block, which plays `step` of the zone's
-    /// samples, if it has any. They are scaled in the voice by the zone's weight and its
-    /// amp level, the higher of the block's start and end.
+    /// samples, if it has any, at `pitch` times the note's frequency. They are scaled in
+    /// the voice by the zone's weight and its amp level, the higher of the block's start
+    /// and end.
     fn plan_partials(
         &mut self,
         zone: &BakedZone,
         ending: bool,
         sample_rate: f32,
         step: f64,
+        pitch: f64,
     ) -> Option<PartialsBlock> {
         let partials = zone.partials.as_ref()?;
         let amp_end = if ending {
@@ -777,17 +810,17 @@ impl Part {
             amp.value(&zone.amp)
         };
         let scale = self.weight.max(self.target) * self.amp_level.max(amp_end);
-        let freq = self.freq(zone);
+        let freq = self.freq(zone) * pitch;
         Some(self.partials.plan(partials, freq, scale, sample_rate, step))
     }
 
     /// Adds the zone's next block, times its weight and a gain ramping across `gain`, to
     /// `left` and `right`, the zone's clocks moving on `step` of its samples:
     /// its tone and its partials as `partials` plans them, through the instrument's tone
-    /// `filter` with the note's cutoff shift if it has one, and its noise bands, placed in
-    /// stereo by `placement`. While `ending`, the end fade steps down from `fade` each
-    /// sample. Returns the fade reached, and whether it reached silence, where the zone
-    /// stops mid-block.
+    /// `filter` with the note's cutoff shift at the block's start and end if it has one,
+    /// and its noise bands, placed in stereo, its pitch and placement moving as `moved`
+    /// says. While `ending`, the end fade steps down from `fade` each sample. Returns the
+    /// fade reached, and whether it reached silence, where the zone stops mid-block.
     ///
     /// A lone copy of the keyframes leaves the whole zone at one place, so it renders as
     /// one signal and is placed at the end. Several copies make the tone stereo: each copy
@@ -801,17 +834,24 @@ impl Part {
         (mut fade, ending): (f32, bool),
         (sample_rate, step): (f32, f64),
         partials: Option<&PartialsBlock>,
-        filter: Option<(&BakedToneFilter, f32)>,
-        placement: &Placement,
+        filter: Option<(&BakedToneFilter, [f32; 2])>,
+        moved: &Moved,
         left: &mut [f32],
         right: &mut [f32],
     ) -> (f32, bool) {
         let n = left.len();
-        let freq = self.freq(zone);
+        let note = self.freq(zone);
+        let (freq, freq_end) = (note * moved.pitch[0], note * moved.pitch[1]);
         let (k0, k1, blend) = keyframes(zone.waves.len(), self.morph.value(&zone.morph));
         let (wave0, wave1) = (&*zone.waves[k0], &*zone.waves[k1]);
-        let tone_filter = filter
-            .map(|(filter, shift)| self.tone_coefficients(filter, shift, zone, freq, sample_rate));
+        // A cutoff the LFOs move ramps across the block, rather than stepping each block.
+        let tone_filter = filter.map(|(filter, [shift, shift_end])| {
+            let start = self.tone_coefficients(filter, shift, zone, freq, sample_rate);
+            let end = (shift_end != shift)
+                .then(|| self.tone_coefficients(filter, shift_end, zone, freq_end, sample_rate));
+            (start, end)
+        });
+        let [placement, placement_end] = &moved.places;
 
         let real = n as f32 / sample_rate;
         let weight = self.weight;
@@ -879,7 +919,7 @@ impl Part {
         // Below the zone's lowest kept level, it plays that level: fewer harmonics, never
         // aliasing. Unison copies share the level of the highest.
         let lowest = wave0.first_level().max(wave1.first_level());
-        let top = (freq * placement.top_ratio()) as f32;
+        let top = (freq.max(freq_end) * placement.top_ratio()) as f32;
         let fine = wave0.fine();
         let level = level_in(top, sample_rate, fine).map(|level| level.max(lowest));
         // A level of the other kind of tables (Fine tables switched while the note sounds)
@@ -905,12 +945,20 @@ impl Part {
         // Whole cycles leave a phase where it was. Dropping them keeps it in 0..1 with one
         // wrap per sample, even while the pitch is above the sample rate (and silent).
         let copies = placement.copies;
-        let incs: [f64; UNISON] =
-            std::array::from_fn(|k| (freq * placement.ratios[k] / f64::from(sample_rate)).fract());
-        let (pan_l, pan_r) = placement.pan;
+        // An LFO on the pitch ramps each copy's step across the block; without one the
+        // ramp adds exactly 0.
+        let inc =
+            |freq: f64, k: usize| (freq * placement.ratios[k] / f64::from(sample_rate)).fract();
+        let incs: [f64; UNISON] = std::array::from_fn(|k| inc(freq, k));
+        let inc_moves: [f64; UNISON] = std::array::from_fn(|k| inc(freq_end, k) - incs[k]);
         let fade_step = 1.0 / (END_FADE * sample_rate);
         for (i, (l, r)) in left.iter_mut().zip(right.iter_mut()).enumerate() {
             let w = (i + 1) as f32 / n as f32;
+            let (pan_l, pan_r) = between(placement.pan, placement_end.pan, w);
+            let tone_coefficients = tone_filter.as_ref().map(|(start, end)| match end {
+                Some(end) => start.between(end, w),
+                None => *start,
+            });
             let partial = partials.map(|block| self.partials.next(block, w));
             let noise =
                 noise
@@ -946,7 +994,7 @@ impl Part {
                 if let Some(partial) = partial {
                     s += partial;
                 }
-                if let Some(coefficients) = &tone_filter {
+                if let Some(coefficients) = &tone_coefficients {
                     s = self.tone_svf[0].process(coefficients, s);
                 }
                 if let Some(noise) = noise {
@@ -962,9 +1010,9 @@ impl Part {
             } else {
                 let (mut sl, mut sr) = (0.0, 0.0);
                 if let Some(tone) = tone {
-                    for (&phase, &(gain_l, gain_r)) in
-                        self.phases[..copies].iter().zip(&placement.gains)
-                    {
+                    let gains = placement.gains.iter().zip(&placement_end.gains);
+                    for (&phase, (&from, &to)) in self.phases[..copies].iter().zip(gains) {
+                        let (gain_l, gain_r) = between(from, to, w);
                         let wave = keyframe(tone, phase, w);
                         sl += gain_l * wave;
                         sr += gain_r * wave;
@@ -976,7 +1024,7 @@ impl Part {
                     sl += pan_l * partial;
                     sr += pan_r * partial;
                 }
-                if let Some(coefficients) = &tone_filter {
+                if let Some(coefficients) = &tone_coefficients {
                     sl = self.tone_svf[0].process(coefficients, sl);
                     sr = self.tone_svf[1].process(coefficients, sr);
                 }
@@ -993,8 +1041,10 @@ impl Part {
                     *r += pan_r * own;
                 }
             }
-            for (phase, inc) in self.phases[..copies].iter_mut().zip(&incs) {
-                *phase += inc;
+            let w64 = f64::from(w);
+            for ((phase, inc), moves) in self.phases[..copies].iter_mut().zip(&incs).zip(&inc_moves)
+            {
+                *phase += inc + w64 * moves;
                 if *phase >= 1.0 {
                     *phase -= 1.0;
                 }
@@ -1018,6 +1068,8 @@ impl Placement {
         ratios: [1.0; UNISON],
         gains: [(1.0, 1.0); UNISON],
         pan: (1.0, 1.0),
+        place: 0.0,
+        spread: 0.0,
     };
 
     /// The copies and place of a note on `key` with `settings` (MVP design §4.1). Key-to-pan
@@ -1035,22 +1087,41 @@ impl Placement {
         } else {
             usize::from(settings.unison.clamp(1, MAX_UNISON))
         };
-        let (detune, spread) = (settings.detune_cents, settings.spread);
-        // Each copy's tuning in cents and its offset from the voice's place.
-        let offsets = match copies {
-            2 => [(-0.5 * detune, -spread), (0.5 * detune, spread), (0.0, 0.0)],
-            3 => [(-detune, -spread), (0.0, 0.0), (detune, spread)],
-            _ => [(0.0, 0.0); UNISON],
+        let detune = settings.detune_cents;
+        // Each copy's tuning in cents.
+        let cents = match copies {
+            2 => [-0.5 * detune, 0.5 * detune, 0.0],
+            3 => [-detune, 0.0, detune],
+            _ => [0.0; UNISON],
         };
-        let share = (copies as f32).sqrt().recip();
         Self {
             copies,
-            ratios: offsets.map(|(cents, _)| f64::from(cents / 1200.0).exp2()),
-            gains: offsets.map(|(_, offset)| {
+            ratios: cents.map(|cents| f64::from(cents / 1200.0).exp2()),
+            place,
+            spread: settings.spread,
+            ..Self::CENTRE
+        }
+        .moved(0.0)
+    }
+
+    /// The same copies with the voice's place moved by `shift`, as an LFO moves it: the
+    /// copies keep their offsets from it, each clamped within the field.
+    fn moved(&self, shift: f32) -> Self {
+        let (place, spread) = (self.place + shift, self.spread);
+        // Each copy's offset from the voice's place.
+        let offsets = match self.copies {
+            2 => [-spread, spread, 0.0],
+            3 => [-spread, 0.0, spread],
+            _ => [0.0; UNISON],
+        };
+        let share = (self.copies as f32).sqrt().recip();
+        Self {
+            gains: offsets.map(|offset| {
                 let (l, r) = placed(place + offset);
                 (share * l, share * r)
             }),
             pan: placed(place),
+            ..*self
         }
     }
 
@@ -1123,6 +1194,11 @@ fn blended(wave0: &BakedWave, wave1: &BakedWave, blend: f32, level: usize, phase
     a + blend * (lookup(wave1.table(level), phase) - a)
 }
 
+/// The pair `w` of the way from `from` to `to`; exactly `from` when they are the same.
+fn between(from: (f32, f32), to: (f32, f32), w: f32) -> (f32, f32) {
+    (from.0 + w * (to.0 - from.0), from.1 + w * (to.1 - from.1))
+}
+
 /// `value` moved `step` towards `target`, landing on it rather than passing it.
 fn move_to(value: f32, target: f32, step: f32) -> f32 {
     if (target - value).abs() <= step {
@@ -1155,6 +1231,12 @@ mod tests {
 
     const SR: f32 = 48_000.0;
     const BLOCK: usize = 32;
+    /// A stopped song at 120 bpm, for LFOs that follow the beat.
+    const CLOCK: LfoClock = LfoClock {
+        seconds: 0.0,
+        quarters: 0.0,
+        bpm: 120.0,
+    };
 
     fn envelope(points: &[(f32, f32)], sustain: Option<Sustain>) -> Envelope {
         let curve = Curve::new(
@@ -1189,7 +1271,7 @@ mod tests {
         let mut left = vec![0.0; blocks * BLOCK];
         let mut right = left.clone();
         for (l, r) in left.chunks_mut(BLOCK).zip(right.chunks_mut(BLOCK)) {
-            voice.render(Some(inst), SR, l, r);
+            voice.render(Some(inst), (SR, CLOCK), l, r);
         }
         left
     }
@@ -1199,7 +1281,7 @@ mod tests {
         let inst = BakedInstrument::from_wave(Baker::new().bake_curve(&Curve::saw()));
         let mut v = started(69, &inst);
         let (mut left, mut right) = ([0.0; BLOCK], [0.0; BLOCK]);
-        v.render(Some(&inst), SR, &mut left, &mut right);
+        v.render(Some(&inst), (SR, CLOCK), &mut left, &mut right);
         assert!(left.iter().any(|&s| s != 0.0));
         assert_eq!(left, right);
     }
@@ -1240,7 +1322,7 @@ mod tests {
         while !v.is_off() && gains.len() < 1_000 {
             gains.push(v.fade());
             let (mut l, mut r) = ([0.0], [0.0]);
-            v.render(Some(&inst), SR, &mut l, &mut r);
+            v.render(Some(&inst), (SR, CLOCK), &mut l, &mut r);
             out.push(l[0]);
         }
         // 5 ms is 240 samples, in which the gain falls by the same step every sample.
@@ -1260,7 +1342,7 @@ mod tests {
     fn a_voice_without_an_instrument_ends() {
         let inst = BakedInstrument::from_wave(Baker::new().bake_curve(&Curve::saw()));
         let mut v = started(69, &inst);
-        v.render(None, SR, &mut [0.0; BLOCK], &mut [0.0; BLOCK]);
+        v.render(None, (SR, CLOCK), &mut [0.0; BLOCK], &mut [0.0; BLOCK]);
         assert!(v.is_off());
         v = started(69, &inst);
         v.release(None);
@@ -1275,7 +1357,7 @@ mod tests {
         });
         let mut v = started(105, &inst);
         let (mut left, mut right) = (vec![0.0; 80], vec![0.0; 80]);
-        v.render(Some(&inst), 16_000.0, &mut left, &mut right);
+        v.render(Some(&inst), (16_000.0, CLOCK), &mut left, &mut right);
         assert!(left.iter().chain(&right).all(|&s| s == 0.0));
         assert!(v.is_held());
     }
@@ -1332,7 +1414,7 @@ mod tests {
         let mut v = started(105, &inst);
         let (mut left, mut right) = (vec![0.0; 8_000], vec![0.0; 8_000]);
         for (l, r) in left.chunks_mut(BLOCK).zip(right.chunks_mut(BLOCK)) {
-            v.render(Some(&inst), 16_000.0, l, r);
+            v.render(Some(&inst), (16_000.0, CLOCK), l, r);
         }
         assert!(left[..160].iter().any(|&s| s.abs() > 0.01));
         assert!(!left.iter().chain(&right).copied().any(subnormal));

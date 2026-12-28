@@ -166,7 +166,7 @@ pub(super) fn at(tick: u32) -> String {
 }
 
 /// Words joined as a list: "C", "C and E", "C, E and G".
-fn list(words: &[String]) -> String {
+pub(super) fn list(words: &[String]) -> String {
     match words {
         [] => String::new(),
         [one] => one.clone(),
@@ -217,7 +217,7 @@ fn groups(notes: &[Note]) -> Vec<(u32, Vec<u8>, Option<Chord>)> {
 
 /// The chord at bar `bar` (from 0) of `notes`: the keys sounding as its first note starts,
 /// or at its start if none does. `None` for an empty bar.
-fn bar_chord(notes: &[Note], bar: u32) -> Option<(Vec<u8>, Option<Chord>)> {
+pub(super) fn bar_chord(notes: &[Note], bar: u32) -> Option<(Vec<u8>, Option<Chord>)> {
     let (start, end) = (bar * BAR, (bar + 1) * BAR);
     let first = (notes.iter())
         .map(|n| n.start)

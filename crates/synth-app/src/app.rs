@@ -75,6 +75,8 @@ struct BeforeLesson {
     zoom: f32,
     note_len: u32,
     snap: Snap,
+    /// With a lesson that starts with the Draw tool (`Lesson::draws`): the tool before it.
+    tool: Option<Tool>,
     /// With a lesson whose chapter arranges the dock (`Lesson::layout`): the dock before
     /// it, and how the lesson arranged it, to tell whether you rearranged it since.
     dock: Option<(DockState<Tab>, dock::Arrangement)>,
@@ -474,6 +476,7 @@ impl App {
             Err(_) => (false, 0.0),
         };
         self.audio = (self.start_audio)(&self.settings.output);
+        self.mixer.output_changed();
         // The new output's preview slot is empty, and its rate may want another bake.
         self.preview_bake = None;
         self.connect_midi();
@@ -1275,14 +1278,19 @@ impl App {
         if let Some(lesson) = self.tours.song_replaced() {
             let view = lesson.view;
             self.lesson_layout = lesson.layout();
-            self.before_lesson.get_or_insert(BeforeLesson {
+            let before = self.before_lesson.get_or_insert(BeforeLesson {
                 left: self.roll.left,
                 top: self.roll.top,
                 zoom: self.roll.zoom,
                 note_len: self.roll.note_len,
                 snap: self.transport.snap,
+                tool: None,
                 dock: None,
             });
+            if lesson.draws() {
+                before.tool.get_or_insert(self.roll.tool);
+                self.roll.tool = Tool::Draw;
+            }
             self.roll.left = 0.0;
             self.roll.top = view.top;
             self.roll.zoom = view.zoom();
@@ -2365,6 +2373,10 @@ impl App {
         let locked = self.editor.dialog_open();
         let bpm = self.tempo_at_playhead().bpm;
         let playhead = self.playhead_tick().unwrap_or(0.0);
+        if let Ok(audio) = &mut self.audio {
+            let rate = audio.sample_rate as f32;
+            self.mixer.hear(audio.spectrum(), rate);
+        }
         let out = self.mixer.show(
             ui,
             &mut self.project,
@@ -2615,6 +2627,9 @@ impl App {
             self.roll.zoom = before.zoom;
             self.roll.note_len = before.note_len;
             self.transport.snap = before.snap;
+            if let Some(tool) = before.tool {
+                self.roll.tool = tool;
+            }
             // `save` keeps the same dock while the lesson runs.
             if let Some((dock, arranged)) = before.dock
                 && dock::arrangement(&self.dock) == arranged
@@ -2707,6 +2722,11 @@ impl App {
         // Out of sight, Arrange's range is no longer what the Edit commands act on.
         if !dock::in_sight(&self.dock, Tab::Arrange) {
             self.edit_target = EditTarget::Notes;
+        }
+        // Out of sight, the Mixer's spectrum takes nothing from the engine.
+        if let Ok(audio) = &mut self.audio {
+            let shown = dock::in_sight(&self.dock, Tab::Mixer);
+            audio.set_tap(self.mixer.tap().filter(|_| shown));
         }
     }
 }
@@ -2913,7 +2933,7 @@ impl eframe::App for App {
         }
         self.draw(ui);
         self.audition();
-        // The Mixer's meters move only while it is in sight.
+        // The Mixer's meters and spectrum move only while it is in sight.
         let mixer_moving = dock::in_sight(&self.dock, Tab::Mixer) && self.mixer.meters_moving();
         let meters_moving =
             self.tracks.meters_moving() || self.master_meter.is_moving() || mixer_moving;
@@ -4793,6 +4813,43 @@ mod tests {
             );
         h.run();
         h
+    }
+
+    #[test]
+    fn the_sound_tab_fits_at_1800_by_1000_with_the_lfos_off() {
+        // Canon in D's ground bass in Sound alone, as the docs' screenshot shows it: the
+        // instrument column, its LFOs off, is no taller than the zone's sections need, so
+        // nothing scrolls.
+        let margin = crate::mockups::HARNESS_MARGIN;
+        let mut h = Harness::builder()
+            .with_size(vec2(1800.0, 1000.0) + vec2(2.0, 2.0) * margin)
+            .with_max_steps(12)
+            .build_ui_state(
+                theme::themed(|ui, app: &mut App| {
+                    app.read_keyboard(&ui.ctx().clone());
+                    app.draw(ui);
+                }),
+                offline_app(None),
+            );
+        h.run();
+        h.get_by_label("Canon in D").click();
+        h.run();
+        h.state_mut().dock = DockState::new(vec![Tab::Sound]);
+        h.run();
+        let track = (h.query_all_by_role_and_label(Role::Button, "Ground bass"))
+            .map(|n| n.rect())
+            .min_by(|a, b| a.left().total_cmp(&b.left()))
+            .expect("the track's button");
+        click_at(&mut h, track.center());
+        let inst = &h.state().project.tracks()[4].instrument;
+        assert_eq!(
+            (inst.name.as_str(), inst.voice.lfos),
+            ("Bass", [None, None])
+        );
+        assert!(
+            h.query_by_role(Role::ScrollBar).is_none(),
+            "the Sound tab scrolls"
+        );
     }
 
     /// The window with Sound in sight, Init's bake in.
@@ -7942,6 +7999,180 @@ mod tests {
         assert!(!clip(&h, "Track 2 clip"));
     }
 
+    #[test]
+    fn the_mixer_shows_the_spectrum_of_the_strip_whose_eq_is_shown_while_in_sight() {
+        use synth_core::engine::Tap;
+        let (app, mut engine) = mixing_app();
+        let mut h = mixer_window(app);
+        let tap = |h: &Harness<'_, App>| h.state().audio.as_ref().unwrap().tap();
+        let play = |h: &mut Harness<'_, App>, engine: &mut Engine| {
+            for _ in 0..4 {
+                render(engine, 2_400);
+                h.run();
+            }
+        };
+        assert_eq!(tap(&h), Some(Tap::Track(0)), "the selected track's");
+        h.state_mut().audio.as_mut().unwrap().play();
+        play(&mut h, &mut engine);
+        // A strip's EQ settings open, its own.
+        h.get_by_label("Master EQ settings").click();
+        h.run();
+        assert_eq!(tap(&h), Some(Tap::Master));
+        play(&mut h, &mut engine);
+        h.get_by_label("Master EQ settings").click();
+        h.run();
+        h.get_by_label("Track 2 EQ settings").click();
+        h.run();
+        assert_eq!(tap(&h), Some(Tap::Track(1)));
+        play(&mut h, &mut engine);
+        // Out of sight, none.
+        h.state_mut().dock = DockState::new(vec![Tab::Arrange]);
+        h.run();
+        assert_eq!(tap(&h), None);
+    }
+
+    /// The loudest sample waiting in a spectrum queue, which it empties; 0 without one.
+    fn loudest_tapped(queue: Option<&mut rtrb::Consumer<f32>>) -> f32 {
+        let mut loudest = 0.0_f32;
+        if let Some(queue) = queue {
+            while let Ok(s) = queue.pop() {
+                loudest = loudest.max(s.abs());
+            }
+        }
+        loudest
+    }
+
+    #[test]
+    fn a_new_tap_takes_nothing_the_engine_sent_before_it_took_the_tap() {
+        use synth_core::engine::Tap;
+        let (mut app, mut engine) = mixing_app();
+        let audio = app.audio.as_mut().unwrap();
+        audio.set_tap(Some(Tap::Track(0)));
+        audio.play();
+        render(&mut engine, 2_400);
+        loudest_tapped(audio.spectrum());
+        render(&mut engine, 2_400);
+        assert!(loudest_tapped(audio.spectrum()) > 0.01, "track 0 sounds");
+        // Track 0's sound waits in the queue as another tap goes, as from a buffer the
+        // engine began with the old tap; place 5 holds no track, so it is silent.
+        render(&mut engine, 2_400);
+        audio.set_tap(Some(Tap::Track(5)));
+        assert_eq!(loudest_tapped(audio.spectrum()), 0.0, "not taken yet");
+        render(&mut engine, 2_400);
+        assert_eq!(loudest_tapped(audio.spectrum()), 0.0, "taken");
+        render(&mut engine, 2_400);
+        let audio = app.audio.as_mut().unwrap();
+        assert!(audio.spectrum().is_some_and(|q| q.slots() == 2_400));
+    }
+
+    #[test]
+    fn the_tap_follows_its_track_as_the_engine_does_so_one_sent_again_reaches_it() {
+        use synth_core::engine::Tap;
+        let (mut app, mut engine) = mixing_app();
+        let mut moved = app.project.clone();
+        assert!(moved.move_track(0, 1));
+        let mut removed = moved.clone();
+        removed.remove_track(1).unwrap();
+        let [moved, removed] = [moved, removed].map(|p| Arc::new(p.compile(48_000.0)));
+        let audio = app.audio.as_mut().unwrap();
+        audio.set_tap(Some(Tap::Track(0)));
+        assert!(audio.move_track(0, 1, moved));
+        assert_eq!(audio.tap(), Some(Tap::Track(1)), "moved with its track");
+        render(&mut engine, 32);
+        // Its track gone, the engine's tap is off, so tapping place 1 again is sent.
+        assert!(audio.remove_track(1, removed));
+        render(&mut engine, 32);
+        audio.set_tap(Some(Tap::Track(1)));
+        render(&mut engine, 32);
+        loudest_tapped(audio.spectrum());
+        render(&mut engine, 32);
+        assert_eq!(audio.spectrum().map(|q| q.slots()), Some(32));
+    }
+
+    #[test]
+    fn the_mixers_spectrum_follows_its_track_as_it_moves_and_forgets_it_once_it_goes() {
+        let (app, mut engine) = mixing_app();
+        let mut h = mixer_window(app);
+        h.state_mut().audio.as_mut().unwrap().play();
+        for _ in 0..4 {
+            render(&mut engine, 2_400);
+            h.run();
+        }
+        assert!(h.state().mixer.spectrum_shown());
+        // The selected track, tapped, moves and comes back: its spectrum stays.
+        for (from, to) in [(0, 1), (1, 0)] {
+            let app = h.state_mut();
+            assert!(app.project.move_track(from, to));
+            app.selected = to;
+            app.move_track(from, to);
+            h.step();
+            assert!(h.state().mixer.spectrum_shown(), "moved to {to}");
+        }
+        // Track 1's EQ settings open, then a step moves it: they close, as the popup is
+        // named by its place, which now holds Track 2, and the selection, which goes with
+        // Track 1, is shown instead.
+        use synth_core::engine::Tap;
+        let app = h.state_mut();
+        assert!(app.project.move_track(0, 1));
+        app.selected = 1;
+        app.move_track(0, 1);
+        h.run();
+        let tap = |h: &Harness<'_, App>| h.state().audio.as_ref().unwrap().tap();
+        for (step, key, place) in [("undo", Key::Z, 0), ("redo", Key::Y, 1)] {
+            h.get_by_label("Track 1 EQ settings").click();
+            h.run();
+            assert_eq!(tap(&h), Some(Tap::Track(1 - place)), "before {step}");
+            h.key_press_modifiers(Modifiers::COMMAND, key);
+            h.run();
+            assert_eq!(h.state().project.tracks()[place].name, "Track 1");
+            assert_eq!(tap(&h), Some(Tap::Track(place)), "{step}");
+        }
+        // Back where it began, sounding.
+        h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+        h.run();
+        for _ in 0..2 {
+            render(&mut engine, 2_400);
+            h.run();
+        }
+        assert!(h.state().mixer.spectrum_shown());
+        // It goes: the track now selected in its place doesn't show its sound.
+        let app = h.state_mut();
+        app.project.remove_track(0).unwrap();
+        app.remove_track(0);
+        assert_eq!(h.state().selected, 0);
+        h.step();
+        assert!(!h.state().mixer.spectrum_shown(), "removed");
+    }
+
+    #[test]
+    fn a_new_output_forgets_the_old_ones_spectrum_and_taps_its_own() {
+        use synth_core::engine::Tap;
+        let (app, mut engine) = mixing_app();
+        let mut h = mixer_window(app);
+        h.state_mut().audio.as_mut().unwrap().play();
+        for _ in 0..4 {
+            render(&mut engine, 2_400);
+            h.run();
+        }
+        assert!(h.state().mixer.spectrum_shown());
+        // Back at the start, so the new output plays the notes from their starts.
+        let audio = h.state_mut().audio.as_mut().unwrap();
+        audio.stop();
+        audio.seek(0);
+        render(&mut engine, 32);
+        h.state_mut().restart_audio();
+        assert!(!h.state().mixer.spectrum_shown(), "forgotten");
+        let mut engine = last_engine();
+        h.state_mut().audio.as_mut().unwrap().play();
+        for _ in 0..4 {
+            render(&mut engine, 2_400);
+            h.run();
+        }
+        let audio = h.state().audio.as_ref().unwrap();
+        assert_eq!(audio.tap(), Some(Tap::Track(0)));
+        assert!(h.state().mixer.spectrum_shown(), "the new output's");
+    }
+
     /// The Mixer's strip of the track named `name`: the track list names it too, and the
     /// strip is to its right.
     fn strip_header(h: &Harness<'_, App>, name: &str) -> eframe::egui::Rect {
@@ -8681,6 +8912,45 @@ mod tests {
                     "Change instrument gain",
                     left(Role::SpinButton, "Instrument gain in dB"),
                 ),
+            ],
+        );
+    }
+
+    #[test]
+    fn every_lfo_setting_is_heard_and_undone() {
+        let mut inst = filtered_and_doubled();
+        inst.voice.lfos[0] = Some(synth_core::lfo::Lfo::default());
+        let up = |name, step| audible(name, step, drag_control(Role::Slider, name, (0.0, -30.0)));
+        // Below the voice's controls, scrolled to.
+        let click_in = |role, name: &'static str, step| {
+            let make = move |h: &mut Harness<'_, App>| {
+                h.get_by_role_and_label(role, name).scroll_to_me();
+                h.run();
+                click_control(role, name)(h);
+            };
+            audible(name, step, make)
+        };
+        let click = |name, step| click_in(Role::RadioButton, name, step);
+        let choose = |name: &'static str, item: &'static str, step| {
+            let make = move |h: &mut Harness<'_, App>| {
+                h.get_by_role_and_label(Role::ComboBox, name).scroll_to_me();
+                h.run();
+                choose_in(Role::ComboBox, name, item)(h);
+            };
+            audible(name, step, make)
+        };
+        sound_edits_are_heard_and_undone(
+            inst,
+            &TWO_NOTES,
+            vec![
+                click_in(Role::Switch, "LFO on", "Switch an LFO off"),
+                choose("LFO target", "Volume", "Change an LFO's target"),
+                choose("LFO shape", "Square", "Change an LFO's shape"),
+                up("LFO rate", "Change an LFO's rate"),
+                click("LFO rate as a note value", "Change an LFO's rate"),
+                up("LFO depth", "Change an LFO's depth"),
+                up("Fade in", "Change an LFO's fade-in"),
+                click("LFO follows the beat", "Make an LFO follow the beat"),
             ],
         );
     }
@@ -11755,9 +12025,9 @@ mod tests {
         let names: Vec<&str> = h.state().tours.lessons.iter().map(|l| l.name).collect();
         assert_eq!(
             names.len(),
-            49,
+            53,
             "First music's ten, Songwriting's twelve, Making sounds' twelve, Mixing's seven, \
-             then Further's eight"
+             then Further's twelve"
         );
         assert_eq!(names.last(), Some(&LAST_LESSON));
         for name in names {
@@ -12649,11 +12919,15 @@ mod tests {
             TOURS[0].name,
             "Beat and tempo",
         ];
-        for _ in 0..40 {
+        // As far as it takes: each lesson added makes the body longer.
+        for _ in 0..200 {
             for name in sections {
                 if in_sight(start_rect(&h, name)) && !seen.contains(&name) {
                     seen.push(name);
                 }
+            }
+            if seen.len() == sections.len() {
+                break;
             }
             let body = h.get_by_label("Close").rect().center() + vec2(-300.0, 200.0);
             wheel_at(&mut h, body, -60.0);
