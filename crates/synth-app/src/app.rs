@@ -12919,11 +12919,15 @@ mod tests {
             TOURS[0].name,
             "Beat and tempo",
         ];
-        for _ in 0..40 {
+        // As far as it takes: each lesson added makes the body longer.
+        for _ in 0..200 {
             for name in sections {
                 if in_sight(start_rect(&h, name)) && !seen.contains(&name) {
                     seen.push(name);
                 }
+            }
+            if seen.len() == sections.len() {
+                break;
             }
             let body = h.get_by_label("Close").rect().center() + vec2(-300.0, 200.0);
             wheel_at(&mut h, body, -60.0);
