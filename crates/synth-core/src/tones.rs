@@ -302,8 +302,14 @@ pub(crate) struct ToneBank {
     source: usize,
     groups: usize,
     starts: [usize; MAX_TONE_GROUPS],
-    /// Whether its next render fades in, as it starts afresh for edited tones.
-    fading_in: bool,
+    /// The samples left of its fade out, as an edit replaces its tones, and of its fade
+    /// in, as it starts afresh for the new ones: each [`BLOCK_LEN`] long along a straight
+    /// line, counted across renders, as the engine cuts its blocks short.
+    fading_out: u8,
+    fading_in: u8,
+    /// The zone's seconds at note-off, once its key has been let go: an edit's new tones
+    /// release there, not where the edit comes.
+    released_at: Option<f32>,
 }
 
 impl ToneBank {
@@ -330,7 +336,9 @@ impl ToneBank {
         source: 0,
         groups: 0,
         starts: [0; MAX_TONE_GROUPS],
-        fading_in: false,
+        fading_out: 0,
+        fading_in: 0,
+        released_at: None,
     };
 
     /// Starts `tones` for a note at `freq` Hz, `from` seconds in (a legato note's zone
@@ -338,13 +346,32 @@ impl ToneBank {
     /// as it has by then, and each group's clock there. A tone at or above half the sample
     /// rate would alias, so it is silent.
     fn start(&mut self, tones: &BakedTones, (freq, pace, from): (f64, f64, f32), sr: f32) {
+        self.start_released(tones, (freq, pace, from), None, sr);
+    }
+
+    /// [`ToneBank::start`], its key let go at the zone's `released_at` seconds, if it has
+    /// been: each group's clock held to there, released, and run on to `from`.
+    fn start_released(
+        &mut self,
+        tones: &BakedTones,
+        (freq, pace, from): (f64, f64, f32),
+        released_at: Option<f32>,
+        sr: f32,
+    ) {
         self.re = [[0.0; LANES]; BANK_LANES];
         self.im = [[0.0; LANES]; BANK_LANES];
         self.sounding = [0; MAX_TONE_GROUPS];
-        self.fading_in = false;
+        (self.fading_out, self.fading_in) = (0, 0);
         for (g, group) in tones.groups.iter().enumerate() {
             let mut clock = EnvelopeClock::START;
-            clock.advance(&group.level, from);
+            match released_at {
+                Some(at) if at <= from => {
+                    clock.advance(&group.level, at);
+                    clock.release(&group.level, true);
+                    clock.advance(&group.level, from - at);
+                }
+                _ => clock.advance(&group.level, from),
+            }
             let level = clock.value(&group.level).max(LEAST_LEVEL);
             self.clocks[g] = clock;
             self.levels[g] = level;
@@ -364,7 +391,8 @@ impl ToneBank {
         self.falls(tones, pace, sr);
         self.turns(tones, freq, sr, true);
         self.elapsed = from;
-        self.released = false;
+        self.released = released_at.is_some();
+        self.released_at = released_at;
         self.source = std::ptr::from_ref(tones) as usize;
         self.groups = tones.groups.len();
         for (start, group) in self.starts.iter_mut().zip(&tones.groups) {
@@ -386,11 +414,13 @@ impl ToneBank {
             )
     }
 
-    /// Adds its tones' next `out.len()` samples to `out` fading out to silence along a
-    /// straight line, as they were started, without the tones they were started for: an
-    /// edit has replaced those. It is then silent.
+    /// Adds its tones' next samples to `out`, falling along a straight line through the
+    /// rest of its fade out ([`ToneBank::fading_out`]), as they were started, without the
+    /// tones they were started for: an edit has replaced those. Once the fade is over it is
+    /// silent, and the rest of `out` is left as it is.
     fn fade_out(&mut self, out: &mut [f32]) {
-        let n = out.len();
+        let n = out.len().min(usize::from(self.fading_out));
+        let done = BLOCK_LEN - usize::from(self.fading_out);
         let mut sums = [[0.0_f32; LANES]; BLOCK_LEN];
         let sums = &mut sums[..n];
         for g in 0..self.groups {
@@ -409,14 +439,19 @@ impl ToneBank {
                         re[l] = turned;
                     }
                 }
+                (self.re[lane], self.im[lane]) = (re, im);
             }
         }
         for (i, (o, sum)) in out.iter_mut().zip(sums.iter()).enumerate() {
-            *o += (1.0 - (i + 1) as f32 / n as f32) * sum.iter().sum::<f32>();
+            let left = 1.0 - (done + i + 1) as f32 / BLOCK_LEN as f32;
+            *o += left * sum.iter().sum::<f32>();
         }
-        self.re = [[0.0; LANES]; BANK_LANES];
-        self.im = [[0.0; LANES]; BANK_LANES];
-        self.sounding = [0; MAX_TONE_GROUPS];
+        self.fading_out -= n as u8;
+        if self.fading_out == 0 {
+            self.re = [[0.0; LANES]; BANK_LANES];
+            self.im = [[0.0; LANES]; BANK_LANES];
+            self.sounding = [0; MAX_TONE_GROUPS];
+        }
     }
 
     /// Works each sounding tone's fall per sample out for its zone's clocks moving `pace`
@@ -506,16 +541,13 @@ impl ToneBank {
             }
         }
         // Started afresh for edited tones, it rises along a straight line over its first
-        // render, as the old ones fell over the last.
-        let fading_in = std::mem::take(&mut self.fading_in);
+        // [`BLOCK_LEN`] samples, as the old ones fell, however the renders cut them.
+        let done = BLOCK_LEN - usize::from(self.fading_in);
         for (i, (o, sum)) in out.iter_mut().zip(sums.iter()).enumerate() {
-            let rise = if fading_in {
-                (i + 1) as f32 / n as f32
-            } else {
-                1.0
-            };
+            let rise = ((done + i + 1) as f32 / BLOCK_LEN as f32).min(1.0);
             *o += rise * sum.iter().sum::<f32>();
         }
+        self.fading_in = self.fading_in.saturating_sub(n as u8);
         self.elapsed += dt;
         // Tones that have faded out past half the sample rate are silent for good.
         if std::mem::take(&mut self.any_fading) {
@@ -551,6 +583,7 @@ impl ToneBank {
             clock.release(&group.level, true);
         }
         self.released = true;
+        self.released_at = Some(self.elapsed);
     }
 }
 
@@ -613,20 +646,23 @@ impl ToneBanks {
                 i
             }
             ToneState::Bank(i) if self.banks[i].owner == owner => {
-                // A live edit has replaced the tones: the old ones fade out over this
-                // render, and the new ones start afresh where the note has got to over the
-                // next, fading in.
+                // A live edit has replaced the tones: the old ones fade out over
+                // [`BLOCK_LEN`] samples, and the new ones start afresh where the note has got
+                // to, released where it was, fading in over as many.
                 let bank = &mut self.banks[i];
                 if !bank.matches(tones) {
                     bank.played = self.block;
                     if bank.sounding.iter().any(|&s| s > 0) {
+                        if bank.fading_out == 0 {
+                            bank.fading_out = BLOCK_LEN as u8;
+                        }
                         bank.fade_out(out);
                         bank.elapsed += (out.len() as f64 * pace) as f32 / sample_rate;
                         return;
                     }
-                    let elapsed = bank.elapsed;
-                    bank.start(tones, (freq, pace, elapsed), sample_rate);
-                    bank.fading_in = true;
+                    let (elapsed, released_at) = (bank.elapsed, bank.released_at);
+                    bank.start_released(tones, (freq, pace, elapsed), released_at, sample_rate);
+                    bank.fading_in = BLOCK_LEN as u8;
                 }
                 i
             }
@@ -1038,6 +1074,98 @@ mod tests {
         let (before, after) = (&left[0..14_400], &left[48_000..72_000]);
         assert!(amplitude_at(before, base) > 10.0 * amplitude_at(before, 2.0 * base));
         assert!(amplitude_at(after, 2.0 * base) > 10.0 * amplitude_at(after, base));
+    }
+
+    /// Plays `tones` on `banks` as note 1's zone 0, at 200 Hz, `len` samples into `out`,
+    /// let go if `released`.
+    fn play_into(
+        banks: &mut ToneBanks,
+        state: &mut ToneState,
+        tones: &BakedTones,
+        released: bool,
+        out: &mut [f32],
+    ) {
+        banks.next_block();
+        let owner = Owner { note: 1, zone: 0 };
+        banks.play(state, owner, tones, (200.0, 1.0, 0.0), released, out);
+    }
+
+    fn most_step(s: &[f32]) -> f32 {
+        (1..s.len())
+            .map(|i| (s[i] - s[i - 1]).abs())
+            .fold(0.0, f32::max)
+    }
+
+    #[test]
+    fn a_live_edits_fades_run_their_length_across_short_blocks() {
+        let tones = || tones(vec![(flat(1.0), vec![tone(1.0, 0.5, 1_000.0)])]);
+        let (old, new) = (tones(), tones());
+        let mut banks = ToneBanks::new(48_000.0);
+        let mut state = ToneState::Waiting;
+        let mut out = vec![0.0; 40 * BLOCK_LEN];
+        let (before, after) = out.split_at_mut(20 * BLOCK_LEN);
+        for block in before.chunks_mut(BLOCK_LEN) {
+            play_into(&mut banks, &mut state, &old, false, block);
+        }
+        // The edit, in blocks of 1, 5 and 26 samples, then whole ones.
+        let mut at = 0;
+        for len in [1, 5, 26, 1, 5, 26].into_iter().chain([BLOCK_LEN; 8]) {
+            play_into(
+                &mut banks,
+                &mut state,
+                &new,
+                false,
+                &mut after[at..at + len],
+            );
+            at += len;
+        }
+        let steady = most_step(&before[10 * BLOCK_LEN..]);
+        let around = most_step(&out[19 * BLOCK_LEN..24 * BLOCK_LEN]);
+        assert!(around < 2.5 * steady, "{around} against {steady}");
+        // The old tone falls over 32 samples, the new one rises over the next 32.
+        let after = &out[20 * BLOCK_LEN..];
+        let peak = |from: usize| {
+            after[from..from + 4]
+                .iter()
+                .fold(0.0_f32, |m, s| m.max(s.abs()))
+        };
+        assert!(peak(28) < 0.2 * peak(0) && peak(60) > 0.8 * peak(0));
+    }
+
+    #[test]
+    fn a_live_edit_late_in_a_release_carries_the_release_on() {
+        // Held at 1, then falling to silence over a second once let go.
+        let level = || {
+            let curve = Curve::new(
+                vec![
+                    Point::new(0.0, 1.0),
+                    Point::new(0.1, 1.0),
+                    Point::new(1.1, 0.0),
+                ],
+                vec![Interp::Linear; 2],
+            )
+            .unwrap();
+            Envelope::new(curve, Some(crate::envelope::Sustain::Point(1))).unwrap()
+        };
+        let tones = || tones(vec![(level(), vec![tone(1.0, 0.5, 1_000.0)])]);
+        let (old, new) = (tones(), tones());
+        let mut banks = ToneBanks::new(48_000.0);
+        let mut state = ToneState::Waiting;
+        let blocks = |seconds: f32| (seconds * 48_000.0) as usize / BLOCK_LEN;
+        let mut out = vec![0.0; blocks(1.2) * BLOCK_LEN];
+        for (b, block) in out.chunks_mut(BLOCK_LEN).enumerate() {
+            // Let go at 0.2 s; edited at 0.8 s, 0.6 s into the release.
+            let tones = if b < blocks(0.8) { &old } else { &new };
+            play_into(&mut banks, &mut state, tones, b >= blocks(0.2), block);
+        }
+        let level_at = |t: f32| {
+            let from = (t * 48_000.0) as usize;
+            out[from..from + 960]
+                .iter()
+                .fold(0.0_f32, |m, s| m.max(s.abs()))
+        };
+        let (before, after) = (level_at(0.75), level_at(0.85));
+        assert!(after < before, "{after} after the edit, {before} before it");
     }
 
     #[test]
