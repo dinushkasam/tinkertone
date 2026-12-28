@@ -1005,9 +1005,10 @@ Planned in v0.5-design §5 (2026-12-27).
   - Seventh chords; the dominant seventh; ii–V–I; inversions and the bass. Each with its Learn page and examples.
   - Done when: a test drives each lesson to its end, and you approve each lesson and its page.
   - Done on 2026-12-28. The Further chapter holds lessons 42–45, each with its Learn page and examples, and you approved each. A test drives each lesson to its end.
-- [ ] **T26.3 Lessons 46–49: modes and key changes** (needs T25.3) — [#130](https://github.com/dinushkasam/tinkertone/issues/130)
+- [x] **T26.3 Lessons 46–49: modes and key changes** (needs T25.3) — [#130](https://github.com/dinushkasam/tinkertone/issues/130)
   - Dorian; Mixolydian and Lydian; the lift: up a key; pivot chords. Each with its Learn page and examples.
   - Done when: a test drives each lesson to its end, and you approve each lesson and its page.
+  - Done on 2026-12-28. Further holds lessons 46–49, each with its Learn page and examples, and you approved each. A test drives each lesson to its end. Further's lessons start with the Draw tool and give yours back when they end.
 - [ ] **T26.4 Lessons 50–53: counterpoint and swing** (needs T26.1, T25.3, T25.4) — [#131](https://github.com/dinushkasam/tinkertone/issues/131)
   - Two melodies at once; fifths and octaves; swing; a tune with all of it. Each with its Learn page and examples.
   - Done when: a test drives each lesson to its end, and you approve each lesson and its page.

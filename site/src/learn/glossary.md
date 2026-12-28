@@ -95,6 +95,10 @@ Tuning unison's copies a little apart, in cents, so they drift against each othe
 
 The chord on V, the fifth note of a key, with its seventh: G7 in C major. It pulls hardest toward home, I. [The dominant seventh](the-dominant-seventh/index.md#v7)
 
+## Dorian
+
+A minor mode with its sixth a semitone higher: D Dorian has B where D minor has Bb. [Dorian](dorian/index.md#minor-with-a-brighter-sixth)
+
 ## Dotted note
 
 A note half as long again: a dotted 1/8 lasts three 16ths. [Space](space/index.md#delay)
@@ -207,6 +211,10 @@ A chord stacked with a note other than its root at the bottom, such as E G C, wr
 
 A scale and its home note together, such as C major or A minor. [Minor keys and mood](minor-keys-and-mood/index.md#keys)
 
+## Key change
+
+A song moving into a new key, as when its last chorus goes up a tone. [The lift: up a key](the-lift-up-a-key/index.md#the-lift)
+
 ## Keyframe
 
 One of the waves a sound holds. The Morph envelope moves from one to the next over each note. [A sound that changes](a-sound-that-changes/index.md#keyframes)
@@ -247,6 +255,10 @@ A filter that keeps the lows and takes off the highs above its Cutoff. [Brightne
 
 Loudness units, how a song's loudness is counted: −20 LUFS is quieter than −14. Many streaming services play songs at about −14 LUFS, though it varies by service and setting. [Loudness](loudness/index.md#lufs)
 
+## Lydian
+
+A major mode with its fourth a semitone higher: C Lydian has F#. It sounds bright and floating. [Mixolydian and Lydian](mixolydian-and-lydian/index.md#lydian)
+
 ## Major scale
 
 The scale that climbs whole, whole, half, whole, whole, whole, half. From C it gives the white keys, C major: C D E F G A B C. [Steps and the major scale](steps-and-the-major-scale/index.md#the-major-scale)
@@ -270,6 +282,14 @@ A key whose scale climbs whole, half, whole, whole, half, whole, whole. From A i
 ## Mix
 
 All the tracks played together, each set to sound right beside the others. Mixing is making them so, in the Mixer. [Balance](balance/index.md#mixing)
+
+## Mixolydian
+
+A major mode with its seventh a semitone lower: C Mixolydian has Bb. It sounds relaxed. [Mixolydian and Lydian](mixolydian-and-lydian/index.md#mixolydian)
+
+## Mode
+
+A scale made from another scale's notes, starting on a different one, such as Dorian. [Dorian](dorian/index.md#modes)
 
 ## Morph
 
@@ -326,6 +346,10 @@ One bass note held under every chord while the chords change over it. [Inversion
 ## Pitch
 
 How high or low a sound plays. [What makes a sound](what-makes-a-sound/index.md#pitch)
+
+## Pivot chord
+
+A chord two keys share, used as the hinge between them: Am is vi in C major and ii in G major. [Pivot chords](pivot-chords/index.md#the-pivot)
 
 ## Pluck
 
@@ -386,6 +410,10 @@ A wave of one long slope and a jump back. It sounds bright. [Draw a wave](draw-a
 ## Scale
 
 A set of notes in order, low to high, that sound right together. Most tunes are made from one scale's notes. [Steps and the major scale](steps-and-the-major-scale/index.md#scales)
+
+## Scale change
+
+Where a song's scale changes, from a bar on: a marker in Arrange's Scale row. [The lift: up a key](the-lift-up-a-key/index.md#in-tinkertone)
 
 ## Section
 

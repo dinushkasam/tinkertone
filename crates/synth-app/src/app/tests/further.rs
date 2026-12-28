@@ -14,6 +14,14 @@ const E3: u8 = 52;
 const F3: u8 = 53;
 const A2: u8 = 45;
 const C4: u8 = 60;
+const D4: u8 = 62;
+const E4: u8 = 64;
+const F4: u8 = 65;
+const G4: u8 = 67;
+const A4: u8 = 69;
+const BB4: u8 = 70;
+const B4: u8 = 71;
+const C5: u8 = 72;
 
 /// Picks `chord` in the chord strip, then clicks in the grid a little past `tick` on
 /// `key`'s row: the chord's root lands there, or on the nearest row above with its note.
@@ -303,6 +311,249 @@ fn inversions_and_the_bass_walks_the_bass_then_holds_a_pedal() {
     );
     write(&mut h, 3 * BAR, C3);
     assert_eq!(keys_of(&h, 0), [C3; 4]);
+    done(&mut h, 4);
+    play(&mut h, 5);
+    finish(&mut h, 6);
+}
+
+/// Picks `item` in the Piano roll's Scale menu.
+fn scale_menu(h: &mut Harness<'_, App>, item: &str) {
+    h.get_by_label("Scale").click();
+    h.run();
+    h.get_by_label(item).click();
+    h.run();
+    h.key_press(Key::Escape);
+    h.run();
+}
+
+/// Clicks the note at `tick` on `key`'s row, then moves it `rows` rows with the arrows.
+fn nudge(h: &mut Harness<'_, App>, tick: u32, key: u8, rows: i32) {
+    let pos = roll_at(h, tick + 300, key);
+    click_at(h, pos);
+    let arrow = if rows > 0 {
+        Key::ArrowUp
+    } else {
+        Key::ArrowDown
+    };
+    for _ in 0..rows.abs() {
+        h.key_press(arrow);
+        h.run();
+    }
+}
+
+/// A point on Arrange's Scale row a little past bar `bar`'s line (from 0).
+fn scale_row(h: &Harness<'_, App>, bar: u32) -> Pos2 {
+    let lane = h.get_by_role_and_label(Role::Canvas, "Scale lane").rect();
+    let view = &h.state().arrange;
+    let x = (f64::from(bar * BAR) - view.left) as f32 * view.zoom;
+    pos2(lane.left() + x + 20.0, lane.center().y)
+}
+
+/// Picks `key` in the menu of the scale change at bar `bar` (from 0).
+fn set_change(h: &mut Harness<'_, App>, bar: u32, key: &str) {
+    h.get_by_label(&format!("Scale change at bar {}", bar + 1))
+        .click();
+    h.run();
+    h.get_by_label(key).click();
+    h.run();
+    h.key_press(Key::Escape);
+    h.run();
+}
+
+#[test]
+fn dorian_picks_d_dorian_then_raises_the_sixths() {
+    let (mut h, _engine) = lesson(Assist::Standard, "Dorian");
+    assert_eq!(keys_of(&h, 0), [D4, F4, A4, BB4, C5, BB4, A4, D4]);
+    next(&mut h, 0);
+    next(&mut h, 1);
+    answer(
+        &mut h,
+        2,
+        "The first",
+        "Listen again: the first's fourth and sixth notes are Bb, D minor's darker sixth. The \
+         second's are B, a semitone higher: that's Dorian.",
+        "The second",
+    );
+    clear_of_the_spotlight(&h);
+    says(&h, 3, "The scale is D minor. Open Scale and pick D Dorian.");
+    scale_menu(&mut h, "D Phrygian");
+    says(
+        &h,
+        3,
+        "The scale is D Phrygian. Open Scale and pick D Dorian.",
+    );
+    scale_menu(&mut h, "D Dorian");
+    done(&mut h, 3);
+    clear_of_the_spotlight(&h);
+    let raise = "Bb4 isn't in D Dorian. Move it one row up, to B4.";
+    says(&h, 4, raise);
+    nudge(&mut h, 3 * PPQ, BB4, 1);
+    says(&h, 4, raise);
+    nudge(&mut h, 5 * PPQ, BB4, 1);
+    assert_eq!(keys_of(&h, 0), [D4, F4, A4, B4, C5, B4, A4, D4]);
+    done(&mut h, 4);
+    play(&mut h, 5);
+    finish(&mut h, 6);
+}
+
+#[test]
+fn mixolydian_and_lydian_lowers_the_seventh_then_raises_the_fourth() {
+    let (mut h, _engine) = lesson(Assist::Standard, "Mixolydian and Lydian");
+    next(&mut h, 0);
+    next(&mut h, 1);
+    answer(
+        &mut h,
+        2,
+        "The second",
+        "Listen again: the second's Bb, a semitone under B, is Mixolydian's lowered seventh. \
+         The first's F#, a raised fourth, is Lydian's.",
+        "The first",
+    );
+    clear_of_the_spotlight(&h);
+    says(
+        &h,
+        3,
+        "The scale is C major. Open Scale and pick C Mixolydian.",
+    );
+    scale_menu(&mut h, "C Lydian");
+    says(
+        &h,
+        3,
+        "The scale is C Lydian. Open Scale and pick C Mixolydian.",
+    );
+    scale_menu(&mut h, "C Mixolydian");
+    done(&mut h, 3);
+    clear_of_the_spotlight(&h);
+    says(
+        &h,
+        4,
+        "B4 isn't in C Mixolydian. Move it one row down, to Bb4.",
+    );
+    nudge(&mut h, 3 * PPQ, B4, -1);
+    done(&mut h, 4);
+    // 6: Lydian, from the Scale menu and the grid in one step.
+    clear_of_the_spotlight(&h);
+    says(
+        &h,
+        5,
+        "The scale is C Mixolydian. Open Scale and pick C Lydian.",
+    );
+    scale_menu(&mut h, "C Lydian");
+    says(&h, 5, "Bb4 isn't in C Lydian. Move it one row up, to B4.");
+    nudge(&mut h, 3 * PPQ, BB4, 1);
+    says(&h, 5, "F4 isn't in C Lydian. Move it one row up, to F#4.");
+    nudge(&mut h, 5 * PPQ, F4, 1);
+    assert_eq!(keys_of(&h, 0), [C4, E4, G4, B4, A4, F4 + 1, E4, C4]);
+    done(&mut h, 5);
+    play(&mut h, 6);
+    finish(&mut h, 7);
+}
+
+#[test]
+fn the_lift_changes_the_scale_at_bar_3_then_lifts_the_melody_a_tone() {
+    let (mut h, _engine) = lesson(Assist::Standard, "The lift: up a key");
+    next(&mut h, 0);
+    answer(
+        &mut h,
+        1,
+        "The second",
+        "Listen again: the second plays the chorus the same both times. In the first, the \
+         second time is a semitone higher.",
+        "The first",
+    );
+    // 3: a change at bar 4 is in the wrong place; at bar 3, Eb is the wrong key.
+    clear_of_the_spotlight(&h);
+    says(
+        &h,
+        2,
+        "From bar 3 the song is still in C major. In Arrange, double-click the Scale row, \
+         under 4/4, at bar 3 to add a scale change there.",
+    );
+    let bar_4 = scale_row(&h, 3);
+    double_click_at(&mut h, bar_4);
+    says(
+        &h,
+        2,
+        "The scale changes at bar 4. Drag its marker to bar 3.",
+    );
+    undo(&mut h);
+    let bar_3 = scale_row(&h, 2);
+    double_click_at(&mut h, bar_3);
+    let pick = "Click its marker and pick D major: the Chords track plays D major there.";
+    says(&h, 2, &format!("The scale from bar 3 is C major. {pick}"));
+    set_change(&mut h, 2, "Eb");
+    says(&h, 2, &format!("The scale from bar 3 is Eb major. {pick}"));
+    set_change(&mut h, 2, "D");
+    done(&mut h, 2);
+    // 4: bars 3 and 4 boxed with the Select tool, then up a semitone, then another.
+    clear_of_the_spotlight(&h);
+    says(
+        &h,
+        3,
+        "The note at bar 3 is E4; a tone above bar 1's E4 is F#4: move it two rows up.",
+    );
+    h.key_press(Key::Num1);
+    h.run();
+    let (from, to) = (
+        roll_at(&h, 2 * BAR + 60, B4),
+        roll_at(&h, 4 * BAR - 60, D4 - 1),
+    );
+    drag(&mut h, from, to);
+    assert_eq!(h.state().roll.selected.len(), 7, "bars 3 and 4's notes");
+    h.key_press(Key::ArrowUp);
+    h.run();
+    says(
+        &h,
+        3,
+        "The note at bar 3 is F4; a tone above bar 1's E4 is F#4: move it one row up.",
+    );
+    h.key_press(Key::ArrowUp);
+    h.run();
+    done(&mut h, 3);
+    play(&mut h, 4);
+    finish(&mut h, 5);
+}
+
+#[test]
+fn pivot_chords_places_am_in_bar_2_and_changes_to_g_major_there() {
+    let (mut h, _engine) = lesson(Assist::Standard, "Pivot chords");
+    next(&mut h, 0);
+    next(&mut h, 1);
+    answer(
+        &mut h,
+        2,
+        "The first",
+        "Listen again: in the first, F goes straight to D, whose F# rubs against the F just \
+         heard. The second goes through Am, which both keys share.",
+        "The second",
+    );
+    clear_of_the_spotlight(&h);
+    says(
+        &h,
+        3,
+        "Bar 2 has no chord yet. Place one both keys share, such as vi Am from the chord \
+         strip.",
+    );
+    place(&mut h, "IV F", BAR, C4);
+    says(
+        &h,
+        3,
+        "Bar 2 holds F, whose F isn't in G major. Place a chord both keys share: C, Em, G or \
+         Am.",
+    );
+    undo(&mut h);
+    place(&mut h, "vi Am", BAR, C4);
+    done(&mut h, 3);
+    clear_of_the_spotlight(&h);
+    says(
+        &h,
+        4,
+        "From bar 2 the song is still in C major. In Arrange, double-click the Scale row, \
+         under 4/4, at bar 2 to add a scale change there.",
+    );
+    let bar_2 = scale_row(&h, 1);
+    double_click_at(&mut h, bar_2);
+    set_change(&mut h, 1, "G");
     done(&mut h, 4);
     play(&mut h, 5);
     finish(&mut h, 6);
