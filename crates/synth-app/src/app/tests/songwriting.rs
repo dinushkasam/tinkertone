@@ -457,11 +457,18 @@ fn begin(h: &mut Harness<'_, App>, name: &str) {
 /// A way out of a lesson.
 type End = fn(&mut Harness<'_, App>);
 
-/// The Piano roll's view, its new notes' length and the snap.
-fn view_of(h: &Harness<'_, App>) -> (f64, f32, f32, u32, Snap) {
+/// The Piano roll's view, its new notes' length, its tool and the snap.
+fn view_of(h: &Harness<'_, App>) -> (f64, f32, f32, u32, Tool, Snap) {
     let app = h.state();
     let r = &app.roll;
-    (r.left, r.top, r.zoom, r.note_len, app.transport.snap)
+    (
+        r.left,
+        r.top,
+        r.zoom,
+        r.note_len,
+        r.tool,
+        app.transport.snap,
+    )
 }
 
 #[test]
@@ -471,9 +478,10 @@ fn a_lesson_puts_back_the_view_and_snap_it_found_however_it_ends() {
     (app.roll.left, app.roll.top, app.roll.zoom) = (960.0, 50.0, 0.2);
     app.roll.note_len = 2 * PPQ;
     app.transport.snap = Snap::Beat;
+    app.roll.tool = Tool::Select;
     let mut h = sized(app, DEFAULT_WINDOW);
     let mine = view_of(&h);
-    let lesson = (0.0, 72.5, 0.14 / 4.0, BAR, Snap::Sixteenth);
+    let lesson = (0.0, 72.5, 0.14 / 4.0, BAR, Tool::Draw, Snap::Sixteenth);
     // New, Open, the start screen and the tours are out of reach during a lesson, so it
     // ends by Exit or Finish.
     let ends: [(&str, End); 2] = [

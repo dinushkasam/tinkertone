@@ -75,6 +75,7 @@ struct BeforeLesson {
     zoom: f32,
     note_len: u32,
     snap: Snap,
+    tool: Tool,
     /// With a lesson whose chapter arranges the dock (`Lesson::layout`): the dock before
     /// it, and how the lesson arranged it, to tell whether you rearranged it since.
     dock: Option<(DockState<Tab>, dock::Arrangement)>,
@@ -1281,6 +1282,7 @@ impl App {
                 zoom: self.roll.zoom,
                 note_len: self.roll.note_len,
                 snap: self.transport.snap,
+                tool: self.roll.tool,
                 dock: None,
             });
             self.roll.left = 0.0;
@@ -1288,6 +1290,9 @@ impl App {
             self.roll.zoom = view.zoom();
             self.roll.note_len = view.note_len;
             self.transport.snap = Snap::Sixteenth;
+            // A lesson's words about clicking in the grid mean the Draw tool, whatever the
+            // lesson before left in hand.
+            self.roll.tool = Tool::Draw;
         }
         self.selected = 0;
         // A recording under way is dropped, and the arm with it.
@@ -2615,6 +2620,7 @@ impl App {
             self.roll.zoom = before.zoom;
             self.roll.note_len = before.note_len;
             self.transport.snap = before.snap;
+            self.roll.tool = before.tool;
             // `save` keeps the same dock while the lesson runs.
             if let Some((dock, arranged)) = before.dock
                 && dock::arrangement(&self.dock) == arranged
@@ -11755,9 +11761,9 @@ mod tests {
         let names: Vec<&str> = h.state().tours.lessons.iter().map(|l| l.name).collect();
         assert_eq!(
             names.len(),
-            45,
+            49,
             "First music's ten, Songwriting's twelve, Making sounds' twelve, Mixing's seven, \
-             then Further's four"
+             then Further's eight"
         );
         assert_eq!(names.last(), Some(&LAST_LESSON));
         for name in names {
@@ -11786,7 +11792,7 @@ mod tests {
     mod further;
 
     /// The last lesson the Learn tab, the start screen and Help list.
-    const LAST_LESSON: &str = "Inversions and the bass";
+    const LAST_LESSON: &str = "Pivot chords";
 
     /// The Microsoft Store's screenshots, rendered into `docs/screenshots/` by hand.
     mod screenshots;
@@ -11986,7 +11992,7 @@ mod tests {
     }
 
     /// The controls with no tooltip of their own, by role and name, each with its reason.
-    const NO_TOOLTIP: [(&str, &str); 13] = [
+    const NO_TOOLTIP: [(&str, &str); 14] = [
         // egui lets you select a label's text, so a label takes clicks.
         ("Label \"\"", "text, not a control"),
         (
@@ -12033,6 +12039,7 @@ mod tests {
             "Help's submenu of lessons: as Layout",
         ),
         ("Button \"Mixing\"", "Help's submenu of lessons: as Layout"),
+        ("Button \"Further\"", "Help's submenu of lessons: as Layout"),
     ];
 
     /// Rests the pointer on each control of `scope`, as [`controls`] finds them, and
