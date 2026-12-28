@@ -1,5 +1,5 @@
-//! The mixer's effects (MVP design §4.3): EQ, compressor, reverb, delay and limiter, each a
-//! stereo processor that works in place.
+//! The mixer's effects (MVP design §4.3): rotary speaker, EQ, compressor, reverb, delay and
+//! limiter, each a stereo processor that works in place.
 //!
 //! Each effect has three parts:
 //!
@@ -15,8 +15,8 @@
 //! Feedback paths flush values below [`DENORMAL_FLOOR`] to zero, so tails end in silence
 //! rather than in the CPU's slow subnormal numbers.
 //!
-//! Each processor also says when it can be left out. A settled flat EQ, and a compressor
-//! with nothing to do, pass their input untouched. `is_silent` says when a processor's
+//! Each processor also says when it can be left out. A rotary speaker settled off, a
+//! settled flat EQ, and a compressor with nothing to do, pass their input untouched. `is_silent` says when a processor's
 //! tail has ended, so the engine can stop running it until it is fed again; an EQ,
 //! reverb or delay counts as silent once nothing it holds is louder than [`QUIET_LEVEL`]
 //! (the EQ and the delay then forget what they hold; the delay counts only what its
@@ -27,12 +27,14 @@ mod delay;
 mod eq;
 mod limiter;
 mod reverb;
+mod rotary;
 
 pub use compressor::{Compressor, CompressorCoefficients, CompressorParams};
 pub use delay::{Delay, DelayCoefficients, DelayParams, DelayTime, MAX_DELAY_SECONDS};
 pub use eq::{Eq, EqCoefficients, EqParams, LowCut, Peak, Shelf};
 pub use limiter::{LOOK_AHEAD_SECONDS, Limiter, LimiterCoefficients, LimiterParams};
 pub use reverb::{MAX_PRE_DELAY_MS, Reverb, ReverbCoefficients, ReverbParams};
+pub use rotary::{Rotary, RotaryCoefficients, RotaryParams, Rotor, Voicing};
 
 use crate::engine::GLIDE_SECONDS;
 

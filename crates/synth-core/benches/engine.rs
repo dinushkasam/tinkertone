@@ -20,7 +20,9 @@ use std::time::{Duration, Instant};
 
 use synth_core::automation::Param;
 use synth_core::curve::{Curve, Interp, Point};
-use synth_core::effects::{CompressorParams, EqParams, LimiterParams, LowCut, Peak, Shelf};
+use synth_core::effects::{
+    CompressorParams, EqParams, LimiterParams, LowCut, Peak, RotaryParams, Shelf,
+};
 use synth_core::engine::{Command, Engine, Shared};
 use synth_core::envelope::{Envelope, Sustain};
 use synth_core::file::{instrument_from_json, project_from_bytes};
@@ -70,6 +72,11 @@ fn main() -> ExitCode {
         Case {
             name: "16 tracks, every effect on".to_owned(),
             project: sixteen_tracks(),
+            length: Length::Looping,
+        },
+        Case {
+            name: "16 tracks, every effect and the rotary speaker on".to_owned(),
+            project: with_rotary(sixteen_tracks()),
             length: Length::Looping,
         },
     ];
@@ -447,6 +454,17 @@ fn sixteen_tracks() -> Project {
     };
     assert!(project.set_master_bus(master));
     assert!(project.set_loop_range(Some((0, 4 * BAR))));
+    project
+}
+
+/// `project` with every track's rotary speaker on, turning fast.
+fn with_rotary(mut project: Project) -> Project {
+    for t in 0..project.tracks().len() {
+        project.track_mut(t).expect("a track").rotary = RotaryParams {
+            on: true,
+            fast: true,
+        };
+    }
     project
 }
 

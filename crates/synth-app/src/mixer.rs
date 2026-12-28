@@ -12,7 +12,7 @@ use eframe::egui::{
 use egui_material_icons::icons::ICON_POWER_SETTINGS_NEW;
 use synth_core::automation::Param;
 use synth_core::effects::{
-    CompressorParams, DelayParams, DelayTime, EqCoefficients, EqParams, ReverbParams,
+    CompressorParams, DelayParams, DelayTime, EqCoefficients, EqParams, ReverbParams, RotaryParams,
 };
 use synth_core::engine::{MAX_TRACKS, RETURNS, Shared};
 use synth_core::loudness::{FullPlay, Tracker};
@@ -40,6 +40,7 @@ pub const PAN_AUTOMATED: &str =
 
 /// Heights of a strip's sections, top to bottom, px. The fader takes the rest.
 const HEADER: f32 = 52.0;
+const ROTARY: f32 = 56.0;
 const EQ: f32 = 80.0;
 const COMP: f32 = 56.0;
 const SENDS: f32 = 80.0;
@@ -160,7 +161,7 @@ pub struct Mixer {
 /// What the Mixer changed this frame, for the app to send to the engine.
 #[derive(Debug, Default, PartialEq)]
 pub struct MixerOutput {
-    /// A track's gain, pan, mute, solo, sends, EQ or compressor.
+    /// A track's gain, pan, mute, solo, sends, rotary speaker, EQ or compressor.
     pub mix: bool,
     /// The reverb's or the delay's settings or level.
     pub returns: bool,
@@ -188,7 +189,7 @@ impl Geometry {
             .clamp(MIN_WIDTH, MAX_WIDTH)
             .floor();
         let needed = (strips + 1) as f32 * width + gaps + MASTER_EXTRA + 2.0 * PAD;
-        let height = HEADER + EQ + COMP + SENDS + PAN + FADER_MIN + 2.0 * PAD;
+        let height = HEADER + ROTARY + EQ + COMP + SENDS + PAN + FADER_MIN + 2.0 * PAD;
         Self {
             width,
             size: vec2(available.x.max(needed), available.y.max(height)),
@@ -357,8 +358,8 @@ const STRIP_SPOTS: [Spot; 5] = [
     Spot::Fader,
 ];
 
-/// A track's strip (MVP design §2.10): name and colour, EQ, compressor, sends, pan, M and
-/// S, and the fader beside its meter.
+/// A track's strip (MVP design §2.10): name and colour, rotary speaker, EQ, compressor,
+/// sends, pan, M and S, and the fader beside its meter.
 struct TrackStrip<'a> {
     id: Id,
     track: &'a mut Track,
@@ -411,8 +412,10 @@ impl TrackStrip<'_> {
         };
         let clicked = actions::describe(header, &name, help, waiting).clicked();
 
+        let rotary = s.next(ROTARY);
+        let mut changed = rotary_section(ui, rotary, id.with("rotary"), &name, &mut track.rotary);
         let (eq, compressor) = (s.next(EQ), s.next(COMP));
-        let mut changed = eq_section(ui, eq, id.with("eq"), &name, &mut track.eq, colour);
+        changed |= eq_section(ui, eq, id.with("eq"), &name, &mut track.eq, colour);
         changed |= compressor_section(
             ui,
             compressor,
@@ -789,7 +792,7 @@ fn delay_time(ui: &mut Ui, row: Rect, id: Id, time: &mut DelayTime, bpm: f64) {
         if actions::describe(response, text, help, Ok(())).clicked() && !on {
             *time = switched(*time, bpm);
         }
-        segment(ui.painter(), &p, rect, text, on);
+        segment(ui.painter(), &p, rect, text, on, true);
     }
 
     let field = Rect::from_min_size(
@@ -884,6 +887,9 @@ impl MasterStrip<'_> {
         card(ui.painter(), &p, rect, p.muted, false);
         let mut s = Sections::new(rect);
         paint_header(ui, &p, s.next(HEADER), "Master", "Output", false);
+        // The master has no rotary speaker: a blank band in its place lines its rows up
+        // with the tracks'.
+        s.next(ROTARY);
         eq_section(ui, s.next(EQ), id.with("eq"), "Master", &mut bus.eq, p.text);
         compressor_section(
             ui,
@@ -898,7 +904,8 @@ impl MasterStrip<'_> {
         tours::spot(ui, Spot::Limiter, section);
         separator(ui.painter(), &p, section);
         section_label(ui.painter(), &p, section, "Limiter", true);
-        let centre = pos2(section.center().x, section.top() + 34.0 + knob::RADIUS);
+        // Close under the label, so the readouts below have room.
+        let centre = pos2(section.center().x, section.top() + 24.0 + knob::RADIUS);
         let ceiling = &mut bus.limiter.ceiling_db;
         let help = "The loudest the output gets: the limiter turns peaks down to it.";
         let travel = Travel::linear(CEILING_DB_RANGE, -1.0);
@@ -997,10 +1004,10 @@ impl Sections {
     }
 }
 
-/// The three rows of knobs a return strip shows where a track strip has its EQ,
-/// compressor, sends and pan.
+/// The three rows of knobs a return strip shows where a track strip has its rotary
+/// speaker, EQ, compressor, sends and pan.
 fn return_rows(s: &mut Sections) -> [Rect; 3] {
-    let total = EQ + COMP + SENDS + PAN;
+    let total = ROTARY + EQ + COMP + SENDS + PAN;
     let row = (total / 3.0).floor();
     [s.next(row), s.next(row), s.next(total - 2.0 * row)]
 }
@@ -1010,6 +1017,63 @@ fn knob_columns(rect: Rect) -> (f32, f32) {
     let inner = rect.shrink2(vec2(INSET, 0.0));
     let quarter = inner.width() / 4.0;
     (inner.left() + quarter, inner.right() - quarter)
+}
+
+/// The rotary speaker (v0.5 design §3): its label and on/off switch, and its speed, Slow
+/// or Fast. `strip` names the strip. True if it changed.
+fn rotary_section(ui: &mut Ui, rect: Rect, id: Id, strip: &str, rotary: &mut RotaryParams) -> bool {
+    let p = theme::palette(ui.visuals());
+    let before = *rotary;
+    separator(ui.painter(), &p, rect);
+    section_label(ui.painter(), &p, rect, "Rotary", rotary.on);
+    let help = "Switches the rotary speaker on or off: a horn and a drum turning, as in an \
+                organ's cabinet, moving the sound's level, pitch and place. Off, it leaves \
+                the sound alone and keeps its speed.";
+    power_toggle(
+        ui,
+        rect,
+        id.with("on"),
+        &format!("{strip} rotary speaker"),
+        "Rotary",
+        help,
+        &mut rotary.on,
+    );
+
+    let inner = rect.shrink2(vec2(INSET, 0.0));
+    let y = rect.top() + 40.0;
+    let width = (inner.width() - 4.0) / 2.0;
+    let slow = Rect::from_min_size(pos2(inner.left(), y - 9.0), vec2(width, 18.0));
+    let fast = slow.translate(vec2(width + 4.0, 0.0));
+    let segments = [
+        (
+            slow,
+            "Slow",
+            "slow",
+            "The rotors turn slowly, a gentle swirl. Switching, they slow down over a few \
+             seconds.",
+            false,
+        ),
+        (
+            fast,
+            "Fast",
+            "fast",
+            "The rotors turn fast, a quick shimmer. Switching, they speed up over a few \
+             seconds, the horn first.",
+            true,
+        ),
+    ];
+    for (rect, text, what, help, speed) in segments {
+        let on = rotary.fast == speed;
+        let name = format!("{strip} rotary speaker {what}");
+        let response = ui.interact(rect, id.with(what), Sense::click());
+        response.widget_info(|| WidgetInfo::selected(Role::RadioButton, true, on, &name));
+        if actions::describe(response, text, help, Ok(())).clicked() {
+            rotary.fast = speed;
+        }
+        // The speed chosen greys while it is off, as the label does.
+        segment(ui.painter(), &p, rect, text, on, rotary.on);
+    }
+    *rotary != before
 }
 
 /// The EQ (MVP design §2.10): its label and on/off switch, and its response curve in
@@ -1646,10 +1710,13 @@ fn chip_toggle(
     clicked
 }
 
-/// One half of a two-way choice, such as Note or ms.
-fn segment(painter: &Painter, p: &Palette, rect: Rect, text: &str, on: bool) {
-    let (fill, colour, stroke) = if on {
+/// One half of a two-way choice, such as Note or ms: filled while chosen (`on`), and
+/// greyed unless `active`.
+fn segment(painter: &Painter, p: &Palette, rect: Rect, text: &str, on: bool, active: bool) {
+    let (fill, colour, stroke) = if on && active {
         (theme::mix(p.panel, p.accent, 0.28), p.text, Stroke::NONE)
+    } else if on {
+        (theme::mix(p.panel, p.muted, 0.28), p.muted, Stroke::NONE)
     } else {
         (p.background, p.muted, Stroke::new(1.0, p.border))
     };

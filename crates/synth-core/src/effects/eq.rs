@@ -216,9 +216,22 @@ impl Band {
     }
 }
 
+/// A Butterworth low-pass at `freq_hz`, or a high-pass if `high`, as the rotary speaker's
+/// crossover uses.
+pub(super) fn butterworth(freq_hz: f32, sample_rate: f32, high: bool) -> Running {
+    let k = 1.0 / FRAC_1_SQRT_2;
+    let (m0, m1, m2) = if high {
+        (1.0, -k, -1.0)
+    } else {
+        (0.0, 0.0, 1.0)
+    };
+    let g = Band::prewarped(freq_hz, sample_rate);
+    Band { g, k, m0, m1, m2 }.running()
+}
+
 /// A band's coefficients as each sample uses them.
-#[derive(Clone, Copy, Debug)]
-struct Running {
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Running {
     a1: f32,
     a2: f32,
     a3: f32,
@@ -229,13 +242,18 @@ struct Running {
 
 /// One channel's state in one band.
 #[derive(Clone, Copy, Debug, Default)]
-struct State {
+pub(super) struct State {
     ic1: f32,
     ic2: f32,
 }
 
 impl State {
-    fn tick(&mut self, c: &Running, v0: f32) -> f32 {
+    /// Whether it holds nothing louder than [`QUIET_LEVEL`].
+    pub(super) fn is_quiet(&self) -> bool {
+        self.ic1.abs() < QUIET_LEVEL && self.ic2.abs() < QUIET_LEVEL
+    }
+
+    pub(super) fn tick(&mut self, c: &Running, v0: f32) -> f32 {
         let v3 = v0 - self.ic2;
         let v1 = c.a1 * self.ic1 + c.a2 * v3;
         let v2 = self.ic2 + c.a2 * self.ic1 + c.a3 * v3;
@@ -357,8 +375,7 @@ impl Eq {
             }
             *l = xl;
             *r = xr;
-            let quiet = |s: &State| s.ic1.abs() < QUIET_LEVEL && s.ic2.abs() < QUIET_LEVEL;
-            if self.fade.is_idle() && state_l.iter().chain(state_r.iter()).all(quiet) {
+            if self.fade.is_idle() && state_l.iter().chain(state_r.iter()).all(State::is_quiet) {
                 // Its tail has ended.
                 *state_l = [State::default(); 4];
                 *state_r = [State::default(); 4];
