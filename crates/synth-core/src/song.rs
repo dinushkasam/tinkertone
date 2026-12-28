@@ -13,7 +13,7 @@ use crate::automation::{Automation, Knot, Param, Point, value_at_sample};
 use crate::effects::{
     EqCoefficients, EqParams, LimiterCoefficients, RotaryCoefficients, RotaryParams,
 };
-use crate::engine::{MAX_TRACKS, MasterParams, Played, ReturnParams, Strip};
+use crate::engine::{MAX_TRACKS, MasterParams, Played, RETURNS, ReturnParams, Strip};
 use crate::instrument::{Instrument, InstrumentError, InstrumentV1};
 use crate::meter::{Meter, SignatureChange};
 use crate::mix::{
@@ -280,6 +280,9 @@ pub struct Track {
     /// its bottom.
     #[serde(skip_serializing_if = "mix::sends_off")]
     pub sends_db: [f32; 2],
+    /// Sends to returns 3 and 4, as `sends_db`; off while the song lacks the return.
+    #[serde(skip_serializing_if = "mix::sends_off")]
+    pub extra_sends_db: [f32; 2],
     #[serde(skip_serializing_if = "mix::is_default")]
     automation: Automation,
 }
@@ -301,6 +304,7 @@ impl PartialEq for Track {
             && self.eq == other.eq
             && self.compressor == other.compressor
             && self.sends_db == other.sends_db
+            && self.extra_sends_db == other.extra_sends_db
             && self.automation == other.automation
     }
 }
@@ -323,6 +327,8 @@ struct RawTrack {
     compressor: CompressorSettings,
     #[serde(default = "mix::no_sends")]
     sends_db: [f32; 2],
+    #[serde(default = "mix::no_sends")]
+    extra_sends_db: [f32; 2],
     #[serde(default)]
     automation: Automation,
 }
@@ -347,6 +353,7 @@ impl TryFrom<RawTrack> for Track {
             eq: raw.eq,
             compressor: raw.compressor,
             sends_db: raw.sends_db,
+            extra_sends_db: raw.extra_sends_db,
             automation: raw.automation,
         };
         track.check()?;
@@ -370,7 +377,26 @@ impl Track {
             eq: EqParams::default(),
             compressor: CompressorSettings::default(),
             sends_db: NO_SENDS,
+            extra_sends_db: NO_SENDS,
             automation: Automation::default(),
+        }
+    }
+
+    /// Its sends to every return in the engine's order, in dB.
+    pub fn all_sends_db(&self) -> [f32; RETURNS] {
+        let [a, b] = self.sends_db;
+        let [c, d] = self.extra_sends_db;
+        [a, b, c, d]
+    }
+
+    /// Its send to return `bus` (from 0), in dB.
+    ///
+    /// # Panics
+    /// If `bus` is [`RETURNS`] or more.
+    pub fn send_db_mut(&mut self, bus: usize) -> &mut f32 {
+        match bus {
+            0 | 1 => &mut self.sends_db[bus],
+            _ => &mut self.extra_sends_db[bus - 2],
         }
     }
 
@@ -537,7 +563,8 @@ impl Track {
         if self.colour >= TRACK_COLOURS {
             return Err(SongError::ColourOutOfRange(self.colour));
         }
-        mix::check_track(&self.eq, &self.compressor, self.sends_db).map_err(SongError::Mix)?;
+        mix::check_track(&self.eq, &self.compressor, self.all_sends_db())
+            .map_err(SongError::Mix)?;
         self.automation.check(u32::MAX)?;
         self.instrument.check().map_err(SongError::Instrument)
     }
@@ -568,7 +595,7 @@ impl Track {
         Strip {
             gain_l,
             gain_r,
-            sends: self.sends_db.map(send_gain),
+            sends: self.all_sends_db().map(send_gain),
             rotary: RotaryCoefficients::new(self.rotary, sample_rate),
             eq: EqCoefficients::new(self.eq, sample_rate),
             compressor: self.compressor.coefficients(sample_rate),
@@ -643,6 +670,8 @@ impl PartialEq for KeptLoop {
 struct RawProject {
     bpm: f64,
     #[serde(default)]
+    tempo_ramp: bool,
+    #[serde(default)]
     tempo_changes: Vec<TempoChange>,
     time_signature: TimeSignature,
     #[serde(default)]
@@ -671,7 +700,7 @@ impl TryFrom<RawProject> for Project {
         raw.dismissed_hints.sort_unstable();
         raw.dismissed_hints.dedup();
         let mut project = Project {
-            tempo: Tempo::with_changes(raw.bpm, raw.tempo_changes),
+            tempo: Tempo::with_changes(raw.bpm, raw.tempo_ramp, raw.tempo_changes),
             meter: Meter::with_changes(raw.time_signature, raw.signature_changes)?,
             swing: raw.swing,
             length: raw.length,
@@ -736,6 +765,7 @@ impl TryFrom<ProjectV1> for Project {
                     eq: EqParams::default(),
                     compressor: CompressorSettings::default(),
                     sends_db: NO_SENDS,
+                    extra_sends_db: NO_SENDS,
                     automation: Automation::default(),
                 })
             })
@@ -831,6 +861,9 @@ impl Project {
             return Err(SongError::TrackCount(self.tracks.len()));
         }
         self.tracks.iter().try_for_each(Track::check)?;
+        if let Some(bus) = self.missing_return(&self.returns) {
+            return Err(SongError::SendToMissingReturn(bus));
+        }
         // The song can't run past its last whole bar, so playback would never reach a note
         // there.
         let last = self.meter.max_length();
@@ -1139,12 +1172,24 @@ impl Project {
         true
     }
 
-    /// Adds a tempo change at `tick` at the tempo already in effect there, so nothing
-    /// moves until its tempo is set; `false` (and no change) if a change, the start's
-    /// included, is there already, or `tick` is at or past the song's end.
+    /// Adds a tempo change at `tick` at the tempo already there, gliding on if a ramp is,
+    /// so nothing moves until its tempo is set; `false` (and no change) if a change, the
+    /// start's included, is there already, or `tick` is at or past the song's end.
     pub fn add_tempo_change(&mut self, tick: u32) -> bool {
         let at = self.tempo.at(tick);
-        at.tick != tick && self.set_tempo(tick, at.bpm)
+        if at.tick == tick || !self.set_tempo(tick, self.tempo.bpm_at(tick)) {
+            return false;
+        }
+        // A change inside a ramp has the ramp's next change after it.
+        self.tempo.set_ramp(tick, at.ramp);
+        true
+    }
+
+    /// Makes the tempo change at `tick` (the start's at 0) glide to the next one, or step;
+    /// `false` (and no change) if there is none there, or it is the last: nothing follows
+    /// it to glide to.
+    pub fn set_tempo_ramp(&mut self, tick: u32, ramp: bool) -> bool {
+        self.tempo.at(tick).tick == tick && self.tempo.set_ramp(tick, ramp)
     }
 
     /// Moves the tempo change at `from` to `to`; `false` (and no change) unless there is
@@ -1156,8 +1201,7 @@ impl Project {
         if from == 0 || change.tick != from || to == 0 || to >= self.length || taken {
             return false;
         }
-        self.tempo.remove(from);
-        self.tempo.set(to, change.bpm);
+        self.tempo.move_change(from, to);
         true
     }
 
@@ -1266,13 +1310,43 @@ impl Project {
         &self.returns
     }
 
-    /// Sets the returns; `false` (and no change) if a setting is out of its range.
+    /// Sets the returns; `false` (and no change) if a setting is out of its range, or if a
+    /// track sends to a return they lack ([`Project::remove_return`] takes the sends too).
     pub fn set_returns(&mut self, returns: Returns) -> bool {
-        if returns.check().is_err() {
+        if returns.check().is_err() || self.missing_return(&returns).is_some() {
             return false;
         }
         self.returns = returns;
         true
+    }
+
+    /// Removes return `bus` (from 0), one after the reverb and the delay, and every
+    /// track's send to it; the returns after it move up, their sends with them. `false`
+    /// (and no change) if there is no such return.
+    pub fn remove_return(&mut self, bus: usize) -> bool {
+        let Some(i) = bus.checked_sub(2) else {
+            return false;
+        };
+        if !self.returns.remove(i) {
+            return false;
+        }
+        for track in &mut self.tracks {
+            let sends = &mut track.extra_sends_db;
+            sends[i..].rotate_left(1);
+            sends[sends.len() - 1] = mix::SEND_OFF_DB;
+        }
+        true
+    }
+
+    /// The first return a track sends to that `returns` lacks, from 0.
+    fn missing_return(&self, returns: &Returns) -> Option<usize> {
+        let mut sends = self
+            .tracks
+            .iter()
+            .flat_map(|t| t.all_sends_db().into_iter().enumerate());
+        sends
+            .find(|&(bus, db)| bus >= returns.count() && db > mix::SEND_OFF_DB)
+            .map(|(bus, _)| bus)
     }
 
     /// The master's settings for the engine at `sample_rate`: its gain as a factor, and
@@ -1286,10 +1360,10 @@ impl Project {
         }
     }
 
-    /// Both returns' settings for the engine at `sample_rate`, the reverb's first; a
-    /// delay time set as a note value is timed at the start's tempo, and the engine times
-    /// it again to the tempo at the playhead.
-    pub fn return_params(&self, sample_rate: f32) -> [ReturnParams; 2] {
+    /// Every return's settings for the engine at `sample_rate`, in its order; a delay
+    /// time set as a note value is timed at the start's tempo, and the engine times it
+    /// again to the tempo at the playhead.
+    pub fn return_params(&self, sample_rate: f32) -> [ReturnParams; RETURNS] {
         self.returns.params(self.tempo.at(0).bpm, sample_rate)
     }
 
@@ -1447,8 +1521,10 @@ impl Project {
     /// must be saved as version 3 (v0.5 design §6); any of its instruments' counts too.
     /// Each feature adds its condition here as it lands: a rotary speaker's settings.
     pub fn needs_version_3(&self) -> bool {
-        self.swing.is_some()
+        self.returns.count() > 2
+            || self.swing.is_some()
             || self.scales.has_changes()
+            || self.tempo.has_ramps()
             || self
                 .tracks
                 .iter()
@@ -1559,15 +1635,15 @@ impl CompiledSong {
         self.tracks.len()
     }
 
-    /// Track `track`'s automation at `sample`, as left and right gains to put after its
-    /// strip's: its gain line's level, by the balance of its pan line; 1 for a line without
-    /// points, and both 1 for a track the song doesn't have.
-    pub(crate) fn automation(&self, track: usize, sample: u64) -> [f32; 2] {
+    /// Track `track`'s automation at `sample`, which falls on `tick`, as left and right
+    /// gains to put after its strip's: its gain line's level, by the balance of its pan
+    /// line; 1 for a line without points, and both 1 for a track the song doesn't have.
+    pub(crate) fn automation(&self, track: usize, sample: u64, tick: f64) -> [f32; 2] {
         let Some([gain, pan]) = self.automation.get(track) else {
             return [1.0; 2];
         };
-        let level = value_at_sample(gain, sample).map_or(1.0, db_to_gain);
-        let (left, right) = value_at_sample(pan, sample).map_or((1.0, 1.0), balance);
+        let level = value_at_sample(gain, sample, tick).map_or(1.0, db_to_gain);
+        let (left, right) = value_at_sample(pan, sample, tick).map_or((1.0, 1.0), balance);
         [level * left, level * right]
     }
 
@@ -1613,6 +1689,8 @@ pub enum SongError {
     /// A tempo change at the start, not after the one before it, or past the last whole
     /// bar.
     TempoChange(u32),
+    /// The last tempo change, at this tick, glides: nothing follows it to glide to.
+    TempoRamp(u32),
     TimeSignature(TimeSignature),
     /// A time signature change at the start, not at a later bar than the one before it,
     /// or whose first bar runs past the last tick; its bar, counted from 0.
@@ -1626,6 +1704,8 @@ pub enum SongError {
     HintPitchClass(u8),
     TrackCount(usize),
     Mix(MixError),
+    /// A track's send, on, to a return the song lacks; the return, from 0.
+    SendToMissingReturn(usize),
     /// A swing amount outside [`swing::AMOUNT_RANGE`].
     SwingAmount(f32),
     /// An automation point not after the one before, out of its parameter's range, or past
@@ -1659,6 +1739,11 @@ impl fmt::Display for SongError {
                 GAIN_DB_RANGE.end()
             ),
             Self::PanOutOfRange(pan) => write!(f, "track pan {pan} is outside -1 to 1"),
+            Self::SendToMissingReturn(bus) => write!(
+                f,
+                "a track sends to return {}, which the song doesn't have",
+                bus + 1
+            ),
             Self::ColourOutOfRange(colour) => write!(
                 f,
                 "track colour {colour} is outside 0 to {}",
@@ -1675,6 +1760,10 @@ impl fmt::Display for SongError {
                 f,
                 "tempo changes must come after the start, each later than the one before \
                  and before the last whole bar a song can reach, not at tick {tick}"
+            ),
+            Self::TempoRamp(tick) => write!(
+                f,
+                "the last tempo change, at tick {tick}, can't glide: no change follows it"
             ),
             Self::TimeSignature(ts) => write!(
                 f,
@@ -2560,6 +2649,41 @@ mod tests {
         );
     }
 
+    #[test]
+    fn notes_under_a_ramp_play_on_the_samples_of_its_integral() {
+        // 60 BPM gliding to 120 over bar 1: tick t falls 4 · 48 000 · ln(1 + t / 3840)
+        // samples in, at 48 kHz; the integral of 60/BPM.
+        let mut p = Project::default();
+        let starts = [PPQ, 2 * PPQ + PPQ / 3, BAR, BAR + PPQ];
+        for start in starts {
+            p.track_mut(0)
+                .unwrap()
+                .add_note(Note::new(start, PPQ / 4, 60));
+        }
+        assert!(p.set_tempo(0, 60.0) && p.set_tempo(BAR, 120.0));
+        assert!(p.set_tempo_ramp(0, true));
+        let integral = |tick: u32| {
+            let into = f64::from(tick.min(BAR));
+            let ramp = 4.0 * 48_000.0 * (1.0 + into / f64::from(BAR)).ln();
+            (ramp + f64::from(tick.saturating_sub(BAR)) * 24_000.0 / f64::from(PPQ)).round()
+        };
+        let song = p.compile(48_000.0);
+        let at: Vec<u64> = song.events(0).iter().map(|e| e.at).collect();
+        let want: Vec<u64> = starts.iter().map(|&t| integral(t) as u64).collect();
+        assert_eq!(at, want);
+        // A change added inside the ramp splits it where it stands: nothing moves.
+        assert!(p.add_tempo_change(2 * PPQ));
+        assert_eq!(p.tempo().at(2 * PPQ).bpm, 90.0);
+        let again = p.compile(48_000.0);
+        assert!(
+            again
+                .events(0)
+                .iter()
+                .map(|e| e.at)
+                .eq(want.iter().copied())
+        );
+    }
+
     /// Eighths at 62.5 %: the second 8th of a beat plays 120 ticks late, at 600.
     const SWING: Swing = Swing {
         unit: crate::swing::SwingUnit::Eighths,
@@ -3030,6 +3154,28 @@ mod tests {
     }
 
     #[test]
+    fn removing_a_return_takes_its_sends_and_moves_the_next_up_with_its_own() {
+        use crate::mix::{ExtraReturn, SEND_OFF_DB};
+        let mut p = Project::default();
+        let mut returns = *p.returns();
+        let reverb = ExtraReturn::Reverb(returns.reverb);
+        let delay = ExtraReturn::Delay(returns.delay);
+        assert!(returns.add(reverb) && returns.add(delay));
+        assert!(!returns.add(reverb), "four at most");
+        assert!(p.set_returns(returns));
+        p.track_mut(0).unwrap().extra_sends_db = [-6.0, -12.0];
+        assert!(!p.set_returns(Returns::default()), "a track sends to them");
+        assert!(!p.remove_return(1), "the delay stays");
+        assert!(p.remove_return(2));
+        assert_eq!(p.returns().extra(), [delay]);
+        assert_eq!(p.tracks()[0].extra_sends_db, [-12.0, SEND_OFF_DB]);
+        assert!(!p.remove_return(3));
+        assert!(p.remove_return(2));
+        assert_eq!(*p.returns(), Returns::default());
+        assert_eq!(p.tracks()[0].extra_sends_db, NO_SENDS);
+    }
+
+    #[test]
     fn a_tracks_strip_follows_its_gain_pan_mute_solo_and_sends() {
         const RATE: f32 = 48_000.0;
         let gains = |s: Strip| (s.gain_l, s.gain_r);
@@ -3042,7 +3188,7 @@ mod tests {
             close(t.strip(false, RATE), (centre, centre)),
             "-3 dB each side"
         );
-        assert_eq!(t.strip(false, RATE).sends, [0.0, 0.0], "no sends");
+        assert_eq!(t.strip(false, RATE).sends, [0.0; 4], "no sends");
         t.pan = -1.0;
         assert!(close(t.strip(false, RATE), (1.0, 0.0)));
         t.pan = 1.0;
@@ -3053,8 +3199,10 @@ mod tests {
         let (gain_l, gain_r) = gains(t.strip(false, RATE));
         assert!((gain_l * gain_l + gain_r * gain_r - 10_f32.powf(-0.6)).abs() < 1e-6);
         t.sends_db = [0.0, -6.0];
+        t.extra_sends_db = [-6.0, 0.0];
         let sends = t.strip(false, RATE).sends;
         assert!(sends[0] == 1.0 && (sends[1] - 0.501_187).abs() < 1e-6);
+        assert!((sends[2] - 0.501_187).abs() < 1e-6 && sends[3] == 1.0);
         // Silent when muted, or when others are soloed; a soloed track plays.
         t.mute = true;
         assert_eq!(gains(t.strip(false, RATE)), (0.0, 0.0));

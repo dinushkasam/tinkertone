@@ -743,6 +743,7 @@ mod tests {
     use synth_core::envelope::{Envelope, Sustain};
     use synth_core::file::{project_from_bytes, project_from_json};
     use synth_core::instrument::{Instrument, Sound};
+    use synth_core::mix::ExtraReturn;
     use synth_core::song::{BAR, Note, PPQ, Track};
     use synth_core::swing::{Swing, SwingUnit};
 
@@ -1093,6 +1094,22 @@ mod tests {
         let (_, frames) = read(&export(&p));
         // At 48 kHz, bar 1 at 120 BPM is 96 000 samples, and bar 2 at 60 is 192 000.
         let onset = 96_000 + 192_000;
+        assert!(frames[..onset].iter().flatten().all(|&s| s == 0.0));
+        assert!(frames[onset].iter().all(|&s| s != 0.0), "on the beat");
+    }
+
+    #[test]
+    fn an_export_plays_each_note_where_a_tempo_ramp_puts_it() {
+        // A pluck on bar 2's second beat, after 60 BPM glides to 120 over bar 1: 4 · ln 2
+        // seconds, then half a second.
+        let mut p = Project::default();
+        let mut pluck = Track::new("Pluck", pluck());
+        pluck.add_note(Note::new(BAR + PPQ, PPQ, 72)).unwrap();
+        *p.track_mut(0).unwrap() = pluck;
+        assert!(p.set_tempo(0, 60.0) && p.set_tempo(BAR, 120.0));
+        assert!(p.set_tempo_ramp(0, true));
+        let (_, frames) = read(&export(&p));
+        let onset = (48_000.0 * (4.0 * 2_f64.ln() + 0.5)).round() as usize;
         assert!(frames[..onset].iter().flatten().all(|&s| s == 0.0));
         assert!(frames[onset].iter().all(|&s| s != 0.0), "on the beat");
     }
@@ -1556,6 +1573,32 @@ mod tests {
             }
         }
         assert!(error < 1e-6, "{:.1} dBFS apart", 20.0 * error.log10());
+    }
+
+    #[test]
+    fn returns_3_and_4_are_heard_in_the_export_and_in_every_stem() {
+        // Every effect on, and two returns more, a reverb and a short delay, which no
+        // track sends to until each in turn has every track's send.
+        let mut p = with_every_effect(song());
+        let mut returns = *p.returns();
+        let mut short = returns.delay;
+        short.params.time = DelayTime::Ms(90.0);
+        assert!(returns.add(ExtraReturn::Reverb(returns.reverb)));
+        assert!(returns.add(ExtraReturn::Delay(short)));
+        assert!(p.set_returns(returns));
+        let (unsent, unsent_stems) = (export(&p), export_stems(&p));
+        for bus in [2, 3] {
+            let mut sent = p.clone();
+            for i in 0..sent.tracks().len() {
+                *sent.track_mut(i).unwrap().send_db_mut(bus) = -6.0;
+            }
+            assert!(export(&sent) != unsent, "return {} in the export", bus + 1);
+            let stems = export_stems(&sent);
+            assert_eq!(stems.len(), unsent_stems.len());
+            for (i, (stem, unsent)) in stems.iter().zip(&unsent_stems).enumerate() {
+                assert!(stem != unsent, "return {} in stem {i}", bus + 1);
+            }
+        }
     }
 
     #[test]

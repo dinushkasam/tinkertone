@@ -917,10 +917,11 @@ Exit: a song takes up to four returns (T24.1); an instrument takes up to two LFO
 
 Planned in v0.5-design §3 (2026-12-27).
 
-- [ ] **T24.1 Up to four returns** (needs T23.4) — [#115](https://github.com/dinushkasam/tinkertone/issues/115)
+- [x] **T24.1 Up to four returns** (needs T23.4) — [#115](https://github.com/dinushkasam/tinkertone/issues/115)
   - The Reverb and the Delay stay returns 1 and 2, as today. Up to two more, each a reverb or a delay, are added and removed in the Mixer, each with its strip and a send on every track. The engine takes four returns (`RETURNS`); in the file, a track's `sends_db` keeps its two numbers, and the sends to the extra returns go in a field of their own, left out when there are none.
   - A song with a third or fourth return saves as version 3.
   - Done when: tests show four returns playing, saving, and exporting whole and as stems; a two-return song that 0.4 saved opens and saves again byte for byte, as version 2; and the bench's case for four reverbs stays under 50 %.
+  - Done on 2026-12-28. The Mixer's Add return button adds a reverb or a delay, up to four returns, and each extra one has a bin to remove it; a removed return fades out as itself. The Master strip stays pinned at the right while the other strips scroll. The bench's four reverbs take 23.8 % of the worst buffer, measured with other builds running. You approved the Mixer from renders.
 - [x] **T24.2 The LFO** (needs T23.4) — [#116](https://github.com/dinushkasam/tinkertone/issues/116)
   - Up to two per instrument, in its voice settings: a shape (sine, triangle, square, saw, random), a rate in Hz or in note lengths at the song's tempo, a depth, a fade-in, and a target (the pitch, the volume, the tone filter or the pan). Each note starts its own, or all follow the beat. Applied per voice each 32-frame block, as the envelopes are; set in the Sound tab.
   - An instrument with an LFO saves as version 3, and so does a song carrying one.
@@ -961,11 +962,12 @@ Planned in v0.5-design §4 (2026-12-27).
   - The fifth format: an Ogg Opus file at 160 kbps from the 48 kHz render, encoded by libopus built from source into the app, as Vorbis is, so no library ships beside the app. symphonia has no Opus decoder, so the tests decode with libopus. Export audio's description names it.
   - Done when: an Opus export decodes to the WAV render, as the OGG Vorbis export is checked, and exports byte-identically twice; and the three platforms' release builds export it.
   - Done on 2026-12-27. libopus 1.6.1 is built in statically through `opusic-c`, and the Ogg pages are written per RFC 7845. An export decodes to the render's exact length, 21.1 dB above its error, every page's granule position checked; two exports are byte-identical. A draft Release run built it on Linux, macOS and Windows; the export itself runs in the tests on Linux, and the Windows and macOS packages are tried with the release (T27.3).
-- [ ] **T25.2 Tempo ramps** (needs T23.4, T24.2) — [#121](https://github.com/dinushkasam/tinkertone/issues/121)
+- [x] **T25.2 Tempo ramps** (needs T23.4, T24.2) — [#121](https://github.com/dinushkasam/tinkertone/issues/121)
   - A tempo change can glide to the next, linear in BPM over the beats between them, its timing exact (the integral of 60/BPM). The engine follows it each block (the metronome, a tempo-synced delay or LFO), the tempo lane draws the slope, and MIDI export writes a step each 16th.
   - A synced delay's tap moves on its own each block under a ramp. Today's 20 ms crossfade for a new delay time (`Delay::set_tempo`) holds later changes until it ends, so it would follow a ramp in steps.
   - A song with a ramp saves as version 3.
   - Done when: tests show notes landing on the integral's samples, playing and exporting alike; a delay's echoes of an impulse, the metronome's clicks and a synced LFO's phase all following a ramp; and the MIDI export's steps.
+  - Done on 2026-12-28. A tempo change's popup in Arrange has "Glide to the next tempo", and the row draws the slope. Notes, the metronome, automation, a synced delay and a synced LFO follow the ramp's exact timing, playing and exporting alike; MIDI export writes a step each 16th. You approved it by ear and by eye; the transport's tempo field keeps showing the change's tempo during a ramp.
 - [x] **T25.3 Key changes** (needs T23.4) — [#122](https://github.com/dinushkasam/tinkertone/issues/122)
   - Scale changes at bars follow the song's scale, as time-signature changes do. Snap to scale, the roll's shading, the chord helper, the hints, Explain this song and the key guess each read the scale at the bar.
   - A song with a scale change saves as version 3.

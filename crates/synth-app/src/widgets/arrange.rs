@@ -16,15 +16,16 @@
 //! - The Time lane (beta design §3.1, §3.2) marks the tempo at the start and each tempo
 //!   change in its top row: double-click it to add a change at the snap, with the tempo in
 //!   effect there; drag a change to move it along the snap, between its neighbours; click
-//!   a marker (or Tab to it and press Enter) for its tempo's field and, after the start,
-//!   Delete. While recording, it only shows them. Its bottom row marks the time signature
-//!   at the start and each change the same way: a double-click adds one at the nearest
-//!   bar line, in the signature already there; a change drags along the bar lines of the
-//!   signature before it, between its neighbours; its marker's popup sets the signature
-//!   and, after the start, moves the change by its bar number or deletes it. A third row
-//!   marks the scale at the start and each scale change (v0.5 design §4) the same way, a
-//!   change dragging along the bar lines between its neighbours; its popup offers the
-//!   Scale menu's choices.
+//!   a marker (or Tab to it and press Enter) for its tempo's field, Glide to the next
+//!   tempo (but on the last) and, after the start, Delete; a gliding change draws its
+//!   slope to the next. While recording, it only shows them. Its bottom row marks the
+//!   time signature at the start and each change the same way: a double-click adds one
+//!   at the nearest bar line, in the signature already there; a change drags along the
+//!   bar lines of the signature before it, between its neighbours; its marker's popup
+//!   sets the signature and, after the start, moves the change by its bar number or
+//!   deletes it. A third row marks the scale at the start and each scale change (v0.5
+//!   design §4) the same way, a change dragging along the bar lines between its
+//!   neighbours; its popup offers the Scale menu's choices.
 //! - Each header's automation button (beta design §3.3) opens a lane under its track for
 //!   the track's volume or pan, or hides it, and clears a line; see [`super::automation`].
 //! - Wheel or Shift+wheel: scroll time; Ctrl+wheel: zoom time around the pointer. The
@@ -33,8 +34,8 @@
 use eframe::egui::accesskit::Role;
 use eframe::egui::text::{LayoutJob, TextWrapping};
 use eframe::egui::{
-    Align2, Button, Color32, DragValue, FontId, Id, Painter, Popup, PopupCloseBehavior, Rect,
-    Response, Sense, Shape, Stroke, StrokeKind, Ui, UiBuilder, Vec2, WidgetInfo, pos2, vec2,
+    Align2, Button, Checkbox, Color32, DragValue, FontId, Id, Painter, Popup, PopupCloseBehavior,
+    Rect, Response, Sense, Shape, Stroke, StrokeKind, Ui, UiBuilder, Vec2, WidgetInfo, pos2, vec2,
 };
 use synth_core::automation::Param;
 use synth_core::engine::MAX_TRACKS;
@@ -714,6 +715,23 @@ impl TempoLane<'_> {
             let x = self.axis.x(f64::from(tick));
             let font = FontId::proportional(theme::SMALL_SIZE);
             let text = painter.layout_no_wrap(bpm_text(change.bpm), font, palette.text);
+            if let Some(next) = changes.get(i + 1).filter(|_| change.ramp) {
+                // The slope to the next change, rising or falling with the tempo, from
+                // past the marker's tempo.
+                let next_x = self.axis.x(f64::from(next.tick));
+                let (low, high) = (self.rect.bottom() - 3.0, self.rect.top() + 3.0);
+                let (from, to) = match next.bpm.total_cmp(&change.bpm) {
+                    std::cmp::Ordering::Greater => (low, high),
+                    std::cmp::Ordering::Less => (high, low),
+                    std::cmp::Ordering::Equal => (self.rect.center().y, self.rect.center().y),
+                };
+                let start = x + text.size().x + 6.0;
+                if start < next_x {
+                    let y = from + (to - from) * (start - x) / (next_x - x);
+                    let stroke = Stroke::new(1.5, visuals.weak_text_color());
+                    painter.line_segment([pos2(start, y), pos2(next_x, to)], stroke);
+                }
+            }
             let marker = Rect::from_min_size(
                 pos2(x, self.rect.top()),
                 vec2(text.size().x + 8.0, self.rect.height()),
@@ -789,6 +807,17 @@ impl TempoLane<'_> {
                     actions::describe(field, "Beats per minute", help, reason);
                     if let Some(bpm) = set {
                         project.set_tempo(change.tick, bpm);
+                    }
+                    if i + 1 < changes.len() {
+                        let mut ramp = change.ramp;
+                        let glide = Checkbox::new(&mut ramp, "Glide to the next tempo");
+                        let glide = ui.add_enabled(editable, glide);
+                        let help = "The tempo moves smoothly from here to the next change's.";
+                        if actions::describe(glide, "Glide to the next tempo", help, reason)
+                            .changed()
+                        {
+                            project.set_tempo_ramp(change.tick, ramp);
+                        }
                     }
                     if i > 0
                         && ui

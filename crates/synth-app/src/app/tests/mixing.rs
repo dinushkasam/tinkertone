@@ -46,8 +46,11 @@ fn track<'h>(h: &'h Harness<'_, App>, name: &str) -> &'h Track {
     tracks.iter().find(|t| t.name == name).expect("the track")
 }
 
-/// Drags the fader `name` `by` points down (up, if negative), by the mouse.
+/// Drags the fader `name` `by` points down (up, if negative), by the mouse, once scrolled
+/// into sight: in a short pane the Mixer can show a strip's top and not its fader.
 fn drag_fader(h: &mut Harness<'_, App>, name: &str, by: f32) {
+    h.get_by_role_and_label(Role::Slider, name).scroll_to_me();
+    h.run();
     let at = h.get_by_role_and_label(Role::Slider, name).rect().center();
     drag(h, at, at + vec2(0.0, by));
 }
@@ -475,8 +478,11 @@ fn finish_and_share_mixes_the_band_then_exports_it_at_about_minus_14_lufs() {
         "The Pad EQ's Low cut is off. Click its EQ and tick Low cut.",
     );
     for name in ["Pad", "Lead"] {
-        h.get_by_role_and_label(Role::Button, &format!("{name} EQ settings"))
-            .click();
+        // The Lead's fader, out of sight below, came into sight as it took the keyboard.
+        let eq = format!("{name} EQ settings");
+        h.get_by_role_and_label(Role::Button, &eq).scroll_to_me();
+        h.run();
+        h.get_by_role_and_label(Role::Button, &eq).click();
         h.run();
         h.get_by_role_and_label(Role::CheckBox, "Low cut").click();
         h.run();

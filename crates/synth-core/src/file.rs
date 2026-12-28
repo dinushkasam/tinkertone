@@ -166,7 +166,7 @@ mod tests {
 
     use super::*;
     use crate::effects::{
-        CompressorParams, DelayParams, DelayTime, EqParams, LimiterParams, LowCut,
+        CompressorParams, DelayParams, DelayTime, EqParams, LimiterParams, LowCut, ReverbParams,
     };
     use crate::envelope::Envelope;
     use crate::instrument::{
@@ -181,9 +181,10 @@ mod tests {
     use crate::meter::Meter;
     use crate::mix::{
         ATTACK_MS_RANGE, CEILING_DB_RANGE, CompressorSettings, DECAY_S_RANGE, DELAY_MS_RANGE,
-        DELAY_NOTE_RANGE, EQ_GAIN_DB_RANGE, FEEDBACK_RANGE, FREQ_HZ_RANGE, KNEE_DB_RANGE,
-        LOW_CUT_HZ_RANGE, MAKEUP_DB_RANGE, MasterBus, NO_SENDS, PEAK_Q_RANGE, PRE_DELAY_MS_RANGE,
-        RATIO_RANGE, RELEASE_MS_RANGE, RETURN_DB_RANGE, Returns, SEND_DB_RANGE, THRESHOLD_DB_RANGE,
+        DELAY_NOTE_RANGE, EQ_GAIN_DB_RANGE, ExtraReturn, FEEDBACK_RANGE, FREQ_HZ_RANGE,
+        KNEE_DB_RANGE, LOW_CUT_HZ_RANGE, MAKEUP_DB_RANGE, MasterBus, NO_SENDS, PEAK_Q_RANGE,
+        PRE_DELAY_MS_RANGE, RATIO_RANGE, RELEASE_MS_RANGE, RETURN_DB_RANGE, ReturnBus, Returns,
+        SEND_DB_RANGE, THRESHOLD_DB_RANGE,
     };
     use crate::partials::{Beat, MAX_PARTIALS, Partial, Partials};
     use crate::scales::Scales;
@@ -363,6 +364,28 @@ mod tests {
     }
 
     #[test]
+    fn a_song_with_a_third_return_saves_as_version_3_and_opens_again() {
+        let mut song = project_from_json(SONG_V0_4).unwrap();
+        let mut returns = *song.returns();
+        let mut delay = returns.delay;
+        delay.params.time = DelayTime::Ms(125.0);
+        assert!(returns.add(ExtraReturn::Delay(delay)));
+        assert!(song.set_returns(returns));
+        song.track_mut(0).unwrap().extra_sends_db[0] = -9.0;
+        let saved = project_to_json(&song);
+        let value: Value = serde_json::from_str(&saved).unwrap();
+        assert_eq!(value["version"], 3);
+        let extra = &value["returns"]["extra"];
+        assert_eq!(extra[0]["Delay"]["params"]["time"]["Ms"], 125.0);
+        let sends = &value["tracks"][0]["extra_sends_db"];
+        assert_eq!(*sends, serde_json::json!([-9.0, -60.0]));
+        assert_eq!(project_from_json(&saved).unwrap(), song);
+        // Removed, its send with it, the song saves as 0.4 did.
+        assert!(song.remove_return(2));
+        assert_eq!(project_to_json(&song), SONG_V0_4);
+    }
+
+    #[test]
     fn an_instrument_with_tones_and_a_song_carrying_it_save_as_version_3() {
         use crate::tones::{Tone, ToneGroup, Tones};
         let mut song = project_from_json(SONG_V0_4).unwrap();
@@ -434,6 +457,32 @@ mod tests {
         assert_eq!(project_from_json(&saved).unwrap(), song);
         // Switched off, it saves as 0.4 did.
         song.set_swing(None);
+        assert_eq!(project_to_json(&song), SONG_V0_4);
+    }
+
+    #[test]
+    fn a_song_with_a_tempo_ramp_saves_as_version_3_and_without_as_0_4_did() {
+        // The song glides from 120 BPM at the start to 96.5 at bar 5, then on to 140.
+        let mut song = project_from_json(SONG_V0_4).unwrap();
+        assert!(song.set_tempo(8 * BAR, 140.0));
+        assert!(song.set_tempo_ramp(0, true) && song.set_tempo_ramp(4 * BAR, true));
+        let saved = project_to_json(&song);
+        let value: Value = serde_json::from_str(&saved).unwrap();
+        assert_eq!(value["version"], 3);
+        assert_eq!(value["tempo_ramp"], true);
+        assert_eq!(value["tempo_changes"][0]["ramp"], true);
+        assert_eq!(
+            value["tempo_changes"][1].get("ramp"),
+            None,
+            "the last steps"
+        );
+        assert_eq!(project_from_json(&saved).unwrap(), song);
+        // Back to steps, it saves as 0.4 did.
+        assert!(song.remove_tempo_change(8 * BAR) && song.set_tempo_ramp(0, false));
+        assert!(
+            !song.tempo().has_ramps(),
+            "the change left last stops gliding"
+        );
         assert_eq!(project_to_json(&song), SONG_V0_4);
     }
 
@@ -669,6 +718,21 @@ mod tests {
             refused(&|v| v["tracks"][0]["sends_db"] = serde_json::json!([0.0, 20.0])),
             "track delay send 20 dB is outside -60 to 12 dB"
         );
+        assert_eq!(
+            refused(&|v| v["tracks"][0]["extra_sends_db"] = serde_json::json!([-6.0, -60.0])),
+            "a track sends to return 3, which the song doesn't have"
+        );
+        let mut long = ReturnBus::<ReverbParams>::default();
+        long.params.decay_s = 30.0;
+        let long = serde_json::to_value(ExtraReturn::Reverb(long)).unwrap();
+        assert_eq!(
+            refused(&|v| v["returns"]["extra"] = serde_json::json!([long])),
+            "return 3 decay 30 s is outside 0.1 to 10 s"
+        );
+        let reverb = serde_json::to_value(ExtraReturn::default()).unwrap();
+        let three = serde_json::json!([reverb, reverb, reverb]);
+        let error = refused(&|v| v["returns"]["extra"] = three.clone());
+        assert!(error.contains("a song has at most 4 returns"), "{error}");
     }
 
     #[test]
