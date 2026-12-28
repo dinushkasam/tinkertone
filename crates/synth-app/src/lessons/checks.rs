@@ -793,6 +793,7 @@ mod tests {
             keyboards: 0,
             saves: saved.len() as u64,
             saved: (saved.last()).map(|&name| Arc::new(Instrument::new(name, Sound::init()))),
+            sevenths: false,
         }
     }
 

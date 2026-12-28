@@ -2571,6 +2571,7 @@ impl App {
             keyboards: self.midi.open().count(),
             saves: self.saves,
             saved: self.saved.clone(),
+            sevenths: self.roll.sevenths,
         };
         let asking = self.files.availability(Action::New, false).is_err();
         let shown = self.tours.show(ctx, &seen, asking, settled);
@@ -11754,9 +11755,9 @@ mod tests {
         let names: Vec<&str> = h.state().tours.lessons.iter().map(|l| l.name).collect();
         assert_eq!(
             names.len(),
-            41,
-            "First music's ten, Songwriting's twelve, Making sounds' twelve, then Mixing's \
-             seven"
+            45,
+            "First music's ten, Songwriting's twelve, Making sounds' twelve, Mixing's seven, \
+             then Further's four"
         );
         assert_eq!(names.last(), Some(&LAST_LESSON));
         for name in names {
@@ -11765,6 +11766,7 @@ mod tests {
         h.get_by_label("Songwriting");
         h.get_by_label("Making sounds");
         h.get_by_label("Mixing");
+        h.get_by_label("Further");
         assert_eq!(h.state().tours.lesson_done(0), 1, "how far it got");
     }
 
@@ -11780,8 +11782,11 @@ mod tests {
     /// Tier 3's Mixing lessons, each driven to its end (v0.3 design §4).
     mod mixing;
 
+    /// Tier 4's lessons, each driven to its end (v0.5 design §5).
+    mod further;
+
     /// The last lesson the Learn tab, the start screen and Help list.
-    const LAST_LESSON: &str = "Finish and share";
+    const LAST_LESSON: &str = "Inversions and the bass";
 
     /// The Microsoft Store's screenshots, rendered into `docs/screenshots/` by hand.
     mod screenshots;
@@ -11981,7 +11986,7 @@ mod tests {
     }
 
     /// The controls with no tooltip of their own, by role and name, each with its reason.
-    const NO_TOOLTIP: [(&str, &str); 13] = [
+    const NO_TOOLTIP: [(&str, &str); 14] = [
         // egui lets you select a label's text, so a label takes clicks.
         ("Label \"\"", "text, not a control"),
         (
@@ -12028,6 +12033,7 @@ mod tests {
             "Help's submenu of lessons: as Layout",
         ),
         ("Button \"Mixing\"", "Help's submenu of lessons: as Layout"),
+        ("Button \"Further\"", "Help's submenu of lessons: as Layout"),
     ];
 
     /// Rests the pointer on each control of `scope`, as [`controls`] finds them, and

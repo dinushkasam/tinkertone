@@ -998,9 +998,10 @@ Planned in v0.5-design §5 (2026-12-27).
   - The theory core checks two lines against each other: their motion (contrary, oblique, similar, parallel), and parallel fifths and octaves.
   - Done when: tests show the helper's sevenths and each check (mutation-checked).
   - Done on 2026-12-27. A Sevenths switch beside the chord helper's caption gives C major's Cmaj7, Dm7, Em7, Fmaj7, G7, Am7 and Bm7b5 (Imaj7 to viiø7), and a lesson can point at it (`Spot::Sevenths`). `theory::motions` names each move between two lines, and `theory::parallel_fifths_and_octaves` finds the faults, compound intervals reduced, not across a rest, and not by contrary motion.
-- [ ] **T26.2 Lessons 42–45: sevenths and inversions** (needs T26.1) — [#129](https://github.com/dinushkasam/tinkertone/issues/129)
+- [x] **T26.2 Lessons 42–45: sevenths and inversions** (needs T26.1) — [#129](https://github.com/dinushkasam/tinkertone/issues/129)
   - Seventh chords; the dominant seventh; ii–V–I; inversions and the bass. Each with its Learn page and examples.
   - Done when: a test drives each lesson to its end, and you approve each lesson and its page.
+  - Done on 2026-12-28. The Further chapter holds lessons 42–45, each with its Learn page and examples, and you approved each. A test drives each lesson to its end.
 - [ ] **T26.3 Lessons 46–49: modes and key changes** (needs T25.3) — [#130](https://github.com/dinushkasam/tinkertone/issues/130)
   - Dorian; Mixolydian and Lydian; the lift: up a key; pivot chords. Each with its Learn page and examples.
   - Done when: a test drives each lesson to its end, and you approve each lesson and its page.
