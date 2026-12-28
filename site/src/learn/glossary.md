@@ -67,6 +67,15 @@ The high point of a song, the part everyone sings. It comes back the same each t
 
 An effect that turns a track down while it's louder than its threshold, by its ratio, so its loud and soft parts come closer together. [Compression](compression/index.md#a-compressor)
 
+## Contrary motion
+
+Two lines moving opposite ways: one up as the other goes down. [Two melodies at once](two-melodies-at-once/index.md#four-ways-to-move)
+
+## Counterpoint
+
+Two melodies or more played at once, each a tune of its own. [Two melodies at once](two-melodies-at-once/index.md#two-lines)
+
+
 ## Crash
 
 A big cymbal that often marks the first beat of a new section. [Drums that fit](drums-that-fit/index.md#fills)
@@ -307,6 +316,11 @@ A hiss of every pitch at once, at random, with no note, like air rushing. [Noise
 
 How long a note lasts, counted in beats. [Long and short](long-and-short/index.md#note-lengths)
 
+## Oblique motion
+
+Two lines where one holds its note while the other moves. [Two melodies at once](two-melodies-at-once/index.md#four-ways-to-move)
+
+
 ## Octave
 
 Twelve semitones. A note an octave higher has the same name and sounds like the same note, only higher: C4, then C5. [High and low](high-and-low/index.md#octaves)
@@ -323,9 +337,19 @@ A sound that swells in slowly and holds, for long chords under a song. [Loud and
 
 Where a track sits between the left and right speakers: L for left, R for right, C for the centre. [Left and right](left-and-right/index.md#pan)
 
+## Parallel fifths
+
+Two lines staying a fifth apart as both move the same way, or an octave apart, parallel octaves. The two lines merge into one. [Fifths and octaves](fifths-and-octaves/index.md#lines-that-merge)
+
+
 ## Parallel keys
 
 Keys with the same home note but not all the same notes, such as A major and A minor. [Minor keys and mood](minor-keys-and-mood/index.md#parallel-keys)
+
+## Parallel motion
+
+Two lines moving the same way and keeping the same distance apart. [Two melodies at once](two-melodies-at-once/index.md#four-ways-to-move)
+
 
 ## Partial
 
@@ -435,9 +459,23 @@ A triad with one more third on top: four notes, the top one 10 or 11 semitones a
 
 The sign # after a note's name, meaning a semitone higher: C# is the black key just above C. [High and low](high-and-low/index.md#sharps-and-flats)
 
+## Similar motion
+
+Two lines moving the same way, the distance between them changing. [Two melodies at once](two-melodies-at-once/index.md#four-ways-to-move)
+
+
 ## Sine
 
 The roundest wave, with only harmonic 1. It sounds soft and pure. [Draw a wave](draw-a-wave/index.md#four-waves)
+
+## Sixteenth note
+
+A quarter of a beat. A bar of four beats holds sixteen. [Swing feel](swing/index.md#16ths-and-how-much)
+
+## Sixth
+
+The note six notes of the scale away, counting both: under C5, E4. [Fifths and octaves](fifths-and-octaves/index.md#fixing-them)
+
 
 ## Slash chord
 
@@ -467,9 +505,19 @@ A beat the music leans on: beats 1 and 3 in 4/4, beat 1 in 3/4. [Melody over cho
 
 The point of an envelope where a note holds while its key is down. The rest plays once you let go. [Loud and soft over time](loud-and-soft-over-time/index.md#the-sustain-point)
 
+## Swing
+
+Playing each pair of 8ths, or of 16ths, long, then short. Its amount is the first note's share of the pair: 50 % is straight. [Swing feel](swing/index.md#long-short)
+
+
 ## Tempo
 
 How fast the beat goes, counted in beats per minute (BPM). [Beat and tempo](beat-and-tempo/index.md#tempo)
+
+## Third
+
+The note three notes of the scale away, counting both: under G4, E4. [Two melodies at once](two-melodies-at-once/index.md#a-third-under)
+
 
 ## Threshold
 

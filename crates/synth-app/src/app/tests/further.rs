@@ -13,6 +13,8 @@ const D3: u8 = 50;
 const E3: u8 = 52;
 const F3: u8 = 53;
 const A2: u8 = 45;
+const G3: u8 = 55;
+const A3: u8 = 57;
 const C4: u8 = 60;
 const D4: u8 = 62;
 const E4: u8 = 64;
@@ -22,6 +24,8 @@ const A4: u8 = 69;
 const BB4: u8 = 70;
 const B4: u8 = 71;
 const C5: u8 = 72;
+const D5: u8 = 74;
+const E5: u8 = 76;
 
 /// Picks `chord` in the chord strip, then clicks in the grid a little past `tick` on
 /// `key`'s row: the chord's root lands there, or on the nearest row above with its note.
@@ -35,6 +39,18 @@ fn place(h: &mut Harness<'_, App>, chord: &str, tick: u32, key: u8) {
 /// Clicks the chord helper's Sevenths switch.
 fn sevenths(h: &mut Harness<'_, App>) {
     h.get_by_role_and_label(Role::CheckBox, "Sevenths").click();
+    h.run();
+}
+
+/// Drags the note in bar `bar` (from 0) by its middle from `from`'s row to `to`'s.
+fn move_note(h: &mut Harness<'_, App>, bar: u32, from: u8, to: u8) {
+    let tick = bar * BAR + BAR / 2;
+    drag(h, roll_at(h, tick, from), roll_at(h, tick, to));
+}
+
+/// Opens the Swing button's menu, as a click does.
+fn open_swing(h: &mut Harness<'_, App>) {
+    h.get_by_role_and_label(Role::Button, "Swing").click();
     h.run();
 }
 
@@ -554,6 +570,234 @@ fn pivot_chords_places_am_in_bar_2_and_changes_to_g_major_there() {
     let bar_2 = scale_row(&h, 1);
     double_click_at(&mut h, bar_2);
     set_change(&mut h, 1, "G");
+    done(&mut h, 4);
+    play(&mut h, 5);
+    finish(&mut h, 6);
+}
+
+#[test]
+fn two_melodies_at_once_writes_a_line_against_the_tune_then_in_thirds() {
+    let (mut h, _engine) = lesson(Assist::Standard, "Two melodies at once");
+    assert!(keys_of(&h, 0).is_empty(), "the Second line is empty");
+    assert_eq!(keys_of(&h, 1), [G4, A4, B4, C5]);
+    next(&mut h, 0);
+    next(&mut h, 1);
+    answer(
+        &mut h,
+        2,
+        "The second",
+        "Listen again: the second's line climbs with the tune, the same distance under it: \
+         parallel motion. The first's falls as the tune climbs.",
+        "The first",
+    );
+    // 4: a note over the tune; then F4 going up with it, dragged down to D4, which holds.
+    clear_of_the_spotlight(&h);
+    says(
+        &h,
+        3,
+        "Bar 1 needs a note in your line as it starts, under the tune's G4.",
+    );
+    write(&mut h, 0, A4);
+    says(
+        &h,
+        3,
+        "Bar 1's note, A4, isn't under the tune's G4. Move it lower.",
+    );
+    undo(&mut h);
+    for (bar, key) in [(0, E4), (1, F4), (2, D4), (3, C4)] {
+        write(&mut h, bar * BAR, key);
+    }
+    says(
+        &h,
+        3,
+        "At bar 2, your line and the tune both go up: E4 under G4, then F4 under A4. That's \
+         parallel motion. Move your note at bar 2 the other way, or keep it where it was.",
+    );
+    move_note(&mut h, 1, F4, D4);
+    assert_eq!(keys_of(&h, 0), [E4, D4, D4, C4]);
+    done(&mut h, 3);
+    // 5: each note dragged to a third under the tune's.
+    clear_of_the_spotlight(&h);
+    says(
+        &h,
+        4,
+        "Bar 2's note, D4, isn't a third under the tune's A4. A third under A4 is F4: A, G, \
+         F, three notes of C major counting A.",
+    );
+    move_note(&mut h, 1, D4, F4);
+    says(
+        &h,
+        4,
+        "Bar 3's note, D4, isn't a third under the tune's B4. A third under B4 is G4: B, A, \
+         G, three notes of C major counting B.",
+    );
+    move_note(&mut h, 2, D4, G4);
+    move_note(&mut h, 3, C4, A4);
+    done(&mut h, 4);
+    play(&mut h, 5);
+    finish(&mut h, 6);
+}
+
+#[test]
+fn fifths_and_octaves_drags_the_line_clear_of_parallels() {
+    let (mut h, _engine) = lesson(Assist::Standard, "Fifths and octaves");
+    assert_eq!(keys_of(&h, 0), [G3, A3, E4, F4]);
+    next(&mut h, 0);
+    next(&mut h, 1);
+    answer(
+        &mut h,
+        2,
+        "The first",
+        "Listen again: the first's lines move a third apart, and you can follow each. The \
+         second's stay a fifth apart, F under C, G under D and A under E, and blend into one.",
+        "The second",
+    );
+    // 4: the octaves, then the fifths; bar 4's note deleted, then C4 written, an octave
+    // under the tune reached the other way.
+    clear_of_the_spotlight(&h);
+    says(
+        &h,
+        3,
+        "At bar 2, your line and the tune move in parallel octaves: G3 under G4, then A3 \
+         under A4. Move your note at bar 2 the other way, or to a third or a sixth under the \
+         tune.",
+    );
+    move_note(&mut h, 1, A3, F4);
+    says(
+        &h,
+        3,
+        "At bar 4, your line and the tune move in parallel fifths: E4 under B4, then F4 under \
+         C5. Move your note at bar 4 the other way, or to a third or a sixth under the tune.",
+    );
+    let last = roll_at(&h, 3 * BAR + BAR / 2, F4);
+    click_at(&mut h, last);
+    h.key_press(Key::Delete);
+    h.run();
+    says(
+        &h,
+        3,
+        "Bar 4 needs a note in your line as it starts, under the tune's C5.",
+    );
+    write(&mut h, 3 * BAR, C4);
+    assert_eq!(keys_of(&h, 0), [G3, F4, E4, C4]);
+    done(&mut h, 3);
+    play(&mut h, 4);
+    finish(&mut h, 5);
+}
+
+#[test]
+fn swing_feel_switches_swing_on_in_8ths_and_sets_a_triplet_feel() {
+    let (mut h, _engine) = lesson(Assist::Standard, "Swing feel");
+    assert_eq!(h.state().project.swing(), None);
+    next(&mut h, 0);
+    next(&mut h, 1);
+    answer(
+        &mut h,
+        2,
+        "The second",
+        "Listen again: the second's 8ths are even, straight. The first's go long, short, \
+         long, short: they swing.",
+        "The first",
+    );
+    // 4: 16ths, then 8ths.
+    clear_of_the_spotlight(&h);
+    says(
+        &h,
+        3,
+        "Click Swing, the button just right of the time signature, and pick 8ths.",
+    );
+    open_swing(&mut h);
+    h.get_by_label("16ths").click();
+    h.run();
+    says(
+        &h,
+        3,
+        "That swings 16ths, and this song's quick notes are 8ths. Click Swing and pick 8ths.",
+    );
+    h.get_by_label("8ths").click();
+    h.run();
+    done(&mut h, 3);
+    // 5: 75 % typed, then 66 %.
+    clear_of_the_spotlight(&h);
+    says(
+        &h,
+        4,
+        "Amount is 60 %. Set it to 66 %: click Swing, then click Amount and type 66.",
+    );
+    if h.query_by_label("Swing amount").is_none() {
+        open_swing(&mut h);
+    }
+    for (typed, amount) in [("75 %", 0.75), ("66 %", 0.66)] {
+        h.get_by_label("Swing amount").click();
+        h.run();
+        h.get_by_label("Swing amount").type_text(typed);
+        h.run();
+        h.key_press(Key::Enter);
+        h.run();
+        assert_eq!(h.state().project.swing().map(|s| s.amount), Some(amount));
+        if amount == 0.75 {
+            says(
+                &h,
+                4,
+                "Amount is 75 %. Set it to 66 %: click Swing, then click Amount and type 66.",
+            );
+        }
+    }
+    done(&mut h, 4);
+    play(&mut h, 5);
+    finish(&mut h, 6);
+}
+
+#[test]
+fn a_tune_with_all_of_it_carries_the_second_line_through_the_key_change_then_swings_at_pro() {
+    let (mut h, _engine) = lesson(Assist::Pro, "A tune with all of it");
+    assert_eq!(keys_of(&h, 0), [C5, D5, C5, A4]);
+    next(&mut h, 0);
+    next(&mut h, 1);
+    answer(
+        &mut h,
+        2,
+        "The second",
+        "Listen again: the second's line copies the tune an octave down, in parallel \
+         octaves, and merges with it. The first's moves on its own.",
+        "The first",
+    );
+    // 4: C5 outside D major, dragged to A4; then octaves into bar 6, dragged apart.
+    clear_of_the_spotlight(&h);
+    says(
+        &h,
+        3,
+        "Bar 5 needs a note in your line as it starts, under the tune's F#5.",
+    );
+    for (bar, key) in [(4, C5), (5, G4), (6, D5), (7, B4)] {
+        write(&mut h, bar * BAR, key);
+    }
+    says(
+        &h,
+        3,
+        "Bar 5's note, C5, isn't in D major, the key there. Try C#5 or B4.",
+    );
+    move_note(&mut h, 4, C5, A4);
+    says(
+        &h,
+        3,
+        "At bar 6, your line and the tune move in parallel octaves: A4 under A5, then G4 \
+         under G5. Move your note at bar 6 the other way, or to a third or a sixth under the \
+         tune.",
+    );
+    move_note(&mut h, 5, G4, E5);
+    assert_eq!(keys_of(&h, 0), [C5, D5, C5, A4, A4, E5, D5, B4]);
+    done(&mut h, 3);
+    // 5: swing on, in 8ths.
+    clear_of_the_spotlight(&h);
+    says(
+        &h,
+        4,
+        "Click Swing, the button just right of the time signature, and pick 8ths.",
+    );
+    open_swing(&mut h);
+    h.get_by_label("8ths").click();
+    h.run();
     done(&mut h, 4);
     play(&mut h, 5);
     finish(&mut h, 6);

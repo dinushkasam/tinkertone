@@ -12,7 +12,7 @@ TinkerTone teaches music by doing. Its lessons run inside the app, on songs of t
 
 **Mixing** is a chapter of seven more, in the Mixer: faders, pan, EQ, compression, reverb and delay, and loudness. It ends with a finished song, exported as a file to share.
 
-**Further** goes on from Songwriting, for when you know your way around: seventh chords, the dominant seventh, ii–V–I, the bass under inversions, modes, and key changes.
+**Further** goes on from Songwriting, for when you know your way around: seventh chords, the dominant seventh, ii–V–I, the bass under inversions, modes, key changes, counterpoint and swing.
 
 To start a lesson, open the **Learn** tab in TinkerTone, beside the Library. It lists the lessons under **First music**, **Songwriting**, **Making sounds**, **Mixing** and **Further**, each with how far you got. The start screen and the **Help** menu list them too.
 
@@ -92,6 +92,10 @@ Each page explains the ideas of one lesson, with TinkerTone's own recordings of 
 47. [Mixolydian and Lydian](mixolydian-and-lydian/index.md): a major scale with its seventh lowered, or its fourth raised.
 48. [The lift: up a key](the-lift-up-a-key/index.md): a last chorus a tone higher, and a scale change.
 49. [Pivot chords](pivot-chords/index.md): a chord two keys share, used to move between them.
+50. [Two melodies at once](two-melodies-at-once/index.md): counterpoint, and four ways two lines move.
+51. [Fifths and octaves](fifths-and-octaves/index.md): why parallel fifths and octaves merge, and fixing them.
+52. [Swing feel](swing/index.md): 8ths or 16ths, long then short, and the amount.
+53. [A tune with all of it](a-tune-with-all-of-it/index.md): the chapter in one piece, with a key change.
 
 ## Words
 
