@@ -1769,14 +1769,11 @@ mod tests {
         for note in drums.phrase.notes(&kit) {
             assert!(baked.choose(note.key, note.vel).is_some(), "{}", note.key);
         }
-        // Closed (42), pedal (44) and open (46) hi-hat share a group; the crash (49) is in
-        // one of its own, and the ride (51) and its bell (53) in another, so a new hit
-        // takes over the cymbal's ringing (T24.7); the drums are in none.
+        // Closed (42), pedal (44) and open (46) hi-hat share a group; the crash, ride and
+        // bell are in none, as in 0.4 (T27.4), nor are the drums.
         for zone in kit.zones() {
             let group = match zone.root {
                 42 | 44 | 46 => Some(1),
-                49 => Some(2),
-                51 | 53 => Some(3),
                 _ => None,
             };
             assert_eq!(zone.choke, group, "key {}", zone.root);
