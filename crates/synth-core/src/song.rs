@@ -1095,14 +1095,19 @@ impl Project {
         self.swing
     }
 
-    /// Switches swing on, at its amount clamped to [`swing::AMOUNT_RANGE`], or off.
-    pub fn set_swing(&mut self, swing: Option<Swing>) {
+    /// Switches swing on, at its amount clamped to [`swing::AMOUNT_RANGE`], or off; `false`
+    /// (and no change) for a NaN amount.
+    pub fn set_swing(&mut self, swing: Option<Swing>) -> bool {
+        if swing.is_some_and(|s| s.amount.is_nan()) {
+            return false;
+        }
         self.swing = swing.map(|s| Swing {
             amount: s
                 .amount
                 .clamp(*swing::AMOUNT_RANGE.start(), *swing::AMOUNT_RANGE.end()),
             ..s
         });
+        true
     }
 
     /// Where `tick` plays, in ticks, unrounded: swung if the song swings.
@@ -3137,6 +3142,13 @@ mod tests {
             amount: 0.9,
             ..SWING
         }));
+        assert_eq!(p.swing().unwrap().amount, 0.75);
+        // A NaN would warp every note to the start: refused, the swing as it was.
+        let nan = Swing {
+            amount: f32::NAN,
+            ..SWING
+        };
+        assert!(!p.set_swing(Some(nan)));
         assert_eq!(p.swing().unwrap().amount, 0.75);
         let mut json: serde_json::Value = serde_json::to_value(&p).unwrap();
         json["swing"]["amount"] = 0.4.into();

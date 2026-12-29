@@ -647,8 +647,9 @@ pub struct Engine {
     /// The tempo at the playhead, which a delay time set as a note value follows.
     bpm: f64,
     /// Where the playhead goes on from the block the tempo was last followed for: where it
-    /// is next unless a seek, a loop's wrap or a new song moved it.
-    followed_to: u64,
+    /// is next unless a seek, a loop's wrap or a new song moved it. `None` after a retimed
+    /// song, whose tempo there may be new though the playhead stayed.
+    followed_to: Option<u64>,
     /// The engine's own clock, which LFOs following the beat follow while the song is
     /// stopped: the seconds and quarter notes rendered, at the tempo at the playhead.
     free_clock: LfoClock,
@@ -754,7 +755,7 @@ impl Engine {
             playhead: 0,
             loop_range: None,
             bpm: DEFAULT_BPM,
-            followed_to: 0,
+            followed_to: Some(0),
             free_clock: LfoClock {
                 seconds: 0.0,
                 quarters: 0.0,
@@ -1368,6 +1369,9 @@ impl Engine {
                     {
                         self.seek(at);
                     }
+                    // An edit, not playing on: a synced delay crossfades to the new tempo
+                    // rather than gliding, even where the playhead's sample stayed.
+                    self.followed_to = None;
                 }
                 Command::MoveTrack { from, to, song } => {
                     self.unsettle();
@@ -1880,11 +1884,12 @@ impl Engine {
     /// A delay time set as a note value follows the tempo at the playhead, and a return set
     /// in this buffer is timed at it. Under a ramp while playing on from the last block, a
     /// delay glides through the block of `len` frames to the tempo at its end; after a
-    /// seek, a loop's wrap or a new song that moved the playhead, it crossfades.
+    /// seek, a loop's wrap, a new song that moved the playhead or a retimed song, it
+    /// crossfades.
     fn follow_tempo(&mut self, len: usize) {
-        let on = self.playhead == self.followed_to;
+        let on = self.followed_to == Some(self.playhead);
         let len = if self.playing { len as u64 } else { 0 };
-        self.followed_to = self.playhead.saturating_add(len);
+        self.followed_to = Some(self.playhead.saturating_add(len));
         let (bpm, ramp) = (self.song.as_ref()).map_or((self.bpm, false), |song| {
             let tempo = song.tempo();
             let ramp = self.playing && on && tempo.ramps(self.playhead);
@@ -4526,6 +4531,40 @@ mod tests {
         assert!(!crossfading(&r), "before the wrap");
         r.render(1, 42);
         assert!(crossfading(&r), "after the wrap");
+    }
+
+    #[test]
+    fn a_tempo_edit_at_a_ramps_start_crossfades_the_delay_where_the_playhead_stays() {
+        // 120 BPM, then from bar 2 a ramp down to 60 at bar 3; a held note rings the
+        // delay, a 64th note: 1 500 samples at 120 BPM. Playing to bar 2's first sample,
+        // 96 000, the ramp's start is retimed to 118: the playhead stays, and the tap's
+        // 25 samples (to 1 525) are an edit, so they crossfade rather than glide.
+        let mut project = Project::default();
+        assert!(project.set_tempo(BAR, 120.0) && project.set_tempo(2 * BAR, 60.0));
+        assert!(project.set_tempo_ramp(BAR, true));
+        let track = project.track_mut(0).unwrap();
+        track.add_note(Note::new(0, 4 * BAR, 60)).unwrap();
+        track.sends_db[1] = 0.0;
+        let mut returns = *project.returns();
+        returns.delay.params.time = DelayTime::Note(1.0 / 64.0);
+        assert!(project.set_returns(returns));
+        let mut r = Recorder::with(&project);
+        let strip = project.tracks()[0].strip(false, 48_000.0);
+        r.tx.push(Command::SetStrip { track: 0, strip }).unwrap();
+        for (bus, params) in project.return_params(48_000.0).into_iter().enumerate() {
+            r.tx.push(Command::SetReturn { bus, params }).unwrap();
+        }
+        r.tx.push(Command::Play).unwrap();
+        r.render(1, 96_000);
+        let crossfading = |r: &Recorder| r.engine.returns[DELAY_BUS].delay.is_crossfading();
+        assert!(!crossfading(&r) && delay_time(&r.engine) == 1_500);
+        assert!(project.set_tempo(BAR, 118.0));
+        r.tx.push(Command::Retime(Arc::new(project.compile(48_000.0))))
+            .unwrap();
+        r.render(1, 32);
+        assert_eq!(r.shared.playhead(), 96_032, "the playhead stayed");
+        assert!(crossfading(&r), "the new time crossfades in");
+        assert_eq!(delay_time(&r.engine), 1_525);
     }
 
     /// A song at 120 BPM whose track 0 has lane `param` from 25 % of its range at tick 0
