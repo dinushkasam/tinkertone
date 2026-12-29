@@ -445,6 +445,15 @@ impl<'a> Arrange<'a> {
                 *open = None;
             }
         }
+        // So does a Master-row lane whose return is gone, or is now of another kind; Add
+        // automation point goes back to the track's lane.
+        if view
+            .master_automation
+            .is_some_and(|p| !project.has_bus_param(p))
+        {
+            view.master_automation = None;
+            view.master_active = false;
+        }
         let lanes = Lanes::new(
             areas.lanes,
             project.tracks().len(),
