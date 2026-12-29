@@ -2,7 +2,7 @@
 
 Written by `synth-analyze build library/drums.json` from the recordings that `tools/fetch-recordings.sh` downloads (MVP design §5). Each fitted zone's note is rendered through the engine at its key, velocity and sample rate, the key let go where the player let go, and measured against its recording over its first 3 s (§5.3). ✓ meets the target, ✗ misses it.
 
-**17 of 30 fitted zones meet every target.**
+**22 of 30 fitted zones meet every target**, 1 of them held to their ceiling for a measure it misses too (*Held to the ceiling*).
 
 ## Zones
 
@@ -29,15 +29,15 @@ Written by `synth-analyze build library/drums.json` from the recordings that `to
 | v2 C3 | C3 | 0.00–0.38 (checked at 0.19) | TomH_HitS_v2_rr1_Mid | once | 0 ms | 1 | 14 | 1.9 dB ✓ | 0.4 dB ✓ | – | no vibrato | no vibrato | 0.6 dB ✓ | – | +0.0 dB ✓ |
 | v3 C3 | C3 | 0.28–0.72 (checked at 0.50) | TomH_HitS_v3_rr1_Mid | once | 0 ms | 1 | 14 | 2.8 dB ✓ | 0.4 dB ✓ | – | no vibrato | no vibrato | 0.4 dB ✓ | – | +0.0 dB ✓ |
 | v4 C3 | C3 | 0.62–1.00 (checked at 0.81) | TomH_HitS_v4_rr1_Mid | once | 0 ms | 1 | 13 | 3.1 dB ✓ | 0.4 dB ✓ | – | no vibrato | no vibrato | 0.5 dB ✓ | – | +0.0 dB ✓ |
-| pp Db3 | Db3 | 0.00–0.38 (checked at 0.19) | susCymb2_hit_stick_pp1 | once | 0 ms | 1 | 128 tones | 11.0 dB ✗ | 0.7 dB ✓ | – | no vibrato | no vibrato | 1.0 dB ✓ | – | +0.0 dB ✓ |
-| mp Db3 | Db3 | 0.28–0.72 (checked at 0.50) | susCymb2_hit_stick_mp1 | once | 0 ms | 1 | 128 tones | 25.1 dB ✗* | 0.8 dB ✓ | – | no vibrato | no vibrato | 0.9 dB ✓ | – | +0.0 dB ✓ |
-| mf Db3 | Db3 | 0.62–1.00 (checked at 0.81) | susCymb2_hit_stick_mf1 | once | 0 ms | 1 | 128 tones | 14.3 dB ✗* | 0.8 dB ✓ | – | no vibrato | no vibrato | 2.8 dB ✗ | – | +0.0 dB ✓ |
-| pp Eb3 | Eb3 | 0.00–0.38 (checked at 0.19) | susCymb1_hit_stick_pp1 | once | 0 ms | 1 | 128 tones | 3.2 dB ✓ | 0.8 dB ✓ | – | no vibrato | no vibrato | 0.9 dB ✓ | – | +0.0 dB ✓ |
-| mp Eb3 | Eb3 | 0.28–0.72 (checked at 0.50) | susCymb1_hit_stick_mp1 | once | 0 ms | 1 | 128 tones | 11.9 dB ✗ | 0.9 dB ✓ | – | no vibrato | no vibrato | 0.8 dB ✓ | – | +0.0 dB ✓ |
-| f Eb3 | Eb3 | 0.62–1.00 (checked at 0.81) | susCymb1_hit_stick_f1 | once | 0 ms | 1 | 128 tones | 4.9 dB ✗ | 0.7 dB ✓ | – | no vibrato | no vibrato | 1.3 dB ✓ | – | +0.0 dB ✓ |
-| pp F3 | F3 | 0.00–0.38 (checked at 0.19) | susCymb1_hit_bell_pp1 | once | 0 ms | 1 | 128 tones | 5.9 dB ✗ | 0.7 dB ✓ | – | no vibrato | no vibrato | 1.6 dB ✓ | – | +0.0 dB ✓ |
-| mf F3 | F3 | 0.28–0.72 (checked at 0.50) | susCymb1_hit_bell_mf1 | once | 0 ms | 1 | 128 tones | 3.5 dB ✓ | 0.7 dB ✓ | – | no vibrato | no vibrato | 1.7 dB ✓ | – | +0.0 dB ✓ |
-| fff F3 | F3 | 0.62–1.00 (checked at 0.81) | susCymb1_hit_bell_fff1 | once | 0 ms | 1 | 128 tones | 4.1 dB ✗* | 0.7 dB ✓ | – | no vibrato | no vibrato | 0.6 dB ✓ | – | +0.0 dB ✓ |
+| pp Db3 | Db3 | 0.00–0.38 (checked at 0.19) | susCymb2_hit_stick_pp1 | once | 0 ms | 1 | 16 | 3.5 dB ✓ | 0.2 dB ✓ | – | no vibrato | no vibrato | 2.0 dB ✓ | – | +0.0 dB ✓ |
+| mp Db3 | Db3 | 0.28–0.72 (checked at 0.50) | susCymb2_hit_stick_mp1 | once | 0 ms | 1 | 14 | 4.8 dB ✗* | 0.4 dB ✓ | – | no vibrato | no vibrato | 1.9 dB ✓ | – | +0.0 dB ✓ |
+| mf Db3 | Db3 | 0.62–1.00 (checked at 0.81) | susCymb2_hit_stick_mf1 | once | 0 ms | 1 | 16 | 5.2 dB ✗* | 0.5 dB ✓ | – | no vibrato | no vibrato | 0.6 dB ✓ | – | +0.0 dB ✓ |
+| pp Eb3 | Eb3 | 0.00–0.38 (checked at 0.19) | susCymb1_hit_stick_pp1 | once | 0 ms | 1 | 16 | 1.5 dB ✓ | 0.3 dB ✓ | – | no vibrato | no vibrato | 1.1 dB ✓ | – | +0.0 dB ✓ |
+| mp Eb3 | Eb3 | 0.28–0.72 (checked at 0.50) | susCymb1_hit_stick_mp1 | once | 0 ms | 1 | 16 | 2.3 dB ✓ | 0.3 dB ✓ | – | no vibrato | no vibrato | 0.7 dB ✓ | – | +0.0 dB ✓ |
+| f Eb3 | Eb3 | 0.62–1.00 (checked at 0.81) | susCymb1_hit_stick_f1 | once | 0 ms | 1 | 15 | 1.9 dB ✓ | 0.3 dB ✓ | – | no vibrato | no vibrato | 1.3 dB ✓ | – | +0.0 dB ✓ |
+| pp F3 | F3 | 0.00–0.38 (checked at 0.19) | susCymb1_hit_bell_pp1 | once | 0 ms | 1 | 16 | 3.1 dB ✓ | 0.4 dB ✓ | – | no vibrato | no vibrato | 2.2 dB ✓* | – | +0.0 dB ✓ |
+| mf F3 | F3 | 0.28–0.72 (checked at 0.50) | susCymb1_hit_bell_mf1 | once | 0 ms | 1 | 16 | 2.7 dB ✓ | 0.3 dB ✓ | – | no vibrato | no vibrato | 1.9 dB ✓ | – | +0.0 dB ✓ |
+| fff F3 | F3 | 0.62–1.00 (checked at 0.81) | susCymb1_hit_bell_fff1 | once | 0 ms | 1 | 16 | 3.3 dB ✓ | 0.3 dB ✓ | – | no vibrato | no vibrato | 1.4 dB ✓ | – | +0.0 dB ✓ |
 | Target | | | | | | ≤ 8 | ≤ 64 | ≤ 4 dB | ≤ 1 dB | – | – | – | ≤ 2 dB | – | within ±1 dB |
 
 Holds: *loop* sustains over a loop while the key is down and plays the recorded release after it; *ring* plays the recorded decay while the key is down and fades when it is let go; *once* plays the whole recording whatever the key does.
@@ -116,27 +116,17 @@ A drum's strike changes faster than the windows that measure it (100 ms for its 
   - Overtones 4.7 dB (target 4 dB, ceiling 1.7 dB): partials. Each of the drum's modes is one partial with one attack and one or two exponential decays, or a beat with one other sine, at most 64; a cymbal's modes are many and close together, beat as they decay and come and go in its noise.
 - **open Bb2** (fits tried: 0 partials, noise fitted to what they leave in 3 bands, each at its own level: overtones 4.6 dB, noise 1.9 dB; 0 partials, noise fitted to what they leave in 4 bands, each at its own level: overtones 4.5 dB, noise 1.0 dB):
   - Overtones 4.5 dB (target 4 dB, ceiling 2.1 dB): partials. Each of the drum's modes is one partial with one attack and one or two exponential decays, or a beat with one other sine, at most 64; a cymbal's modes are many and close together, beat as they decay and come and go in its noise.
-- **pp Db3** (fits tried: 0 partials, noise fitted to what they leave in 3 bands, each at its own level: overtones 11.2 dB, noise 1.0 dB; 0 partials, noise fitted to what they leave in 7 bands, each at its own level: overtones 10.8 dB, noise 1.5 dB):
-  - Overtones 11.0 dB (target 4 dB, ceiling 3.1 dB): partials. Each of the drum's modes is one partial with one attack and one or two exponential decays, or a beat with one other sine, at most 64; a cymbal's modes are many and close together, beat as they decay and come and go in its noise.
-- **mp Db3** (fits tried: 0 partials, noise fitted to what they leave in 3 bands, each at its own level: overtones 25.4 dB, noise 0.9 dB; 0 partials, noise fitted to what they leave in 4 bands, each at its own level: overtones 25.3 dB, noise 1.1 dB):
-  - Overtones 25.1 dB (target 4 dB, ceiling 4.0 dB): partials. Each of the drum's modes is one partial with one attack and one or two exponential decays, or a beat with one other sine, at most 64; a cymbal's modes are many and close together, beat as they decay and come and go in its noise.
-- **mf Db3** (fits tried: 0 partials, noise fitted to what they leave in 3 bands, each at its own level: overtones 14.6 dB, noise 3.5 dB; 0 partials, noise fitted to what they leave in 7 bands, each at its own level: overtones 14.3 dB, noise 2.8 dB):
-  - Overtones 14.3 dB (target 4 dB, ceiling 4.3 dB): partials. Each of the drum's modes is one partial with one attack and one or two exponential decays, or a beat with one other sine, at most 64; a cymbal's modes are many and close together, beat as they decay and come and go in its noise.
-  - Noise bands 2.8 dB (target 2 dB, ceiling 1.2 dB): noise bands. Up to eight filters, under one level envelope or each with its own, and their gains moved by the offset common to every octave, still leave the noise this far off by octave.
-- **mp Eb3** (fits tried: 0 partials, noise fitted to what they leave in 3 bands, each at its own level: overtones 12.0 dB, noise 0.8 dB; 0 partials, noise fitted to what they leave in 5 bands, each at its own level: overtones 12.0 dB, noise 1.1 dB):
-  - Overtones 11.9 dB (target 4 dB, ceiling 2.8 dB): partials. Each of the drum's modes is one partial with one attack and one or two exponential decays, or a beat with one other sine, at most 64; a cymbal's modes are many and close together, beat as they decay and come and go in its noise.
-- **f Eb3** (fits tried: 0 partials, noise fitted to what they leave in 3 bands, each at its own level: overtones 4.9 dB, noise 1.3 dB; 0 partials, noise fitted to what they leave in 8 bands, each at its own level: overtones 4.9 dB, noise 1.3 dB):
-  - Overtones 4.9 dB (target 4 dB, ceiling 2.5 dB): partials. Each of the drum's modes is one partial with one attack and one or two exponential decays, or a beat with one other sine, at most 64; a cymbal's modes are many and close together, beat as they decay and come and go in its noise.
-- **pp F3** (fits tried: 0 partials, noise fitted to what they leave in 3 bands, each at its own level: overtones 6.0 dB, noise 1.6 dB; 0 partials, noise fitted to what they leave in 5 bands, each at its own level: overtones 5.9 dB, noise 1.6 dB):
-  - Overtones 5.9 dB (target 4 dB, ceiling 2.8 dB): partials. Each of the drum's modes is one partial with one attack and one or two exponential decays, or a beat with one other sine, at most 64; a cymbal's modes are many and close together, beat as they decay and come and go in its noise.
-- **fff F3** (fits tried: 0 partials, noise fitted to what they leave in 3 bands, each at its own level: overtones 4.1 dB, noise 0.6 dB; 0 partials, noise fitted to what they leave in 4 bands, each at its own level: overtones 4.1 dB, noise 0.8 dB):
-  - Overtones 4.1 dB (target 4 dB, ceiling 4.1 dB): partials. Each of the drum's modes is one partial with one attack and one or two exponential decays, or a beat with one other sine, at most 64; a cymbal's modes are many and close together, beat as they decay and come and go in its noise.
+- **mp Db3** (fits tried: 14 partials, noise fitted to all of it in 3 bands: overtones 4.8 dB, noise 1.9 dB; 14 partials that may beat, noise fitted to all of it in 3 bands: overtones 5.0 dB, noise 1.9 dB; 14 partials, noise fitted to what they leave in 3 bands: overtones 4.8 dB, noise 1.9 dB; 14 partials that may beat, noise fitted to what they leave in 3 bands: overtones 5.0 dB, noise 1.9 dB; 14 partials, noise fitted to all of it in 3 bands, each at its own level: overtones 5.9 dB, noise 4.0 dB; 14 partials that may beat, noise fitted to all of it in 3 bands, each at its own level: overtones 6.1 dB, noise 4.0 dB; 14 partials, noise fitted to what they leave in 3 bands, each at its own level: overtones 5.7 dB, noise 4.0 dB; 14 partials that may beat, noise fitted to what they leave in 3 bands, each at its own level: overtones 5.9 dB, noise 4.0 dB; 14 partials, noise fitted to all of it in 7 bands: overtones 5.6 dB, noise 1.8 dB; 14 partials that may beat, noise fitted to all of it in 7 bands: overtones 5.8 dB, noise 1.9 dB; 14 partials, noise fitted to what they leave in 5 bands: overtones 5.1 dB, noise 2.4 dB; 14 partials that may beat, noise fitted to what they leave in 5 bands: overtones 5.2 dB, noise 2.4 dB; 14 partials, noise fitted to all of it in 7 bands, each at its own level: overtones 5.0 dB, noise 2.5 dB; 14 partials that may beat, noise fitted to all of it in 7 bands, each at its own level: overtones 5.2 dB, noise 2.4 dB; 14 partials, noise fitted to what they leave in 5 bands, each at its own level: overtones 4.8 dB, noise 2.6 dB; 14 partials that may beat, noise fitted to what they leave in 5 bands, each at its own level: overtones 4.9 dB, noise 2.7 dB):
+  - Overtones 4.8 dB (target 4 dB, ceiling 4.0 dB): partials. Each of the drum's modes is one partial with one attack and one or two exponential decays, or a beat with one other sine, at most 64; a cymbal's modes are many and close together, beat as they decay and come and go in its noise.
+- **mf Db3** (fits tried: 16 partials, noise fitted to all of it in 3 bands: overtones 5.4 dB, noise 1.0 dB; 16 partials that may beat, noise fitted to all of it in 3 bands: overtones 5.4 dB, noise 1.0 dB; 16 partials, noise fitted to what they leave in 3 bands: overtones 5.3 dB, noise 0.9 dB; 16 partials that may beat, noise fitted to what they leave in 3 bands: overtones 5.4 dB, noise 0.9 dB; 16 partials, noise fitted to all of it in 3 bands, each at its own level: overtones 5.7 dB, noise 1.4 dB; 16 partials that may beat, noise fitted to all of it in 3 bands, each at its own level: overtones 5.7 dB, noise 1.4 dB; 16 partials, noise fitted to what they leave in 3 bands, each at its own level: overtones 5.8 dB, noise 1.3 dB; 16 partials that may beat, noise fitted to what they leave in 3 bands, each at its own level: overtones 5.9 dB, noise 1.3 dB; 16 partials, noise fitted to all of it in 5 bands: overtones 5.4 dB, noise 0.8 dB; 16 partials that may beat, noise fitted to all of it in 5 bands: overtones 5.3 dB, noise 0.8 dB; 16 partials, noise fitted to what they leave in 6 bands: overtones 5.3 dB, noise 0.6 dB; 16 partials that may beat, noise fitted to what they leave in 6 bands: overtones 5.2 dB, noise 0.6 dB; 16 partials, noise fitted to all of it in 5 bands, each at its own level: overtones 5.5 dB, noise 1.1 dB; 16 partials that may beat, noise fitted to all of it in 5 bands, each at its own level: overtones 5.5 dB, noise 1.1 dB; 16 partials, noise fitted to what they leave in 6 bands, each at its own level: overtones 5.6 dB, noise 1.0 dB; 16 partials that may beat, noise fitted to what they leave in 6 bands, each at its own level: overtones 5.6 dB, noise 1.0 dB):
+  - Overtones 5.2 dB (target 4 dB, ceiling 4.3 dB): partials. Each of the drum's modes is one partial with one attack and one or two exponential decays, or a beat with one other sine, at most 64; a cymbal's modes are many and close together, beat as they decay and come and go in its noise.
 
 ## Held to the ceiling
 
 Where a zone misses a target and its ceiling (the recording resynthesised outside the engine, *Ceiling*) misses it too, no fit within the engine's model is known to come closer, so the zone is held to the ceiling's value instead, marked * in *Zones* (#162). These zones meet those targets of their own; each line names the limit.
 
 - **v1 Gb2**: Noise bands 2.3 dB (target 2 dB, ceiling 3.0 dB): noise bands. Up to eight filters, under one level envelope or each with its own, and their gains moved by the offset common to every octave, still leave the noise this far off by octave.
+- **pp F3**: Noise bands 2.2 dB (target 2 dB, ceiling 2.8 dB): noise bands. Up to eight filters, under one level envelope or each with its own, and their gains moved by the offset common to every octave, still leave the noise this far off by octave.
 
 ## Fits
 
@@ -165,12 +155,12 @@ Gain: how far each zone's amp was scaled down to set its level (Levels), or abov
 | v2 C3 | C3 (130.8 Hz) | -7.7 dB | – | 0.00 s | 8 | 3, 2, 2, 47 |
 | v3 C3 | C3 (130.8 Hz) | -14.1 dB | – | 0.00 s | 3 | 3, 2, 2, 65 |
 | v4 C3 | C3 (130.8 Hz) | -10.9 dB | – | 0.00 s | 6 | 3, 2, 2, 50 |
-| pp Db3 | Db3 (138.6 Hz) | -6.1 dB | – | 0.00 s | 3 | 3, 2, 2, 12 |
-| mp Db3 | Db3 (138.6 Hz) | -4.5 dB | – | 0.00 s | 3 | 3, 2, 2, 11 |
-| mf Db3 | Db3 (138.6 Hz) | -2.1 dB | – | 0.00 s | 7 | 3, 2, 2, 11 |
-| pp Eb3 | Eb3 (155.6 Hz) | -9.6 dB | – | 0.00 s | 8 | 3, 2, 2, 14 |
-| mp Eb3 | Eb3 (155.6 Hz) | -6.6 dB | – | 0.00 s | 3 | 3, 2, 2, 14 |
-| f Eb3 | Eb3 (155.6 Hz) | 0.0 dB | – | 0.00 s | 8 | 3, 2, 2, 14 |
-| pp F3 | F3 (174.6 Hz) | -15.6 dB | – | 0.00 s | 3 | 3, 2, 2, 14 |
-| mf F3 | F3 (174.6 Hz) | -10.2 dB | – | 0.00 s | 3 | 3, 2, 2, 16 |
-| fff F3 | F3 (174.6 Hz) | -3.8 dB | – | 0.00 s | 3 | 3, 2, 2, 12 |
+| pp Db3 | Db3 (138.6 Hz) | -15.0 dB | – | 0.00 s | 7 | 3, 2, 2, 26 |
+| mp Db3 | Db3 (138.6 Hz) | -15.6 dB | – | 0.00 s | 3 | 3, 2, 2, 87 |
+| mf Db3 | Db3 (138.6 Hz) | 0.0 dB | – | 0.00 s | 6 | 3, 2, 2, 252 |
+| pp Eb3 | Eb3 (155.6 Hz) | -8.7 dB | – | 0.00 s | 7 | 3, 2, 2, 50 |
+| mp Eb3 | Eb3 (155.6 Hz) | -18.3 dB | – | 0.00 s | 6 | 3, 2, 2, 64 |
+| f Eb3 | Eb3 (155.6 Hz) | 0.0 dB | – | 0.00 s | 3 | 3, 2, 2, 48 |
+| pp F3 | F3 (174.6 Hz) | -11.1 dB | – | 0.00 s | 7 | 3, 2, 2, 211 |
+| mf F3 | F3 (174.6 Hz) | -17.0 dB | – | 0.00 s | 6 | 3, 2, 2, 124 |
+| fff F3 | F3 (174.6 Hz) | -7.6 dB | – | 0.00 s | 3 | 3, 2, 2, 164 |

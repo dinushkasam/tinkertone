@@ -635,22 +635,24 @@ fn with_tempo_changes_and_automation(mut project: Project) -> Project {
     project
 }
 
-/// `project` at 120 BPM, its Drums track playing the library's kit, whose cymbals ring
-/// their recordings' tones (T24.7), and a ride in eighths from start to end on top of its
-/// own part: at velocity 0.33, between the kit's soft and middle ride, so each hit plays
-/// both zones' tones. Each hit chokes the ride's last, as one cymbal takes over its own
-/// ringing.
+/// `project` at 120 BPM, its Drums track playing its own kit, and a ride in eighths from
+/// start to end on top of its own part: at velocity 0.33, between the kit's soft and
+/// middle ride, so each hit plays both zones. The band demo keeps the kit it took in
+/// T27.2, 0.5's first Drums, whose crash, ride and bell ring their recordings' tones
+/// (T24.7), each hit choking the ride's last. The library's went back to 0.4's (T27.4),
+/// but four example songs keep that kit, so the case measures the tones they play.
 fn with_a_ride_in_eighths(mut project: Project) -> Project {
     const RIDE: u8 = 51;
-    let kit = instrument_from_json(include_str!("../../../library/drums.instrument.json"))
-        .expect("the library's kit");
     assert!(project.set_tempo(0, 120.0));
     let length = project.length();
     let drums = (project.tracks().iter())
         .position(|t| t.name == "Drums")
         .expect("a drums track");
     let track = project.track_mut(drums).expect("the drums track");
-    track.instrument = Arc::new(kit);
+    assert!(
+        (track.instrument.zones().iter()).any(|z| z.root == RIDE && z.sound.tones.is_some()),
+        "the band demo's ride rings tones"
+    );
     for tick in (0..length).step_by((PPQ / 2) as usize) {
         let mut hit = Note::new(tick, PPQ / 4, RIDE);
         hit.vel = 0.33;
@@ -699,7 +701,7 @@ fn with_everything(project: Project) -> Project {
     project
 }
 
-/// `project` with its Drums' cymbals, the zones with tones, sweeping up a semitone over
+/// `project` with its Drums' zones with tones (its cymbals and hi-hats) sweeping up a semitone over
 /// 6 s and back over the next 6, so every block of every ringing hit moves the tones'
 /// pitch: the cost of a pitch that moves, where the kit's own is flat.
 fn sweeping(mut project: Project) -> Project {

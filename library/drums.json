@@ -79,8 +79,6 @@
     {
       "files": "vcsl/Idiophones/Struck Idiophones/Suspended Cymbal 2/susCymb2_hit_stick_{layer}1.wav",
       "key": "C#3",
-      "tones": 128,
-      "choke": 2,
       "level_db": -3,
       "layers": [
         { "name": "pp", "velocities": [0.0, 0.38] },
@@ -91,8 +89,6 @@
     {
       "files": "vcsl/Idiophones/Struck Idiophones/Suspended Cymbal 1/susCymb1_hit_stick_{layer}1.wav",
       "key": "D#3",
-      "tones": 128,
-      "choke": 3,
       "level_db": -6,
       "layers": [
         { "name": "pp", "velocities": [0.0, 0.38] },
@@ -103,8 +99,6 @@
     {
       "files": "vcsl/Idiophones/Struck Idiophones/Suspended Cymbal 1/susCymb1_hit_bell_{layer}1.wav",
       "key": "F3",
-      "tones": 128,
-      "choke": 3,
       "level_db": -6,
       "layers": [
         { "name": "pp", "velocities": [0.0, 0.38] },
