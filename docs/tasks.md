@@ -1037,10 +1037,14 @@ Planned in v0.5-design §7 (2026-12-27).
 - [ ] **T27.1 The 0.5 exit check** (needs M23–M26) — [#133](https://github.com/dinushkasam/tinkertone/issues/133)
   - As T22.1 did 0.4's: each of v0.5-design §1's criteria checked.
   - Done when: you sign off the exit criteria.
-- [ ] **T27.2 Example songs for 0.5** (needs M24, M25) — [#134](https://github.com/dinushkasam/tinkertone/issues/134)
+- [x] **T27.2 Example songs for 0.5** (needs M24, M25) — [#134](https://github.com/dinushkasam/tinkertone/issues/134)
   - The example songs take 0.5's tools where they fit, as T22.3 gave them 0.4's instruments: the rotary speaker on the drawbar organ songs, and swing in Late Set.
   - Done when: you approve each changed song by ear.
-- [ ] **T27.3 0.5.0 on the site and the Microsoft Store** (needs T27.1, T27.2) — [#135](https://github.com/dinushkasam/tinkertone/issues/135)
+  - Done on 2026-12-29. You approved each changed song by ear. The Band demo, Sunlit Avenue, Last Stand and The Lantern Road (its Tambourine plays the closed hi-hat) play 0.5's Drums, each drum track as loud as before. Iron Engine and Late Set keep 0.4's Drums, as you chose: 0.5's crash and ride rang like bells in them (T27.4). Iron Engine's Organ and Late Set's two organs play through the rotary speaker, slow, a lane switching it to fast for the organ solos; Late Set's notes are written straight under the song's swing at 2/3, playing every note where it did.
+- [ ] **T27.4 The crash and ride ring less like bells in a song** (needs T24.7) — [#162](https://github.com/dinushkasam/tinkertone/issues/162)
+  - Added at your request (2026-12-29), before the release. In Iron Engine and Late Set, 0.5's crash and ride rang like bells and didn't fit the songs (T27.2), so those two kept 0.4's Drums. Iron Engine hits the crash loud over a dense mix; Late Set plays the ride all through. The cymbals' tones are pitched, so a ringing crash or ride can clash with a song's key in a way 0.4's noise-made cymbals can't.
+  - Done when: you hear Iron Engine and Late Set with the new Drums blind against 0.4's, and choose; the cymbals' own hits still meet T24.7's measures.
+- [ ] **T27.3 0.5.0 on the site and the Microsoft Store** (needs T27.1, T27.2, T27.4) — [#135](https://github.com/dinushkasam/tinkertone/issues/135)
   - The release run, the Store submission, and release notes saying which songs don't open in 0.4 (v0.5-design §6).
   - Done when: `v0.5.0` installs from both, and plays, saves and sends a report from there.
 
