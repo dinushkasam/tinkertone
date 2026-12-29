@@ -38,7 +38,7 @@ Eleven songs are in `examples/`; the first three are also the start screen's dem
 - `quiet-chorale.synth.json`: an original four-part chorale in G major at 66 BPM, for the recorded quiet pipe organ, with the straight-muted trumpet on the tune in the second verse;
 - `effects-tour.synth.json`: a piano phrase heard dry, then through the EQ, the compressor, the reverb and the delay in turn, and loud organ chords held under the limiter's ceiling.
 
-The six songs with drums play 0.5's recorded kit, whose cymbals and hi-hats play their recordings' tones. That kit, Late Set's swing and the rotary speaker are new in 0.5, so those six songs open in TinkerTone 0.5 and later. The other five still open in 0.4.
+The Lantern Road, the band demo, Sunlit Avenue and Last Stand play 0.5's recorded kit, whose cymbals and hi-hats play their recordings' tones. Iron Engine and Late Set keep 0.4's kit, but use the rotary speaker, and Late Set swing, both new in 0.5. So those six songs open in TinkerTone 0.5 and later; the other five still open in 0.4.
 
 `examples/menuet-in-g.mid` is J. S. Bach's Menuet in G (BWV Anh. 114) as a MIDI file, engraved by Allen Garvin for the [Mutopia Project](https://www.mutopiaproject.org/cgibin/piece-info.cgi?id=75) and placed in the public domain; bring it in with **File → Import MIDI…**.
 
