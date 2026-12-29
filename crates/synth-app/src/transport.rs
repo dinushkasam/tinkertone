@@ -244,7 +244,7 @@ impl Transport {
             if chosen != change.signature && project.set_time_signature(change.tick, chosen) {
                 out.song_changed = true;
             }
-            out.song_changed |= swing_controls(ui, project);
+            out.song_changed |= swing_controls(ui, project, playback.recording);
         });
 
         keep_together(ui, "loop", |ui| {
@@ -393,8 +393,10 @@ fn shown_loop(project: &Project) -> (u32, u32) {
 }
 
 /// The Swing button, an icon taking the accent softly while the song swings, and its menu:
-/// off, 8ths or 16ths and, while on, the amount. Whether the song's swing changed.
-fn swing_controls(ui: &mut Ui, project: &mut Project) -> bool {
+/// off, 8ths or 16ths and, while on, the amount. Whether the song's swing changed. While
+/// `recording` both are disabled, as the tempo is: a take keeps the samples played, and
+/// writes them as notes through the swing at its end.
+fn swing_controls(ui: &mut Ui, project: &mut Project, recording: bool) -> bool {
     let before = project.swing();
     let palette = theme::palette(ui.visuals());
     let glyph = RichText::new(ICON_AIRWAVE.codepoint).font(FontId::new(
@@ -418,7 +420,7 @@ fn swing_controls(ui: &mut Ui, project: &mut Project) -> bool {
     let response = ui
         .scope(|ui| {
             ui.spacing_mut().button_padding.x = 5.0;
-            ui.add(button)
+            ui.add_enabled(!recording, button)
         })
         .inner;
     response.widget_info(|| WidgetInfo::selected(Role::Button, true, before.is_some(), "Swing"));
@@ -432,18 +434,16 @@ fn swing_controls(ui: &mut Ui, project: &mut Project) -> bool {
          notes stay where they're written; export and MIDI export swing them as you hear \
          them."
     );
-    let response = actions::describe(response, "Swing", &help, Ok(()));
+    let available = if recording { Err(RECORDING) } else { Ok(()) };
+    let response = actions::describe(response, "Swing", &help, available);
     let mut swing = before;
     // A menu, so screen readers hear one and the arrow keys move through its choices; it
-    // stays open until a click outside, so the amount can follow the choice.
+    // stays open until a click outside, so the amount can follow the choice. One left open
+    // as a take starts is disabled with the button.
     Popup::menu(&response)
         .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
-        .show(|ui| swing_menu(ui, &mut swing));
-    if swing == before {
-        return false;
-    }
-    project.set_swing(swing);
-    true
+        .show(|ui| ui.add_enabled_ui(!recording, |ui| swing_menu(ui, &mut swing)));
+    swing != before && project.set_swing(swing)
 }
 
 /// The Swing menu's choices for `swing`: off, 8ths or 16ths, and while on, its amount.
@@ -759,6 +759,38 @@ mod tests {
             h.state().project.loop_range(),
             Some((0, 4 * three_four.bar()))
         );
+    }
+
+    #[test]
+    fn swing_waits_while_recording_even_with_its_menu_open() {
+        // A take writes its samples through the swing at its end, so a change during it
+        // would move what was played straight before.
+        let mut h = harness();
+        h.state_mut().playback.recording = true;
+        h.run();
+        h.get_by_label("Swing").click();
+        h.run();
+        assert!(
+            h.query_by_label("8ths").is_none(),
+            "the button opens nothing"
+        );
+        // A menu open as the take starts offers nothing either.
+        h.state_mut().playback.recording = false;
+        h.run();
+        h.get_by_label("Swing").click();
+        h.run();
+        h.state_mut().playback.recording = true;
+        h.run();
+        h.get_by_label("8ths").click();
+        h.run();
+        assert_eq!(h.state().project.swing(), None);
+        assert!(!h.state().outputs.iter().any(|o| o.song_changed));
+        // Once the take ends, it changes.
+        h.state_mut().playback.recording = false;
+        h.run();
+        h.get_by_label("8ths").click();
+        h.run();
+        assert!(h.state().project.swing().is_some());
     }
 
     #[test]
