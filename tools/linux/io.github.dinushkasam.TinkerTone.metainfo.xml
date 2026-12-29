@@ -34,7 +34,7 @@
       <li>Play notes from the computer keyboard or a MIDI keyboard</li>
       <li>Open demo songs, each with an explanation of how it is made</li>
       <li>Import MIDI files</li>
-      <li>Export songs as WAV, FLAC, Ogg Vorbis or MP3</li>
+      <li>Export songs as WAV, FLAC, Ogg Vorbis, MP3 or Opus</li>
     </ul>
   </description>
 
@@ -91,6 +91,12 @@
   </supports>
 
   <releases>
+    <release version="0.5.0" date="2026-12-29">
+      <description>
+        <p>New sound tools: an LFO in the instrument, a rotary speaker on any track, a live spectrum in the Mixer, and up to four returns. Songs export as Opus too. A tempo change can glide to the next, a song's key can change at a bar, and a song can swing. Automation now reaches the sends, the tone filter, the LFOs, the master's volume and the effects. The drum kit's cymbals and hi-hats now play their recordings' tones. Twelve new lessons in Further: sevenths, inversions, modes, key changes, counterpoint and swing.</p>
+        <p>A song that uses any of 0.5's features doesn't open in 0.4. Six of the example songs use them, so they need 0.5: The Lantern Road, the band demo, Sunlit Avenue, Last Stand, Iron Engine and Late Set.</p>
+      </description>
+    </release>
     <release version="0.4.0" date="2026-12-26">
       <description>
         <p>Instruments that sound even from key to key: the piano, guitar, bass, violin, cello and pipe organ now play a note made for every key, and the electric piano one made from each note recorded, over the keys around it. New instruments: a double bass, bowed and plucked; the trumpet with a straight and a harmon mute; the pipe organ's quiet registration; and a drawbar organ. A song that carries one of 0.4's larger instruments, over 128 zones, doesn't open in 0.3.</p>
