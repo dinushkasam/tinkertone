@@ -43,9 +43,9 @@ If you have used TinkerTone's zip from the website on this PC, the Store's app s
 
 Partner Center takes up to 1,500 characters.
 
-New sound tools: an LFO in the instrument, a rotary speaker on any track, a live spectrum in the Mixer, and up to four returns. Songs export as Opus too. A tempo change can glide to the next, a song's key can change at a bar, and a song can swing. Automation now reaches the sends, the tone filter, the LFOs, the master's volume and the effects. The drum kit's cymbals and hi-hats now play their recordings' tones. Twelve new lessons in Further: sevenths, inversions, modes, key changes, counterpoint and swing.
+New sound tools: an LFO in the instrument, a rotary speaker on any track, a live spectrum in the Mixer, and up to four returns. Songs export as Opus too. A tempo change can glide to the next, a song's key can change at a bar, and a song can swing. Automation now reaches the sends, the tone filter, the LFOs, the master's volume and the effects. The drum kit's hi-hats now play their recordings' tones. Twelve new lessons in Further: sevenths, inversions, modes, key changes, counterpoint and swing.
 
-A song that uses any of 0.5's features doesn't open in TinkerTone 0.4. Six of the example songs use them, so they need 0.5: The Lantern Road, the band demo, Sunlit Avenue, Last Stand, Iron Engine and Late Set.
+A song that uses any of 0.5's features doesn't open in TinkerTone 0.4. Six of the example songs need 0.5. The Lantern Road, the band demo, Sunlit Avenue and Last Stand keep a kit whose crash and ride play their recordings' tones too. Iron Engine and Late Set use the rotary speaker, and Late Set swing.
 
 ## Features
 
