@@ -623,6 +623,17 @@ mod tests {
     }
 
     #[test]
+    fn an_empty_lane_for_a_return_the_song_lacks_is_refused_without_a_panic() {
+        // Return 2 is the delay, which has no decay; return 3 isn't there.
+        for key in ["return2_decay_s", "return3_decay_s"] {
+            let mut value: Value = serde_json::from_str(SONG_V0_4).unwrap();
+            value["bus_automation"] = serde_json::json!({key: []});
+            let error = project_from_json(&value.to_string()).unwrap_err();
+            assert!(error.contains(&format!("{key} automation")), "{error}");
+        }
+    }
+
+    #[test]
     fn a_song_with_a_master_volume_lane_saves_as_version_3_and_without_as_0_4_did() {
         use crate::automation::BusParam;
         let mut song = project_from_json(SONG_V0_4).unwrap();
