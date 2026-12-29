@@ -403,6 +403,48 @@ pub fn effect_text(e: EffectParam, value: f32) -> String {
     }
 }
 
+/// A value typed for effect setting `e`, read as [`effect_text`] shows it, its unit
+/// typed or not: "2.0 kHz" or "500 Hz", "−6.0 dB", "Q 1.5", "4.0:1", "120 ms", "1.5 s",
+/// "50 %", or Slow and Fast. A bare number is in the unit shown: a frequency in kHz while
+/// `shown` (the value before) is 1 kHz or more, and a share in percent.
+fn effect_value(e: EffectParam, text: &str, shown: f32) -> Option<f64> {
+    let text = text.trim().replace('−', "-").to_lowercase();
+    let number = |text: &str| text.trim().parse::<f64>().ok();
+    let without = |unit: &str| text.strip_suffix(unit).unwrap_or(&text).to_owned();
+    match e {
+        EffectParam::LowCutHz
+        | EffectParam::LowShelfHz
+        | EffectParam::PeakHz
+        | EffectParam::HighShelfHz
+        | EffectParam::HighCutHz => match (text.strip_suffix("khz"), text.strip_suffix("hz")) {
+            (Some(khz), _) => number(khz).map(|v| v * 1_000.0),
+            (None, Some(hz)) => number(hz),
+            (None, None) if shown >= 1_000.0 => number(&text).map(|v| v * 1_000.0),
+            (None, None) => number(&text),
+        },
+        EffectParam::LowShelfDb
+        | EffectParam::PeakDb
+        | EffectParam::HighShelfDb
+        | EffectParam::ThresholdDb
+        | EffectParam::MakeupDb => number(&without("db")),
+        EffectParam::PeakQ => number(text.trim_start_matches('q')),
+        EffectParam::Ratio => number(&without(":1")),
+        EffectParam::AttackMs | EffectParam::ReleaseMs => number(&without("ms")),
+        EffectParam::DecayS => number(&without("s")),
+        EffectParam::Damping | EffectParam::Width | EffectParam::Feedback => {
+            number(&without("%")).map(|v| v / 100.0)
+        }
+        EffectParam::RotarySpeed => match text.as_str() {
+            "slow" => Some(0.0),
+            "fast" => Some(1.0),
+            _ => {
+                let share = without("of the way to fast");
+                number(share.trim().trim_end_matches('%')).map(|v| v / 100.0)
+            }
+        },
+    }
+}
+
 /// A point's field for effect setting `e` holding `value` (as its line holds it), in the
 /// setting's own units, dragged in proportion on a log scale, so a frequency or a time
 /// moves as evenly as its line does.
@@ -413,11 +455,13 @@ fn effect_field(ui: &mut Ui, e: EffectParam, value: &mut f32) -> eframe::egui::R
         LineScale::Linear => (range.end() - range.start()) / 200.0,
         LineScale::Log => own * 0.01,
     };
+    let shown = own;
     let response = ui.add(
         DragValue::new(&mut own)
             .range(range)
             .speed(speed)
-            .custom_formatter(|v, _| effect_text(e, v as f32)),
+            .custom_formatter(|v, _| effect_text(e, v as f32))
+            .custom_parser(move |text| effect_value(e, text, shown)),
     );
     *value = e.to_line(own);
     response
@@ -679,5 +723,113 @@ impl Lane<'_> {
             Stroke::new(1.0, palette.border),
         );
         changed
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use synth_core::automation::EffectParam;
+    use synth_core::lfo::{Lfo, LfoRate, LfoTarget};
+
+    use super::*;
+
+    #[test]
+    fn an_effect_points_field_takes_what_it_shows_with_its_unit_or_without() {
+        // Each setting at points across its range: its shown text, typed back, shows the
+        // same, and so does the number alone.
+        for e in EffectParam::ALL {
+            let range = e.value_range();
+            for share in [0.0, 0.1, 0.5, 0.9, 1.0] {
+                let line = (e.to_line(*range.start()), e.to_line(*range.end()));
+                let value = e.from_line(line.0 + share * (line.1 - line.0));
+                // The value as shown, so a value rounding up to the next place ("9.96 s"
+                // shown as "10.0 s", which reads back as "10 s") is taken as shown.
+                let value = effect_value(e, &effect_text(e, value), value).unwrap() as f32;
+                let shown = effect_text(e, value);
+                let typed = effect_value(e, &shown, value).map(|v| v as f32);
+                assert_eq!(
+                    typed.map(|v| effect_text(e, v)),
+                    Some(shown.clone()),
+                    "{e:?}"
+                );
+                let bare: String = (shown.chars())
+                    .filter(|c| c.is_ascii_digit() || matches!(c, '.' | '−' | '-'))
+                    .collect();
+                if e != EffectParam::RotarySpeed {
+                    let typed = effect_value(e, &bare, value).map(|v| effect_text(e, v as f32));
+                    assert_eq!(typed, Some(shown), "{e:?}, {bare:?} alone");
+                }
+            }
+        }
+        // A share typed as shown is a percentage, not a fraction; a bare frequency is in
+        // the unit shown.
+        assert_eq!(effect_value(EffectParam::Damping, "50", 0.2), Some(0.5));
+        assert_eq!(
+            effect_value(EffectParam::PeakHz, "2.0", 2_500.0),
+            Some(2_000.0)
+        );
+        assert_eq!(
+            effect_value(EffectParam::PeakHz, "2.0 kHz", 400.0),
+            Some(2_000.0)
+        );
+        assert_eq!(
+            effect_value(EffectParam::PeakHz, "500 Hz", 2_500.0),
+            Some(500.0)
+        );
+        assert_eq!(
+            effect_value(EffectParam::RotarySpeed, "Fast", 0.0),
+            Some(1.0)
+        );
+        let between = effect_value(EffectParam::RotarySpeed, "25 % of the way to fast", 0.0);
+        assert_eq!(between, Some(0.25));
+    }
+
+    #[test]
+    fn an_lfo_points_field_takes_what_it_shows() {
+        // A rate in Hz and in Tempo, and a depth on each target, at points along the lane:
+        // the shown text, typed back, shows the same.
+        let lfos = [
+            (
+                Param::LfoRate(0),
+                Lfo {
+                    rate: LfoRate::Hz(1.0),
+                    ..Lfo::default()
+                },
+            ),
+            (
+                Param::LfoRate(0),
+                Lfo {
+                    rate: LfoRate::Note(0.25),
+                    ..Lfo::default()
+                },
+            ),
+        ]
+        .into_iter()
+        .chain(
+            [
+                LfoTarget::Pitch,
+                LfoTarget::Volume,
+                LfoTarget::Filter,
+                LfoTarget::Pan,
+            ]
+            .map(|target| {
+                (
+                    Param::LfoDepth(0),
+                    Lfo {
+                        target,
+                        ..Lfo::default()
+                    },
+                )
+            }),
+        );
+        for (param, lfo) in lfos {
+            for place in [0.0, 0.1, 0.25, 0.5, 0.8, 1.0] {
+                // A note value between two reads as the nearest ("≈ 1/8"), which is what
+                // typing it sets.
+                let shown = lfo_text(param, &lfo, place).replace("≈ ", "");
+                let typed = lfo_place(param, &lfo, &shown).map(|p| lfo_text(param, &lfo, p as f32));
+                assert_eq!(typed, Some(shown), "{param:?}, {lfo:?}");
+            }
+        }
     }
 }

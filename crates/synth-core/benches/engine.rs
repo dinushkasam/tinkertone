@@ -99,8 +99,10 @@ fn main() -> ExitCode {
             four_reverbs: false,
         },
         Case {
-            name: "16 tracks, every effect on, its lanes moving".to_owned(),
-            project: with_effect_lanes(with_rotary(sixteen_tracks())),
+            // Returns 3 and 4 are reverbs, so every return's lanes move: the delay keeps
+            // its own, which a reverb in its place wouldn't have.
+            name: "16 tracks, every effect on, four returns, its lanes moving".to_owned(),
+            project: with_effect_lanes(with_rotary(with_four_reverbs(sixteen_tracks()))),
             length: Length::Looping,
             four_reverbs: false,
         },

@@ -1669,11 +1669,18 @@ impl App {
     fn master(&mut self, ui: &mut egui::Ui) {
         keep_together(ui, "master", |ui| {
             let label = ui.label("Master");
-            let mut db = self.project.master_gain_db();
+            // While automated, the master's volume line's value at the playhead, locked, as
+            // the Mixer's Master fader shows it.
+            let playhead = self.playhead_tick().unwrap_or(0.0);
+            let line = (self.project.bus_automation())
+                .line(synth_core::automation::BusParam::MasterGain)
+                .value(playhead);
+            let mut db = line.unwrap_or(self.project.master_gain_db());
             let gain = egui::Slider::new(&mut db, GAIN_DB_RANGE).suffix(" dB");
-            let gain = ui.add(gain).labelled_by(label.id);
+            let gain = ui.add_enabled(line.is_none(), gain).labelled_by(label.id);
             let help = "The volume of the whole mix, −60 to +12 dB.";
-            if actions::describe(gain, "Master", help, Ok(())).changed() {
+            let why = line.map_or(Ok(()), |_| Err(crate::mixer::MASTER_AUTOMATED));
+            if actions::describe(gain, "Master", help, why).changed() && line.is_none() {
                 self.project.set_master_gain_db(db);
                 self.send_master();
             }
@@ -7142,6 +7149,27 @@ mod tests {
     }
 
     #[test]
+    fn a_master_lane_for_a_removed_return_closes() {
+        use synth_core::automation::{BusParam, EffectParam};
+        use synth_core::mix::ExtraReturn;
+        let app = offline_app(None);
+        let mut h = window_with_tracks(app, &[&[Note::new(0, PPQ, 60)]]);
+        let mut returns = *h.state().project.returns();
+        assert!(returns.add(ExtraReturn::Reverb(returns.reverb)));
+        assert!(h.state_mut().project.set_returns(returns));
+        let lane = BusParam::Return(2, EffectParam::DecayS);
+        h.state_mut().arrange.master_automation = Some(lane);
+        h.state_mut().arrange.master_active = true;
+        h.run();
+        h.get_by_role_and_label(Role::Canvas, "Reverb 2 decay lane");
+        // Reverb 2 goes: its lane closes, and Add automation point goes back to the track.
+        assert!(h.state_mut().project.remove_return(2));
+        h.run();
+        assert_eq!(h.state().arrange.master_automation, None);
+        assert!(!h.state().arrange.master_active);
+    }
+
+    #[test]
     fn the_master_row_opens_its_volume_lane_whose_points_are_named_and_undone() {
         use synth_core::automation::BusParam;
         let app = offline_app(None);
@@ -7383,6 +7411,33 @@ mod tests {
         h.key_press_modifiers(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::Z);
         h.run();
         assert!(settled_peak(&mut engine) < loud / 100.0, "the line again");
+    }
+
+    #[test]
+    fn the_top_bars_master_slider_follows_the_masters_volume_line_locked() {
+        use egui_kittest::kittest::NodeT;
+        use synth_core::automation::BusParam;
+        let mut app = offline_app(None);
+        assert!(app.project.set_bus_point(BusParam::MasterGain, 0, -18.0));
+        app.history.clear(&app.project);
+        let mut h = window(app);
+        let slider = h.get_by_role_and_label(Role::Slider, "Master");
+        assert_eq!(slider.accesskit_node().numeric_value(), Some(-18.0));
+        assert!(slider.accesskit_node().is_disabled());
+        let rect = slider.rect();
+        let song = h.state().project.clone();
+        drag(
+            &mut h,
+            rect.left_center() + vec2(4.0, 0.0),
+            rect.right_center(),
+        );
+        assert_eq!(h.state().project, song, "a drag moves nothing");
+        assert_eq!(h.state().history.undo_name(), None, "nor makes a step");
+        h.hover_at(Pos2::ZERO);
+        h.step();
+        h.get_by_role_and_label(Role::Slider, "Master").hover();
+        h.run_steps(40);
+        h.get_by_label(crate::mixer::MASTER_AUTOMATED);
     }
 
     #[test]
