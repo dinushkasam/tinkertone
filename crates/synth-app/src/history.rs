@@ -8,7 +8,7 @@ use std::cmp::Ordering;
 use std::collections::VecDeque;
 use std::sync::Arc;
 
-use synth_core::automation::{Automation, Param};
+use synth_core::automation::{Automation, BusAutomation, BusParam, Param, Point};
 use synth_core::instrument::{Instrument, NoiseLayer, Sound, ToneFilter, VoiceSettings, Zone};
 use synth_core::lfo::{Lfo, LfoSync};
 use synth_core::meter::Meter;
@@ -20,7 +20,7 @@ use synth_core::tempo::Tempo;
 use synth_core::wave::Wave;
 
 use crate::mixer::return_name;
-use crate::widgets::automation::param_name;
+use crate::widgets::automation::{bus_param_name, in_sentence, param_name};
 
 /// Steps kept for undo.
 pub const MAX_STEPS: usize = 200;
@@ -170,6 +170,9 @@ fn step_name(before: &Project, after: &Project) -> Cow<'static, str> {
             } else {
                 "Show dismissed hints"
             }
+        }
+        Ordering::Equal if before.bus_automation() != after.bus_automation() => {
+            return bus_step(before.bus_automation(), after.bus_automation());
         }
         Ordering::Equal if before.master_gain_db() != after.master_gain_db() => {
             "Change the master gain"
@@ -337,8 +340,22 @@ fn track_step(old: &Track, new: &Track, returns: &Returns) -> Cow<'static, str> 
 fn automation_step(old: &Automation, new: &Automation, returns: &Returns) -> Cow<'static, str> {
     let changed = Param::ALL.into_iter().find(|&p| old.line(p) != new.line(p));
     let param = changed.unwrap_or(Param::Gain);
-    let what = param_name(param, returns).to_lowercase();
-    let (old, new) = (old.line(param).points(), new.line(param).points());
+    let what = in_sentence(&param_name(param, returns));
+    line_step(&what, old.line(param).points(), new.line(param).points())
+}
+
+/// "Add master volume point" and the like, as [`automation_step`] for the master's lanes.
+fn bus_step(old: &BusAutomation, new: &BusAutomation) -> Cow<'static, str> {
+    let changed = BusParam::ALL
+        .into_iter()
+        .find(|&p| old.line(p) != new.line(p));
+    let param = changed.unwrap_or(BusParam::MasterGain);
+    let what = format!("master {}", in_sentence(bus_param_name(param)));
+    line_step(&what, old.line(param).points(), new.line(param).points())
+}
+
+/// What happened to a line called `what`, from `old` points to `new`.
+fn line_step(what: &str, old: &[Point], new: &[Point]) -> Cow<'static, str> {
     let moved = old.iter().map(|p| p.tick).ne(new.iter().map(|p| p.tick));
     Cow::Owned(match new.len().cmp(&old.len()) {
         Ordering::Less if new.is_empty() && old.len() > 1 => format!("Clear {what} automation"),
@@ -706,7 +723,8 @@ pub struct Changes {
     /// lines it carries.
     pub song: bool,
     /// A track's gain, pan, mute, solo, rotary speaker, EQ, compressor, sends or
-    /// automation, which takes over its gain or pan.
+    /// automation, which takes over its gain or pan; or the master's automation, which
+    /// takes over its fader, and goes with the song as the strips do.
     pub mix: bool,
     /// The reverb's or the delay's settings or level.
     pub returns: bool,
@@ -735,7 +753,8 @@ pub fn changes(old: &Project, new: &Project) -> Changes {
         song: old.length() != new.length()
             || old.meter() != new.meter()
             || old.swing() != new.swing()
-            || pairs().any(|(x, y)| x.notes() != y.notes() || x.automation() != y.automation()),
+            || pairs().any(|(x, y)| x.notes() != y.notes() || x.automation() != y.automation())
+            || old.bus_automation() != new.bus_automation(),
         mix: pairs().any(|(x, y)| {
             (
                 x.gain_db,
@@ -756,10 +775,11 @@ pub fn changes(old: &Project, new: &Project) -> Changes {
                 y.compressor,
                 y.all_sends_db(),
             ) || x.automation() != y.automation()
-        }),
+        }) || old.bus_automation() != new.bus_automation(),
         returns: old.returns() != new.returns(),
         master: old.master_gain_db() != new.master_gain_db()
-            || old.master_bus() != new.master_bus(),
+            || old.master_bus() != new.master_bus()
+            || old.bus_automation() != new.bus_automation(),
         tempo: old.tempo() != new.tempo(),
         loop_range: old.loop_range() != new.loop_range(),
     }

@@ -9,12 +9,15 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
-use crate::automation::{Automation, Knot, Param, Point, value_at_sample};
+use crate::automation::{
+    Automation, BusAutomation, BusParam, Knot, Param, Point, RateCycles, value_at_sample,
+};
 use crate::effects::{
     EqCoefficients, EqParams, LimiterCoefficients, RotaryCoefficients, RotaryParams,
 };
 use crate::engine::{MAX_TRACKS, MasterParams, Played, RETURNS, ReturnParams, Strip};
 use crate::instrument::{Instrument, InstrumentError, InstrumentV1};
+use crate::lfo::{self, MAX_LFOS};
 use crate::meter::{Meter, SignatureChange};
 use crate::mix::{
     self, CompressorSettings, MasterBus, MixError, NO_SENDS, Returns, balance, db_to_gain,
@@ -410,15 +413,25 @@ impl Track {
         &self.automation
     }
 
-    /// `param`'s setting where no line moves it: the fader, the pan, the send, or no
-    /// change of brightness.
+    /// `param`'s setting where no line moves it: the fader, the pan, the send, no change of
+    /// brightness, or an LFO's knobs, as places along their travel (0 for an LFO that's
+    /// off).
     pub fn setting(&self, param: Param) -> f32 {
         match param {
             Param::Gain => self.gain_db,
             Param::Pan => self.pan,
             Param::Send(n) => self.all_sends_db()[usize::from(n)],
             Param::Brightness => 0.0,
+            Param::LfoRate(n) => self.lfo(n).map_or(0.0, |lfo| lfo::rate_place(lfo.rate)),
+            Param::LfoDepth(n) => {
+                (self.lfo(n)).map_or(0.0, |lfo| lfo::depth_place(lfo.depth, lfo.target))
+            }
         }
+    }
+
+    /// Its instrument's LFO `n` (from 0), if it is on.
+    pub fn lfo(&self, n: u8) -> Option<&crate::lfo::Lfo> {
+        self.instrument.voice.lfos.get(usize::from(n))?.as_ref()
     }
 
     /// Adds `note` after any that start at the same tick; returns its index, or `None` if
@@ -666,6 +679,9 @@ pub struct Project {
     #[serde(skip_serializing_if = "mix::is_default")]
     returns: Returns,
     tracks: Vec<Track>,
+    /// The master's (and later the returns') lanes; left out of the file while empty.
+    #[serde(skip_serializing_if = "BusAutomation::is_empty")]
+    bus_automation: BusAutomation,
     #[serde(skip)]
     kept_loop: KeptLoop,
 }
@@ -708,6 +724,8 @@ struct RawProject {
     #[serde(default)]
     returns: Returns,
     tracks: Vec<Track>,
+    #[serde(default)]
+    bus_automation: BusAutomation,
 }
 
 impl TryFrom<RawProject> for Project {
@@ -728,6 +746,7 @@ impl TryFrom<RawProject> for Project {
             master: raw.master,
             returns: raw.returns,
             tracks: raw.tracks,
+            bus_automation: raw.bus_automation,
             kept_loop: KeptLoop::default(),
         };
         project.check()?;
@@ -810,6 +829,7 @@ impl TryFrom<ProjectV1> for Project {
             master: MasterBus::default(),
             returns: Returns::default(),
             tracks,
+            bus_automation: BusAutomation::default(),
             kept_loop: KeptLoop::default(),
         };
         project.check()?;
@@ -833,6 +853,7 @@ impl Default for Project {
             master: MasterBus::default(),
             returns: Returns::default(),
             tracks: vec![Track::new("Track 1", Instrument::init())],
+            bus_automation: BusAutomation::default(),
             kept_loop: KeptLoop::default(),
         }
     }
@@ -890,7 +911,8 @@ impl Project {
         }
         self.tracks
             .iter()
-            .try_for_each(|track| track.automation.check(last))
+            .try_for_each(|track| track.automation.check(last))?;
+        self.bus_automation.check(last)
     }
 
     /// Whether `ticks` is a whole number of bars, at least one.
@@ -1022,10 +1044,13 @@ impl Project {
         self.meter.bar_tick(bars).unwrap_or(self.meter.max_length())
     }
 
-    /// The last automation point's tick, of any track: 0 without points.
+    /// The last automation point's tick, of any track or bus: 0 without points.
     fn last_point(&self) -> u32 {
         let ticks = self.tracks.iter().map(|t| t.automation.last_tick());
-        ticks.max().unwrap_or(0)
+        ticks
+            .max()
+            .unwrap_or(0)
+            .max(self.bus_automation.last_tick())
     }
 
     /// Grows the length to [`Project::min_length`] if a note runs past it; true if it grew.
@@ -1269,6 +1294,46 @@ impl Project {
         (self.tracks.get_mut(track)).is_some_and(|t| t.automation.line_mut(param).remove(tick))
     }
 
+    /// The buses' automation: the master's lanes.
+    pub fn bus_automation(&self) -> &BusAutomation {
+        &self.bus_automation
+    }
+
+    /// Sets the buses' `param` point at `tick` to `value`, clamped to [`BusParam::range`],
+    /// as [`Project::set_point`] sets a track's.
+    pub fn set_bus_point(&mut self, param: BusParam, tick: u32, value: f32) -> bool {
+        if value.is_nan() || tick > self.length {
+            return false;
+        }
+        let range = param.range();
+        let value = value.clamp(*range.start(), *range.end());
+        self.bus_automation
+            .edit(param, |line| line.set(tick, value));
+        true
+    }
+
+    /// Moves the buses' `param` point at `from` to `to`, as [`Project::move_point`] moves
+    /// a track's.
+    pub fn move_bus_point(&mut self, param: BusParam, from: u32, to: Point) -> bool {
+        let line = self.bus_automation.line(param);
+        let at = |tick| {
+            (line.points())
+                .binary_search_by_key(&tick, |p| p.tick)
+                .is_ok()
+        };
+        let free = to.tick == from || !at(to.tick);
+        if !at(from) || !free || to.tick > self.length || to.value.is_nan() {
+            return false;
+        }
+        self.bus_automation.edit(param, |line| line.remove(from));
+        self.set_bus_point(param, to.tick, to.value)
+    }
+
+    /// Removes the buses' `param` point at `tick`; `false` if there is none.
+    pub fn remove_bus_point(&mut self, param: BusParam, tick: u32) -> bool {
+        self.bus_automation.edit(param, |line| line.remove(tick))
+    }
+
     /// The loop's start and end, in ticks.
     pub fn loop_range(&self) -> Option<(u32, u32)> {
         self.loop_range
@@ -1368,11 +1433,17 @@ impl Project {
         sends.next()
     }
 
-    /// The master's settings for the engine at `sample_rate`: its gain as a factor, and
-    /// its EQ, compressor and limiter coefficients.
+    /// The master's settings for the engine at `sample_rate`: its gain as a factor (1
+    /// while its volume is automated, the engine applying the line after it, as a track's
+    /// strip counts an automated gain), and its EQ, compressor and limiter coefficients.
     pub fn master_params(&self, sample_rate: f32) -> MasterParams {
+        let automated = self.bus_automation.is_automated(BusParam::MasterGain);
         MasterParams {
-            gain: db_to_gain(self.master_gain_db),
+            gain: if automated {
+                1.0
+            } else {
+                db_to_gain(self.master_gain_db)
+            },
             eq: EqCoefficients::new(self.master.eq, sample_rate),
             compressor: self.master.compressor.coefficients(sample_rate),
             limiter: LimiterCoefficients::new(self.master.limiter, sample_rate),
@@ -1468,6 +1539,7 @@ impl Project {
             });
             track.automation.insert(at, len);
         }
+        self.bus_automation.insert(at, len);
         let shift = |t: u32| if t >= at { t + len } else { t };
         self.tempo.insert(at, len);
         let bar = self.meter.bar(at);
@@ -1519,6 +1591,7 @@ impl Project {
             });
             track.automation.delete(start, end);
         }
+        self.bus_automation.delete(start, end);
         let moved = |range: Option<(u32, u32)>| {
             range
                 .map(|(a, b)| (shift(a), shift(b)))
@@ -1544,6 +1617,7 @@ impl Project {
             || self.swing.is_some()
             || self.scales.has_changes()
             || self.tempo.has_ramps()
+            || !self.bus_automation.is_empty()
             || self.tracks.iter().any(|t| {
                 t.instrument.needs_version_3()
                     || t.rotary != RotaryParams::default()
@@ -1588,7 +1662,15 @@ impl Project {
         let automation: Vec<[Box<[Knot]>; Param::COUNT]> = (self.tracks.iter())
             .map(|track| track.automation.compile(&self.tempo, &tempo))
             .collect();
-        let mut knots: Vec<u64> = (automation.iter().flatten().flatten())
+        let bus = self.bus_automation.compile(&self.tempo, &tempo);
+        let lfo_cycles = (automation.iter())
+            .map(|lines| {
+                std::array::from_fn(|n| {
+                    RateCycles::new(&lines[Param::LfoRate(n as u8).index()], &tempo)
+                })
+            })
+            .collect();
+        let mut knots: Vec<u64> = (automation.iter().flatten().chain(&bus).flatten())
             .map(|knot| knot.at)
             .collect();
         knots.sort_unstable();
@@ -1596,6 +1678,8 @@ impl Project {
         CompiledSong {
             tracks,
             automation,
+            lfo_cycles,
+            bus,
             knots: knots.into_boxed_slice(),
             end: at(self.length),
             tempo,
@@ -1639,6 +1723,10 @@ pub struct CompiledSong {
     /// Per track, its lines in samples in [`Param::ALL`]'s order: empty where not
     /// automated.
     automation: Vec<[Box<[Knot]>; Param::COUNT]>,
+    /// Per track, each LFO's rate line's cycles at its knots, for an LFO following the beat.
+    lfo_cycles: Vec<[RateCycles; MAX_LFOS]>,
+    /// The buses' lines in samples, in [`BusParam::ALL`]'s order.
+    bus: [Box<[Knot]>; BusParam::COUNT],
     /// Every line's knots' samples, in order: blocks are cut there.
     knots: Box<[u64]>,
     end: u64,
@@ -1672,7 +1760,31 @@ impl CompiledSong {
             gains: [level * left, level * right],
             sends: std::array::from_fn(|bus| at(Param::Send(bus as u8)).map_or(1.0, send_gain)),
             octaves: at(Param::Brightness).unwrap_or(0.0),
+            lfo_rates: std::array::from_fn(|n| at(Param::LfoRate(n as u8))),
+            lfo_depths: std::array::from_fn(|n| at(Param::LfoDepth(n as u8))),
         }
+    }
+
+    /// Where track `track`'s LFO `n`, following the beat, is at `sample`, on `tick`, in
+    /// cycles, while its rate follows a line: the line's rate integrated from the song's
+    /// start, over its seconds for an LFO in Hz (`hz`) or its quarter notes for one in Tempo.
+    /// `None` without a rate line.
+    pub(crate) fn lfo_cycles(
+        &self,
+        track: usize,
+        n: usize,
+        hz: bool,
+        sample: u64,
+        tick: f64,
+    ) -> Option<f64> {
+        let knots = &self.automation.get(track)?[Param::LfoRate(n as u8).index()];
+        self.lfo_cycles[track][n].at(knots, &self.tempo, hz, sample, tick)
+    }
+
+    /// The master's gain line's factor at `sample`, which falls on `tick`: 1 without points.
+    pub(crate) fn master_gain(&self, sample: u64, tick: f64) -> f32 {
+        let line = &self.bus[BusParam::MasterGain.index()];
+        value_at_sample(line, sample, tick).map_or(1.0, db_to_gain)
     }
 
     /// The sample of the first knot of any automation line after `sample`, if any.
@@ -1707,6 +1819,9 @@ pub(crate) struct Lines {
     pub gains: [f32; 2],
     pub sends: [f32; RETURNS],
     pub octaves: f32,
+    /// Each LFO's rate and depth lines' places, where they have points.
+    pub lfo_rates: [Option<f32>; MAX_LFOS],
+    pub lfo_depths: [Option<f32>; MAX_LFOS],
 }
 
 impl Lines {
@@ -1715,6 +1830,8 @@ impl Lines {
         gains: [1.0; 2],
         sends: [1.0; RETURNS],
         octaves: 0.0,
+        lfo_rates: [None; MAX_LFOS],
+        lfo_depths: [None; MAX_LFOS],
     };
 }
 
@@ -1756,6 +1873,9 @@ pub enum SongError {
     /// An automation point not after the one before, out of its parameter's range, or past
     /// the last whole bar.
     Automation(Param, Point),
+    /// A bus's automation point, as [`SongError::Automation`], or a line saved without
+    /// points.
+    BusAutomation(BusParam, Point),
 }
 
 impl fmt::Display for SongError {
@@ -1861,6 +1981,8 @@ impl fmt::Display for SongError {
                     Param::Pan => (String::from("pan"), ""),
                     Param::Send(n) => (format!("send {}", n + 1), " dB"),
                     Param::Brightness => (String::from("brightness"), " octaves"),
+                    Param::LfoRate(n) => (format!("LFO {} rate", n + 1), ""),
+                    Param::LfoDepth(n) => (format!("LFO {} depth", n + 1), ""),
                 };
                 let range = param.range();
                 write!(
@@ -1868,6 +1990,19 @@ impl fmt::Display for SongError {
                     "{name} automation needs points each later than the one before, by the \
                      last whole bar a song can reach, with values from {} to {}{unit}, not \
                      {} at tick {}",
+                    range.start(),
+                    range.end(),
+                    point.value,
+                    point.tick
+                )
+            }
+            Self::BusAutomation(param, point) => {
+                let range = param.range();
+                write!(
+                    f,
+                    "{} automation needs points, each later than the one before, by the last \
+                     whole bar a song can reach, with values from {} to {}, not {} at tick {}",
+                    param.key(),
                     range.start(),
                     range.end(),
                     point.value,
@@ -2191,6 +2326,34 @@ mod tests {
         // A point past the end (saved before the length followed it) grows the length.
         let late = with(serde_json::json!({"pan": [{"tick": 9 * BAR + 1, "value": 0.0}]}));
         assert_eq!(late.unwrap().length(), 10 * BAR);
+    }
+
+    #[test]
+    fn the_masters_volume_points_stay_in_the_song_and_move_with_its_bars() {
+        let master = BusParam::MasterGain;
+        let mut p = Project::default();
+        let line = |p: &Project| -> Vec<(u32, f32)> {
+            let line = p.bus_automation().line(master);
+            line.points().iter().map(|p| (p.tick, p.value)).collect()
+        };
+        assert!(!p.set_bus_point(master, 4 * BAR + 1, 0.0), "past the end");
+        assert!(!p.set_bus_point(master, 0, f32::NAN));
+        assert!(p.set_bus_point(master, 0, -100.0), "clamped");
+        assert!(p.set_bus_point(master, 4 * BAR, 0.0));
+        assert!(!p.set_length(3 * BAR), "the last point keeps its bar");
+        let to = |tick, value| Point { tick, value };
+        assert!(!p.move_bus_point(master, 0, to(4 * BAR, 0.0)), "taken");
+        assert!(p.move_bus_point(master, 4 * BAR, to(2 * BAR, -12.0)));
+        assert_eq!(line(&p), [(0, -60.0), (2 * BAR, -12.0)]);
+        // Two bars inserted at bar 2 hold the line's −36 dB there; bar 1 deleted takes the
+        // first point, and one at the cut takes the line's value there.
+        assert!(p.insert_bars(BAR, 2));
+        assert_eq!(line(&p), [(0, -60.0), (BAR, -36.0), (4 * BAR, -12.0)]);
+        assert!(p.delete_bars(0, BAR));
+        assert_eq!(line(&p), [(0, -36.0), (3 * BAR, -12.0)]);
+        assert!(p.remove_bus_point(master, 0) && p.remove_bus_point(master, 3 * BAR));
+        assert!(p.bus_automation().is_empty(), "no line left behind");
+        assert!(!p.remove_bus_point(master, 0));
     }
 
     #[test]

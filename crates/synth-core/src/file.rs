@@ -524,6 +524,78 @@ mod tests {
     }
 
     #[test]
+    fn a_song_with_an_lfo_rate_or_depth_lane_saves_as_version_3_and_without_as_0_4_did() {
+        use crate::automation::Param;
+        for (param, key) in [
+            (Param::LfoRate(1), "lfo_rates"),
+            (Param::LfoDepth(0), "lfo_depths"),
+        ] {
+            let mut song = project_from_json(SONG_V0_4).unwrap();
+            assert!(song.set_point(0, param, BAR, 0.5));
+            let saved = project_to_json(&song);
+            let value: Value = serde_json::from_str(&saved).unwrap();
+            assert_eq!(value["version"], 3, "{param:?}");
+            let lines = &value["tracks"][0]["automation"][key];
+            let point = serde_json::json!([{"tick": BAR, "value": 0.5}]);
+            let n = match param {
+                Param::LfoRate(n) | Param::LfoDepth(n) => usize::from(n),
+                _ => unreachable!(),
+            };
+            assert_eq!(lines[n], point, "{param:?}");
+            assert_eq!(
+                lines[1 - n],
+                serde_json::json!([]),
+                "the other LFO's, empty"
+            );
+            assert_eq!(project_from_json(&saved).unwrap(), song);
+            assert!(song.remove_point(0, param, BAR));
+            assert_eq!(project_to_json(&song), SONG_V0_4, "{param:?}");
+        }
+        // A place past the travel's end is refused.
+        let mut value: Value = serde_json::from_str(SONG_V0_4).unwrap();
+        let point = serde_json::json!([{"tick": 0, "value": 1.5}]);
+        value["tracks"][0]["automation"] = serde_json::json!({"lfo_depths": [point, []]});
+        let error = project_from_json(&value.to_string()).unwrap_err();
+        assert!(error.contains("LFO 1 depth automation"), "{error}");
+    }
+
+    #[test]
+    fn a_song_with_a_master_volume_lane_saves_as_version_3_and_without_as_0_4_did() {
+        use crate::automation::BusParam;
+        let mut song = project_from_json(SONG_V0_4).unwrap();
+        assert!(song.set_bus_point(BusParam::MasterGain, BAR, -6.0));
+        let saved = project_to_json(&song);
+        let value: Value = serde_json::from_str(&saved).unwrap();
+        assert_eq!(value["version"], 3);
+        let point = serde_json::json!({"master_gain": [{"tick": BAR, "value": -6.0}]});
+        assert_eq!(value["bus_automation"], point);
+        assert_eq!(project_from_json(&saved).unwrap(), song);
+        // Its point deleted, it saves as 0.4 did.
+        assert!(song.remove_bus_point(BusParam::MasterGain, BAR));
+        assert_eq!(project_to_json(&song), SONG_V0_4);
+        // An unknown line, one out of range and one saved empty are refused.
+        let mut value: Value = serde_json::from_str(SONG_V0_4).unwrap();
+        for (lines, refused) in [
+            (
+                serde_json::json!({"master_pan": [{"tick": 0, "value": 0.0}]}),
+                "master_pan",
+            ),
+            (
+                serde_json::json!({"master_gain": [{"tick": 0, "value": 13.0}]}),
+                "13 at tick 0",
+            ),
+            (
+                serde_json::json!({"master_gain": []}),
+                "master_gain automation",
+            ),
+        ] {
+            value["bus_automation"] = lines;
+            let error = project_from_json(&value.to_string()).unwrap_err();
+            assert!(error.contains(refused), "{error}");
+        }
+    }
+
+    #[test]
     fn an_instrument_keeps_its_category_and_one_without_is_my_own() {
         for category in Category::ALL {
             let mut instrument = Instrument::init();

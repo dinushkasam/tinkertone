@@ -12,7 +12,7 @@ use eframe::egui::{
 use egui_material_icons::MaterialIcon;
 use egui_material_icons::icons::{ICON_ADD, ICON_DELETE, ICON_POWER_SETTINGS_NEW};
 use rtrb::Consumer;
-use synth_core::automation::Param;
+use synth_core::automation::{BusParam, Param};
 use synth_core::effects::{
     CompressorParams, DelayParams, DelayTime, EqCoefficients, EqParams, ReverbParams, RotaryParams,
 };
@@ -41,6 +41,8 @@ pub const GAIN_AUTOMATED: &str =
     "It follows the track's volume automation in Arrange. Clear it there to set it here.";
 pub const PAN_AUTOMATED: &str =
     "It follows the track's pan automation in Arrange. Clear it there to set it here.";
+pub const MASTER_AUTOMATED: &str =
+    "It follows the master's volume automation in Arrange. Clear it there to set it here.";
 pub const SEND_AUTOMATED: &str =
     "It follows the track's send automation in Arrange. Clear it there to set it here.";
 
@@ -408,6 +410,7 @@ impl Mixer {
             id: base.with("master"),
             bus: &mut bus,
             gain: &mut gain,
+            line: (project.bus_automation().line(BusParam::MasterGain)).value(playhead),
             meters: &mut self.master,
             spectrum: (tap == Tap::Master).then_some(&self.spectrum),
             limiter: self.limiter.db,
@@ -1274,6 +1277,9 @@ struct MasterStrip<'a> {
     id: Id,
     bus: &'a mut synth_core::mix::MasterBus,
     gain: &'a mut f32,
+    /// Its volume line's value at the playhead, which the fader shows, locked, while the
+    /// master's volume is automated.
+    line: Option<f32>,
     meters: &'a mut StripMeters,
     /// The spectrum to draw behind its EQ curve, if it is the strip shown.
     spectrum: Option<&'a Spectrum>,
@@ -1291,6 +1297,7 @@ impl MasterStrip<'_> {
             id,
             bus,
             gain,
+            line,
             meters,
             spectrum,
             limiter,
@@ -1379,18 +1386,21 @@ impl MasterStrip<'_> {
             });
         tours::spot(ui, Spot::Loudness, readout);
 
+        let mut shown = line.unwrap_or(*gain);
         let fader = Fader {
             id: id.with("fader"),
             name: "Master",
             what: "gain",
             help: "The volume of the whole mix, −60 to +12 dB.",
-            db: gain,
+            db: &mut shown,
             range: GAIN_DB_RANGE,
             meters,
             limiter: Some(limiter),
-            locked: None,
+            locked: line.map(|_| MASTER_AUTOMATED),
         };
-        fader.show(ui, s.rest());
+        if fader.show(ui, s.rest()) && line.is_none() {
+            *gain = shown;
+        }
     }
 }
 
