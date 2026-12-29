@@ -20,7 +20,7 @@ The lesson takes them one at a time, and says what's still to do. Each step keep
 
 **Export audio…** saves your song as a sound file, which plays without TinkerTone, in any app that supports its file type: send it to a friend, or put it online. The song plays through its whole mix as it's saved, the faders, EQ, compressors, sends and Limiter all as you set them.
 
-In the save window, pick the kind of file: OGG, WAV, MP3 or FLAC. Once it's done, the line beside the song's name, at the top of the window, says where the file went and how loud it is. The lesson checks that loudness is between −15 and −13 LUFS.
+In the save window, pick the kind of file: OGG, WAV, MP3, FLAC or Opus. Once it's done, the line beside the song's name, at the top of the window, says where the file went and how loud it is. The lesson checks that loudness is between −15 and −13 LUFS.
 
 ## Where to go from here
 

@@ -204,6 +204,24 @@ jobs:
           LAME_REQUIRED: 1
         run: cargo test --release --locked -p lame --target ${{ matrix.target }}
 
+      # Opus is built into the app from libopus's source (T25.1), and Linux runs its test
+      # outside this workflow. Here Windows and macOS run it: the export test encodes a
+      # song twice, byte-identical, and decodes it to the WAV render. Windows runs it for
+      # the package's target. The Intel Mac can't run Apple silicon code, so it runs it for
+      # its own processor: the same libopus, built by the same toolchain. The check for
+      # one test passed fails the run if the name stops matching.
+      - name: Test Opus export (Windows and macOS)
+        if: runner.os != 'Linux'
+        shell: bash
+        run: |
+          case "$RUNNER_OS" in
+            macOS) target=x86_64-apple-darwin ;;
+            Windows) target=${{ matrix.target }} ;;
+          esac
+          cargo test --release --locked -p synth-app --bin tinkertone --target "$target" -- --exact \
+            export::tests::each_format_decodes_to_the_wav_render_and_exports_byte_identically_twice | tee opus-test.log
+          grep -q '^test result: ok\. 1 passed' opus-test.log
+
       # The licences job's list for this package's target.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:

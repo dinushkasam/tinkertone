@@ -1,6 +1,6 @@
 # TinkerTone in the Microsoft Store: the listing
 
-A draft to paste into Partner Center (T18.3, v0.3-design §6.1). Each heading is a field of the submission. It describes the app as it is at 0.4.
+A draft to paste into Partner Center (T18.3, v0.3-design §6.1). Each heading is a field of the submission. It describes the app as it is at 0.5.
 
 Partner Center's pages, and the headings each takes ([Create an app submission](https://learn.microsoft.com/en-us/windows/apps/publish/publish-your-app/msix/create-app-submission)):
 
@@ -27,11 +27,11 @@ Make music from sounds you shape yourself: draw a wave, build an instrument from
 
 TinkerTone is a desktop app for making music, and for learning how music is made.
 
-Draw a sound wave from points and curves, shape how each note starts, holds and fades, and turn it into an instrument. Or start from recorded instruments: grand piano, electric piano, pipe organ (loud and quiet), violin, cello, double bass (bowed and plucked), flute, trumpet (open, or with a straight or harmon mute), acoustic guitar, electric bass and a drum kit, or a drawbar organ designed by hand. Most play a note made for every key, so they sound even from one key to the next. Write notes on the piano roll or the drum grid, play them in from your computer's keyboard or a MIDI keyboard, and mix the tracks with volume, pan, EQ, a compressor, reverb, delay and a limiter on the master, which shows the song's loudness in LUFS.
+Draw a sound wave from points and curves, shape how each note starts, holds and fades, and turn it into an instrument. Or start from recorded instruments: grand piano, electric piano, pipe organ (loud and quiet), violin, cello, double bass (bowed and plucked), flute, trumpet (open, or with a straight or harmon mute), acoustic guitar, electric bass and a drum kit, or a drawbar organ designed by hand. Most play a note made for every key, so they sound even from one key to the next. Give an instrument an LFO to move its pitch, volume, tone or pan. Write notes on the piano roll or the drum grid, play them in from your computer's keyboard or a MIDI keyboard, and mix the tracks with volume, pan, EQ, a compressor, a rotary speaker, up to four reverb and delay returns, and a limiter on the master, which shows the song's loudness in LUFS. The Mixer shows a live spectrum behind the EQ. Tempo changes can glide, the key can change at a bar, a song can swing, and automation moves the mix's settings over the song.
 
-New to music? The Learn tab has lessons that take you from your first note to a finished song: beat and tempo, bars, drum beats, scales and melodies in First music; keys, chords, progressions, bass lines and song sections in Songwriting; waves, harmonics, envelopes, filters and noise in Making sounds, up to an instrument of your own; then balance, pan, EQ, compression, space and loudness in Mixing, up to a song exported to share. Each lesson is a few minutes long and checks your work as you go. Guided tours show the app itself, and three help levels, from Beginner to Pro, decide how much the app helps: Beginner keeps new notes in the song's key and rings ones that may sound wrong.
+New to music? The Learn tab has lessons that take you from your first note to a finished song: beat and tempo, bars, drum beats, scales and melodies in First music; keys, chords, progressions, bass lines and song sections in Songwriting; waves, harmonics, envelopes, filters and noise in Making sounds, up to an instrument of your own; then balance, pan, EQ, compression, space and loudness in Mixing, up to a song exported to share; and sevenths, inversions, modes, key changes, counterpoint and swing in Further. Each lesson is a few minutes long and checks your work as you go. Guided tours show the app itself, and three help levels, from Beginner to Pro, decide how much the app helps: Beginner keeps new notes in the song's key and rings ones that may sound wrong.
 
-When a song is done, export it as WAV, FLAC, OGG or MP3, whole or as a file per track.
+When a song is done, export it as WAV, FLAC, OGG, MP3 or Opus, whole or as a file per track.
 
 TinkerTone is free software under the GNU General Public License, version 3 or later. Its source is at https://github.com/dinushkasam/tinkertone.
 
@@ -43,7 +43,9 @@ If you have used TinkerTone's zip from the website on this PC, the Store's app s
 
 Partner Center takes up to 1,500 characters.
 
-Instruments that sound even from key to key: the piano, guitar, bass, violin, cello and pipe organ now play a note made for every key, and the electric piano one made from each note recorded, over the keys around it. New instruments: a double bass, bowed and plucked; the trumpet with a straight and a harmon mute; the pipe organ's quiet registration; and a drawbar organ. A song that carries one of 0.4's larger instruments, over 128 zones, doesn't open in TinkerTone 0.3.
+New sound tools: an LFO in the instrument, a rotary speaker on any track, a live spectrum in the Mixer, and up to four returns. Songs export as Opus too. A tempo change can glide to the next, a song's key can change at a bar, and a song can swing. Automation now reaches the sends, the tone filter, the LFOs, the master's volume and the effects. The drum kit's hi-hats now play their recordings' tones. Twelve new lessons in Further: sevenths, inversions, modes, key changes, counterpoint and swing.
+
+A song saved with 0.5's Drums, whose hi-hats play their recordings' tones, or with an LFO, a rotary speaker, a third or fourth return, a tempo ramp, a key change, swing or the new automation, doesn't open in TinkerTone 0.4. Six of the example songs need 0.5. The Lantern Road, the band demo, Sunlit Avenue and Last Stand keep a kit whose crash and ride play their recordings' tones too. Iron Engine and Late Set use the rotary speaker, and Late Set swing.
 
 ## Features
 
@@ -54,13 +56,16 @@ Partner Center takes up to 20, each up to 200 characters.
 - Write notes on a piano roll, and beats on a drum grid
 - Play from your computer's keyboard or a MIDI keyboard
 - Mix with volume, pan, EQ, compressor, reverb and delay, and a limiter on the master
+- Up to four returns, each a reverb or a delay, and a rotary speaker on any track
+- Up to two LFOs in an instrument, moving its pitch, volume, tone or pan
+- A live spectrum in the Mixer, behind the EQ curve
 - A loudness meter in LUFS on the master, beside the limiter's largest reduction
-- Automate each track's volume and pan over the song
-- Tempo changes, time signatures and scales, with a chord helper
-- Lessons from a first beat to a finished mix, in First music, Songwriting, Making sounds and Mixing
+- Automate volume, pan, sends, the tone filter, the LFOs, the effects and the master's volume over the song
+- Tempo changes that can glide, time signatures, key changes and swing, with a chord helper
+- Lessons from a first beat to a finished mix and beyond, in First music, Songwriting, Making sounds, Mixing and Further
 - Guided tours of the app, and three help levels from Beginner to Pro
 - Import MIDI files
-- Export to WAV, FLAC, OGG or MP3, whole or a file per track
+- Export to WAV, FLAC, OGG, MP3 or Opus, whole or a file per track
 - Free software under the GPL; asks before it first sends a crash report
 
 ## Search terms
