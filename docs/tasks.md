@@ -1037,9 +1037,10 @@ Exit: you sign off 0.5's exit criteria (T27.1), and `v0.5.0` installs from the M
 
 Planned in v0.5-design §7 (2026-12-27).
 
-- [ ] **T27.1 The 0.5 exit check** (needs M23–M26) — [#133](https://github.com/dinushkasam/tinkertone/issues/133)
+- [x] **T27.1 The 0.5 exit check** (needs M23–M26) — [#133](https://github.com/dinushkasam/tinkertone/issues/133)
   - As T22.1 did 0.4's: each of v0.5-design §1's criteria checked.
   - Done when: you sign off the exit criteria.
+  - Done on 2026-12-29. You signed off criteria 1–5 and 7 before the release; T27.3 finishes criterion 6. The evidence is on [#133](https://github.com/dinushkasam/tinkertone/issues/133#issuecomment-8191542835).
 - [x] **T27.2 Example songs for 0.5** (needs M24, M25) — [#134](https://github.com/dinushkasam/tinkertone/issues/134)
   - The example songs take 0.5's tools where they fit, as T22.3 gave them 0.4's instruments: the rotary speaker on the drawbar organ songs, and swing in Late Set.
   - Done when: you approve each changed song by ear.
