@@ -926,12 +926,14 @@ impl Project {
         self.tracks
             .iter()
             .try_for_each(|track| track.automation.check(last))?;
-        // A return's lane only for a return the song has, of its kind.
+        // Every line's points first: a line saved without any is refused there. Then a
+        // return's lane only for a return the song has, of its kind.
+        self.bus_automation.check(last)?;
         if let Some(param) = (self.bus_automation.automated()).find(|&p| !self.has_bus_param(p)) {
             let point = self.bus_automation.line(param).points()[0];
             return Err(SongError::BusAutomation(param, point));
         }
-        self.bus_automation.check(last)
+        Ok(())
     }
 
     /// Whether `ticks` is a whole number of bars, at least one.
