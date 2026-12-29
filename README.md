@@ -30,13 +30,15 @@ Eleven songs are in `examples/`; the first three are also the start screen's dem
 - `the-lantern-road.synth.json`: an original medieval fantasy jig in D Dorian, for the recorded flute and violin (the fiddle), a drone on the recorded pipe organ, a bass (Classic synth), and frame drum, tambourine and tabor on the recorded drum kit;
 - `band-demo.synth.json`: an original groove in A minor at 100 BPM, for the recorded grand piano, acoustic guitar, electric bass and drums;
 - `sunlit-avenue.synth.json`: an original pop song in G major at 112 BPM, for the recorded flute, grand piano, acoustic guitar, electric bass and drums;
-- `iron-engine.synth.json`: an original rock song in E minor at 136 BPM, for the drawbar organ, the recorded trumpet, acoustic guitar, electric bass and drums;
-- `late-set.synth.json`: an original small-hours jazz blues in B♭ at 128 BPM, swung, for the recorded harmon-muted trumpet, plucked double bass and drums, and the drawbar organ;
+- `iron-engine.synth.json`: an original rock song in E minor at 136 BPM, for the drawbar organ through the rotary speaker (slow, and fast for the organ solo), and the recorded trumpet, acoustic guitar, electric bass and drums;
+- `late-set.synth.json`: an original small-hours jazz blues in B♭ at 128 BPM, written straight and swung by the song's swing (8ths at 67 %, a triplet feel), for the recorded harmon-muted trumpet, plucked double bass and drums, and the drawbar organ through the rotary speaker (slow, and fast for the organ's solo);
 - `still-water.synth.json`: an original ambient piece in D Lydian at 68 BPM, for the recorded quiet pipe organ, electric piano, cello, flute and bowed double bass;
 - `last-stand.synth.json`: an original final showdown in D minor that lifts to E minor, at 150 BPM, for the recorded violin, cello, bowed double bass, trumpet, straight-muted trumpet, pipe organ, grand piano and drums;
 - `evening-in-d.synth.json`: an original string trio in D major at 66 BPM, for the recorded violin, cello and bowed double bass;
 - `quiet-chorale.synth.json`: an original four-part chorale in G major at 66 BPM, for the recorded quiet pipe organ, with the straight-muted trumpet on the tune in the second verse;
 - `effects-tour.synth.json`: a piano phrase heard dry, then through the EQ, the compressor, the reverb and the delay in turn, and loud organ chords held under the limiter's ceiling.
+
+The Lantern Road, the band demo, Sunlit Avenue and Last Stand play 0.5's recorded kit, whose cymbals and hi-hats play their recordings' tones. Iron Engine and Late Set keep 0.4's kit, but use the rotary speaker, and Late Set swing, both new in 0.5. So those six songs open in TinkerTone 0.5 and later; the other five still open in 0.4.
 
 `examples/menuet-in-g.mid` is J. S. Bach's Menuet in G (BWV Anh. 114) as a MIDI file, engraved by Allen Garvin for the [Mutopia Project](https://www.mutopiaproject.org/cgibin/piece-info.cgi?id=75) and placed in the public domain; bring it in with **File → Import MIDI…**.
 
