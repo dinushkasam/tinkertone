@@ -550,7 +550,8 @@ impl<'a> Arrange<'a> {
             }
             let mut open = view.automation[track].map(|p| Target::Track(track, p));
             let owner = Owner::Track(track);
-            out.automation_changed |= automation_menu(ui, id, header, project, owner, &mut open);
+            let menu = automation_menu(ui, id, header, project, owner, &mut open);
+            out.automation_changed |= menu.changed;
             view.automation[track] = match open {
                 Some(Target::Track(_, param)) => Some(param),
                 _ => None,
@@ -571,14 +572,15 @@ impl<'a> Arrange<'a> {
         // The Master row: its menu, and its open lane under it.
         let header = Rect::from_x_y_ranges(areas.headers.x_range(), lanes.master_row().y_range());
         let mut open = view.master_automation.map(Target::Bus);
-        out.automation_changed |=
-            automation_menu(ui, id, header, project, Owner::Master, &mut open);
-        let opened = match open {
+        let menu = automation_menu(ui, id, header, project, Owner::Master, &mut open);
+        out.automation_changed |= menu.changed;
+        // A lane chosen there, even the one already open, or a Clear, makes the Master
+        // row's lane the one Add automation point adds to.
+        view.master_active |= menu.used;
+        view.master_automation = match open {
             Some(Target::Bus(param)) => Some(param),
             _ => None,
         };
-        view.master_active |= opened.is_some() && opened != view.master_automation;
-        view.master_automation = opened;
         if let Some((param, rect)) = lanes.master_automation() {
             let target = Target::Bus(param);
             let lane = automation::Lane {
@@ -1361,6 +1363,8 @@ fn lanes_input(
         let tick = axis.tick(pos.x);
         if track.is_some() {
             out.select_track = track;
+            // Add automation point adds to the track's lane again, the selected one's too.
+            view.master_active = false;
         }
         let inside = view
             .range
@@ -1559,9 +1563,17 @@ fn lane_items(project: &Project, owner: Owner) -> Vec<LaneItem> {
     }
 }
 
+/// What an automation menu did in a frame.
+struct MenuOutput {
+    /// A Clear changed the automation.
+    changed: bool,
+    /// A lane was chosen or a Clear clicked, whether or not anything changed: the menu's
+    /// row is the one being worked on.
+    used: bool,
+}
+
 /// `owner`'s automation button at the right of its `header`, and its menu: which lane
-/// shows under its row, and Clear for each line with points. Whether the automation
-/// changed.
+/// shows under its row, and Clear for each line with points.
 fn automation_menu(
     ui: &Ui,
     id: Id,
@@ -1569,7 +1581,7 @@ fn automation_menu(
     project: &mut Project,
     owner: Owner,
     open: &mut Option<Target>,
-) -> bool {
+) -> MenuOutput {
     // Inside its row, however low, so it never covers another track's.
     let size = vec2(MENU_BUTTON_WIDTH, (header.height() - 4.0).clamp(0.0, 20.0));
     let centre = pos2(
@@ -1615,7 +1627,7 @@ fn automation_menu(
     ui.painter_at(rect)
         .add(Shape::line(line, Stroke::new(1.5, colour)));
 
-    let mut changed = false;
+    let (mut changed, mut used) = (false, false);
     Popup::from_toggle_button_response(&response)
         .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
         .show(|ui| {
@@ -1633,6 +1645,7 @@ fn automation_menu(
                 let item =
                     ui.add_enabled_ui(why.is_ok(), |ui| ui.selectable_value(open, choice, &text));
                 if actions::describe(item.inner, &text, &help, why).clicked() {
+                    used |= choice.is_some();
                     ui.close();
                 }
             }
@@ -1666,11 +1679,12 @@ fn automation_menu(
                     for tick in ticks {
                         changed |= target.remove(project, tick);
                     }
+                    used = true;
                     ui.close();
                 }
             }
         });
-    changed
+    MenuOutput { changed, used }
 }
 
 /// Why a track's Brightness lane can't be opened: its instrument has no tone filter to move.
