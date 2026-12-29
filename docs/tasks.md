@@ -959,6 +959,8 @@ Planned in v0.5-design §3 (2026-12-27).
 
 Exit: songs export as Opus (T25.1); a tempo change can glide to the next (T25.2); a song's scale can change at a bar, and everything that reads the key follows it (T25.3); a song can swing (T25.4); automation reaches the sends, the tone filter, the LFOs, the master's volume and the effects (T25.5–T25.7); M25's code is reviewed (T25.8).
 
+Closed on 2026-12-29, every task done.
+
 Planned in v0.5-design §4 (2026-12-27).
 
 - [x] **T25.1 Opus export** (needs nothing) — [#120](https://github.com/dinushkasam/tinkertone/issues/120)
@@ -994,9 +996,10 @@ Planned in v0.5-design §4 (2026-12-27).
   - The settings that can move while playing: the EQ bands, the compressor, the reverb's decay, damping and width, the delay's feedback and high cut, and the rotary speaker's speed. The reverb's size and pre-delay and the delay's time move delay lines, so they stay unautomated.
   - Done when: tests show each at its lane's values, at the lane's points and after a seek, without steps in the sound, and the bench's cases stay under 50 %.
   - Done on 2026-12-29. A track's menu offers a lane for each of its EQ's and compressor's settings and its rotary speaker's speed, and the Master row's menu the master's and each return's. Each moves its effect block by block without steps; tests check all 37 at their lanes' values, at points and after a seek. You approved it by ear and by eye, with the rotary's speed moving smoothly from slow to fast and long lane names wrapped onto two lines. On a quiet laptop the bench's new case, 16 tracks with every effect's lanes moving, takes 20.9 % of the worst buffer, and every other case stays as it was, under 50 %.
-- [ ] **T25.8 M25's code review** (needs T25.1–T25.7) — [#127](https://github.com/dinushkasam/tinkertone/issues/127)
+- [x] **T25.8 M25's code review** (needs T25.1–T25.7) — [#127](https://github.com/dinushkasam/tinkertone/issues/127)
   - As T23.1 reviews 0.4's code: in slices side by side, with the changed lines' history and the PRs' earlier reviews, each finding checked against the code before it's listed; the version-3 conditions checked for each feature (v0.5-design §6).
   - Done when: you've decided each finding, and the ones you approved are fixed.
+  - Done on 2026-12-29. Four reviewers read M25's code side by side: the engine, the model and files, the UI and the docs. The docs and every feature's version-3 condition were clean. You approved all eight findings, and they're fixed: a Master-row lane closes with its return; Swing waits while recording; a file with an empty lane for a missing return is refused instead of crashing the app; effect fields take values in their shown units; the top bar's Master slider locks to its lane; a tempo edit at a ramp's start crossfades a synced delay; swing refuses "not a number"; and the bench measures every return's lanes moving. On a quiet laptop that case takes 22.2 % of the worst buffer.
 
 ## M26 — Further
 
