@@ -915,6 +915,8 @@ Planned in v0.5-design §2 (2026-12-27). Its code is reviewed with M24's (T24.6)
 
 Exit: a song takes up to four returns (T24.1); an instrument takes up to two LFOs, and you approve them by ear (T24.2); the rotary speaker plays on any track, and you've chosen its voicing by ear (T24.3); the Mixer shows a live spectrum (T24.4); you've listened to the cymbals spike and decided (T24.5); you approve the cymbals made of their recordings' tones by ear (T24.7); M23's and M24's code is reviewed (T24.6).
 
+Closed on 2026-12-28, every task done.
+
 Planned in v0.5-design §3 (2026-12-27).
 
 - [x] **T24.1 Up to four returns** (needs T23.4) — [#115](https://github.com/dinushkasam/tinkertone/issues/115)
@@ -937,13 +939,14 @@ Planned in v0.5-design §3 (2026-12-27).
   - Done when: a test feeds a sine through a strip and finds the spectrum's peak at its frequency, and you see the view in the app.
   - Done on 2026-12-28. The Mixer shows the spectrum of the strip whose EQ settings are open, or else the selected track's; the master's when its EQ settings are open. Each point is the mean power of a sixth of an octave around it, as you chose over summing. A 440 Hz sine through a track and through the master peaks within a bin of 440 Hz. With the Mixer out of sight the engine sends nothing. You approved the view from renders.
 - [x] **T24.5 Spike: the crash and ride cymbals** (needs nothing) — [#107](https://github.com/dinushkasam/tinkertone/issues/107)
-  - You hear noise mainly in the crash and the ride (2026-12-26). The kit draws each zone with at most 16 partials, its manifest's limit (the engine allows 64), and the rest as noise in up to eight bands. The crash's overtones miss their target by 0.8–1.2 dB and the hi-hats' by 0.1–1.7 dB (`library/reports/drums.md`). The ride meets every target, and you still hear noise in it, so the report's measures don't catch what you hear.
+  - You hear noise mainly in the crash and the ride (2026-12-26). Then, before T24.7, the kit drew each zone with at most 16 partials, its manifest's limit (the engine allows 64), and the rest as noise in up to eight bands. The crash's overtones missed their target by 0.8–1.2 dB and the hi-hats' by 0.1–1.7 dB (`library/reports/drums.md` as it was then). The ride met every target, and you still heard noise in it, so the report's measures didn't catch what you heard.
   - Measured as played; richer models tried offline: more partials, up to the engine's 64; more noise filters; or a metallic source of dense modes. A blind kit against today's.
   - Done when: you've listened blind and decided. The engine feature it points at, if any, is planned then.
   - Done on 2026-12-27. Report: [cymbals-spike.md](cymbals-spike.md). The noise you hear is the noise layer's colour: it stays bright while the cymbal darkens, and runs above 14.4 kHz, where the recordings have almost nothing; the build report doesn't measure either. Blind, you never found the dense modes (C) noisy, the metallic source (D8) once, and today's kit in all four sets. You chose C, each cymbal playing as one object, with the hi-hats tried too (T24.7).
-- [ ] **T24.6 M23's and M24's code review** (needs T23.1–T23.4, T24.1–T24.4, T24.7) — [#119](https://github.com/dinushkasam/tinkertone/issues/119)
+- [x] **T24.6 M23's and M24's code review** (needs T23.1–T23.4, T24.1–T24.4, T24.7) — [#119](https://github.com/dinushkasam/tinkertone/issues/119)
   - As T23.1 reviews 0.4's code: in slices side by side, with the changed lines' history and the PRs' earlier reviews, each finding checked against the code before it's listed; the version-3 conditions checked for each feature (v0.5-design §6).
   - Done when: you've decided each finding, and the ones you approved are fixed.
+  - Done on 2026-12-28. The UI, the workflows and every 0.5 feature's version-3 condition were clean. You approved all five items, and they're fixed: a removed return fades its own tail without its successor's input; the tones analysis keeps a measured zero, and only a group it drops keeps its tonal share in the noise (you re-listened to the zones that moved); v0.5-design's cymbal figures and T24.5's text are dated; the Space and Balance pages know added returns; and a bench case with everything on at once takes 14.8 % of the worst buffer on a quiet laptop.
 - [x] **T24.7 The cymbals made of their recordings' tones** (needs T23.4, T24.5) — [#142](https://github.com/dinushkasam/tinkertone/issues/142)
   - From T24.5 (2026-12-27): the crash and the ride made of 500–660 tones picked from their recordings, each third-octave following the recording's level, with noise for what isn't tonal. The engine plays an unpitched zone of up to about 700 tones, as plain decaying sines; the analysis picks each cymbal's modes and fits each one's fall.
   - Each cymbal plays as one object: a new hit takes over its own ringing voice, so a ride in a pattern costs one or two voices. The hi-hats try the same model, blind.
@@ -978,13 +981,15 @@ Planned in v0.5-design §4 (2026-12-27).
   - A song with swing saves as version 3.
   - Done when: tests show the warped times in playback, export and MIDI export, and you hear it in the app.
   - Done on 2026-12-28. A Swing button after the time signature opens a menu: Off, 8ths or 16ths, and an amount. Each pair is warped from its bar line, note starts and ends alike, and the tempo map, automation and metronome stay as written. Export, stems and MIDI export give what you hear; recording stores a note where it would be written.
-- [ ] **T25.5 Automation: the sends and the tone filter** (needs T23.4, T24.1) — [#124](https://github.com/dinushkasam/tinkertone/issues/124)
+- [x] **T25.5 Automation: the sends and the tone filter** (needs T23.4, T24.1) — [#124](https://github.com/dinushkasam/tinkertone/issues/124)
   - A lane's target grows from a track's volume and pan to any automatable setting, and the engine moves each by the lane's own path every block, as it moves those two. The effects' 20 ms setting fades, which hold later changes until they end, stay for edits, seeks, and a lane being added or removed. First each send's level, and the tone filter's brightness, an offset in octaves on the track's voices.
   - A song with any of these lanes saves as version 3.
   - Done when: tests show each target at its lane's values, at the lane's points and after a seek, in playback and export.
-- [ ] **T25.6 Automation: the LFOs and the master's volume** (needs T24.2, T25.5) — [#125](https://github.com/dinushkasam/tinkertone/issues/125)
+  - Done on 2026-12-28. A track's automation menu offers a lane for each return's send and one for Brightness, ±4 octaves on its tone filter's cutoff. Each line moves its setting every block, in playback, export and stems, and glides where it jumps. You approved it by ear and by eye, with Clear items only for lanes that have points and Brightness greyed on an instrument with no tone filter.
+- [x] **T25.6 Automation: the LFOs and the master's volume** (needs T24.2, T25.5) — [#125](https://github.com/dinushkasam/tinkertone/issues/125)
   - Each LFO's rate and depth on the track, and the master's volume on a lane of its own.
   - Done when: tests show each target at its lane's values, at the lane's points and after a seek, in playback and export.
+  - Done on 2026-12-29. A track's menu offers a rate and a depth lane for each LFO, in the LFO's own unit, and a Master row under the tracks holds the master's volume lane. Tests show each at its line's values, at its points and after a seek, in playback and export. You approved it by ear and by eye, with Sound's LFO controls locked to their lanes and a deleted track's ringing notes keeping both lanes' last values.
 - [ ] **T25.7 Automation: the effects** (needs T24.3, T25.5) — [#126](https://github.com/dinushkasam/tinkertone/issues/126)
   - The settings that can move while playing: the EQ bands, the compressor, the reverb's decay, damping and width, the delay's feedback and high cut, and the rotary speaker's speed. The reverb's size and pre-delay and the delay's time move delay lines, so they stay unautomated.
   - Done when: tests show each at its lane's values, at the lane's points and after a seek, without steps in the sound, and the bench's cases stay under 50 %.
@@ -995,6 +1000,8 @@ Planned in v0.5-design §4 (2026-12-27).
 ## M26 — Further
 
 Exit: the twelve tier 4 lessons (42–53) and their Learn pages are in, a test drives each to its end, and you approve each (T26.2–T26.4); M26's code is reviewed (T26.5).
+
+Closed on 2026-12-28, every task done.
 
 Planned in v0.5-design §5 (2026-12-27).
 
@@ -1015,9 +1022,10 @@ Planned in v0.5-design §5 (2026-12-27).
   - Two melodies at once; fifths and octaves; swing; a tune with all of it. Each with its Learn page and examples.
   - Done when: a test drives each lesson to its end, and you approve each lesson and its page.
   - Done on 2026-12-28. Further holds lessons 50–53, each with its Learn page and examples, and you approved each. A test drives each lesson to its end. Lesson 52 is named "Swing feel", as a lesson named "Swing" would share the Swing button's name.
-- [ ] **T26.5 M26's code review** (needs T26.1–T26.4) — [#132](https://github.com/dinushkasam/tinkertone/issues/132)
+- [x] **T26.5 M26's code review** (needs T26.1–T26.4) — [#132](https://github.com/dinushkasam/tinkertone/issues/132)
   - As T23.1 reviews 0.4's code: in slices side by side, with the changed lines' history and the PRs' earlier reviews, each finding checked against the code before it's listed.
   - Done when: you've decided each finding, and the ones you approved are fixed.
+  - Done on 2026-12-28. The groundwork was clean. You approved all six findings, and they're fixed: lesson 45's pedal and the second line of lessons 50, 51 and 53 refuse notes added over the old ones, and four wordings are corrected (a seventh's semitones, the motions table's heading, swing's "about twice", and design.md's count of examples).
 
 ## M27 — Release 0.5
 

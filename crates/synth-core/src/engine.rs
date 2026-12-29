@@ -2547,8 +2547,15 @@ impl Return {
         self.gain.is_zero() && self.pending.is_none()
     }
 
-    /// Scales a block of its bus by what it takes in.
+    /// Scales a block of its bus by what it takes in. One fading out for another return
+    /// takes nothing: the bus is already the other's, a removal having moved the next
+    /// return's sends into the slot, and only its own tail is to be heard.
     fn take_input(&mut self, left: &mut [f32], right: &mut [f32]) {
+        if self.pending.is_some_and(|params| !params.id.is(self.id)) {
+            left.fill(0.0);
+            right.fill(0.0);
+            return;
+        }
         if self.input.remaining == 0 {
             return;
         }

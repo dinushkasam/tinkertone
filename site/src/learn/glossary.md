@@ -405,7 +405,7 @@ A gap where no note plays. Rests let a tune breathe. [Long and short](long-and-s
 
 ## Return
 
-A strip in the Mixer, Reverb or Delay, which plays its effect on what the tracks send it back into the mix. [Space](space/index.md#sends-and-returns)
+A strip in the Mixer, such as Reverb or Delay, which plays its effect on what the tracks send it back into the mix. [Space](space/index.md#sends-and-returns)
 
 ## Reverb
 
@@ -449,11 +449,11 @@ From any key to the very next one, black keys included: the smallest step on a p
 
 ## Send
 
-A knob on a track's strip that passes some of the track to a return, the Reverb or the Delay. [Space](space/index.md#sends-and-returns)
+A knob on a track's strip that passes some of the track to a return, such as the Reverb or the Delay. [Space](space/index.md#sends-and-returns)
 
 ## Seventh chord
 
-A triad with one more third on top: four notes, the top one 10 or 11 semitones above the root, such as Cmaj7, Dm7 and G7. [Seventh chords](seventh-chords/index.md#one-more-note)
+A triad with one more third on top: four notes, the top one a seventh above the root, such as Cmaj7, Dm7 and G7, whose sevenths are 10 or 11 semitones up. [Seventh chords](seventh-chords/index.md#one-more-note)
 
 ## Sharp
 

@@ -1574,8 +1574,8 @@ fn lane_items(project: &Project, owner: Owner) -> Vec<LaneItem> {
 struct MenuOutput {
     /// A Clear changed the automation.
     changed: bool,
-    /// A lane was chosen or a Clear clicked, whether or not anything changed: the menu's
-    /// row is the one being worked on.
+    /// A lane was chosen, or the open lane's line cleared, whether or not anything changed:
+    /// the menu's row is the one being worked on.
     used: bool,
 }
 
@@ -1705,7 +1705,9 @@ fn automation_menu(
                             for tick in ticks {
                                 changed |= target.remove(project, tick);
                             }
-                            used = true;
+                            // Only the open lane's: a hidden line cleared changes no
+                            // target.
+                            used |= *open == Some(target);
                             ui.close();
                         }
                     }

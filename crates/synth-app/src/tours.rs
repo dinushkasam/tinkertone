@@ -1206,7 +1206,7 @@ impl Gate {
     /// node outside it (any of which a screen reader may ask to scroll what holds it) and
     /// the focusable controls that work, in Tab's order, for the next input. A node is
     /// judged by its own layer: one over the base layer works, and one on it works where
-    /// the step's controls are, even with a menu or window open over it.
+    /// the step's controls are, but not where a menu or window covers it.
     fn mark(&mut self, ctx: &Context, tree: &mut accesskit::TreeUpdate) {
         self.inert.clear();
         self.live.clear();
@@ -1253,10 +1253,16 @@ impl Gate {
         ];
         let mut live = Vec::new();
         for (id, node) in &mut tree.nodes {
+            // A base-layer node in a step's open rect works, unless a layer over the base
+            // covers it there: a menu item that is itself open (Send feedback…) leaves what
+            // lies under it as dim as the rest of the menu's shadow.
             let outside = !over.contains(id)
                 && node.bounds().is_some_and(|b| {
                     let centre = pos2(((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32);
-                    !self.open.iter().any(|rect| rect.contains(centre))
+                    let covered = ctx
+                        .layer_id_at(centre)
+                        .is_some_and(|layer| layer.order != Order::Background);
+                    covered || !self.open.iter().any(|rect| rect.contains(centre))
                 });
             if outside {
                 self.inert.insert(*id);

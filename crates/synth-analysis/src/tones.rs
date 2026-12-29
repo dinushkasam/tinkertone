@@ -112,6 +112,7 @@ pub fn fit(signal: &[f32], sample_rate: f32, note: &Note, most: usize) -> Option
     let powers = group_powers(signal, sample_rate, note);
     let shares = tonal_shares(signal, sample_rate, n, fr);
     let mut levels = vec![Vec::new(); GROUPS];
+    let mut dropped = [false; GROUPS];
     for (g, level) in levels.iter_mut().enumerate() {
         let members: Vec<&FitTone> = tones.iter().filter(|t| t.group == g).collect();
         if members.is_empty() {
@@ -122,27 +123,16 @@ pub fn fit(signal: &[f32], sample_rate: f32, note: &Note, most: usize) -> Option
                 .map(|m| 0.5 * (m.gain * fall(m.decay, t)).powi(2))
                 .sum()
         };
-        let loudest = powers.iter().map(|p| p[g]).fold(0.0_f32, f32::max);
-        let heard = loudest * 10.0_f32.powf(-GROUP_RANGE_DB / 10.0);
-        let mut last = None;
-        let mut lift: Vec<f32> = (0..n)
-            .map(|j| {
-                let model = modelled(j as f32 / fr);
-                if powers[j][g] >= heard && model > 0.0 {
-                    let l = (shares[j][g] * powers[j][g] / model).sqrt().min(MOST_LIFT);
-                    last = Some(l);
-                }
-                last.unwrap_or(0.0)
-            })
-            .collect();
-        // Frames before the first heard one take its level.
-        let first = lift.iter().copied().find(|&l| l > 0.0).unwrap_or(1.0);
-        for l in lift.iter_mut().take_while(|l| **l == 0.0) {
-            *l = first;
-        }
+        let power: Vec<f32> = powers.iter().map(|p| p[g]).collect();
+        let share: Vec<f32> = shares.iter().map(|s| s[g]).collect();
+        let Some(lift) = lifts(&power, &share, |j| modelled(j as f32 / fr)) else {
+            dropped[g] = true;
+            continue;
+        };
         let smoothed = smooth_db(&lift);
         let peak = smoothed.iter().copied().fold(0.0_f32, f32::max);
         if peak <= 0.0 {
+            dropped[g] = true;
             continue;
         }
         for t in tones.iter_mut().filter(|t| t.group == g) {
@@ -151,6 +141,10 @@ pub fn fit(signal: &[f32], sample_rate: f32, note: &Note, most: usize) -> Option
         *level = smoothed.iter().map(|l| l / peak).collect();
     }
     tones.retain(|t| !levels[t.group].is_empty());
+    // Every group measured silent as tones: the partials and the noise play the note.
+    if tones.is_empty() {
+        return None;
+    }
     // A note that rings as tones plays noise only for its strike: the engine's noise
     // bands fall 12 dB an octave at most, so noise kept on under a cymbal's few per cent
     // that aren't tonal would hiss far over the recording above 12 kHz.
@@ -160,22 +154,15 @@ pub fn fit(signal: &[f32], sample_rate: f32, note: &Note, most: usize) -> Option
             (tonal + s * p, whole + p)
         });
     let rings = whole > 0.0 && tonal / whole >= RINGS_TONAL;
-    let noise = (powers.iter().zip(&shares).enumerate())
-        .map(|(j, (power, share))| {
-            let after = j as f32 / fr - SHARE_SPANS[0].1;
-            let kept = if rings {
-                (1.0 - after / NOISE_FADE).clamp(0.0, 1.0)
-            } else {
-                1.0
-            };
-            (0..GROUPS)
-                .map(|g| {
-                    let (lo, hi) = group_span(g);
-                    kept * (1.0 - share[g]) * power[g] / (hi - lo)
-                })
-                .collect()
-        })
-        .collect();
+    let kept = |j: usize| {
+        let after = j as f32 / fr - SHARE_SPANS[0].1;
+        if rings {
+            (1.0 - after / NOISE_FADE).clamp(0.0, 1.0)
+        } else {
+            1.0
+        }
+    };
+    let noise = residual_noise(&powers, &shares, &dropped, kept);
     let noise_freqs = (0..GROUPS)
         .map(|g| GROUPS_FROM * 2.0_f32.powf(g as f32 / 3.0))
         .collect();
@@ -185,6 +172,53 @@ pub fn fit(signal: &[f32], sample_rate: f32, note: &Note, most: usize) -> Option
         noise,
         noise_freqs,
     })
+}
+
+/// What the tones leave as noise: per frame, each group's density (power per Hz), its
+/// power less its tonal share, times `kept(j)`. A group `dropped` as measured silent
+/// keeps all its power, as no tone plays it. A group whose tones the cap took gives its
+/// share up all the same: the kit was chosen blind with that tonal power gone.
+fn residual_noise(
+    powers: &[[f32; GROUPS]],
+    shares: &[[f32; GROUPS]],
+    dropped: &[bool; GROUPS],
+    kept: impl Fn(usize) -> f32,
+) -> Vec<Vec<f32>> {
+    (powers.iter().zip(shares).enumerate())
+        .map(|(j, (power, share))| {
+            (0..GROUPS)
+                .map(|g| {
+                    let (lo, hi) = group_span(g);
+                    let tonal = if dropped[g] { 0.0 } else { share[g] };
+                    kept(j) * (1.0 - tonal) * power[g] / (hi - lo)
+                })
+                .collect()
+        })
+        .collect()
+}
+
+/// How far one group's level lifts its tones over their own fall, frame by frame: what
+/// brings `model(j)`, their power at frame `j`, to the group's tonal power there, its
+/// `power` times its tonal `share`, within [`MOST_LIFT`]. A frame is measured where its
+/// power is within [`GROUP_RANGE_DB`] of the group's loudest and the tones sound; one that
+/// isn't holds the last measured lift, and those before the first measured frame take
+/// its. A measured zero (no tonal power at all, as at a strike that is all noise) stays
+/// zero. None if no frame is measured.
+fn lifts(power: &[f32], share: &[f32], model: impl Fn(usize) -> f32) -> Option<Vec<f32>> {
+    let loudest = power.iter().copied().fold(0.0_f32, f32::max);
+    let heard = loudest * 10.0_f32.powf(-GROUP_RANGE_DB / 10.0);
+    let mut last = None;
+    let held: Vec<Option<f32>> = (0..power.len())
+        .map(|j| {
+            let model = model(j);
+            if power[j] >= heard && power[j] > 0.0 && model > 0.0 {
+                last = Some((share[j] * power[j] / model).sqrt().min(MOST_LIFT));
+            }
+            last
+        })
+        .collect();
+    let first = held.iter().flatten().copied().next()?;
+    Some(held.into_iter().map(|l| l.unwrap_or(first)).collect())
 }
 
 /// A tone's level `t` seconds on against its start, falling 60 dB in `decay` seconds.
@@ -468,6 +502,11 @@ fn smooth_db(levels: &[f32]) -> Vec<f32> {
     let half = LEVEL_SMOOTH / 2;
     (0..levels.len())
         .map(|j| {
+            // A measured zero stays silent: averaging its neighbours would play the group
+            // where it has no tonal power.
+            if levels[j] <= 0.0 {
+                return 0.0;
+            }
             let span = &levels[j.saturating_sub(half)..(j + half + 1).min(levels.len())];
             let db: Vec<f32> = span
                 .iter()
@@ -561,6 +600,45 @@ mod tests {
             (20.0 * (level / expected).log10()).abs() < 2.0,
             "{level} for {expected}"
         );
+    }
+
+    #[test]
+    fn a_measured_zero_stays_zero_and_only_unmeasured_frames_take_the_first_measure() {
+        let model = |_| 1.0;
+        // No tonal power in the first two frames, measured there: they stay silent.
+        let lift = lifts(&[1.0; 4], &[0.0, 0.0, 0.25, 0.25], model).unwrap();
+        assert_eq!(lift, [0.0, 0.0, 0.5, 0.5]);
+        // Too quiet to measure in the first two: they take the first measured lift.
+        let lift = lifts(&[0.0, 0.0, 1.0, 1.0], &[0.0, 0.0, 0.25, 0.25], model).unwrap();
+        assert_eq!(lift, [0.5, 0.5, 0.5, 0.5]);
+        // Never measured: no level.
+        assert_eq!(lifts(&[0.0; 4], &[0.5; 4], model), None);
+        assert_eq!(lifts(&[1.0; 4], &[0.5; 4], |_| 0.0), None);
+    }
+
+    #[test]
+    fn smoothing_keeps_a_measured_zero_at_zero() {
+        let smoothed = smooth_db(&[0.0, 0.0, 0.5, 0.5, 0.5, 0.5]);
+        assert_eq!(&smoothed[..2], [0.0, 0.0]);
+        assert!(
+            smoothed[2..].iter().all(|&l| (l - 0.5).abs() < 1e-6),
+            "{smoothed:?}"
+        );
+    }
+
+    #[test]
+    fn a_dropped_group_keeps_all_its_power_in_the_noise() {
+        // Two groups half tonal: the first's tones were thinned away by the cap, or play;
+        // the second's were dropped as measured silent.
+        let mut power = [0.0; GROUPS];
+        let mut share = [0.0; GROUPS];
+        (power[5], power[9], share[5], share[9]) = (1.0, 1.0, 0.5, 0.5);
+        let mut dropped = [false; GROUPS];
+        dropped[9] = true;
+        let noise = residual_noise(&[power], &[share], &dropped, |_| 1.0);
+        let width = |g: usize| group_span(g).1 - group_span(g).0;
+        assert!((noise[0][5] * width(5) - 0.5).abs() < 1e-6);
+        assert!((noise[0][9] * width(9) - 1.0).abs() < 1e-6);
     }
 
     #[test]

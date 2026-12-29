@@ -4,7 +4,7 @@
 
 ## One more note
 
-A **triad** is a chord of three notes: a root, a third above the root and a fifth above the root. Stack one more third on top and you have a **seventh chord**, four notes. Its top note is a **seventh** above the root, 10 or 11 semitones: on C, that's Bb or B.
+A **triad** is a chord of three notes: a root, a third above the root and a fifth above the root. Stack one more third on top and you have a **seventh chord**, four notes. Its top note is a **seventh** above the root: in the three seventh chords this lesson teaches, 10 or 11 semitones, so on C, Bb or B.
 
 **Listen: C, then Cmaj7.** C major, C, E and G, then the same with B on top.
 

@@ -32,7 +32,7 @@ Listen for each part. You should hear the drums, the bass and the lead each come
 
 While a lesson of Mixing runs, it sets TinkerTone out in the **Mix** layout: the **Mixer** on top, and Arrange under it, with the Piano roll, the Drum grid, Sound, the Library and Learn as tabs beside it.
 
-In the Mixer, the tracks' strips come first, then the **Reverb** and **Delay** strips, then **Master**. If a strip is out of sight, scroll the Mixer sideways.
+In the Mixer, the tracks' strips come first, then the returns' strips, **Reverb** and **Delay** in a new song and any added with **Add return**, then **Master**, which stays at the right. If a strip is out of sight, scroll the Mixer sideways.
 
 The lesson's song goes round and round. Press Space to play it. Each time it reaches its end, the Master strip shows two readings under the Limiter:
 
