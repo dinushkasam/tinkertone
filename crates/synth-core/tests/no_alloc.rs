@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use assert_no_alloc::{AllocDisabler, assert_no_alloc};
-use synth_core::automation::Param;
+use synth_core::automation::{BusParam, EffectParam, Param};
 use synth_core::bake::Baker;
 use synth_core::curve::{Curve, Interp, Point};
 use synth_core::effects::{
@@ -362,8 +362,9 @@ fn applying_commands_and_rendering_do_not_allocate() {
     tx.push(Command::NoteOff { key: 50 }).unwrap();
     // A song of 40 overlapping notes on 32 voices (steals again), looping every 1000
     // samples or so, through a tempo ramp and change, which time the delay again, its gain,
-    // pan, sends and brightness automated across the change, and with a time signature
-    // change, which the metronome looks up.
+    // pan, sends, brightness, LFOs' rates (one following the beat) and depth, and effects
+    // automated across the change, as are the master's volume and effects and the returns',
+    // and with a time signature change, which the metronome looks up.
     let mut project = Project::default();
     let track = project.track_mut(0).unwrap();
     for i in 0..40 {
@@ -377,6 +378,29 @@ fn applying_commands_and_rendering_do_not_allocate() {
         assert!(project.set_point(0, Param::Send(0), tick, db));
         assert!(project.set_point(0, Param::Send(1), tick, db - 6.0));
         assert!(project.set_point(0, Param::Brightness, tick, 2.0 * pan));
+        let place = 0.5 + 0.4 * pan;
+        assert!(project.set_point(0, Param::LfoRate(0), tick, place));
+        assert!(project.set_point(0, Param::LfoRate(1), tick, place));
+        assert!(project.set_point(0, Param::LfoDepth(0), tick, place));
+        assert!(project.set_bus_point(synth_core::automation::BusParam::MasterGain, tick, db));
+        // Every one of the track's effect settings, from a quarter of its range to three
+        // quarters and back, so each is worked out again every block.
+        for (i, e) in EffectParam::ALL[..EffectParam::TRACK].iter().enumerate() {
+            let range = Param::Effect(*e).range();
+            let share = 0.5 + 0.25 * pan * if i.is_multiple_of(2) { 1.0 } else { -1.0 };
+            let value = range.start() + (range.end() - range.start()) * share;
+            assert!(project.set_point(0, Param::Effect(*e), tick, value));
+        }
+        // And the master's and the returns' (the reverb's and the delay's).
+        let buses: Vec<BusParam> = (BusParam::ALL.into_iter())
+            .filter(|&p| p != BusParam::MasterGain && project.has_bus_param(p))
+            .collect();
+        for (i, param) in buses.into_iter().enumerate() {
+            let range = param.range();
+            let share = 0.5 + 0.25 * pan * if i.is_multiple_of(2) { 1.0 } else { -1.0 };
+            let value = range.start() + (range.end() - range.start()) * share;
+            assert!(project.set_bus_point(param, tick, value));
+        }
     }
     let three_four = TimeSignature { beats: 3, unit: 4 };
     assert!(project.set_time_signature(BAR, three_four));
@@ -828,6 +852,21 @@ fn effects_do_not_allocate_as_they_process_or_change() {
             }
             if block == 7 {
                 rotary.set(rotary_on);
+            }
+            // Following automation lanes, the first a jump, as the engine moves them.
+            if (3..7).contains(&block) {
+                let share = block as f32 / 8.0;
+                let jump = block == 3;
+                let eq_lane = EqCoefficients::new(eq_params(12.0 * share - 6.0), sr);
+                eq.follow(eq_lane, 1_000, jump);
+                let threshold = compressor_params(-40.0 + 20.0 * share);
+                let compressor_lane = CompressorCoefficients::new(threshold, sr);
+                compressor.follow(compressor_lane, 1_000, jump);
+                let decay = [Some(0.5 + share), Some(share), None];
+                reverb.follow(&reverb_later, decay, sr, 1_000, jump);
+                let feedback = [Some(0.3 + 0.5 * share), Some(2_000.0 + 4_000.0 * share)];
+                delay.follow(&delay_later, feedback, sr, 1_000, jump);
+                rotary.follow(Some(share));
             }
             run(&mut |l, r| rotary.process(l, r));
             rotary.skip(32);

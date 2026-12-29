@@ -134,6 +134,28 @@ impl Compressor {
         self.fade.set(coefficients);
     }
 
+    /// Follows automation lanes through the next `samples` samples, to `coefficients`
+    /// worked out from them at the block's end, or fades there over 20 ms where a lane
+    /// has `jump`ed ([`Fade::follow`]).
+    pub fn follow(&mut self, coefficients: CompressorCoefficients, samples: u32, jump: bool) {
+        self.fade.follow(samples, jump, |c| *c = coefficients);
+        if self.fade.is_idle() {
+            self.running = self.fade.to;
+        }
+    }
+
+    /// Takes `coefficients` from lanes at once, as a first block does.
+    pub fn take(&mut self, coefficients: CompressorCoefficients) {
+        self.fade.take(|c| *c = coefficients);
+        self.running = self.fade.to;
+    }
+
+    /// The coefficients it goes to, and whether a setting's fade is under way.
+    #[cfg(test)]
+    pub(crate) fn target(&self) -> (CompressorCoefficients, bool) {
+        self.fade.target()
+    }
+
     /// Forgets the signal, and lands on the latest coefficients at once.
     pub fn reset(&mut self) {
         self.fade.land();
@@ -149,7 +171,7 @@ impl Compressor {
     /// Whether silence in would give silence out and leave it as it is: settled, with no
     /// gain reduction left.
     pub fn is_silent(&self) -> bool {
-        self.fade.is_idle() && self.reduction_db == 0.0
+        self.fade.is_settled() && self.reduction_db == 0.0
     }
 
     /// Compresses a stereo block in place; both sides are the same length.

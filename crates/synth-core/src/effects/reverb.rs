@@ -75,19 +75,42 @@ pub struct ReverbCoefficients {
     /// The pre-delay in samples.
     pre_delay: u32,
     width: f32,
+    /// The decay time and damping the gains and poles were worked out from, for a lane
+    /// moving one of them to keep the other.
+    decay_s: f32,
+    damping_amount: f32,
 }
 
 impl ReverbCoefficients {
     pub fn new(params: ReverbParams, sample_rate: f32) -> Self {
         let scale = (2.0 * params.size.clamp(0.0, 1.0) - 2.0).exp2();
-        let decay = params.decay_s.max(MIN_DECAY_SECONDS);
-        let damped_decay = decay * 10.0_f32.powf(-params.damping.clamp(0.0, 1.0));
-        let cos = (2.0 * PI * DAMPING_HZ.min(0.45 * sample_rate) / sample_rate).cos();
         let lengths =
             LINE_SECONDS.map(|seconds| prime_at_or_below((seconds * scale * sample_rate) as u32));
+        let pre_delay =
+            (params.pre_delay_ms.clamp(0.0, MAX_PRE_DELAY_MS) * 0.001 * sample_rate).round() as u32;
+        let lines = Self {
+            lengths,
+            gains: [0.0; LINES],
+            damping: [0.0; LINES],
+            pre_delay,
+            width: 0.0,
+            decay_s: 0.0,
+            damping_amount: 0.0,
+        };
+        lines.with_decay(params.decay_s, params.damping, params.width, sample_rate)
+    }
+
+    /// The same lines and pre-delay with another decay time, damping and width, as an
+    /// automation lane moves them: no line changes length, so nothing crossfades.
+    pub fn with_decay(self, decay_s: f32, damping: f32, width: f32, sample_rate: f32) -> Self {
+        let damping_in = damping;
+        let decay = decay_s.max(MIN_DECAY_SECONDS);
+        let damped_decay = decay * 10.0_f32.powf(-damping.clamp(0.0, 1.0));
+        let cos = (2.0 * PI * DAMPING_HZ.min(0.45 * sample_rate) / sample_rate).cos();
         // 60 dB in a decay time is 10^(−3 / decay) per second.
-        let gains = lengths.map(|len| 10.0_f32.powf(-3.0 * len as f32 / (decay * sample_rate)));
-        let damping = lengths.map(|len| {
+        let gains =
+            (self.lengths).map(|len| 10.0_f32.powf(-3.0 * len as f32 / (decay * sample_rate)));
+        let damping = self.lengths.map(|len| {
             // The low-pass's gain at 4 kHz that adds the faster decay there.
             let seconds = len as f32 / sample_rate;
             let r = 10.0_f32.powf(-3.0 * seconds * (1.0 / damped_decay - 1.0 / decay));
@@ -100,15 +123,28 @@ impl ReverbCoefficients {
                 1.0 / (b + (b * b - 1.0).sqrt())
             }
         });
-        let pre_delay =
-            (params.pre_delay_ms.clamp(0.0, MAX_PRE_DELAY_MS) * 0.001 * sample_rate).round() as u32;
         Self {
-            lengths,
             gains,
             damping,
-            pre_delay,
-            width: params.width.clamp(0.0, 1.0),
+            width: width.clamp(0.0, 1.0),
+            decay_s,
+            damping_amount: damping_in,
+            ..self
         }
+    }
+}
+
+impl ReverbCoefficients {
+    /// `on`'s lines and pre-delay, with its decay time, damping and width as `lanes` set
+    /// them, or as these coefficients have them where no lane does.
+    fn lanes(&self, on: &Self, lanes: [Option<f32>; 3], sample_rate: f32) -> Self {
+        let [decay, damping, width] = lanes;
+        on.with_decay(
+            decay.unwrap_or(self.decay_s),
+            damping.unwrap_or(self.damping_amount),
+            width.unwrap_or(self.width),
+            sample_rate,
+        )
     }
 }
 
@@ -193,6 +229,33 @@ impl Reverb {
         self.fade.set(coefficients);
     }
 
+    /// Follows automation lanes of its decay time, damping and width (`None` for a
+    /// setting no lane moves, which keeps `base`'s) through the next `samples` samples, or
+    /// fades to them over 20 ms where a lane has `jump`ed ([`Fade::follow`]). Without
+    /// lanes, it fades back to `base`'s.
+    pub fn follow(
+        &mut self,
+        base: &ReverbCoefficients,
+        lanes: [Option<f32>; 3],
+        sample_rate: f32,
+        samples: u32,
+        jump: bool,
+    ) {
+        let patch = |c: &mut ReverbCoefficients| *c = base.lanes(c, lanes, sample_rate);
+        self.fade.follow(samples, jump, patch);
+    }
+
+    /// Takes lanes' decay time, damping and width at once, as a first block does.
+    pub fn take(&mut self, base: &ReverbCoefficients, lanes: [Option<f32>; 3], sample_rate: f32) {
+        self.fade.take(|c| *c = base.lanes(c, lanes, sample_rate));
+    }
+
+    /// The coefficients it goes to, and whether a setting's fade is under way.
+    #[cfg(test)]
+    pub(crate) fn target(&self) -> (ReverbCoefficients, bool) {
+        self.fade.target()
+    }
+
     /// Forgets the signal, and lands on the latest coefficients at once.
     pub fn reset(&mut self) {
         self.fade.land();
@@ -208,7 +271,7 @@ impl Reverb {
     /// Whether its tail has died away: settled, with nothing louder than
     /// [`QUIET_LEVEL`] left anywhere in its pre-delay and lines.
     pub fn is_silent(&self) -> bool {
-        self.fade.is_idle()
+        self.fade.is_settled()
             && self.pre_quiet > self.pre_mask
             && self.line_quiet > self.line_mask
             && self.damping.iter().all(|s| s.abs() < QUIET_LEVEL)

@@ -35,15 +35,17 @@ use eframe::egui::accesskit::Role;
 use eframe::egui::text::{LayoutJob, TextWrapping};
 use eframe::egui::{
     Align2, Button, Checkbox, Color32, DragValue, FontId, Id, Painter, Popup, PopupCloseBehavior,
-    Rect, Response, Sense, Shape, Stroke, StrokeKind, Ui, UiBuilder, Vec2, WidgetInfo, pos2, vec2,
+    Rect, Response, ScrollArea, Sense, Shape, Stroke, StrokeKind, Ui, UiBuilder, Vec2, WidgetInfo,
+    pos2, vec2,
 };
-use synth_core::automation::Param;
+use synth_core::automation::{BusParam, EffectParam, Param};
 use synth_core::engine::MAX_TRACKS;
+use synth_core::lfo::MAX_LFOS;
 use synth_core::meter::{Meter, SignatureChange};
 use synth_core::song::{Note, Project, TimeSignature, Track};
 
 use super::POINTER_ONLY;
-use super::automation::{self, FocusedPoint, param_name};
+use super::automation::{self, FocusedPoint, Owner, Target, effect_help, in_sentence, param_name};
 use super::piano_roll;
 use super::timeline::{self, RULER_HEIGHT, RULER_HINT, RulerOutput, TimeAxis};
 use crate::actions::{self, Action, RECORDING};
@@ -68,6 +70,8 @@ const MIN_CARD_WIDTH: f32 = 180.0;
 const CARD_WIDTH: f32 = 280.0;
 /// Width of the automation button at the right of each track's header.
 const MENU_BUTTON_WIDTH: f32 = 20.0;
+/// The most an automation menu's lanes take before they scroll, px.
+const MENU_HEIGHT: f32 = 360.0;
 /// The height of a line of a track's roles, in its header.
 const ROLE_LINE: f32 = 15.0;
 /// Where a track's name starts in its header, right of its colour chip.
@@ -106,6 +110,11 @@ pub struct ArrangeView {
     pub dragged_bpm: Option<f64>,
     /// Each track's open automation lane, by place; kept while the app runs.
     pub automation: [Option<Param>; MAX_TRACKS],
+    /// The Master row's open automation lane.
+    pub master_automation: Option<BusParam>,
+    /// Whether the Master row's lane is the one Add automation point adds to: it was opened,
+    /// or a point on it focused or edited, since a track was last selected.
+    pub master_active: bool,
     /// The automation point with the keyboard's focus, as last shown.
     pub focused_point: Option<FocusedPoint>,
     /// The section whose card shows, in a song with an explanation (beta design §6.7).
@@ -127,6 +136,8 @@ impl Default for ArrangeView {
             range: None,
             dragged_bpm: None,
             automation: [None; MAX_TRACKS],
+            master_automation: None,
+            master_active: false,
             focused_point: None,
             section: 0,
             playhead_section: None,
@@ -434,7 +445,12 @@ impl<'a> Arrange<'a> {
                 *open = None;
             }
         }
-        let lanes = Lanes::new(areas.lanes, project.tracks().len(), view.automation);
+        let lanes = Lanes::new(
+            areas.lanes,
+            project.tracks().len(),
+            view.automation,
+            view.master_automation,
+        );
 
         scroll_and_zoom(ui, view, outer, areas.lanes);
         let span = f64::from(areas.lanes.width() / view.zoom);
@@ -487,6 +503,7 @@ impl<'a> Arrange<'a> {
             && let Some(track) = lanes.at(pos.y)
         {
             out.select_track = Some(track);
+            view.master_active = false;
         }
         // A track's whole row, header and lane, takes an instrument dragged from the Library.
         for track in 0..lanes.count {
@@ -534,20 +551,53 @@ impl<'a> Arrange<'a> {
                     explain::role(ui, &painter, line, role, name, explanation);
                 }
             }
-            let open = &mut view.automation[track];
-            out.automation_changed |= automation_menu(ui, id, header, project, track, open);
+            let mut open = view.automation[track].map(|p| Target::Track(track, p));
+            let owner = Owner::Track(track);
+            let menu = automation_menu(ui, id, header, project, owner, &mut open);
+            out.automation_changed |= menu.changed;
+            view.automation[track] = match open {
+                Some(Target::Track(_, param)) => Some(param),
+                _ => None,
+            };
             if let Some((param, rect)) = lanes.automation(track) {
+                let target = Target::Track(track, param);
                 let lane = automation::Lane {
                     rect,
                     axis: &axis,
                     snap,
-                    track,
-                    param,
+                    target,
                     playhead,
-                    id: id.with(("automation lane", track, param)),
+                    id: id.with(("automation lane", target)),
                 };
                 out.automation_changed |= lane.show(ui, project, &mut view.focused_point);
             }
+        }
+        // The Master row: its menu, and its open lane under it.
+        let header = Rect::from_x_y_ranges(areas.headers.x_range(), lanes.master_row().y_range());
+        let mut open = view.master_automation.map(Target::Bus);
+        let menu = automation_menu(ui, id, header, project, Owner::Master, &mut open);
+        out.automation_changed |= menu.changed;
+        // A lane chosen there, even the one already open, or a Clear, makes the Master
+        // row's lane the one Add automation point adds to.
+        view.master_active |= menu.used;
+        view.master_automation = match open {
+            Some(Target::Bus(param)) => Some(param),
+            _ => None,
+        };
+        if let Some((param, rect)) = lanes.master_automation() {
+            let target = Target::Bus(param);
+            let lane = automation::Lane {
+                rect,
+                axis: &axis,
+                snap,
+                target,
+                playhead,
+                id: id.with(("automation lane", target)),
+            };
+            let changed = lane.show(ui, project, &mut view.focused_point);
+            let focused = view.focused_point.is_some_and(|p| p.target == target);
+            view.master_active |= changed || focused;
+            out.automation_changed |= changed;
         }
         let palette = theme::palette(ui.visuals());
         let font = FontId::proportional(theme::TEXT_SIZE);
@@ -596,8 +646,7 @@ impl<'a> Arrange<'a> {
                 start.label().to_lowercase()
             );
             // Below the last lane where there is room, so it doesn't sit across a lane.
-            let below =
-                Rect::from_min_max(pos2(areas.lanes.left(), lanes.bottom()), areas.lanes.max);
+            let below = Rect::from_min_max(pos2(areas.lanes.left(), lanes.end()), areas.lanes.max);
             let area = if below.height() >= HINT_ROOM {
                 below
             } else {
@@ -1146,11 +1195,20 @@ struct Lanes {
     height: f32,
     count: usize,
     open: [Option<Param>; MAX_TRACKS],
+    master: Option<BusParam>,
 }
 
 impl Lanes {
-    fn new(rect: Rect, count: usize, open: [Option<Param>; MAX_TRACKS]) -> Self {
-        let rows = count + open[..count].iter().flatten().count();
+    /// `count` tracks' lanes in `rect`, each with its `open` automation lane under it, then
+    /// the Master row and its open lane.
+    fn new(
+        rect: Rect,
+        count: usize,
+        open: [Option<Param>; MAX_TRACKS],
+        master: Option<BusParam>,
+    ) -> Self {
+        let rows =
+            count + open[..count].iter().flatten().count() + 1 + usize::from(master.is_some());
         let height = (rect.height() / rows.max(1) as f32)
             .min(MAX_LANE_HEIGHT)
             .floor()
@@ -1160,7 +1218,30 @@ impl Lanes {
             height,
             count,
             open,
+            master,
         }
+    }
+
+    /// The Master row, under the last track's lanes.
+    fn master_row(&self) -> Rect {
+        Rect::from_min_size(
+            pos2(self.rect.left(), self.bottom()),
+            vec2(self.rect.width(), self.height),
+        )
+    }
+
+    /// The Master row's open automation lane, under it, and what it automates.
+    fn master_automation(&self) -> Option<(BusParam, Rect)> {
+        let row = self.master_row();
+        self.master
+            .map(|param| (param, row.translate(vec2(0.0, self.height))))
+    }
+
+    /// The bottom of everything: the Master row and its lane.
+    fn end(&self) -> f32 {
+        self.master_automation()
+            .map_or(self.master_row(), |(_, lane)| lane)
+            .bottom()
     }
 
     /// The row track `i`'s lane is in, counting the automation lanes above it.
@@ -1285,6 +1366,8 @@ fn lanes_input(
         let tick = axis.tick(pos.x);
         if track.is_some() {
             out.select_track = track;
+            // Add automation point adds to the track's lane again, the selected one's too.
+            view.master_active = false;
         }
         let inside = view
             .range
@@ -1351,6 +1434,11 @@ fn paint_lanes(
         let bottom = lanes.lane(i).bottom();
         painter.hline(rect.x_range(), bottom, Stroke::new(1.0, palette.border));
     }
+    painter.hline(
+        rect.x_range(),
+        lanes.master_row().bottom(),
+        Stroke::new(1.0, palette.border),
+    );
     for (i, track) in project.tracks().iter().enumerate() {
         let colour = track_colour(track, background, 0.3);
         paint_lane_notes(&painter, axis, lanes.lane(i), track.notes(), colour);
@@ -1409,17 +1497,98 @@ fn paint_lane_notes(
     }
 }
 
-/// Track `track`'s automation button at the right of its `header`, and its menu: which
-/// lane shows under the track, and Clear for each line with points. Whether the
-/// automation changed.
+/// A lane an automation menu offers: what it automates, its help, and why it can't be
+/// opened, if it can't.
+struct LaneItem {
+    target: Target,
+    help: String,
+    why: Result<(), &'static str>,
+}
+
+/// The lanes `owner`'s automation menu offers, in order: a track's sends only to the
+/// returns the song has.
+fn lane_items(project: &Project, owner: Owner) -> Vec<LaneItem> {
+    let returns = project.returns();
+    match owner {
+        Owner::Track(track) => {
+            let filterless = project.tracks()[track].instrument.filter.is_none();
+            (Param::ALL.into_iter())
+                .filter(|&p| !matches!(p, Param::Send(n) if usize::from(n) >= returns.count()))
+                .map(|param| {
+                    let help = match param {
+                        Param::Gain => "The track's volume, −60 to +12 dB.".to_owned(),
+                        Param::Pan => "Where the track sits, left to right.".to_owned(),
+                        Param::Send(n) => format!(
+                            "How much of the track goes to the {} return, −60 to +12 dB.",
+                            return_name(returns, usize::from(n)).to_lowercase()
+                        ),
+                        Param::Brightness => "Moves the tone filter's cutoff on every note of \
+                                              the track, up to 4 octaves either way."
+                            .to_owned(),
+                        Param::Effect(e) => effect_help(e).to_owned(),
+                        Param::LfoRate(n) => format!(
+                            "How fast LFO {} cycles, from 0.05 to 30 Hz, or a whole note to a \
+                             64th in Tempo.",
+                            n + 1
+                        ),
+                        Param::LfoDepth(n) => format!(
+                            "How far LFO {} moves its target, from none to its most.",
+                            n + 1
+                        ),
+                    };
+                    // Brightness moves the tone filter, and an LFO lane its LFO, so each
+                    // needs it on.
+                    let t = &project.tracks()[track];
+                    let why = match param {
+                        Param::Brightness if filterless => Err(NO_TONE_FILTER),
+                        Param::LfoRate(n) | Param::LfoDepth(n) if t.lfo(n).is_none() => {
+                            Err(LFO_OFF[usize::from(n)])
+                        }
+                        _ => Ok(()),
+                    };
+                    let target = Target::Track(track, param);
+                    LaneItem { target, help, why }
+                })
+                .collect()
+        }
+        // The master's, and each return's the song has, for its kind.
+        Owner::Master => (BusParam::ALL.into_iter())
+            .filter(|&param| project.has_bus_param(param))
+            .map(|param| {
+                let help = match param {
+                    BusParam::MasterGain => "The master's volume, −60 to +12 dB.",
+                    BusParam::Master(e) | BusParam::Return(_, e) => effect_help(e),
+                };
+                let target = Target::Bus(param);
+                LaneItem {
+                    target,
+                    help: help.to_owned(),
+                    why: Ok(()),
+                }
+            })
+            .collect(),
+    }
+}
+
+/// What an automation menu did in a frame.
+struct MenuOutput {
+    /// A Clear changed the automation.
+    changed: bool,
+    /// A lane was chosen, or the open lane's line cleared, whether or not anything changed:
+    /// the menu's row is the one being worked on.
+    used: bool,
+}
+
+/// `owner`'s automation button at the right of its `header`, and its menu: which lane
+/// shows under its row, and Clear for each line with points.
 fn automation_menu(
     ui: &Ui,
     id: Id,
     header: Rect,
     project: &mut Project,
-    track: usize,
-    open: &mut Option<Param>,
-) -> bool {
+    owner: Owner,
+    open: &mut Option<Target>,
+) -> MenuOutput {
     // Inside its row, however low, so it never covers another track's.
     let size = vec2(MENU_BUTTON_WIDTH, (header.height() - 4.0).clamp(0.0, 20.0));
     let centre = pos2(
@@ -1427,16 +1596,31 @@ fn automation_menu(
         header.center().y,
     );
     let rect = Rect::from_center_size(centre, size);
-    let response = ui.interact(rect, id.with(("automation menu", track)), Sense::click());
-    let t = &project.tracks()[track];
-    let name = name_stand_in(&t.name, track).unwrap_or_else(|| t.name.clone());
+    let response = ui.interact(rect, id.with(("automation menu", owner)), Sense::click());
+    let (name, help) = match owner {
+        Owner::Track(track) => {
+            let t = &project.tracks()[track];
+            let name = name_stand_in(&t.name, track).unwrap_or_else(|| t.name.clone());
+            let help = "Shows a lane under the track for its volume, pan, a send, its brightness \
+                        or one of its effects' settings: the line through its points sets it \
+                        as the song plays.";
+            (name, help)
+        }
+        Owner::Master => {
+            let help = "Shows a lane under the Master row for the master's volume, one of its \
+                        effects' settings, or one of a return's: the line through its points \
+                        sets it as the song plays.";
+            ("Master".to_owned(), help)
+        }
+    };
     let name = format!("{name} automation");
     response.widget_info(|| WidgetInfo::labeled(Role::Button, true, &name));
-    let help = "Shows a lane under the track for its volume, pan, a send or its brightness: \
-                the line through its points sets it as the song plays.";
     let response = actions::describe(response, &name, help, Ok(()));
     let palette = theme::palette(ui.visuals());
-    let automated = Param::ALL.iter().any(|&p| t.automation().is_automated(p));
+    let items = lane_items(project, owner);
+    let automated = items
+        .iter()
+        .any(|item| !item.target.line(project).is_empty());
     let open_now = Popup::is_id_open(ui.ctx(), Popup::default_response_id(&response));
     let colour = if response.hovered() || open_now {
         ui.visuals().selection.bg_fill
@@ -1452,79 +1636,95 @@ fn automation_menu(
     ui.painter_at(rect)
         .add(Shape::line(line, Stroke::new(1.5, colour)));
 
-    let mut changed = false;
+    let (mut changed, mut used) = (false, false);
     Popup::from_toggle_button_response(&response)
         .close_behavior(PopupCloseBehavior::CloseOnClickOutside)
         .show(|ui| {
-            let returns = project.returns();
-            // Only the returns the song has.
-            let params = Param::ALL
-                .into_iter()
-                .filter(|&p| !matches!(p, Param::Send(n) if usize::from(n) >= returns.count()));
-            let lanes = params.clone().map(|p| {
-                let help = match p {
-                    Param::Gain => "The track's volume, −60 to +12 dB.".to_owned(),
-                    Param::Pan => "Where the track sits, left to right.".to_owned(),
-                    Param::Send(n) => format!(
-                        "How much of the track goes to the {} return, −60 to +12 dB.",
-                        return_name(returns, usize::from(n)).to_lowercase()
-                    ),
-                    Param::Brightness => "Moves the tone filter's cutoff on every note of the \
-                                          track, up to 4 octaves either way."
-                        .to_owned(),
-                };
-                (Some(p), format!("{} lane", param_name(p, returns)), help)
-            });
             let none = (
                 None,
                 "No automation lane".to_owned(),
                 "Hides the lane; its points stay.".to_owned(),
+                Ok(()),
             );
-            let filterless = project.tracks()[track].instrument.filter.is_none();
-            for (choice, text, help) in std::iter::once(none).chain(lanes) {
-                // Brightness moves the tone filter, so it needs one.
-                let why = match choice {
-                    Some(Param::Brightness) if filterless => Err(NO_TONE_FILTER),
-                    _ => Ok(()),
-                };
-                let item = (ui
-                    .add_enabled_ui(why.is_ok(), |ui| ui.selectable_value(open, choice, &text)))
-                .inner;
-                if actions::describe(item, &text, &help, why).clicked() {
-                    ui.close();
-                }
-            }
-            // A Clear for each line with points.
-            let cleared: Vec<_> = params
-                .filter(|&p| project.tracks()[track].automation().is_automated(p))
+            let lanes: Vec<_> = (items.iter())
+                .map(|item| {
+                    let text = format!("{} lane", item.target.name(project));
+                    (Some(item.target), text, item.help.clone(), item.why)
+                })
                 .collect();
-            if !cleared.is_empty() {
-                ui.separator();
-            }
-            for param in cleared {
-                let ticks: Vec<u32> = (project.tracks()[track].automation().line(param))
-                    .points()
-                    .iter()
-                    .map(|p| p.tick)
-                    .collect();
-                let name = param_name(param, project.returns()).to_lowercase();
-                let text = format!("Clear {name} automation");
-                let button = ui.add(Button::new(&text));
-                let help = "Deletes every point of the line, so the Mixer sets it again.";
-                if actions::describe(button, &text, help, Ok(())).clicked() {
-                    for tick in ticks {
-                        changed |= project.remove_point(track, param, tick);
+            // A Clear for each line with points.
+            let cleared: Vec<_> = (items.iter())
+                .map(|item| item.target)
+                .filter(|target| !target.line(project).is_empty())
+                .collect();
+            // The effects' many lanes scroll, so the menu fits a short window, and their
+            // Clears with them, so every one stays within reach.
+            ScrollArea::vertical()
+                .max_height(MENU_HEIGHT)
+                .show(ui, |ui| {
+                    for (choice, text, help, why) in std::iter::once(none).chain(lanes) {
+                        // A line between the mix's lanes and the effects'.
+                        if matches!(
+                            choice,
+                            Some(Target::Track(_, Param::Effect(EffectParam::LowCutHz)))
+                                | Some(Target::Bus(BusParam::Master(EffectParam::LowCutHz)))
+                        ) {
+                            ui.separator();
+                        }
+                        let item = ui.add_enabled_ui(why.is_ok(), |ui| {
+                            ui.selectable_value(open, choice, &text)
+                        });
+                        if actions::describe(item.inner, &text, &help, why).clicked() {
+                            used |= choice.is_some();
+                            ui.close();
+                        }
                     }
-                    ui.close();
-                }
-            }
+                    if !cleared.is_empty() {
+                        ui.separator();
+                    }
+                    for target in cleared {
+                        let ticks: Vec<u32> = target
+                            .line(project)
+                            .points()
+                            .iter()
+                            .map(|p| p.tick)
+                            .collect();
+                        let name = in_sentence(&target.name(project));
+                        let text = format!("Clear {name} automation");
+                        let button = ui.add(Button::new(&text));
+                        let help = match target {
+                            Target::Track(..) => {
+                                "Deletes every point of the line, so the Mixer sets it again."
+                            }
+                            Target::Bus(_) => {
+                                "Deletes every point of the line, so the Master strip sets it \
+                                 again."
+                            }
+                        };
+                        if actions::describe(button, &text, help, Ok(())).clicked() {
+                            for tick in ticks {
+                                changed |= target.remove(project, tick);
+                            }
+                            // Only the open lane's: a hidden line cleared changes no
+                            // target.
+                            used |= *open == Some(target);
+                            ui.close();
+                        }
+                    }
+                });
         });
-    changed
+    MenuOutput { changed, used }
 }
 
 /// Why a track's Brightness lane can't be opened: its instrument has no tone filter to move.
 pub const NO_TONE_FILTER: &str = "The instrument has no tone filter. Switch one on in Sound to \
                                   automate its brightness.";
+
+/// Why a track's LFO lanes can't be opened: the LFO is off.
+pub const LFO_OFF: [&str; MAX_LFOS] = [
+    "LFO 1 is off. Switch it on in Sound to automate its rate or depth.",
+    "LFO 2 is off. Switch it on in Sound to automate its rate or depth.",
+];
 
 /// The header column: beside each lane, a colour chip and the track's name, the selected
 /// track's raised. With `explanation`, a track with a role has its name above the middle,
@@ -1585,23 +1785,84 @@ fn paint_headers(
         painter.galley(pos2(x, top), galley, name_colour);
         let mut bottom = r.bottom();
         if let Some((param, lane)) = lanes.automation(i) {
-            let at = pos2(x, lane.center().y);
-            painter.text(
-                at,
-                Align2::LEFT_CENTER,
-                param_name(param, project.returns()),
-                font,
-                palette.muted,
-            );
+            let name = param_name(param, project.returns());
+            let row = Rect::from_x_y_ranges(column.x_range(), lane.y_range());
+            let id = ui.scope_id().with(("lane name", i));
+            lane_name(ui, &painter, row, &name, palette.muted, id);
             bottom = lane.bottom();
         }
         painter.hline(column.x_range(), bottom, Stroke::new(1.0, palette.border));
     }
+    // The Master row: its name, and its open lane's.
+    let font = FontId::proportional(theme::TEXT_SIZE);
+    let row = lanes.master_row();
+    let x = column.left() + NAME_INSET;
+    painter.text(
+        pos2(x, row.center().y),
+        Align2::LEFT_CENTER,
+        "Master",
+        font.clone(),
+        palette.text,
+    );
+    let mut bottom = row.bottom();
+    if let Some((param, lane)) = lanes.master_automation() {
+        let name = automation::bus_param_name(param, project.returns());
+        let row = Rect::from_x_y_ranges(column.x_range(), lane.y_range());
+        lane_name(
+            ui,
+            &painter,
+            row,
+            &name,
+            palette.muted,
+            ui.scope_id().with("master lane name"),
+        );
+        bottom = lane.bottom();
+    }
+    painter.hline(
+        column.x_range(),
+        row.top(),
+        Stroke::new(1.0, palette.border),
+    );
+    painter.hline(column.x_range(), bottom, Stroke::new(1.0, palette.border));
     painter.vline(
         column.right(),
         column.y_range(),
         Stroke::new(1.0, palette.border),
     );
+}
+
+/// A lane's `name` in its header `row`, in `colour`, under its owner's name: wrapped onto
+/// two lines at whole words, in the small type the lane's own labels use, and only where
+/// two lines still don't fit (or the row is too low for two) cut off with "…". The
+/// automation button sits in the owner's row above, so the name has the column's width.
+/// The full name is its tooltip where it is cut, and its name for screen readers.
+fn lane_name(ui: &Ui, painter: &Painter, row: Rect, name: &str, colour: Color32, id: Id) {
+    let x = row.left() + NAME_INSET;
+    let room = (row.right() - 6.0 - x).max(0.0);
+    let layout = |rows: usize| {
+        let font = FontId::proportional(theme::SMALL_SIZE);
+        let mut job = LayoutJob::simple(name.to_owned(), font, colour, room);
+        job.wrap = TextWrapping {
+            max_width: room,
+            max_rows: rows,
+            break_anywhere: false,
+            overflow_character: Some('…'),
+        };
+        painter.layout_job(job)
+    };
+    let mut galley = layout(2);
+    if galley.size().y > row.height() {
+        galley = layout(1);
+    }
+    let top = row.center().y - galley.size().y / 2.0;
+    let rect = Rect::from_min_size(pos2(x, top), galley.size());
+    let elided = galley.elided;
+    painter.galley(rect.min, galley, colour);
+    let response = ui.interact(rect, id, Sense::hover());
+    response.widget_info(|| WidgetInfo::labeled(Role::Label, true, name));
+    if elided {
+        response.on_hover_text(name);
+    }
 }
 
 /// Where track `name`'s roles go in its `header`, if it has any, and whether on a line of
@@ -1776,6 +2037,7 @@ mod tests {
             rect,
             h.state().project.tracks().len(),
             h.state().view.automation,
+            h.state().view.master_automation,
         )
     }
 
