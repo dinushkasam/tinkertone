@@ -986,9 +986,10 @@ Planned in v0.5-design §4 (2026-12-27).
   - A song with any of these lanes saves as version 3.
   - Done when: tests show each target at its lane's values, at the lane's points and after a seek, in playback and export.
   - Done on 2026-12-28. A track's automation menu offers a lane for each return's send and one for Brightness, ±4 octaves on its tone filter's cutoff. Each line moves its setting every block, in playback, export and stems, and glides where it jumps. You approved it by ear and by eye, with Clear items only for lanes that have points and Brightness greyed on an instrument with no tone filter.
-- [ ] **T25.6 Automation: the LFOs and the master's volume** (needs T24.2, T25.5) — [#125](https://github.com/dinushkasam/tinkertone/issues/125)
+- [x] **T25.6 Automation: the LFOs and the master's volume** (needs T24.2, T25.5) — [#125](https://github.com/dinushkasam/tinkertone/issues/125)
   - Each LFO's rate and depth on the track, and the master's volume on a lane of its own.
   - Done when: tests show each target at its lane's values, at the lane's points and after a seek, in playback and export.
+  - Done on 2026-12-29. A track's menu offers a rate and a depth lane for each LFO, in the LFO's own unit, and a Master row under the tracks holds the master's volume lane. Tests show each at its line's values, at its points and after a seek, in playback and export. You approved it by ear and by eye, with Sound's LFO controls locked to their lanes and a deleted track's ringing notes keeping both lanes' last values.
 - [ ] **T25.7 Automation: the effects** (needs T24.3, T25.5) — [#126](https://github.com/dinushkasam/tinkertone/issues/126)
   - The settings that can move while playing: the EQ bands, the compressor, the reverb's decay, damping and width, the delay's feedback and high cut, and the rotary speaker's speed. The reverb's size and pre-delay and the delay's time move delay lines, so they stay unautomated.
   - Done when: tests show each at its lane's values, at the lane's points and after a seek, without steps in the sound, and the bench's cases stay under 50 %.
