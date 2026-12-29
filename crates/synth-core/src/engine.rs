@@ -2346,20 +2346,27 @@ impl Channel {
             let knob = lfo::depth_place(lfo.depth, lfo.target);
             let lines = line.map(|l| l.lfo_depths[n]);
             let depth = &mut self.depths[n];
-            out.depth[n] = if lines.iter().any(Option::is_some) || depth.is_moving() {
+            let lined = lines.iter().any(Option::is_some);
+            out.depth[n] = if lined || depth.is_moving() || depth.lined {
                 let places = lines.map(|p| p.unwrap_or(knob));
                 let places = depth.block(places, len, read.glide_len);
+                depth.lined = lined;
                 Some(places.map(|p| lfo::depth_at(p, lfo.target)))
             } else {
                 depth.settle(knob);
                 None
             };
-            // The rate: the line's, or where a removed track's left it.
+            // The rate: the line's, or where a removed track's left it; without either,
+            // the knob's, with nothing to add.
             let rate = &mut self.rates[n];
             let places = match (line[0].lfo_rates[n], line[1].lfo_rates[n]) {
                 _ if rate.frozen => rate.block([0.0; 2], len, 0),
-                (Some(from), Some(to)) => rate.block([from, to], len, 0),
+                (Some(from), Some(to)) => {
+                    rate.lined = true;
+                    rate.block([from, to], len, 0)
+                }
                 _ => {
+                    rate.settle(lfo::rate_place(lfo.rate));
                     self.beats[n].at = None;
                     continue;
                 }
@@ -3093,6 +3100,9 @@ struct Follow {
     /// Held where it was, for a channel whose track is gone: the lines that come count for
     /// nothing.
     frozen: bool,
+    /// Whether its last block followed a line: where the line goes, it glides to the
+    /// knob's.
+    lined: bool,
 }
 
 impl Follow {
@@ -3102,6 +3112,7 @@ impl Follow {
         left: 0,
         fresh: true,
         frozen: false,
+        lined: false,
     };
 
     /// The glide's share at `i` samples into what is left of it.
@@ -3137,7 +3148,7 @@ impl Follow {
 
     /// Rests at `value` without a glide: where the knob has it while no line does.
     fn settle(&mut self, value: f32) {
-        (self.line, self.left, self.fresh) = (value, 0, false);
+        (self.line, self.left, self.fresh, self.lined) = (value, 0, false, false);
     }
 
     /// A new track's strip: what a removed one left glides to the new track's own.
@@ -3147,9 +3158,10 @@ impl Follow {
         }
     }
 
-    /// Holds it where it is, for a channel whose track is gone.
+    /// Holds it where it is, for a channel whose track is gone, while a line sets it or it
+    /// glides; resting at the knob's, it is left to the knob.
     fn freeze(&mut self, glide_len: u32) {
-        if !self.fresh {
+        if !self.fresh && (self.lined || self.left > 0) {
             (self.line, self.left) = (self.line + self.glide_at(0, glide_len), 0);
             self.frozen = true;
         }
@@ -3483,6 +3495,42 @@ mod tests {
         // Without a line, once settled, the knob's own depth, as without a lane.
         let mut fresh = Channel::new(48_000.0);
         assert_eq!(lfo_lines_of(&mut fresh, pan, Lines::NONE).depth[0], None);
+    }
+
+    #[test]
+    fn a_cleared_depth_lane_glides_to_the_knob_and_a_cleared_rate_freezes_as_the_knob() {
+        // A depth line at 600 cents, then gone: the depth glides from 600 cents to the
+        // knob's 20 over the 960 samples of the glide, 32 a block, then is the knob's own.
+        let mut channel = Channel::new(48_000.0);
+        let lines = Lines {
+            lfo_rates: [Some(0.25), None],
+            lfo_depths: [Some(0.5), None],
+            ..Lines::NONE
+        };
+        let lfo = Lfo::default();
+        assert_eq!(
+            lfo_lines_of(&mut channel, lfo, lines).depth[0],
+            Some([600.0; 2])
+        );
+        let first = lfo_lines_of(&mut channel, lfo, Lines::NONE).depth[0];
+        let step = (600.0 - 20.0) * 32.0 / 960.0;
+        let [start, end] = first.expect("a glide");
+        assert!(
+            (start - 600.0).abs() < 1e-3 && (end - (600.0 - step)).abs() < 1e-3,
+            "{first:?}"
+        );
+        for _ in 1..30 {
+            assert!(lfo_lines_of(&mut channel, lfo, Lines::NONE).depth[0].is_some());
+        }
+        assert_eq!(
+            lfo_lines_of(&mut channel, lfo, Lines::NONE).depth[0],
+            None,
+            "settled"
+        );
+        // The rate line went with it: removed now, the track's tails keep the knob's rate,
+        // with nothing set over it.
+        channel.freeze(960);
+        assert_eq!(lfo_lines_of(&mut channel, lfo, Lines::NONE).hz[0], None);
     }
 
     #[test]

@@ -6970,6 +6970,22 @@ mod tests {
         click_at(&mut h, header);
         add(&mut h);
         assert_eq!(automation_points(&h, Param::Gain), [(BAR + PPQ, 0.0)]);
+        // Choosing the Master's open lane again gives it back to the Master row, though it
+        // was open already; a click in the selected track's lane gives it to the track.
+        let later = Tempo::new(120.0).map(48_000.0).sample(BAR + 2 * PPQ + 50);
+        seek_to(&mut h, &mut engine, later);
+        enter(&mut h, "Master automation");
+        enter(&mut h, "Volume lane");
+        add(&mut h);
+        assert_eq!(points(&h), [(BAR + PPQ, -6.0), (BAR + 2 * PPQ, -6.0)]);
+        // Near the top of the first row: Track 1's notes, above its open lane.
+        let arrange = h.get_by_role_and_label(Role::Canvas, "Arrange").rect();
+        let lane = pos2(in_lane(&h, 0, 3 * BAR).x, arrange.top() + 3.0);
+        click_at(&mut h, lane);
+        assert_eq!(h.state().selected, 0);
+        add(&mut h);
+        let track = [(BAR + PPQ, 0.0), (BAR + 2 * PPQ, 0.0)];
+        assert_eq!(automation_points(&h, Param::Gain), track);
         // A new song closes the Master lane, as it closes the tracks'.
         h.get_by_label("File").click();
         h.run();
