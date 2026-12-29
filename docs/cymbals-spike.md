@@ -145,3 +145,5 @@ You chose C for the crash and the ride (T24.7, [#142](https://github.com/dinushk
 - the bench measures the real cost, and the fewest tones you can't tell from all of them is found blind;
 - if the ride is still too dear, it takes the metallic source (D8);
 - the hi-hats try the same model, blind.
+
+Undone for the crash and ride on 2026-12-29 (T27.4, [#162](https://github.com/dinushkasam/tinkertone/issues/162)): played in songs, the tone-made crash and ride rang like bells. Blind, in Iron Engine and Late Set you chose 0.4's kit over every tone-made one, so the library's crash, ride and ride bell are 0.4's again. The hi-hats keep their tones.
