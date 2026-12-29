@@ -67,7 +67,9 @@ fn line_capacity(samples: usize) -> usize {
     (samples + 1).next_power_of_two()
 }
 
-/// A processor's coefficients fading from one set to the next, a sample at a time.
+/// A processor's coefficients fading from one set to the next, a sample at a time: over
+/// [`GLIDE_SECONDS`] for a setting changed, or over a block along an automation line
+/// ([`Fade::follow`]).
 #[derive(Clone, Copy, Debug)]
 struct Fade<C> {
     /// The set fading out; the same as `to` once the fade ends.
@@ -80,19 +82,27 @@ struct Fade<C> {
     pending: Option<C>,
     /// Samples until the fade ends.
     remaining: u32,
-    /// Samples in a fade.
+    /// Samples in the fade under way.
+    span: u32,
+    /// Samples in a setting's fade.
     len: u32,
+    /// Whether the fade under way follows an automation line through a block, rather than
+    /// fading to a changed setting.
+    following: bool,
 }
 
 impl<C: Copy + PartialEq> Fade<C> {
     fn new(value: C, sample_rate: f32) -> Self {
+        let len = ((GLIDE_SECONDS * sample_rate).round() as u32).max(1);
         Self {
             from: value,
             to: value,
             t: 0.0,
             pending: None,
             remaining: 0,
-            len: ((GLIDE_SECONDS * sample_rate).round() as u32).max(1),
+            span: len,
+            len,
+            following: false,
         }
     }
 
@@ -101,13 +111,22 @@ impl<C: Copy + PartialEq> Fade<C> {
         self.remaining == 0
     }
 
-    /// Fades to `value`, at once, or once the fade under way ends.
+    /// Whether no setting's fade is under way: idle, or following a lane through a block,
+    /// which moves no delay tap, so silence in still gives silence out.
+    fn is_settled(&self) -> bool {
+        self.remaining == 0 || self.following
+    }
+
+    /// Fades to `value`, at once, or once a setting's fade under way ends. A block's glide
+    /// along a line gives way to it.
     fn set(&mut self, value: C) {
-        if self.remaining > 0 {
+        if self.remaining > 0 && !self.following {
             self.pending = (value != self.to).then_some(value);
         } else if value != self.to {
+            self.from = self.to;
             self.to = value;
-            self.remaining = self.len;
+            (self.t, self.span, self.remaining) = (0.0, self.len, self.len);
+            self.following = false;
         }
     }
 
@@ -120,7 +139,9 @@ impl<C: Copy + PartialEq> Fade<C> {
             t: 0.0,
             pending: None,
             remaining: self.len,
-            len: self.len,
+            span: self.len,
+            following: false,
+            ..*self
         };
     }
 
@@ -133,8 +154,51 @@ impl<C: Copy + PartialEq> Fade<C> {
             t: 0.0,
             pending: None,
             remaining: 0,
-            len: self.len,
+            span: self.len,
+            following: false,
+            ..*self
         };
+    }
+
+    /// Follows an automation line: glides in a straight line to the set in place as
+    /// `patch` changes it, over the next `samples` samples (a block), landing on it at the
+    /// block's end. A setting's fade under way goes on toward the patched set, and so does
+    /// the set waiting after it. Where the line has `jump`ed (a seek, the loop's wrap, a
+    /// lane added), it fades there over [`GLIDE_SECONDS`] instead, as a changed setting
+    /// does. The block before's glide lands first, if a skipped block left it unfinished.
+    fn follow(&mut self, samples: u32, jump: bool, patch: impl Fn(&mut C)) {
+        if self.remaining > 0 && !self.following {
+            patch(&mut self.to);
+            if let Some(pending) = &mut self.pending {
+                patch(pending);
+            }
+            return;
+        }
+        let mut value = self.to;
+        patch(&mut value);
+        self.from = self.to;
+        (self.t, self.remaining, self.following) = (0.0, 0, false);
+        if value != self.to {
+            self.to = value;
+            self.span = if jump { self.len } else { samples.max(1) };
+            self.remaining = self.span;
+            self.following = !jump;
+        }
+    }
+
+    /// Takes `patch`'s set at once, as the first line in a fresh processor does.
+    fn take(&mut self, patch: impl Fn(&mut C)) {
+        if let Some(pending) = &mut self.pending {
+            patch(pending);
+        }
+        patch(&mut self.to);
+        self.land();
+    }
+
+    /// The set it goes to, and whether a setting's fade (not a lane's glide) is under way.
+    #[cfg(test)]
+    fn target(&self) -> (C, bool) {
+        (self.to, self.remaining > 0 && !self.following)
     }
 
     /// Moves the fade on a sample. Returns whether the mix of `from` and `to` changed.
@@ -146,12 +210,13 @@ impl<C: Copy + PartialEq> Fade<C> {
         if self.remaining == 0 {
             self.from = self.to;
             self.t = 0.0;
+            self.following = false;
             if let Some(next) = self.pending.take() {
                 self.to = next;
-                self.remaining = self.len;
+                (self.span, self.remaining) = (self.len, self.len);
             }
         } else {
-            self.t = (self.len - self.remaining) as f32 / self.len as f32;
+            self.t = (self.span - self.remaining) as f32 / self.span as f32;
         }
         true
     }

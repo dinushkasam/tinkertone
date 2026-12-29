@@ -324,6 +324,25 @@ impl Eq {
         self.fade.set(coefficients);
     }
 
+    /// Follows automation lanes through the next `samples` samples, to `coefficients`
+    /// worked out from them at the block's end, or fades there over 20 ms where a lane
+    /// has `jump`ed ([`Fade::follow`]).
+    pub fn follow(&mut self, coefficients: EqCoefficients, samples: u32, jump: bool) {
+        if self.is_flat() {
+            self.state = [[State::default(); 4]; 2];
+        }
+        self.fade.follow(samples, jump, |c| *c = coefficients);
+        if self.fade.is_idle() {
+            self.running = self.fade.to.bands.map(|band| band.running());
+        }
+    }
+
+    /// Takes `coefficients` from lanes at once, as a first block does.
+    pub fn take(&mut self, coefficients: EqCoefficients) {
+        self.fade.take(|c| *c = coefficients);
+        self.running = self.fade.to.bands.map(|band| band.running());
+    }
+
     /// Whether it is settled with every band flat, so it passes its input untouched.
     pub fn is_flat(&self) -> bool {
         self.fade.is_idle() && self.fade.to.is_flat()
@@ -335,8 +354,14 @@ impl Eq {
     /// there and it starts again from silence, as a new EQ would.
     pub fn is_silent(&self) -> bool {
         self.is_flat()
-            || (self.fade.is_idle()
+            || (self.fade.is_settled()
                 && (self.state.iter().flatten()).all(|s| s.ic1 == 0.0 && s.ic2 == 0.0))
+    }
+
+    /// The coefficients it goes to, and whether a setting's fade is under way.
+    #[cfg(test)]
+    pub(crate) fn target(&self) -> (EqCoefficients, bool) {
+        self.fade.target()
     }
 
     /// Forgets the signal, and lands on the latest coefficients at once.
@@ -375,7 +400,7 @@ impl Eq {
             }
             *l = xl;
             *r = xr;
-            if self.fade.is_idle() && state_l.iter().chain(state_r.iter()).all(State::is_quiet) {
+            if self.fade.is_settled() && state_l.iter().chain(state_r.iter()).all(State::is_quiet) {
                 // Its tail has ended.
                 *state_l = [State::default(); 4];
                 *state_r = [State::default(); 4];

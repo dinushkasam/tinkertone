@@ -6820,9 +6820,12 @@ mod tests {
         actions::rest_on(&mut h, "Brightness lane");
         h.get_by_label(crate::widgets::arrange::NO_TONE_FILTER);
         close(&mut h);
-        // A volume point brings its Clear, which takes it away again.
+        // A volume point brings its Clear, after the lanes it scrolls with, which takes it
+        // away again.
         assert!(h.state_mut().project.set_point(0, Param::Gain, BAR, -6.0));
         menu(&mut h);
+        h.get_by_label("Clear volume automation").scroll_to_me();
+        h.run();
         h.get_by_label("Clear volume automation").click();
         h.run();
         assert_eq!(automation_points(&h, Param::Gain), []);
@@ -6842,6 +6845,9 @@ mod tests {
         h.state_mut().project.track_mut(0).unwrap().instrument = Arc::new(inst);
         menu(&mut h);
         assert!(!brightness(&h), "enabled with a filter");
+        // The menu keeps where it was scrolled to, at the Clears.
+        h.get_by_label("Brightness lane").scroll_to_me();
+        h.run();
         h.get_by_label("Brightness lane").click();
         h.run();
         assert_eq!(h.state().arrange.automation[0], Some(Param::Brightness));
@@ -7040,6 +7046,56 @@ mod tests {
     }
 
     #[test]
+    fn every_master_and_return_effect_lane_takes_a_point_from_the_keyboard_and_new_closes_it() {
+        use synth_core::automation::BusParam;
+        let app = offline_app(None);
+        let mut engine = last_engine();
+        let mut h = window_with_tracks(app, &[&[Note::new(0, PPQ, 60)]]);
+        let sample = Tempo::new(120.0).map(48_000.0).sample(BAR + PPQ + 50);
+        let params: Vec<_> = (BusParam::ALL.into_iter())
+            .filter(|&p| p != BusParam::MasterGain && h.state().project.has_bus_param(p))
+            .collect();
+        assert_eq!(
+            params.len(),
+            13 + 3 + 2,
+            "the master's, a reverb's and a delay's"
+        );
+        for param in params {
+            // Opened from the Master row's menu, a lane takes Add automation point's point,
+            // on the snap at the playhead, at its setting.
+            let returns = *h.state().project.returns();
+            let name = widgets::automation::bus_param_name(param, &returns);
+            h.get_by_label("Master automation").click();
+            h.run();
+            let item = format!("{name} lane");
+            h.get_by_label(&item).scroll_to_me();
+            h.run();
+            h.get_by_label(&item).click();
+            h.run();
+            seek_to(&mut h, &mut engine, sample);
+            h.key_press_modifiers(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::A);
+            h.run();
+            let project = &h.state().project;
+            let line = project.bus_automation().line(param);
+            let held = project.bus_setting(param);
+            let at: Vec<_> = line.points().iter().map(|p| (p.tick, p.value)).collect();
+            assert_eq!(at, [(BAR + PPQ, held)], "{name}");
+            let step = h.state().history.undo_name().unwrap_or_default().to_owned();
+            let what = widgets::automation::in_sentence(&name);
+            assert!(step.starts_with("Add") && step.contains(&what), "{step}");
+        }
+        // A new song closes the last of them.
+        assert!(h.state().arrange.master_automation.is_some());
+        h.get_by_label("File").click();
+        h.run();
+        h.get_by_label("New").click();
+        h.run();
+        h.get_by_label("Don't save").click();
+        h.run();
+        assert_eq!(h.state().arrange.master_automation, None);
+    }
+
+    #[test]
     fn sounds_lfo_knobs_follow_their_lanes_locked_saying_why() {
         use egui_kittest::kittest::NodeT;
         use synth_core::lfo::{self, Lfo, LfoRate, LfoTarget};
@@ -7229,6 +7285,50 @@ mod tests {
     }
 
     #[test]
+    fn a_long_lane_name_wraps_onto_two_lines_and_is_cut_only_where_they_dont_fit() {
+        use synth_core::automation::{BusParam, EffectParam};
+        let name = "EQ high shelf frequency";
+        let lane = Param::Effect(EffectParam::HighShelfHz);
+        let master = BusParam::Master(EffectParam::HighShelfHz);
+        let label = |h: &Harness<'_, App>, i: usize| {
+            let mut names = h.query_all_by_role_and_label(Role::Label, name);
+            names.nth(i).map(|n| n.rect()).expect("the lane's name")
+        };
+        let header = |h: &Harness<'_, App>| {
+            h.get_by_role_and_label(Role::Canvas, "Track headers")
+                .rect()
+        };
+        // Room enough: two whole lines, within the header column, in a track's lane
+        // header and the Master row's alike.
+        let app = offline_app(None);
+        let mut h = window_with_tracks(app, &[&[Note::new(0, PPQ, 60)]]);
+        h.state_mut().dock = DockState::new(vec![Tab::Arrange]);
+        h.state_mut().arrange.automation[0] = Some(lane);
+        h.state_mut().arrange.master_automation = Some(master);
+        h.run();
+        for i in 0..2 {
+            let rect = label(&h, i);
+            let line = theme::SMALL_SIZE;
+            assert!(
+                rect.height() > 1.5 * line && rect.height() < 3.0 * line,
+                "{rect:?}"
+            );
+            assert!(rect.right() <= header(&h).right(), "{rect:?}");
+            assert!(!explains(&mut h, rect, name), "whole, with no tooltip");
+        }
+        // Sixteen tracks with their lanes open leave rows a line high: a name cut short
+        // says the whole of it on hover.
+        let app = offline_app(None);
+        let empty: &[Note] = &[];
+        let mut h = window_with_tracks(app, &[empty; 16]);
+        h.state_mut().arrange.automation = [Some(lane); MAX_TRACKS];
+        h.run();
+        let rect = label(&h, 0);
+        assert!(rect.height() < 1.5 * theme::SMALL_SIZE, "{rect:?}");
+        assert!(explains(&mut h, rect, name), "its tooltip");
+    }
+
+    #[test]
     fn the_arrows_move_an_automation_point_off_the_grid_a_whole_snap_step() {
         let mut app = offline_app(None);
         // A 16th is 240 ticks; the point sits 100 ticks in, off the grid.
@@ -7337,6 +7437,240 @@ mod tests {
         h.get_by_label(crate::mixer::SEND_AUTOMATED);
         actions::rest_on(&mut h, "Master gain");
         h.get_by_label(crate::mixer::MASTER_AUTOMATED);
+    }
+
+    #[test]
+    fn effect_lanes_open_from_the_menu_and_name_their_points() {
+        use synth_core::automation::EffectParam;
+        let app = offline_app(None);
+        let mut h = window_with_tracks(app, &[&[Note::new(0, PPQ, 60)]]);
+        let step = |h: &Harness<'_, App>| h.state().history.undo_name().map(str::to_owned);
+        for (lane, e, value, added) in [
+            (
+                "EQ peak gain",
+                EffectParam::PeakDb,
+                12.0,
+                "Add EQ peak gain point",
+            ),
+            (
+                "Compressor threshold",
+                EffectParam::ThresholdDb,
+                -30.0,
+                "Add compressor threshold point",
+            ),
+            (
+                "Rotary speed",
+                EffectParam::RotarySpeed,
+                1.0,
+                "Add rotary speed point",
+            ),
+        ] {
+            h.get_by_label("Track 1 automation").click();
+            h.run();
+            // The effects' lanes scroll in the menu.
+            let item = format!("{lane} lane");
+            h.get_by_label(&item).scroll_to_me();
+            h.run();
+            h.get_by_label(&item).click();
+            h.run();
+            let canvas = format!("Track 1 {} lane", widgets::automation::in_sentence(lane));
+            let rect = h.get_by_role_and_label(Role::Canvas, &canvas).rect();
+            let inner = rect.shrink2(vec2(0.0, 6.0_f32.min(rect.height() / 4.0)));
+            let range = Param::Effect(e).range();
+            let share = (value - range.start()) / (range.end() - range.start());
+            let y = inner.bottom() - share * inner.height();
+            click_at(&mut h, pos2(inner.left() + (BAR + 30) as f32 * 0.02, y));
+            assert_eq!(
+                automation_points(&h, Param::Effect(e)),
+                [(BAR, value)],
+                "{lane}"
+            );
+            assert_eq!(step(&h).as_deref(), Some(added));
+        }
+    }
+
+    #[test]
+    fn the_mixers_effect_settings_follow_their_lanes_locked_saying_why() {
+        use egui_kittest::kittest::NodeT;
+        use synth_core::automation::EffectParam;
+        let mut app = offline_app(None);
+        let mut engine = last_engine();
+        let lane = |e: EffectParam| Param::Effect(e);
+        assert!(app.project.set_point(0, lane(EffectParam::PeakDb), 0, 0.0));
+        assert!(
+            app.project
+                .set_point(0, lane(EffectParam::PeakDb), 2 * BAR, 24.0)
+        );
+        assert!(
+            app.project
+                .set_point(0, lane(EffectParam::ThresholdDb), 0, -40.0)
+        );
+        // The rotary's speed from slow to a fifth of the way to fast over two bars.
+        let speed = lane(EffectParam::RotarySpeed);
+        assert!(app.project.set_point(0, speed, 0, 0.0));
+        assert!(app.project.set_point(0, speed, 2 * BAR, 0.2));
+        let song = app.project.clone();
+        let mut h = mixer_window(app);
+        h.state_mut().audio.as_mut().unwrap().play();
+        render(&mut engine, 96_000);
+        h.run();
+        // The rotary's speed shows the lane's, a tenth of the way, locked, in place of
+        // its switches; and half a bar on, further along.
+        let speed = |h: &Harness<'_, App>| {
+            let node = h.get_by_label("Track 1 rotary speed");
+            let node = node.accesskit_node();
+            assert!(node.is_disabled());
+            node.numeric_value().unwrap()
+        };
+        assert!((speed(&h) - 0.1).abs() < 1e-6, "{}", speed(&h));
+        assert!(h.query_by_label("Track 1 rotary speaker fast").is_none());
+        actions::rest_on(&mut h, "Track 1 rotary speed");
+        h.get_by_label(crate::mixer::EFFECT_AUTOMATED);
+        render(&mut engine, 48_000);
+        h.run();
+        assert!((speed(&h) - 0.15).abs() < 1e-6, "{}", speed(&h));
+        // Along the peak gain's line, 1.5 bars in; the other EQ settings free.
+        h.get_by_label("Track 1 EQ settings").click();
+        h.run();
+        let peak = h.get_by_role_and_label(Role::Slider, "Peak gain");
+        assert_eq!(peak.accesskit_node().numeric_value(), Some(18.0));
+        assert!(peak.accesskit_node().is_disabled());
+        assert!(
+            !h.get_by_role_and_label(Role::Slider, "Peak frequency")
+                .accesskit_node()
+                .is_disabled()
+        );
+        h.key_press(Key::Escape);
+        h.run();
+        h.get_by_label("Track 1 compressor settings").click();
+        h.run();
+        let threshold = h.get_by_role_and_label(Role::Slider, "Threshold");
+        assert_eq!(threshold.accesskit_node().numeric_value(), Some(-40.0));
+        assert!(threshold.accesskit_node().is_disabled());
+        assert_eq!(h.state().project, song, "nothing set by showing them");
+    }
+
+    #[test]
+    fn master_and_return_effect_lanes_open_from_the_master_row_and_name_their_points() {
+        use synth_core::automation::{BusParam, EffectParam};
+        let app = offline_app(None);
+        let mut h = window_with_tracks(app, &[&[Note::new(0, PPQ, 60)]]);
+        let step = |h: &Harness<'_, App>| h.state().history.undo_name().map(str::to_owned);
+        for (item, canvas, param, value, added) in [
+            (
+                "EQ peak gain lane",
+                "Master EQ peak gain lane",
+                BusParam::Master(EffectParam::PeakDb),
+                12.0,
+                "Add master EQ peak gain point",
+            ),
+            (
+                "Reverb damping lane",
+                "Reverb damping lane",
+                BusParam::Return(0, EffectParam::Damping),
+                0.5,
+                "Add reverb damping point",
+            ),
+            (
+                "Delay feedback lane",
+                "Delay feedback lane",
+                BusParam::Return(1, EffectParam::Feedback),
+                0.5,
+                "Add delay feedback point",
+            ),
+        ] {
+            h.get_by_label("Master automation").click();
+            h.run();
+            assert!(
+                h.query_by_label("Delay decay lane").is_none(),
+                "only its kind's"
+            );
+            h.get_by_label(item).scroll_to_me();
+            h.run();
+            h.get_by_label(item).click();
+            h.run();
+            let rect = h.get_by_role_and_label(Role::Canvas, canvas).rect();
+            let inner = rect.shrink2(vec2(0.0, 6.0_f32.min(rect.height() / 4.0)));
+            let range = param.range();
+            let share = (value - range.start()) / (range.end() - range.start());
+            let y = inner.bottom() - share * inner.height();
+            click_at(&mut h, pos2(inner.left() + (BAR + 30) as f32 * 0.02, y));
+            let line = h.state().project.bus_automation().line(param);
+            let points: Vec<_> = (line.points().iter())
+                .map(|p| (p.tick, (p.value * 100.0).round() / 100.0))
+                .collect();
+            assert_eq!(points, [(BAR, value)], "{item}");
+            assert_eq!(step(&h).as_deref(), Some(added));
+        }
+    }
+
+    #[test]
+    fn every_clear_in_a_full_master_menu_can_be_reached_and_clears() {
+        use synth_core::automation::BusParam;
+        let mut app = offline_app(None);
+        // A point on every lane the Master row has: its menu's Clears run far past a
+        // 700-point window unless they scroll with its lanes.
+        let params: Vec<_> = (BusParam::ALL.into_iter())
+            .filter(|&p| app.project.has_bus_param(p))
+            .collect();
+        for &param in &params {
+            let range = param.range();
+            assert!(app.project.set_bus_point(param, BAR, *range.start()));
+        }
+        let mut h = window_with_tracks(app, &[&[Note::new(0, PPQ, 60)]]);
+        let last = *params.last().unwrap();
+        h.get_by_label("Master automation").click();
+        h.run();
+        let name = *h.state().project.returns();
+        let what = widgets::automation::bus_param_name(last, &name);
+        let clear = format!(
+            "Clear {} automation",
+            widgets::automation::in_sentence(&what)
+        );
+        h.get_by_label(&clear).scroll_to_me();
+        h.run();
+        h.get_by_label(&clear).click();
+        h.run();
+        let bus = h.state().project.bus_automation().clone();
+        assert!(!bus.is_automated(last), "{clear}");
+        assert!(bus.is_automated(params[0]), "only that one");
+    }
+
+    #[test]
+    fn the_master_and_returns_effect_settings_follow_their_lanes_locked() {
+        use egui_kittest::kittest::NodeT;
+        use synth_core::automation::{BusParam, EffectParam};
+        let mut app = offline_app(None);
+        let mut engine = last_engine();
+        let decay = BusParam::Return(0, EffectParam::DecayS);
+        // From 1 s to 4 s on its log scale: 2 s halfway.
+        assert!(app.project.set_bus_point(decay, 0, 0.0));
+        assert!(app.project.set_bus_point(decay, 2 * BAR, 2.0));
+        let feedback = BusParam::Return(1, EffectParam::Feedback);
+        assert!(app.project.set_bus_point(feedback, 0, 0.5));
+        let peak = BusParam::Master(EffectParam::PeakDb);
+        assert!(app.project.set_bus_point(peak, 0, -6.0));
+        let song = app.project.clone();
+        let mut h = mixer_window(app);
+        h.state_mut().audio.as_mut().unwrap().play();
+        render(&mut engine, 96_000);
+        h.run();
+        let node = |h: &Harness<'_, App>, name: &str| {
+            let node = h.get_by_role_and_label(Role::Slider, name);
+            let node = node.accesskit_node();
+            (node.numeric_value(), node.is_disabled())
+        };
+        assert!(node(&h, "Reverb decay").1);
+        let shown = node(&h, "Reverb decay").0.unwrap();
+        assert!((shown - 2.0).abs() < 1e-3, "{shown} s");
+        assert_eq!(node(&h, "Delay feedback"), (Some(0.5), true));
+        assert!(!node(&h, "Reverb size").1, "no lane moves the size");
+        actions::rest_on(&mut h, "Reverb decay");
+        h.get_by_label(crate::mixer::EFFECT_AUTOMATED);
+        h.get_by_label("Master EQ settings").click();
+        h.run();
+        assert_eq!(node(&h, "Peak gain"), (Some(-6.0), true));
+        assert_eq!(h.state().project, song, "nothing set by showing them");
     }
 
     #[test]

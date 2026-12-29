@@ -128,7 +128,8 @@ impl RotorCoefficients {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RotaryCoefficients {
     on: bool,
-    fast: bool,
+    /// 0 slow, 1 fast.
+    speed: f32,
     /// The horn's, then the drum's.
     rotors: [RotorCoefficients; 2],
     /// The left and right microphones' directions, as each angle's cosine and sine.
@@ -149,7 +150,7 @@ impl RotaryCoefficients {
         let mic = |angle: f32| [angle.cos(), angle.sin()];
         Self {
             on: params.on,
-            fast: params.fast,
+            speed: if params.fast { 1.0 } else { 0.0 },
             rotors: [&voicing.horn, &voicing.drum].map(|r| RotorCoefficients::new(r, sample_rate)),
             mics: [mic(half), mic(-half)],
             low: butterworth(voicing.crossover_hz, sample_rate, false),
@@ -157,9 +158,15 @@ impl RotaryCoefficients {
         }
     }
 
+    /// Each rotor's rate at speed `speed` (0 slow, 1 fast), in turns a sample.
+    fn rates_at(&self, speed: f32) -> [f64; 2] {
+        let speed = f64::from(speed);
+        self.rotors.map(|r| r.slow + (r.fast - r.slow) * speed)
+    }
+
     /// Each rotor's rate at its set speed, in turns a sample.
     fn rates(&self) -> [f64; 2] {
-        self.rotors.map(|r| if self.fast { r.fast } else { r.slow })
+        self.rates_at(self.speed)
     }
 }
 
@@ -171,6 +178,8 @@ pub struct Rotary {
     /// How much of its sound replaces its input: 1 on, 0 off.
     wet: Fade<f32>,
     c: RotaryCoefficients,
+    /// The speed an automation lane sets in place of the coefficients', if one does.
+    lane: Option<f32>,
     /// Each rotor's rate, in turns a sample, and its direction, as its angle's cosine and
     /// sine: turned on a little each sample rather than worked out afresh, as two sines
     /// and cosines a sample would cost more than everything else it does.
@@ -193,6 +202,7 @@ impl Rotary {
         Self {
             wet: Fade::new(if coefficients.on { 1.0 } else { 0.0 }, sample_rate),
             c: coefficients,
+            lane: None,
             rates: coefficients.rates(),
             directions: [[1.0, 0.0]; 2],
             split: [State::default(); 4],
@@ -206,7 +216,7 @@ impl Rotary {
     /// on, it starts from silence, turning at its speed.
     pub fn set(&mut self, coefficients: RotaryCoefficients) {
         if self.is_off() && coefficients.on {
-            self.rates = coefficients.rates();
+            self.rates = coefficients.rates_at(self.lane.unwrap_or(coefficients.speed));
             self.clear();
         }
         self.c = coefficients;
@@ -217,8 +227,39 @@ impl Rotary {
     /// speed.
     pub fn reset(&mut self) {
         self.wet.land();
-        self.rates = self.c.rates();
+        self.rates = self.c.rates_at(self.speed());
         self.clear();
+    }
+
+    /// The speed it turns toward: its lane's, or its setting's.
+    fn speed(&self) -> f32 {
+        self.lane.unwrap_or(self.c.speed)
+    }
+
+    /// Turns toward `speed` (0 slow, 1 fast) from an automation lane, in place of its
+    /// setting, or back toward its setting for `None`. The rotors speed up and slow down
+    /// to it at their own pace, as they do when it is switched, so a lane can never
+    /// make them jump.
+    pub fn follow(&mut self, speed: Option<f32>) {
+        self.lane = speed.map(|s| s.clamp(0.0, 1.0));
+    }
+
+    /// Whether its rotors turn at the speed it turns toward, both there.
+    #[cfg(test)]
+    pub(crate) fn turns_at_its_speed(&self) -> bool {
+        self.rates == self.c.rates_at(self.speed())
+    }
+
+    /// The speed its lane sets, if one does.
+    #[cfg(test)]
+    pub(crate) fn lane(&self) -> Option<f32> {
+        self.lane
+    }
+
+    /// Takes a lane's speed at once, rotors turning at it, as a first block does.
+    pub fn take(&mut self, speed: f32) {
+        self.follow(Some(speed));
+        self.rates = self.c.rates_at(self.speed());
     }
 
     fn clear(&mut self) {
@@ -253,7 +294,7 @@ impl Rotary {
 
     /// Moves each rotor's rate a sample toward its speed, and its direction on by it.
     fn turn(&mut self) {
-        let targets = self.c.rates();
+        let targets = self.c.rates_at(self.speed());
         for (k, r) in self.c.rotors.iter().enumerate() {
             let (rate, target) = (self.rates[k], targets[k]);
             self.rates[k] = if rate < target {

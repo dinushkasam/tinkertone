@@ -18,7 +18,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use synth_core::automation::Param;
+use synth_core::automation::{BusParam, EffectParam, Param};
 use synth_core::curve::{Curve, Interp, Point};
 use synth_core::effects::{
     CompressorParams, EqParams, LimiterParams, LowCut, Peak, RotaryParams, Shelf,
@@ -95,6 +95,12 @@ fn main() -> ExitCode {
         Case {
             name: "16 tracks, every effect and the rotary speaker on".to_owned(),
             project: with_rotary(sixteen_tracks()),
+            length: Length::Looping,
+            four_reverbs: false,
+        },
+        Case {
+            name: "16 tracks, every effect on, its lanes moving".to_owned(),
+            project: with_effect_lanes(with_rotary(sixteen_tracks())),
             length: Length::Looping,
             four_reverbs: false,
         },
@@ -562,6 +568,45 @@ fn with_rotary(mut project: Project) -> Project {
             on: true,
             fast: true,
         };
+    }
+    project
+}
+
+/// `project` with every track's, the master's and each return's effect settings
+/// automated, each lane a point on every beat swinging between a quarter and three
+/// quarters of its range, so every effect's coefficients are worked out again every block.
+fn with_effect_lanes(mut project: Project) -> Project {
+    let swing = |range: std::ops::RangeInclusive<f32>, beat: usize, i: usize| {
+        let share = if (beat + i).is_multiple_of(2) {
+            0.25
+        } else {
+            0.75
+        };
+        range.start() + (range.end() - range.start()) * share
+    };
+    let buses: Vec<BusParam> = (BusParam::ALL.into_iter())
+        .filter(|&p| p != BusParam::MasterGain && project.has_bus_param(p))
+        .collect();
+    for (i, param) in buses.into_iter().enumerate() {
+        for beat in 0..=16 {
+            let value = swing(param.range(), beat, i);
+            assert!(project.set_bus_point(param, beat as u32 * PPQ, value));
+        }
+    }
+    for t in 0..project.tracks().len() {
+        for (i, e) in EffectParam::ALL[..EffectParam::TRACK].iter().enumerate() {
+            let param = Param::Effect(*e);
+            let range = param.range();
+            for beat in 0..=16 {
+                let share = if (beat + i + t).is_multiple_of(2) {
+                    0.25
+                } else {
+                    0.75
+                };
+                let value = range.start() + (range.end() - range.start()) * share;
+                assert!(project.set_point(t, param, beat as u32 * PPQ, value));
+            }
+        }
     }
     project
 }

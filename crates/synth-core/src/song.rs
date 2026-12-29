@@ -10,18 +10,21 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 use crate::automation::{
-    Automation, BusAutomation, BusParam, Knot, Param, Point, RateCycles, value_at_sample,
+    Automation, BusAutomation, BusParam, EffectParam, Knot, LineScale, Param, Point, RateCycles,
+    value_at_sample,
 };
 use crate::effects::{
     EqCoefficients, EqParams, LimiterCoefficients, RotaryCoefficients, RotaryParams,
 };
-use crate::engine::{MAX_TRACKS, MasterParams, Played, RETURNS, ReturnParams, Strip};
+use crate::engine::{
+    EffectSettings, MAX_TRACKS, MasterParams, Played, RETURNS, ReturnParams, Strip,
+};
 use crate::instrument::{Instrument, InstrumentError, InstrumentV1};
 use crate::lfo::{self, MAX_LFOS};
 use crate::meter::{Meter, SignatureChange};
 use crate::mix::{
-    self, CompressorSettings, MasterBus, MixError, NO_SENDS, Returns, balance, db_to_gain,
-    send_gain,
+    self, CompressorSettings, ExtraReturn, MasterBus, MixError, NO_SENDS, Returns, balance,
+    db_to_gain, send_gain,
 };
 use crate::scales::{ScaleChange, Scales};
 use crate::swing::{self, Swing};
@@ -413,9 +416,10 @@ impl Track {
         &self.automation
     }
 
-    /// `param`'s setting where no line moves it: the fader, the pan, the send, no change of
-    /// brightness, or an LFO's knobs, as places along their travel (0 for an LFO that's
-    /// off).
+    /// `param`'s setting where no line moves it, as its line holds it: the fader, the pan,
+    /// the send, no change of brightness, an LFO's knobs, as places along their travel (0
+    /// for an LFO that's off), or the effect's setting (log₂ of it for one on a log scale,
+    /// [`crate::automation::LineScale`]).
     pub fn setting(&self, param: Param) -> f32 {
         match param {
             Param::Gain => self.gain_db,
@@ -425,6 +429,12 @@ impl Track {
             Param::LfoRate(n) => self.lfo(n).map_or(0.0, |lfo| lfo::rate_place(lfo.rate)),
             Param::LfoDepth(n) => {
                 (self.lfo(n)).map_or(0.0, |lfo| lfo::depth_place(lfo.depth, lfo.target))
+            }
+            Param::Effect(e) => {
+                let value = (e.eq_value(&self.eq))
+                    .or_else(|| e.compressor_value(&self.compressor))
+                    .unwrap_or(if self.rotary.fast { 1.0 } else { 0.0 });
+                e.to_line(value)
             }
         }
     }
@@ -629,6 +639,10 @@ impl Track {
             rotary: RotaryCoefficients::new(self.rotary, sample_rate),
             eq: EqCoefficients::new(self.eq, sample_rate),
             compressor: self.compressor.coefficients(sample_rate),
+            settings: EffectSettings {
+                eq: self.eq,
+                compressor: self.compressor,
+            },
         }
     }
 }
@@ -912,6 +926,11 @@ impl Project {
         self.tracks
             .iter()
             .try_for_each(|track| track.automation.check(last))?;
+        // A return's lane only for a return the song has, of its kind.
+        if let Some(param) = (self.bus_automation.automated()).find(|&p| !self.has_bus_param(p)) {
+            let point = self.bus_automation.line(param).points()[0];
+            return Err(SongError::BusAutomation(param, point));
+        }
         self.bus_automation.check(last)
     }
 
@@ -1255,10 +1274,16 @@ impl Project {
 
     /// Sets track `track`'s `param` point at `tick` to `value`, clamped to
     /// [`Param::range`]: the point there, or a new one. `false` (and no change) for a NaN,
-    /// a track the project lacks, or a tick past the song's end.
+    /// a track the project lacks, a tick past the song's end, a send to a return the song
+    /// lacks, or an effect setting a track doesn't have (a return's).
     pub fn set_point(&mut self, track: usize, param: Param, tick: u32, value: f32) -> bool {
         let range = param.range();
-        let missing = matches!(param, Param::Send(n) if usize::from(n) >= self.returns.count());
+        // A send to a return the song has, and only a track's own effects.
+        let missing = match param {
+            Param::Send(n) => usize::from(n) >= self.returns.count(),
+            Param::Effect(e) => e.index() >= EffectParam::TRACK,
+            _ => false,
+        };
         match self.tracks.get_mut(track) {
             Some(track) if !value.is_nan() && tick <= self.length && !missing => {
                 let value = value.clamp(*range.start(), *range.end());
@@ -1299,10 +1324,44 @@ impl Project {
         &self.bus_automation
     }
 
+    /// Whether the song has `param`'s setting: the master's always, and a return's only on a
+    /// return it has, of the return's kind.
+    pub fn has_bus_param(&self, param: BusParam) -> bool {
+        bus_param_fits(&self.returns, param)
+    }
+
+    /// `param`'s setting where no line moves it, as its line holds it: the master fader,
+    /// or the effect's setting (log₂ of it for one on a log scale).
+    pub fn bus_setting(&self, param: BusParam) -> f32 {
+        match param {
+            BusParam::MasterGain => self.master_gain_db,
+            BusParam::Master(e) => {
+                let m = &self.master;
+                let value = (e.eq_value(&m.eq))
+                    .or_else(|| e.compressor_value(&m.compressor))
+                    .unwrap_or(0.0);
+                e.to_line(value)
+            }
+            BusParam::Return(n, e) => {
+                let value = match return_bus(&self.returns, usize::from(n)) {
+                    Some(ReturnKind::Reverb(params)) => e.reverb_value(&params),
+                    Some(ReturnKind::Delay(params)) => match e {
+                        EffectParam::Feedback => Some(params.feedback),
+                        EffectParam::HighCutHz => Some(params.high_cut_hz),
+                        _ => None,
+                    },
+                    None => None,
+                };
+                e.to_line(value.unwrap_or(*e.value_range().start()))
+            }
+        }
+    }
+
     /// Sets the buses' `param` point at `tick` to `value`, clamped to [`BusParam::range`],
-    /// as [`Project::set_point`] sets a track's.
+    /// as [`Project::set_point`] sets a track's; `false` (and no change) for a setting the
+    /// song lacks ([`Project::has_bus_param`]).
     pub fn set_bus_point(&mut self, param: BusParam, tick: u32, value: f32) -> bool {
-        if value.is_nan() || tick > self.length {
+        if value.is_nan() || tick > self.length || !self.has_bus_param(param) {
             return false;
         }
         let range = param.range();
@@ -1396,7 +1455,8 @@ impl Project {
     /// Sets the returns; `false` (and no change) if a setting is out of its range, or if a
     /// track sends to a return they lack ([`Project::remove_return`] takes the sends too).
     pub fn set_returns(&mut self, returns: Returns) -> bool {
-        if returns.check().is_err() || self.missing_return(&returns).is_some() {
+        let lanes_fit = (self.bus_automation.automated()).all(|p| bus_param_fits(&returns, p));
+        if returns.check().is_err() || self.missing_return(&returns).is_some() || !lanes_fit {
             return false;
         }
         self.returns = returns;
@@ -1419,6 +1479,7 @@ impl Project {
             sends[sends.len() - 1] = mix::SEND_OFF_DB;
             track.automation.remove_send(bus);
         }
+        self.bus_automation.remove_return(bus);
         true
     }
 
@@ -1447,6 +1508,10 @@ impl Project {
             eq: EqCoefficients::new(self.master.eq, sample_rate),
             compressor: self.master.compressor.coefficients(sample_rate),
             limiter: LimiterCoefficients::new(self.master.limiter, sample_rate),
+            settings: EffectSettings {
+                eq: self.master.eq,
+                compressor: self.master.compressor,
+            },
         }
     }
 
@@ -1746,9 +1811,9 @@ impl CompiledSong {
 
     /// Track `track`'s automation at `sample`, which falls on `tick`: as left and right
     /// gains to put after its strip's, its gain line's level by the balance of its pan
-    /// line; its sends' gains, to put after the strip's; and its brightness in octaves.
-    /// A line without points counts as 1 (or 0 octaves), and so does every line of a track
-    /// the song doesn't have.
+    /// line; its sends' gains, to put after the strip's; its brightness in octaves; and
+    /// its effects' lines' values. A line without points counts as 1 (or 0 octaves, or no
+    /// value), and so does every line of a track the song doesn't have.
     pub(crate) fn automation(&self, track: usize, sample: u64, tick: f64) -> Lines {
         let Some(lines) = self.automation.get(track) else {
             return Lines::NONE;
@@ -1762,6 +1827,7 @@ impl CompiledSong {
             octaves: at(Param::Brightness).unwrap_or(0.0),
             lfo_rates: std::array::from_fn(|n| at(Param::LfoRate(n as u8))),
             lfo_depths: std::array::from_fn(|n| at(Param::LfoDepth(n as u8))),
+            effects: std::array::from_fn(|e| at(Param::Effect(EffectParam::ALL[e]))),
         }
     }
 
@@ -1785,6 +1851,23 @@ impl CompiledSong {
     pub(crate) fn master_gain(&self, sample: u64, tick: f64) -> f32 {
         let line = &self.bus[BusParam::MasterGain.index()];
         value_at_sample(line, sample, tick).map_or(1.0, db_to_gain)
+    }
+
+    /// The master's and the returns' effect lanes' values at `sample`, which falls on
+    /// `tick`, as their lines hold them; `None` where no lane moves a setting.
+    pub(crate) fn bus_effects(&self, sample: u64, tick: f64) -> BusEffects {
+        let at = |param: BusParam| value_at_sample(&self.bus[param.index()], sample, tick);
+        BusEffects {
+            master: std::array::from_fn(|e| at(BusParam::Master(EffectParam::ALL[e]))),
+            returns: std::array::from_fn(|n| {
+                std::array::from_fn(|e| {
+                    at(BusParam::Return(
+                        n as u8,
+                        EffectParam::ALL[EffectParam::TRACK + e],
+                    ))
+                })
+            }),
+        }
     }
 
     /// The sample of the first knot of any automation line after `sample`, if any.
@@ -1813,6 +1896,53 @@ impl CompiledSong {
     }
 }
 
+/// The master's and the returns' effect lanes at one sample, for the engine
+/// ([`CompiledSong::bus_effects`]), in [`EffectParam::ALL`]'s order: the master's EQ and
+/// compressor settings, and each return's reverb and delay settings.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct BusEffects {
+    pub master: [Option<f32>; EffectParam::MASTER],
+    pub returns: [[Option<f32>; EffectParam::COUNT - EffectParam::TRACK]; RETURNS],
+}
+
+impl BusEffects {
+    pub const NONE: BusEffects = BusEffects {
+        master: [None; EffectParam::MASTER],
+        returns: [[None; EffectParam::COUNT - EffectParam::TRACK]; RETURNS],
+    };
+}
+
+/// What kind return `n` (from 0) of `returns` is, with its settings; `None` past the last.
+enum ReturnKind {
+    Reverb(crate::effects::ReverbParams),
+    Delay(crate::effects::DelayParams),
+}
+
+fn return_bus(returns: &Returns, n: usize) -> Option<ReturnKind> {
+    match n {
+        0 => Some(ReturnKind::Reverb(returns.reverb.params)),
+        1 => Some(ReturnKind::Delay(returns.delay.params)),
+        _ => returns.extra().get(n - 2).map(|bus| match bus {
+            ExtraReturn::Reverb(bus) => ReturnKind::Reverb(bus.params),
+            ExtraReturn::Delay(bus) => ReturnKind::Delay(bus.params),
+        }),
+    }
+}
+
+/// Whether `returns` leave room for `param`: the master's always, and a return's setting
+/// on a return there, of its kind.
+fn bus_param_fits(returns: &Returns, param: BusParam) -> bool {
+    match param {
+        BusParam::MasterGain => true,
+        BusParam::Master(e) => e.index() < EffectParam::MASTER,
+        BusParam::Return(n, e) => match return_bus(returns, usize::from(n)) {
+            Some(ReturnKind::Reverb(_)) => EffectParam::REVERB.contains(&e),
+            Some(ReturnKind::Delay(_)) => EffectParam::DELAY.contains(&e),
+            None => false,
+        },
+    }
+}
+
 /// A track's automation at one sample, for the engine ([`CompiledSong::automation`]).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Lines {
@@ -1822,6 +1952,9 @@ pub(crate) struct Lines {
     /// Each LFO's rate and depth lines' places, where they have points.
     pub lfo_rates: [Option<f32>; MAX_LFOS],
     pub lfo_depths: [Option<f32>; MAX_LFOS],
+    /// Each of the track's effect settings' lines' values, in
+    /// [`EffectParam::ALL`]'s order, as the lines hold them; `None` where none moves it.
+    pub effects: [Option<f32>; EffectParam::TRACK],
 }
 
 impl Lines {
@@ -1832,6 +1965,7 @@ impl Lines {
         octaves: 0.0,
         lfo_rates: [None; MAX_LFOS],
         lfo_depths: [None; MAX_LFOS],
+        effects: [None; EffectParam::TRACK],
     };
 }
 
@@ -1983,6 +2117,13 @@ impl fmt::Display for SongError {
                     Param::Brightness => (String::from("brightness"), " octaves"),
                     Param::LfoRate(n) => (format!("LFO {} rate", n + 1), ""),
                     Param::LfoDepth(n) => (format!("LFO {} depth", n + 1), ""),
+                    Param::Effect(e) => (
+                        format!("effect {}", e.key()),
+                        match e.scale() {
+                            LineScale::Linear => "",
+                            LineScale::Log => " (log₂)",
+                        },
+                    ),
                 };
                 let range = param.range();
                 write!(
@@ -3383,6 +3524,45 @@ mod tests {
         assert!(p.remove_return(2));
         assert_eq!(*p.returns(), Returns::default());
         assert_eq!(p.tracks()[0].extra_sends_db, NO_SENDS);
+    }
+
+    #[test]
+    fn a_returns_effect_lanes_go_with_it_and_need_a_return_of_its_kind() {
+        use crate::automation::BusParam;
+        use crate::mix::ExtraReturn;
+        let mut p = Project::default();
+        // A track has no reverb or delay of its own: their lanes are the returns'.
+        for e in &EffectParam::ALL[EffectParam::TRACK..] {
+            assert!(!p.set_point(0, Param::Effect(*e), 0, 0.5), "{e:?}");
+        }
+        assert!(p.set_point(0, Param::Effect(EffectParam::RotarySpeed), 0, 0.5));
+        let decay = |n| BusParam::Return(n, EffectParam::DecayS);
+        let feedback = |n| BusParam::Return(n, EffectParam::Feedback);
+        assert!(!p.set_bus_point(decay(1), 0, 1.0), "the delay has no decay");
+        assert!(!p.set_bus_point(feedback(2), 0, 0.5), "no third return");
+        let mut returns = *p.returns();
+        assert!(returns.add(ExtraReturn::Delay(returns.delay)));
+        assert!(returns.add(ExtraReturn::Reverb(returns.reverb)));
+        assert!(p.set_returns(returns));
+        assert!(p.set_bus_point(feedback(2), 0, 0.5));
+        assert!(p.set_bus_point(decay(3), BAR, 1.0));
+        // A third return of another kind would leave its lane with nothing to move.
+        let mut swapped = Returns::default();
+        assert!(swapped.add(ExtraReturn::Reverb(swapped.reverb)));
+        assert!(swapped.add(ExtraReturn::Reverb(swapped.reverb)));
+        assert!(!p.set_returns(swapped));
+        // Removing the third takes its lane; the fourth's moves up with it.
+        assert!(p.remove_return(2));
+        assert!(p.bus_automation().line(feedback(2)).is_empty());
+        let moved = p.bus_automation().line(decay(2)).points().to_vec();
+        assert_eq!(
+            moved,
+            [Point {
+                tick: BAR,
+                value: 1.0
+            }]
+        );
+        assert!(p.bus_automation().line(decay(3)).is_empty());
     }
 
     #[test]

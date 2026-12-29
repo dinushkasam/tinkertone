@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
 use rtrb::{Consumer, Producer, PushError, RingBuffer};
 
-use crate::automation;
+use crate::automation::{self, EffectParam};
 use crate::bake::level_for;
 use crate::effects::{
     Compressor, CompressorCoefficients, Delay, DelayCoefficients, DelayParams, Eq, EqCoefficients,
@@ -20,7 +20,7 @@ use crate::instrument::{BakedInstrument, ZoneChoice};
 use crate::lfo::{self, Lfo, LfoClock, LfoLines, LfoRate, LfoSync, MAX_LFOS};
 use crate::loudness::{Meter, Metered};
 use crate::mix::{CompressorSettings, ReturnId, Returns};
-use crate::song::{CompiledSong, DEFAULT_BPM, Event, Lines, Note, PPQ, moved_place};
+use crate::song::{BusEffects, CompiledSong, DEFAULT_BPM, Event, Lines, Note, PPQ, moved_place};
 use crate::tempo::TempoMap;
 use crate::tones::ToneBanks;
 use crate::voice::{TrackLines, Voice};
@@ -252,6 +252,16 @@ pub struct Strip {
     pub rotary: RotaryCoefficients,
     pub eq: EqCoefficients,
     pub compressor: CompressorCoefficients,
+    pub settings: EffectSettings,
+}
+
+/// An EQ's and a compressor's settings, behind their coefficients: where an automation
+/// lane moves one of them, the engine works the coefficients out again from these with
+/// the lane's value, block by block (v0.5 design §4).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct EffectSettings {
+    pub eq: EqParams,
+    pub compressor: CompressorSettings,
 }
 
 impl Strip {
@@ -265,6 +275,7 @@ impl Strip {
             rotary: RotaryCoefficients::new(RotaryParams::default(), sample_rate),
             eq: EqCoefficients::new(EqParams::default(), sample_rate),
             compressor: CompressorSettings::default().coefficients(sample_rate),
+            settings: EffectSettings::default(),
         }
     }
 }
@@ -318,6 +329,7 @@ pub struct MasterParams {
     pub eq: EqCoefficients,
     pub compressor: CompressorCoefficients,
     pub limiter: LimiterCoefficients,
+    pub settings: EffectSettings,
 }
 
 impl MasterParams {
@@ -329,6 +341,7 @@ impl MasterParams {
             eq: EqCoefficients::new(EqParams::default(), sample_rate),
             compressor: CompressorSettings::default().coefficients(sample_rate),
             limiter: LimiterCoefficients::new(LimiterParams::default(), sample_rate),
+            settings: EffectSettings::default(),
         }
     }
 }
@@ -1096,6 +1109,7 @@ impl Engine {
             }
             let channel = &mut self.channels[track];
             channel.begin(&line[0], self.glide_len);
+            channel.automate(&line[0], &line[1], len as u32, self.sample_rate);
             if !sounding {
                 if channel.is_silent() {
                     // Nothing to hear: its level and sends glide on, so its next note
@@ -1131,8 +1145,12 @@ impl Engine {
             *held = [held[0].max(peaks[0]), held[1].max(peaks[1])];
         }
 
+        let lanes = (self.song.as_ref().zip(ends)).map_or([BusEffects::NONE; 2], |(song, ends)| {
+            ends.map(|(sample, tick)| song.bus_effects(sample, tick))
+        });
         let buses = &mut self.return_buses;
-        let peaks = run_returns(&mut self.returns, buses, fed, left, right, self.glide_len);
+        let block = (self.glide_len, &lanes, self.sample_rate);
+        let peaks = run_returns(&mut self.returns, buses, fed, left, right, block);
         for (held, block) in self.return_peaks.iter_mut().zip(peaks) {
             *held = [held[0].max(block[0]), held[1].max(block[1])];
         }
@@ -1211,7 +1229,8 @@ impl Engine {
             channel.skip(&line, len as u32);
         }
         let buses = &mut self.return_buses;
-        run_returns(&mut mixer.returns, buses, fed, left, right, self.glide_len);
+        let block = (self.glide_len, &[BusEffects::NONE; 2], self.sample_rate);
+        run_returns(&mut mixer.returns, buses, fed, left, right, block);
         let silent = left.iter().chain(right.iter()).all(|&s| s == 0.0);
         mixer.quiet = if silent {
             mixer.quiet.saturating_add(len as u32)
@@ -1225,14 +1244,16 @@ impl Engine {
     /// Puts one block of the mix through the master: its EQ, compressor and gain, then
     /// the limiter.
     fn master_block(&mut self, len: usize) {
-        let line = self
-            .automation_ends(len)
-            .zip(self.song.as_ref())
-            .map_or([1.0; 2], |(ends, song)| {
-                ends.map(|(sample, tick)| song.master_gain(sample, tick))
-            });
+        let ends = self.automation_ends(len).zip(self.song.as_ref());
+        let line = ends.map_or([1.0; 2], |(ends, song)| {
+            ends.map(|(sample, tick)| song.master_gain(sample, tick))
+        });
+        let [start, end] = ends.map_or([BusEffects::NONE; 2], |(ends, song)| {
+            ends.map(|(sample, tick)| song.bus_effects(sample, tick))
+        });
         let (left, right) = (&mut self.left[..len], &mut self.right[..len]);
         let master = &mut self.master;
+        master.automate(&start.master, &end.master, len as u32, self.sample_rate);
         master.process(line, self.glide_len, left, right);
         let compressor = master.compressor.gain_reduction_db();
         self.master_reduction = self.master_reduction.max(compressor);
@@ -2180,6 +2201,10 @@ struct Channel {
     rates: [Follow; MAX_LFOS],
     /// Where each LFO following the beat is, while its rate follows a line.
     beats: [BeatPhase; MAX_LFOS],
+    /// Its effects' lanes, block by block.
+    lanes: EffectLanes<{ EffectParam::TRACK }>,
+    /// The strip it was last set to: its effects' settings without the lanes.
+    base: Strip,
     /// Whether it has had no strip yet: the first one takes effect at once.
     fresh: bool,
 }
@@ -2198,6 +2223,8 @@ impl Channel {
             depths: [Follow::NEW; MAX_LFOS],
             rates: [Follow::NEW; MAX_LFOS],
             beats: [BeatPhase::NEW; MAX_LFOS],
+            lanes: EffectLanes::NEW,
+            base: strip,
             fresh: true,
         }
     }
@@ -2214,6 +2241,7 @@ impl Channel {
         for follow in self.depths.iter_mut().chain(&mut self.rates) {
             follow.thaw(glide_len);
         }
+        self.base = *strip;
         self.rotary.set(strip.rotary);
         self.eq.set(strip.eq);
         self.compressor.set(strip.compressor);
@@ -2242,6 +2270,46 @@ impl Channel {
         for (send, &gain) in self.sends.iter_mut().zip(&start.sends) {
             send.begin([gain], glide_len);
         }
+    }
+
+    /// Moves its effects along their lanes through a block of `samples` samples whose
+    /// lines run from `start` to `end` ([`EffectLanes`]): the EQ's and the compressor's
+    /// coefficients worked out again at the block's end from the strip's settings with the
+    /// lanes' values, and the rotary speaker turning toward its lane's speed.
+    fn automate(&mut self, start: &Lines, end: &Lines, samples: u32, sample_rate: f32) {
+        let (s, e) = (&start.effects, &end.effects);
+        let value = |p: EffectParam| e[p.index()].map(|v| p.from_line(v));
+        let (base, lanes) = (&self.base, &self.lanes);
+        let step = lanes.step(EQ_LANES, s, e);
+        follow_eq(
+            &mut self.eq,
+            step,
+            base.eq,
+            base.settings.eq,
+            value,
+            samples,
+            sample_rate,
+        );
+        let step = lanes.step(COMPRESSOR_LANES, s, e);
+        let settings = base.settings.compressor;
+        follow_compressor(
+            &mut self.compressor,
+            step,
+            base.compressor,
+            settings,
+            value,
+            samples,
+            sample_rate,
+        );
+        let rotary = EffectParam::RotarySpeed.index();
+        let speed = e[rotary].or(s[rotary]);
+        match lanes.step(rotary..rotary + 1, s, e) {
+            LaneStep::Still => {}
+            LaneStep::Release => self.rotary.follow(None),
+            LaneStep::Take => self.rotary.take(speed.unwrap_or(0.0)),
+            _ => self.rotary.follow(speed),
+        }
+        self.lanes.finish(e);
     }
 
     /// Moves its level and sends on `samples` samples, over which its automation's lines
@@ -2319,6 +2387,7 @@ impl Channel {
         for follow in self.depths.iter_mut().chain(&mut self.rates) {
             follow.freeze(glide_len);
         }
+        self.lanes.freeze();
         self.level.freeze(glide_len);
         for send in &mut self.sends {
             send.freeze(glide_len);
@@ -2378,19 +2447,25 @@ impl Channel {
 /// what comes back at its level to `left` and `right`; one that wasn't is skipped, its
 /// level gliding on, and so is one at no level ([`Return::is_resting`]). Each then
 /// settles ([`Return::settle`]), taking the settings waiting once its level has faded out
-/// over `glide_len`. Returns each one's left and right peaks in the block.
+/// over `glide_len`. First each follows its effect's lanes in `lanes`, at the block's
+/// start and end, at `sample_rate` ([`Return::automate`]). Returns each one's left and
+/// right peaks in the block.
 fn run_returns(
     returns: &mut [Return; RETURNS],
     buses: &mut [[[f32; BLOCK_LEN]; 2]; RETURNS],
     fed: [bool; RETURNS],
     left: &mut [f32],
     right: &mut [f32],
-    glide_len: u32,
+    (glide_len, lanes, sample_rate): (u32, &[BusEffects; 2], f32),
 ) -> [[f32; 2]; RETURNS] {
     let len = left.len();
     let mut peaks = [[0.0_f32; 2]; RETURNS];
-    let returns = returns.iter_mut().zip(buses);
-    for (((ret, [ret_l, ret_r]), fed), [peak_l, peak_r]) in returns.zip(fed).zip(&mut peaks) {
+    let returns = returns.iter_mut().zip(buses).enumerate();
+    for ((n, (ret, [ret_l, ret_r])), (fed, [peak_l, peak_r])) in
+        returns.zip(fed.into_iter().zip(&mut peaks))
+    {
+        let [start, end] = lanes.map(|l| l.returns[n]);
+        ret.automate(&start, &end, len as u32, sample_rate);
         if (!fed && ret.is_silent()) || ret.is_resting() {
             ret.gain.skip(len as u32);
             ret.input.skip(len as u32);
@@ -2431,6 +2506,11 @@ struct Return {
     fresh: bool,
     /// Settings for another return, waiting while this one's level fades out.
     pending: Option<ReturnParams>,
+    /// Its effect's lanes, block by block, and each effect's settings as last given, which
+    /// a setting no lane moves keeps.
+    lanes: EffectLanes<{ EffectParam::COUNT - EffectParam::TRACK }>,
+    reverb_base: ReverbCoefficients,
+    delay_base: DelayCoefficients,
     /// What it takes of its bus: when another return takes the slot, or it comes back
     /// from no level, it glides in from nothing, as a send turned up does, so a return
     /// moved up by a removal, its sends already up, doesn't start its echoes with a step.
@@ -2447,6 +2527,9 @@ impl Return {
             ReturnEffect::Delay(c) => (reverb(), c),
         };
         Self {
+            lanes: EffectLanes::NEW,
+            reverb_base: reverb,
+            delay_base: delay,
             reverb: Box::new(Reverb::new(sample_rate, reverb)),
             delay: Delay::new(sample_rate, delay),
             is_delay: matches!(params.effect, ReturnEffect::Delay(_)),
@@ -2525,15 +2608,19 @@ impl Return {
             self.id = params.id;
             self.is_delay = is_delay;
             self.fresh = true;
+            // Another return: it takes its lanes at once, as it starts silent.
+            self.lanes = EffectLanes::NEW;
         }
         match params.effect {
             ReturnEffect::Reverb(c) => {
+                self.reverb_base = c;
                 self.reverb.set(c);
                 if self.fresh {
                     self.reverb.reset();
                 }
             }
             ReturnEffect::Delay(c) => {
+                self.delay_base = c;
                 self.delay.set(c);
                 if self.fresh {
                     self.delay.reset();
@@ -2542,6 +2629,51 @@ impl Return {
         }
         self.gain.set(params.gain, glide_len);
         self.fresh = false;
+    }
+
+    /// Moves its effect along its lanes through a block of `samples` samples whose lanes
+    /// run from `start` to `end` ([`EffectLanes`]): the reverb's decay time, damping and
+    /// width, or the delay's feedback and high cut, the settings no lane moves as last
+    /// given. While another return's settings wait, the one fading out is left as it is.
+    fn automate(
+        &mut self,
+        start: &[Option<f32>; EffectParam::COUNT - EffectParam::TRACK],
+        end: &[Option<f32>; EffectParam::COUNT - EffectParam::TRACK],
+        samples: u32,
+        sample_rate: f32,
+    ) {
+        if self.pending.is_some() {
+            return;
+        }
+        let lane = |i: usize| end[i].map(|v| EffectParam::ALL[EffectParam::TRACK + i].from_line(v));
+        let (reverb, delay) = (EffectParam::REVERB.len(), EffectParam::DELAY.len());
+        if self.is_delay {
+            let step = self.lanes.step(reverb..reverb + delay, start, end);
+            let (base, lanes) = (&self.delay_base, [lane(reverb), lane(reverb + 1)]);
+            match step {
+                LaneStep::Still => {}
+                LaneStep::Take => self.delay.take(base, lanes, sample_rate),
+                LaneStep::Release => self
+                    .delay
+                    .follow(base, [None; 2], sample_rate, samples, true),
+                _ => (self.delay).follow(base, lanes, sample_rate, samples, step == LaneStep::Jump),
+            }
+        } else {
+            let step = self.lanes.step(0..reverb, start, end);
+            let (base, lanes) = (&self.reverb_base, [lane(0), lane(1), lane(2)]);
+            match step {
+                LaneStep::Still => {}
+                LaneStep::Take => self.reverb.take(base, lanes, sample_rate),
+                LaneStep::Release => {
+                    self.reverb
+                        .follow(base, [None; 3], sample_rate, samples, true)
+                }
+                _ => {
+                    (self.reverb).follow(base, lanes, sample_rate, samples, step == LaneStep::Jump)
+                }
+            }
+        }
+        self.lanes.finish(end);
     }
 
     /// After a block: once its level has faded to nothing, the settings waiting take
@@ -2586,6 +2718,9 @@ struct Master {
     compressor: Compressor,
     gain: Level<2>,
     limiter: Limiter,
+    /// Its effects' lanes, block by block, and the settings it was last given.
+    lanes: EffectLanes<{ EffectParam::MASTER }>,
+    base: MasterParams,
     /// Whether it has had no settings yet: the first take effect at once.
     fresh: bool,
 }
@@ -2597,12 +2732,50 @@ impl Master {
             compressor: Compressor::new(sample_rate, params.compressor),
             gain: Level::new([params.gain; 2]),
             limiter: Limiter::new(sample_rate, params.limiter),
+            lanes: EffectLanes::NEW,
+            base: *params,
             fresh: true,
         }
     }
 
+    /// Moves its EQ and compressor along their lanes through a block of `samples`
+    /// samples whose lanes run from `start` to `end`, as a track's channel does.
+    fn automate(
+        &mut self,
+        start: &[Option<f32>; EffectParam::MASTER],
+        end: &[Option<f32>; EffectParam::MASTER],
+        samples: u32,
+        sample_rate: f32,
+    ) {
+        let value = |p: EffectParam| end[p.index()].map(|v| p.from_line(v));
+        let (base, lanes) = (&self.base, &self.lanes);
+        let step = lanes.step(EQ_LANES, start, end);
+        follow_eq(
+            &mut self.eq,
+            step,
+            base.eq,
+            base.settings.eq,
+            value,
+            samples,
+            sample_rate,
+        );
+        let step = lanes.step(COMPRESSOR_LANES, start, end);
+        let settings = base.settings.compressor;
+        follow_compressor(
+            &mut self.compressor,
+            step,
+            base.compressor,
+            settings,
+            value,
+            samples,
+            sample_rate,
+        );
+        self.lanes.finish(end);
+    }
+
     /// Glides and fades to `params` over `glide_len` samples, the first at once.
     fn set(&mut self, params: &MasterParams, glide_len: u32) {
+        self.base = *params;
         self.gain.set_strip([params.gain; 2], glide_len, self.fresh);
         self.eq.set(params.eq);
         self.compressor.set(params.compressor);
@@ -3065,6 +3238,145 @@ impl Offset {
             self.left = glide_len;
             self.base = 0.0;
         }
+    }
+}
+
+/// The EQ's and the compressor's places among an owner's effect lanes, which start with
+/// them ([`EffectParam::ALL`]).
+const EQ_LANES: std::ops::Range<usize> = 0..EffectParam::EQ.len();
+const COMPRESSOR_LANES: std::ops::Range<usize> =
+    EffectParam::EQ.len()..EffectParam::EQ.len() + EffectParam::COMPRESSOR.len();
+
+/// Moves an EQ through a block of `samples` samples by `step`: for lanes, to coefficients
+/// worked out from `settings` with each lane's `value` (in its own units) at the block's
+/// end; without them again, back to `base`.
+fn follow_eq(
+    eq: &mut Eq,
+    step: LaneStep,
+    base: EqCoefficients,
+    settings: EqParams,
+    value: impl Fn(EffectParam) -> Option<f32>,
+    samples: u32,
+    sample_rate: f32,
+) {
+    match step {
+        LaneStep::Still => {}
+        LaneStep::Release => eq.set(base),
+        step => {
+            let mut params = settings;
+            for p in EffectParam::EQ {
+                if let Some(v) = value(p) {
+                    p.set_eq(&mut params, v);
+                }
+            }
+            let c = EqCoefficients::new(params, sample_rate);
+            match step {
+                LaneStep::Take => eq.take(c),
+                _ => eq.follow(c, samples, step == LaneStep::Jump),
+            }
+        }
+    }
+}
+
+/// Moves a compressor through a block as [`follow_eq`] moves an EQ.
+fn follow_compressor(
+    compressor: &mut Compressor,
+    step: LaneStep,
+    base: CompressorCoefficients,
+    settings: CompressorSettings,
+    value: impl Fn(EffectParam) -> Option<f32>,
+    samples: u32,
+    sample_rate: f32,
+) {
+    match step {
+        LaneStep::Still => {}
+        LaneStep::Release => compressor.set(base),
+        step => {
+            let mut settings = settings;
+            for p in EffectParam::COMPRESSOR {
+                if let Some(v) = value(p) {
+                    p.set_compressor(&mut settings, v);
+                }
+            }
+            let c = settings.coefficients(sample_rate);
+            match step {
+                LaneStep::Take => compressor.take(c),
+                _ => compressor.follow(c, samples, step == LaneStep::Jump),
+            }
+        }
+    }
+}
+
+/// What an effect does with its automation lanes in a block ([`EffectLanes::step`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum LaneStep {
+    /// No lane moves it, nor did one in the block before.
+    Still,
+    /// Its lanes have gone: it fades back to its setting over [`GLIDE_SECONDS`].
+    Release,
+    /// Lanes in the engine's first block: it takes them at once, so an export starts on
+    /// them.
+    Take,
+    /// Lanes that don't start where the block before's ended (a seek, the loop's wrap, a
+    /// new song, a lane added): it fades to them over [`GLIDE_SECONDS`], as it does to a
+    /// changed setting.
+    Jump,
+    /// It glides along the lanes through the block, to their values at its end, with no
+    /// setting's fade to hold it back (v0.5 design §4).
+    Follow,
+}
+
+/// An owner's effect lanes (a track's, the master's or a return's), block by block: each
+/// lane's value where the last block ended, in its line's units, `None` where none moves
+/// the setting, so a jump shows. The first lanes, in the engine's first block, take effect
+/// at once.
+#[derive(Clone, Copy, Debug)]
+struct EffectLanes<const N: usize> {
+    last: [Option<f32>; N],
+    fresh: bool,
+}
+
+impl<const N: usize> EffectLanes<N> {
+    const NEW: Self = Self {
+        last: [None; N],
+        fresh: true,
+    };
+
+    /// What the effect whose settings are `range` of the lanes does in a block whose
+    /// lanes start at `start` and end at `end`.
+    fn step(
+        &self,
+        range: std::ops::Range<usize>,
+        start: &[Option<f32>; N],
+        end: &[Option<f32>; N],
+    ) -> LaneStep {
+        let any = |lanes: &[Option<f32>; N]| lanes[range.clone()].iter().any(Option::is_some);
+        if !any(start) && !any(end) {
+            if any(&self.last) {
+                LaneStep::Release
+            } else {
+                LaneStep::Still
+            }
+        } else if self.fresh {
+            LaneStep::Take
+        } else if start[range.clone()] != self.last[range] {
+            LaneStep::Jump
+        } else {
+            LaneStep::Follow
+        }
+    }
+
+    /// Ends a block whose lanes ended at `end`.
+    fn finish(&mut self, end: &[Option<f32>; N]) {
+        self.last = *end;
+        self.fresh = false;
+    }
+
+    /// Forgets the lanes, the effects staying where they are, for a channel whose track is
+    /// gone: what lines come after it count for nothing.
+    fn freeze(&mut self) {
+        self.last = [None; N];
+        self.fresh = false;
     }
 }
 
@@ -4214,6 +4526,200 @@ mod tests {
         assert!(!crossfading(&r), "before the wrap");
         r.render(1, 42);
         assert!(crossfading(&r), "after the wrap");
+    }
+
+    /// A song at 120 BPM whose track 0 has lane `param` from 25 % of its range at tick 0
+    /// to 75 % at bar 2, its compressor and rotary speaker on so their lanes are heard.
+    fn effect_lane(param: crate::automation::Param) -> Project {
+        let range = param.range();
+        let at = |share: f32| range.start() + (range.end() - range.start()) * share;
+        let mut project = Project::default();
+        assert!(project.set_tempo(0, 120.0));
+        let track = project.track_mut(0).unwrap();
+        track.compressor.on = true;
+        track.rotary.on = true;
+        assert!(project.set_point(0, param, 0, at(0.25)));
+        assert!(project.set_point(0, param, BAR, at(0.75)));
+        project
+    }
+
+    #[test]
+    fn each_track_effect_follows_its_lane_at_its_points_and_after_a_seek() {
+        use crate::automation::{EffectParam, Param};
+        for e in &EffectParam::ALL[..EffectParam::TRACK] {
+            let e = *e;
+            let project = effect_lane(Param::Effect(e));
+            let song = project.compile(48_000.0);
+            let mut r = Recorder::with(&project);
+            let strip = project.tracks()[0].strip(false, 48_000.0);
+            r.tx.push(Command::SetStrip { track: 0, strip }).unwrap();
+            r.tx.push(Command::Play).unwrap();
+            // Its setting at the playhead is its lane's there, and whether a setting's fade
+            // is under way.
+            let check = |r: &Recorder, fading: bool, what: &str| {
+                let sample = r.shared.playhead();
+                let tick = song.tempo().tick(sample);
+                let line = song.automation(0, sample, tick).effects[e.index()].unwrap();
+                let (channel, track) = (&r.engine.channels[0], &project.tracks()[0]);
+                let value = e.from_line(line);
+                let at_lane = if e.eq_value(&track.eq).is_some() {
+                    let mut eq = track.eq;
+                    e.set_eq(&mut eq, value);
+                    channel.eq.target() == (EqCoefficients::new(eq, 48_000.0), fading)
+                } else if e.compressor_value(&track.compressor).is_some() {
+                    let mut compressor = track.compressor;
+                    e.set_compressor(&mut compressor, value);
+                    channel.compressor.target() == (compressor.coefficients(48_000.0), fading)
+                } else {
+                    channel.rotary.lane() == Some(line)
+                };
+                assert!(at_lane, "{e:?} {what}");
+                line
+            };
+            // Its first lane takes effect at once: after the first block, the rotors
+            // already turn at its speed.
+            r.render(1, 32);
+            check(&r, false, "from the first block");
+            if e == EffectParam::RotarySpeed {
+                assert!(r.engine.channels[0].rotary.turns_at_its_speed());
+            }
+            r.render(1, 968);
+            r.render(3, 1_000);
+            check(&r, false, "on its way");
+            // On the second point, exactly.
+            let point = song.tempo().sample(BAR);
+            r.render(1, (point - r.shared.playhead()) as usize);
+            let range = Param::Effect(e).range();
+            let expected = range.start() + (range.end() - range.start()) * 0.75;
+            assert_eq!(check(&r, false, "on its point"), expected);
+            // A seek fades to the lane over 20 ms, then follows it again.
+            r.tx.push(Command::Seek(point / 2)).unwrap();
+            r.render(1, 64);
+            if e != EffectParam::RotarySpeed {
+                check(&r, true, "fading after a seek");
+            }
+            r.render(1, 2_000);
+            check(&r, false, "after the seek's fade");
+            // The lane gone, it fades back to its setting.
+            let mut without = project.clone();
+            assert!(without.remove_point(0, Param::Effect(e), 0));
+            assert!(without.remove_point(0, Param::Effect(e), BAR));
+            r.tx.push(Command::SetSong(Arc::new(without.compile(48_000.0))))
+                .unwrap();
+            r.render(1, 2_000);
+            let channel = &r.engine.channels[0];
+            let back = match e {
+                _ if e.eq_value(&strip.settings.eq).is_some() => {
+                    channel.eq.target() == (strip.eq, false)
+                }
+                _ if e.compressor_value(&strip.settings.compressor).is_some() => {
+                    channel.compressor.target() == (strip.compressor, false)
+                }
+                _ => channel.rotary.lane().is_none(),
+            };
+            assert!(back, "{e:?} back to its setting");
+        }
+    }
+
+    #[test]
+    fn each_master_and_return_effect_follows_its_lane_at_its_points_and_after_a_seek() {
+        use crate::automation::{BusParam, EffectParam};
+        use crate::mix::ExtraReturn;
+        // Four returns, the third a delay and the fourth a reverb, and the master's
+        // compressor on, so each setting has a lane to follow.
+        let mut base = Project::default();
+        assert!(base.set_tempo(0, 120.0));
+        let mut returns = *base.returns();
+        assert!(returns.add(ExtraReturn::Delay(returns.delay)));
+        assert!(returns.add(ExtraReturn::Reverb(returns.reverb)));
+        assert!(base.set_returns(returns));
+        let mut master = *base.master_bus();
+        master.compressor.on = true;
+        assert!(base.set_master_bus(master));
+        let params = BusParam::ALL
+            .into_iter()
+            .filter(|&p| p != BusParam::MasterGain && base.has_bus_param(p));
+        let mut checked = 0;
+        for param in params {
+            let range = param.range();
+            let at = |share: f32| range.start() + (range.end() - range.start()) * share;
+            let mut project = base.clone();
+            assert!(project.set_bus_point(param, 0, at(0.25)));
+            assert!(project.set_bus_point(param, BAR, at(0.75)));
+            let song = project.compile(48_000.0);
+            let mut r = Recorder::with(&project);
+            for (bus, params) in project.return_params(48_000.0).into_iter().enumerate() {
+                r.tx.push(Command::SetReturn { bus, params }).unwrap();
+            }
+            let master = project.master_params(48_000.0);
+            r.tx.push(Command::SetMaster { params: master }).unwrap();
+            r.tx.push(Command::Play).unwrap();
+            let returns = project.return_params(48_000.0);
+            // Its setting at the playhead is its lane's there, and whether a setting's fade
+            // is under way.
+            let check = |r: &Recorder, fading: bool, what: &str| {
+                let sample = r.shared.playhead();
+                let tick = song.tempo().tick(sample);
+                let lanes = song.bus_effects(sample, tick);
+                let (line, ok) = match param {
+                    BusParam::Master(e) => {
+                        let line = lanes.master[e.index()].unwrap();
+                        let (value, settings) = (e.from_line(line), master.settings);
+                        let ok = if e.eq_value(&settings.eq).is_some() {
+                            let mut eq = settings.eq;
+                            e.set_eq(&mut eq, value);
+                            let c = EqCoefficients::new(eq, 48_000.0);
+                            r.engine.master.eq.target() == (c, fading)
+                        } else {
+                            let mut compressor = settings.compressor;
+                            e.set_compressor(&mut compressor, value);
+                            let c = compressor.coefficients(48_000.0);
+                            r.engine.master.compressor.target() == (c, fading)
+                        };
+                        (line, ok)
+                    }
+                    BusParam::Return(n, e) => {
+                        let n = usize::from(n);
+                        let line = lanes.returns[n][e.index() - EffectParam::TRACK].unwrap();
+                        let value = e.from_line(line);
+                        let ret = &r.engine.returns[n];
+                        let ok = match returns[n].effect {
+                            ReturnEffect::Reverb(c) => {
+                                let lanes = EffectParam::REVERB.map(|p| (p == e).then_some(value));
+                                let mut expected = Reverb::new(48_000.0, c);
+                                expected.take(&c, lanes, 48_000.0);
+                                ret.reverb.target() == (expected.target().0, fading)
+                            }
+                            ReturnEffect::Delay(c) => {
+                                let lanes = EffectParam::DELAY.map(|p| (p == e).then_some(value));
+                                let mut expected = Delay::new(48_000.0, c);
+                                expected.take(&c, lanes, 48_000.0);
+                                ret.delay.target() == (expected.target().0, fading)
+                            }
+                        };
+                        (line, ok)
+                    }
+                    BusParam::MasterGain => unreachable!(),
+                };
+                assert!(ok, "{param:?} {what}");
+                line
+            };
+            r.render(1, 32);
+            check(&r, false, "from the first block");
+            r.render(4, 1_000);
+            check(&r, false, "on its way");
+            let point = song.tempo().sample(BAR);
+            r.render(1, (point - r.shared.playhead()) as usize);
+            assert_eq!(check(&r, false, "on its point"), at(0.75), "{param:?}");
+            r.tx.push(Command::Seek(point / 2)).unwrap();
+            r.render(1, 64);
+            check(&r, true, "fading after a seek");
+            r.render(1, 2_000);
+            check(&r, false, "after the seek's fade");
+            checked += 1;
+        }
+        // The master's 13, two reverbs' 3 and two delays' 2.
+        assert_eq!(checked, 13 + 2 * 3 + 2 * 2);
     }
 
     #[test]

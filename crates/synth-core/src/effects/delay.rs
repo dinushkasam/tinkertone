@@ -78,18 +78,56 @@ impl DelayCoefficients {
             DelayTime::Ms(ms) => (ms, None),
             DelayTime::Note(value) => (0.0, Some(value)),
         };
-        let cutoff = params
-            .high_cut_hz
-            .clamp(MIN_HIGH_CUT_HZ, 0.49 * sample_rate);
-        let g = (PI * cutoff / sample_rate).tan();
         Self {
             samples: in_samples(f64::from(ms) / 1000.0, sample_rate),
             note,
-            feedback: params.feedback.clamp(0.0, MAX_FEEDBACK),
-            high_cut: g / (1.0 + g),
+            feedback: 0.0,
+            high_cut: 0.0,
             ping_pong: if params.ping_pong { 1.0 } else { 0.0 },
         }
+        .with_feedback(params.feedback, params.high_cut_hz, sample_rate)
         .at_tempo(bpm, sample_rate)
+    }
+
+    /// `on`'s time, with its feedback and high cut as `lanes` set them, or as these
+    /// coefficients have them where no lane does.
+    fn lanes(&self, on: &Self, lanes: [Option<f32>; 2], sample_rate: f32) -> Self {
+        let [feedback, high_cut_hz] = lanes;
+        let lane = Self::new_cut(feedback.unwrap_or(0.0), high_cut_hz, sample_rate);
+        Self {
+            feedback: feedback.map_or(self.feedback, |_| lane.feedback),
+            high_cut: high_cut_hz.map_or(self.high_cut, |_| lane.high_cut),
+            ..*on
+        }
+    }
+
+    /// A feedback and high cut as coefficients, the high cut's only if given.
+    fn new_cut(feedback: f32, high_cut_hz: Option<f32>, sample_rate: f32) -> Self {
+        let zero = Self {
+            samples: 1,
+            note: None,
+            feedback: 0.0,
+            high_cut: 0.0,
+            ping_pong: 0.0,
+        };
+        match high_cut_hz {
+            Some(hz) => zero.with_feedback(feedback, hz, sample_rate),
+            None => Self {
+                feedback: feedback.clamp(0.0, MAX_FEEDBACK),
+                ..zero
+            },
+        }
+    }
+
+    /// The same time with another feedback and high cut, as an automation lane moves them.
+    pub fn with_feedback(self, feedback: f32, high_cut_hz: f32, sample_rate: f32) -> Self {
+        let cutoff = high_cut_hz.clamp(MIN_HIGH_CUT_HZ, 0.49 * sample_rate);
+        let g = (PI * cutoff / sample_rate).tan();
+        Self {
+            feedback: feedback.clamp(0.0, MAX_FEEDBACK),
+            high_cut: g / (1.0 + g),
+            ..self
+        }
     }
 
     /// The same, with a time set as a note value timed at `bpm`.
@@ -244,6 +282,33 @@ impl Delay {
         self.fade.to.samples
     }
 
+    /// Follows automation lanes of its feedback and high cut (`None` for a setting no lane
+    /// moves, which keeps `base`'s) through the next `samples` samples, or fades to them
+    /// over 20 ms where a lane has `jump`ed ([`Fade::follow`]). Its time stays where it
+    /// is, or fading to where it goes. Without lanes, it fades back to `base`'s.
+    pub fn follow(
+        &mut self,
+        base: &DelayCoefficients,
+        lanes: [Option<f32>; 2],
+        sample_rate: f32,
+        samples: u32,
+        jump: bool,
+    ) {
+        let patch = |c: &mut DelayCoefficients| *c = base.lanes(c, lanes, sample_rate);
+        self.fade.follow(samples, jump, patch);
+    }
+
+    /// Takes lanes' feedback and high cut at once, as a first block does.
+    pub fn take(&mut self, base: &DelayCoefficients, lanes: [Option<f32>; 2], sample_rate: f32) {
+        self.fade.take(|c| *c = base.lanes(c, lanes, sample_rate));
+    }
+
+    /// The coefficients it goes to, and whether a setting's fade is under way.
+    #[cfg(test)]
+    pub(crate) fn target(&self) -> (DelayCoefficients, bool) {
+        self.fade.target()
+    }
+
     /// Forgets the signal, and lands on the latest coefficients at once.
     pub fn reset(&mut self) {
         self.fade.land();
@@ -260,7 +325,7 @@ impl Delay {
     /// forgotten its lines, so a longer time set while the engine skips it never
     /// replays what they held.
     pub fn is_silent(&self) -> bool {
-        self.fade.is_idle() && self.history == 0
+        self.fade.is_settled() && self.history == 0
     }
 
     /// Replaces a stereo block with its echoes; both sides are the same length.
@@ -333,7 +398,7 @@ impl Delay {
             self.write = (self.write + 1) & mask;
             self.history = (self.history + 1).min(capacity);
             let reach = (self.fade.to.samples as usize).min(self.history);
-            if self.fade.is_idle()
+            if self.fade.is_settled()
                 && self.quiet >= reach
                 && self.high_cut.iter().all(|pole| pole.s.abs() < QUIET_LEVEL)
             {

@@ -1145,6 +1145,70 @@ fn brightness_glides_where_its_line_jumps_at_the_loops_wrap_and_a_seek() {
     assert!(step < 2.0 * steady, "at the seek: {step}, {steady} plain");
 }
 
+/// Init with a sine.
+fn sine() -> Instrument {
+    let mut sound = Sound::init();
+    *sound.wave_mut(0).unwrap() = Curve::sine().into();
+    Instrument::new("Sine", sound)
+}
+
+#[test]
+fn an_eq_peak_gain_lane_moves_a_tone_by_its_value_without_steps() {
+    use synth_core::automation::EffectParam;
+    // C6, 1046.5 Hz, under a peak at its frequency, whose gain rises from 0 to 24 dB
+    // over beat 5 at 120 BPM: 0.5 s, so 0.03 dB a 32-sample block, both set by lanes.
+    let hz = 1_046.502_3_f32;
+    let mut p = Project::default();
+    let mut track = Track::new("Sine", sine());
+    track.add_note(Note::new(0, 3 * BAR, 84)).unwrap();
+    track.gain_db = -24.0;
+    // The peak's own frequency is far off: its lane, on a log scale, holds the tone's.
+    track.eq.peak.freq_hz = 200.0;
+    *p.track_mut(0).unwrap() = track;
+    let freq = Param::Effect(EffectParam::PeakHz);
+    assert!(p.set_point(0, freq, 0, hz.log2()));
+    let gain = Param::Effect(EffectParam::PeakDb);
+    assert!(p.set_point(0, gain, BAR, 0.0));
+    assert!(p.set_point(0, gain, BAR + PPQ, 24.0));
+    let mut offline = playing(&p);
+    offline.leave_out_master();
+    let out = left(&mut offline, 3 * SR as usize);
+    let beat = SR as usize / 2;
+    // Bar 2 starts 2 s in.
+    let (start, end) = (4 * beat, 5 * beat);
+    let window = 960;
+    let rms = |at: usize| common::rms(&out[at - window / 2..at + window / 2]);
+    // Before the ramp the tone is as it was played, at 0 dB.
+    let flat = rms(start - beat / 2);
+    for k in 1..20 {
+        let at = start + k * beat / 20;
+        let wanted = 24.0 * (at - start) as f64 / beat as f64;
+        let heard = db(rms(at) / flat);
+        assert!(
+            (heard - wanted).abs() < 0.15,
+            "{heard} dB, not {wanted}, {k}/20 of the way"
+        );
+    }
+    assert!(
+        (db(rms(end + beat / 2) / flat) - 24.0).abs() < 0.05,
+        "held at 24 dB"
+    );
+    // A step in the gain between blocks would show as a kink: the ramp curves no more
+    // than a steady tone as loud as its loudest does.
+    let ramp = &out[start..end];
+    let loudest = ramp.iter().fold(0.0_f32, |m, x| m.max(x.abs()));
+    let kink = ramp
+        .windows(3)
+        .map(|w| (w[0] - 2.0 * w[1] + w[2]).abs())
+        .fold(0.0_f32, f32::max);
+    let curve = (2.0 * (std::f32::consts::PI * hz / SR).sin()).powi(2);
+    assert!(
+        kink < 1.05 * curve * loudest,
+        "a kink of {kink}, where the tone at its loudest curves {}",
+        curve * loudest
+    );
+}
+
 #[test]
 fn a_master_volume_lane_sets_the_master_at_its_points_between_them_and_after_a_seek() {
     // A held A2, 12 dB down, so the limiter never acts; and the same with the master's
@@ -1255,4 +1319,124 @@ fn a_master_volume_line_glides_where_the_loop_wraps() {
         "it sounds"
     );
     assert!(step < 2.0 * steady, "{step} at the wrap, {steady} steady");
+}
+
+#[test]
+fn every_effect_lane_held_at_a_value_sounds_exactly_as_the_setting_at_it() {
+    use synth_core::automation::{BusParam, EffectParam};
+    use synth_core::effects::ReverbParams;
+    // A value for each setting, away from its default; a power of two on a log scale, so
+    // its line holds it exactly.
+    let value = |e: EffectParam| match e {
+        EffectParam::LowCutHz => 64.0,
+        EffectParam::LowShelfHz => 256.0,
+        EffectParam::LowShelfDb => 6.0,
+        EffectParam::PeakHz => 1_024.0,
+        EffectParam::PeakDb => -6.0,
+        EffectParam::PeakQ => 2.0,
+        EffectParam::HighShelfHz => 4_096.0,
+        EffectParam::HighShelfDb => 3.0,
+        EffectParam::ThresholdDb => -30.0,
+        EffectParam::Ratio => 8.0,
+        EffectParam::AttackMs => 8.0,
+        EffectParam::ReleaseMs => 128.0,
+        EffectParam::MakeupDb => 3.0,
+        EffectParam::RotarySpeed => 1.0,
+        EffectParam::DecayS => 2.0,
+        EffectParam::Damping => 0.75,
+        EffectParam::Width => 0.5,
+        EffectParam::Feedback => 0.5,
+        EffectParam::HighCutHz => 2_048.0,
+    };
+    // A saw through every effect: the track's EQ (its low cut on), compressor and rotary
+    // speaker, a send to each of four returns (a reverb, a delay, a delay, a reverb), and
+    // the master's EQ and compressor.
+    let mut plain = project(&[45], BAR);
+    // Each band with a gain, so its frequency is heard.
+    let mut eq = synth_core::effects::EqParams::default();
+    eq.low_cut.on = true;
+    (eq.low_shelf.gain_db, eq.peak.gain_db, eq.high_shelf.gain_db) = (-3.0, 4.0, 2.0);
+    let track = plain.track_mut(0).unwrap();
+    track.eq = eq;
+    track.compressor.on = true;
+    track.rotary.on = true;
+    track.sends_db = [0.0; 2];
+    track.extra_sends_db = [0.0; 2];
+    let mut returns = *plain.returns();
+    assert!(returns.add(ExtraReturn::Delay(returns.delay)));
+    assert!(returns.add(ExtraReturn::Reverb(returns.reverb)));
+    assert!(plain.set_returns(returns));
+    let mut master = *plain.master_bus();
+    master.compressor.on = true;
+    master.eq = eq;
+    assert!(plain.set_master_bus(master));
+    let out = |p: &Project| render(p, 1.0);
+    let heard = out(&plain);
+    let mut checked = 0;
+    // A track's lanes.
+    for e in &EffectParam::ALL[..EffectParam::TRACK] {
+        let e = *e;
+        let v = value(e);
+        let mut setting = plain.clone();
+        let track = setting.track_mut(0).unwrap();
+        e.set_eq(&mut track.eq, v);
+        e.set_compressor(&mut track.compressor, v);
+        if e == EffectParam::RotarySpeed {
+            track.rotary.fast = true;
+        }
+        let mut lane = plain.clone();
+        assert!(lane.set_point(0, Param::Effect(e), 0, e.to_line(v)));
+        let by_setting = out(&setting);
+        assert!(by_setting != heard, "{e:?} changes the sound");
+        assert!(out(&lane) == by_setting, "track {e:?}");
+        checked += 1;
+    }
+    // The master's and the returns'.
+    for param in BusParam::ALL
+        .into_iter()
+        .filter(|&p| plain.has_bus_param(p))
+    {
+        let (BusParam::Master(e) | BusParam::Return(_, e)) = param else {
+            continue;
+        };
+        let v = value(e);
+        let mut setting = plain.clone();
+        match param {
+            BusParam::Master(_) => {
+                let mut master = *setting.master_bus();
+                e.set_eq(&mut master.eq, v);
+                e.set_compressor(&mut master.compressor, v);
+                assert!(setting.set_master_bus(master));
+            }
+            BusParam::Return(n, _) => {
+                let mut returns = *setting.returns();
+                let reverb = |r: &mut ReverbParams| match e {
+                    EffectParam::DecayS => r.decay_s = v,
+                    EffectParam::Damping => r.damping = v,
+                    _ => r.width = v,
+                };
+                let delay = |d: &mut synth_core::effects::DelayParams| match e {
+                    EffectParam::Feedback => d.feedback = v,
+                    _ => d.high_cut_hz = v,
+                };
+                match n {
+                    0 => reverb(&mut returns.reverb.params),
+                    1 => delay(&mut returns.delay.params),
+                    _ => match &mut returns.extra_mut()[usize::from(n) - 2] {
+                        ExtraReturn::Reverb(bus) => reverb(&mut bus.params),
+                        ExtraReturn::Delay(bus) => delay(&mut bus.params),
+                    },
+                }
+                assert!(setting.set_returns(returns));
+            }
+            BusParam::MasterGain => unreachable!(),
+        }
+        let mut lane = plain.clone();
+        assert!(lane.set_bus_point(param, 0, e.to_line(v)));
+        let by_setting = out(&setting);
+        assert!(by_setting != heard, "{param:?} changes the sound");
+        assert!(out(&lane) == by_setting, "{param:?}");
+        checked += 1;
+    }
+    assert_eq!(checked, 14 + 13 + 2 * 3 + 2 * 2);
 }

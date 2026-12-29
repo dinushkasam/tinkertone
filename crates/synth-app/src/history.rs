@@ -172,7 +172,11 @@ fn step_name(before: &Project, after: &Project) -> Cow<'static, str> {
             }
         }
         Ordering::Equal if before.bus_automation() != after.bus_automation() => {
-            return bus_step(before.bus_automation(), after.bus_automation());
+            return bus_step(
+                before.bus_automation(),
+                after.bus_automation(),
+                after.returns(),
+            );
         }
         Ordering::Equal if before.master_gain_db() != after.master_gain_db() => {
             "Change the master gain"
@@ -345,12 +349,17 @@ fn automation_step(old: &Automation, new: &Automation, returns: &Returns) -> Cow
 }
 
 /// "Add master volume point" and the like, as [`automation_step`] for the master's lanes.
-fn bus_step(old: &BusAutomation, new: &BusAutomation) -> Cow<'static, str> {
+fn bus_step(old: &BusAutomation, new: &BusAutomation, returns: &Returns) -> Cow<'static, str> {
     let changed = BusParam::ALL
         .into_iter()
         .find(|&p| old.line(p) != new.line(p));
     let param = changed.unwrap_or(BusParam::MasterGain);
-    let what = format!("master {}", in_sentence(bus_param_name(param)));
+    let name = in_sentence(&bus_param_name(param, returns));
+    // A return's lanes are under the Master row, but named for the return.
+    let what = match param {
+        BusParam::Return(..) => name,
+        _ => format!("master {name}"),
+    };
     line_step(&what, old.line(param).points(), new.line(param).points())
 }
 
