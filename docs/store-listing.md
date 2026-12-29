@@ -45,7 +45,7 @@ Partner Center takes up to 1,500 characters.
 
 New sound tools: an LFO in the instrument, a rotary speaker on any track, a live spectrum in the Mixer, and up to four returns. Songs export as Opus too. A tempo change can glide to the next, a song's key can change at a bar, and a song can swing. Automation now reaches the sends, the tone filter, the LFOs, the master's volume and the effects. The drum kit's hi-hats now play their recordings' tones. Twelve new lessons in Further: sevenths, inversions, modes, key changes, counterpoint and swing.
 
-A song that uses any of 0.5's features doesn't open in TinkerTone 0.4. Six of the example songs need 0.5. The Lantern Road, the band demo, Sunlit Avenue and Last Stand keep a kit whose crash and ride play their recordings' tones too. Iron Engine and Late Set use the rotary speaker, and Late Set swing.
+A song saved with 0.5's Drums, whose hi-hats play their recordings' tones, or with an LFO, a rotary speaker, a third or fourth return, a tempo ramp, a key change, swing or the new automation, doesn't open in TinkerTone 0.4. Six of the example songs need 0.5. The Lantern Road, the band demo, Sunlit Avenue and Last Stand keep a kit whose crash and ride play their recordings' tones too. Iron Engine and Late Set use the rotary speaker, and Late Set swing.
 
 ## Features
 
