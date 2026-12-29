@@ -959,6 +959,8 @@ Planned in v0.5-design §3 (2026-12-27).
 
 Exit: songs export as Opus (T25.1); a tempo change can glide to the next (T25.2); a song's scale can change at a bar, and everything that reads the key follows it (T25.3); a song can swing (T25.4); automation reaches the sends, the tone filter, the LFOs, the master's volume and the effects (T25.5–T25.7); M25's code is reviewed (T25.8).
 
+Closed on 2026-12-29, every task done.
+
 Planned in v0.5-design §4 (2026-12-27).
 
 - [x] **T25.1 Opus export** (needs nothing) — [#120](https://github.com/dinushkasam/tinkertone/issues/120)
@@ -994,9 +996,10 @@ Planned in v0.5-design §4 (2026-12-27).
   - The settings that can move while playing: the EQ bands, the compressor, the reverb's decay, damping and width, the delay's feedback and high cut, and the rotary speaker's speed. The reverb's size and pre-delay and the delay's time move delay lines, so they stay unautomated.
   - Done when: tests show each at its lane's values, at the lane's points and after a seek, without steps in the sound, and the bench's cases stay under 50 %.
   - Done on 2026-12-29. A track's menu offers a lane for each of its EQ's and compressor's settings and its rotary speaker's speed, and the Master row's menu the master's and each return's. Each moves its effect block by block without steps; tests check all 37 at their lanes' values, at points and after a seek. You approved it by ear and by eye, with the rotary's speed moving smoothly from slow to fast and long lane names wrapped onto two lines. On a quiet laptop the bench's new case, 16 tracks with every effect's lanes moving, takes 20.9 % of the worst buffer, and every other case stays as it was, under 50 %.
-- [ ] **T25.8 M25's code review** (needs T25.1–T25.7) — [#127](https://github.com/dinushkasam/tinkertone/issues/127)
+- [x] **T25.8 M25's code review** (needs T25.1–T25.7) — [#127](https://github.com/dinushkasam/tinkertone/issues/127)
   - As T23.1 reviews 0.4's code: in slices side by side, with the changed lines' history and the PRs' earlier reviews, each finding checked against the code before it's listed; the version-3 conditions checked for each feature (v0.5-design §6).
   - Done when: you've decided each finding, and the ones you approved are fixed.
+  - Done on 2026-12-29. Four reviewers read M25's code side by side: the engine, the model and files, the UI and the docs. The docs and every feature's version-3 condition were clean. You approved all eight findings, and they're fixed: a Master-row lane closes with its return; Swing waits while recording; a file with an empty lane for a missing return is refused instead of crashing the app; effect fields take values in their shown units; the top bar's Master slider locks to its lane; a tempo edit at a ramp's start crossfades a synced delay; swing refuses "not a number"; and the bench measures every return's lanes moving. On a quiet laptop that case takes 22.2 % of the worst buffer.
 
 ## M26 — Further
 
@@ -1037,10 +1040,14 @@ Planned in v0.5-design §7 (2026-12-27).
 - [ ] **T27.1 The 0.5 exit check** (needs M23–M26) — [#133](https://github.com/dinushkasam/tinkertone/issues/133)
   - As T22.1 did 0.4's: each of v0.5-design §1's criteria checked.
   - Done when: you sign off the exit criteria.
-- [ ] **T27.2 Example songs for 0.5** (needs M24, M25) — [#134](https://github.com/dinushkasam/tinkertone/issues/134)
+- [x] **T27.2 Example songs for 0.5** (needs M24, M25) — [#134](https://github.com/dinushkasam/tinkertone/issues/134)
   - The example songs take 0.5's tools where they fit, as T22.3 gave them 0.4's instruments: the rotary speaker on the drawbar organ songs, and swing in Late Set.
   - Done when: you approve each changed song by ear.
-- [ ] **T27.3 0.5.0 on the site and the Microsoft Store** (needs T27.1, T27.2) — [#135](https://github.com/dinushkasam/tinkertone/issues/135)
+  - Done on 2026-12-29. You approved each changed song by ear. The Band demo, Sunlit Avenue, Last Stand and The Lantern Road (its Tambourine plays the closed hi-hat) play 0.5's Drums, each drum track as loud as before. Iron Engine and Late Set keep 0.4's Drums, as you chose: 0.5's crash and ride rang like bells in them (T27.4). Iron Engine's Organ and Late Set's two organs play through the rotary speaker, slow, a lane switching it to fast for the organ solos; Late Set's notes are written straight under the song's swing at 2/3, playing every note where it did.
+- [ ] **T27.4 The crash and ride ring less like bells in a song** (needs T24.7) — [#162](https://github.com/dinushkasam/tinkertone/issues/162)
+  - Added at your request (2026-12-29), before the release. In Iron Engine and Late Set, 0.5's crash and ride rang like bells and didn't fit the songs (T27.2), so those two kept 0.4's Drums. Iron Engine hits the crash loud over a dense mix; Late Set plays the ride all through. The cymbals' tones are pitched, so a ringing crash or ride can clash with a song's key in a way 0.4's noise-made cymbals can't.
+  - Done when: you hear Iron Engine and Late Set with the new Drums blind against 0.4's, and choose; the cymbals' own hits still meet T24.7's measures.
+- [ ] **T27.3 0.5.0 on the site and the Microsoft Store** (needs T27.1, T27.2, T27.4) — [#135](https://github.com/dinushkasam/tinkertone/issues/135)
   - The release run, the Store submission, and release notes saying which songs don't open in 0.4 (v0.5-design §6).
   - Done when: `v0.5.0` installs from both, and plays, saves and sends a report from there.
 
