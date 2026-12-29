@@ -6913,6 +6913,54 @@ mod tests {
     }
 
     #[test]
+    fn a_master_clear_hands_the_shortcut_to_the_master_row_only_for_its_open_lane() {
+        use synth_core::automation::BusParam;
+        let app = offline_app(None);
+        let mut engine = last_engine();
+        let mut h = window_with_tracks(app, &[&[Note::new(0, PPQ, 60)]]);
+        let master = BusParam::MasterGain;
+        let points = |h: &Harness<'_, App>| {
+            let line = h.state().project.bus_automation().line(master);
+            line.points().iter().map(|p| p.tick).collect::<Vec<u32>>()
+        };
+        let add = |h: &mut Harness<'_, App>| {
+            h.key_press_modifiers(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::A);
+            h.run();
+        };
+        let clear = |h: &mut Harness<'_, App>| {
+            for label in ["Master automation", "Clear volume automation"] {
+                h.get_by_label(label).focus();
+                h.run();
+                h.key_press(Key::Enter);
+                h.run();
+            }
+        };
+        open_lane(&mut h, "Volume lane");
+        let sample = Tempo::new(120.0).map(48_000.0).sample(BAR + PPQ + 50);
+        seek_to(&mut h, &mut engine, sample);
+        // A hidden Master line cleared: Add automation point stays with the track.
+        assert!(h.state_mut().project.set_bus_point(master, 0, -6.0));
+        clear(&mut h);
+        assert!(points(&h).is_empty());
+        add(&mut h);
+        assert_eq!(automation_points(&h, Param::Gain), [(BAR + PPQ, 0.0)]);
+        assert!(points(&h).is_empty());
+        assert!(
+            !h.state().arrange.master_active,
+            "the target is still the track's"
+        );
+        // The open Master lane's line cleared, after the track was selected: the Master
+        // row takes it.
+        assert!(h.state_mut().project.set_bus_point(master, 0, -6.0));
+        h.state_mut().arrange.master_automation = Some(master);
+        h.run();
+        clear(&mut h);
+        assert!(points(&h).is_empty());
+        add(&mut h);
+        assert_eq!(points(&h), [BAR + PPQ]);
+    }
+
+    #[test]
     fn a_master_point_is_added_from_the_keyboard_and_new_closes_the_master_lane() {
         use synth_core::automation::BusParam;
         let app = offline_app(None);
@@ -7059,7 +7107,7 @@ mod tests {
         h.state_mut().audio.as_mut().unwrap().play();
         h.get_by_label("Master automation").click();
         h.run();
-        assert!(h.query_by_label("Clear master volume automation").is_none());
+        assert!(h.query_by_label("Clear volume automation").is_none());
         h.get_by_label("Volume lane").click();
         h.run();
         assert_eq!(
